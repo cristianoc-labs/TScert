@@ -3143,7 +3143,7 @@ export const cases: Case[] = [
     "unverified", "search", /source expression obligation at \[444,452\): evidence search failed: no derivation of its cast claim/),
   positive("bounds-pattern-string-element", "P11's neighbour: a code unit read below the length"),
   gap("bounds-pattern-pointwise-refused", "P12, a pointwise relation of two arrays: the quantified clause parses and lowers, and the fixture's `extras[i]!` non-null assertion on `(number[] | null)[]` claims `number[]` where `extras[i]` may be `null` (pretext line-break.ts, rich-inline.ts getPartWidth, analysis.ts; 5 sites)",
-    "unverified", "search", /source expression obligation at \[771,780\): evidence search failed: no derivation of its node-typing claim/),
+    "unverified", "search", /source expression obligation at \[771,781\): evidence search failed: no derivation of its cast claim/),
   positive("bounds-pattern-pointwise", "P12's neighbour: one array of arrays read below its element's own length"),
   gap("bounds-pattern-postfix-prefix-refused", "P13, a typed-array prefix filled with a postfix counter over a parameter, returned through a postcondition naming the count (pretext gecko-line-breaks.ts, prepare.ts getUnspacedGraphemes, rich-inline.ts; 5 sites)",
     "unverified", "search", /source incoming edge obligation at \[1343,1376\): evidence search failed: the edge from node \d+ does not establish the claims at this point/),
@@ -5279,4 +5279,9 @@ export const cases: Case[] = [
   positive("conditional-literal-primitive", "rules conditional-literal and conditional-tuple-never at `undefined extends void`, `boolean` over `true`, `bigint` over a number literal, `[any] extends [never]` and `[never] extends [never]`"),
   { ...negative("invalid-conditional-literal-primitive", "rule conditional-literal: `undefined extends void`, so `undefined` is excluded"), typescriptErrors: true },
   { ...negative("invalid-mapped-index-ambiguous-conditional", "mapped-index conditional over an unbranded structurally overlapping record is soundly refused as ambiguous at source", /conditional `infer` over UnbrandedBase is ambiguous/), status: "unsupported", phase: "source" },
+  positive("disjunctive-element-nonnull", "disjunctive non-null narrowing of a bounded `(number[] | null)[]` read coerced to `number[] | null | undefined`, merged `atIndex` non-null facts across branches, and `atIndex` implying array upper bounds"),
+  negative("invalid-disjunctive-element-nonnull", "a disjunct (`flag || startAdvances !== null`) that does not exclude `null` leaves `startAdvances!` nullable and throws `TypeError` under Node",
+    /source expression obligation|evidence search failed/i),
+  negative("invalid-merged-atindex-nonnull", "a merge branch that omits `advances[i] !== null` leaves `advances[i]!` nullable after the merge and throws `TypeError` under Node",
+    /source expression obligation|evidence search failed/i),
 ];
