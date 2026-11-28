@@ -141,6 +141,9 @@ export type RichInlineStats = {
  *  @invariant forall i in this.data.breakableFitAdvances: this.data.breakableFitAdvances[i] === null || 1 <= this.data.breakableFitAdvances[i].length
  *  @invariant this.data.breakableLineStartExtras === null || forall i in this.data.breakableFitAdvances: this.data.breakableFitAdvances[i] === null || this.data.breakableLineStartExtras[i] === null || this.data.breakableFitAdvances[i].length <= this.data.breakableLineStartExtras[i].length
  *  @invariant safeInteger(this.onlyItem)
+ *  @invariant safeInteger(this.wholeStart) && 0 <= this.wholeStart
+ *  @invariant this.wholeWidth === null || this.wholeStart < this.data.widths.length
+ *  @invariant safeInteger(this.wholeEnd) && 0 <= this.wholeEnd && this.wholeEnd <= this.data.widths.length
  *  @invariant this.data.items !== undefined || this.onlyItem >= 0
  *  @invariant this.segmentItems !== null || this.onlyItem >= 0
  *  @invariant this.gapSegments !== null || this.onlyItem >= 0
@@ -1128,7 +1131,16 @@ function findWholeLine(flow: InternalPreparedRichInline): InternalPreparedRichIn
     flow.wholeStart = startSegmentIndex
     flow.wholeEnd = endSegmentIndex
   })
-  if (lineCount !== 1) flow.wholeWidth = null
+  const segCount = flow.data.widths.length
+  const wholeStart = flow.wholeStart
+  const wholeEnd = flow.wholeEnd
+  if (lineCount !== 1 || !(Number.isSafeInteger(wholeStart) && 0 <= wholeStart && wholeStart < segCount && Number.isSafeInteger(wholeEnd) && 0 <= wholeEnd && wholeEnd <= segCount)) {
+    flow.wholeWidth = null
+    flow.wholeStart = 0
+    flow.wholeEnd = 0
+    return flow
+  }
+  if (flow.wholeWidth === null) return flow
   return flow
 }
 
@@ -1157,6 +1169,7 @@ function narrowsLine(data: PreparedSegments, itemSegments: Dense<number[]>): Eff
 // fitted against a width under 0 as given, such a paragraph would be one line down to its own
 // width and walked under it, where the walkers can end a line that the whole fit takes
 // (findWholeLine; RESEARCH.md, Decisions Log, 2026-10-09, rich inline's width).
+/** @ensures result === null || (safeInteger(flow.wholeStart) && flow.wholeStart < flow.data.widths.length) */
 function fitsWhole(flow: InternalPreparedRichInline, maxWidth: number): Effects<{ "@state": "any" }, number | null> {   // PAPER: annotation
   return flow.wholeWidth !== null && flow.wholeWidth <= maxWidth + getEngineProfile().lineFitEpsilon ? flow.wholeWidth : null
 }
@@ -1455,33 +1468,29 @@ function getOpeningFit(flags: number[], from: number, to: number, extraWidth: nu
 // starts or ends inside its first and its last segment only. Where they start the line
 // (`startsLine`), the first of them adds what a line that starts with it does
 // (breakableLineStartExtras), as the walker's line does.
-/** @requires safeInteger(i) && 0 <= i && i < flow.data.widths.length */
+/** @requires safeInteger(i) && 0 <= i && i < flow.data.widths.length
+ *  @requires safeInteger(from) && 0 <= from && flow.data.breakableFitAdvances[i] !== null && from < flow.data.breakableFitAdvances[i].length
+ *  @requires safeInteger(to) && (to < 0 || (flow.data.breakableFitAdvances[i] !== null && to <= flow.data.breakableFitAdvances[i].length)) */
 function getPartWidth(flow: InternalPreparedRichInline, i: number, from: number, to: number, startsLine: boolean): Effects<{}, number> {   // PAPER: annotation
   const { breakableFitAdvances, breakableLineStartExtras, letterSpacing } = flow.data
-  const advances = breakableFitAdvances[i]
-  if (advances !== undefined && advances !== null) {
-    const fitAdvances: number[] = advances
-    const len = fitAdvances.length
-    const end = to < 0 ? len : to
-    if (Number.isSafeInteger(from) && Number.isSafeInteger(end) && 0 <= from && from < len && end <= len) {
-      let w = 0
-      if (startsLine && breakableLineStartExtras !== null) {
-        const startExtras = breakableLineStartExtras[i]
-        if (startExtras !== undefined && startExtras !== null) w += startExtras[from]!
-      }
-      /** @invariant safeInteger(g) && safeInteger(end) && 0 <= g && end <= fitAdvances.length */
-      for (let g = from; g < end; g++) w += fitAdvances[g]! + letterSpacing
-      if (flow.data.items !== undefined) {
-        if (from > 0) {
-          if (flow.data.items.insideExtras !== null) w += flow.data.items.insideExtras[i]!
-        } else if (flow.data.items.fillExtras !== null) {
-          w += flow.data.items.fillExtras[i]!
-        }
-      }
-      return w
+  const fitAdvances: number[] = breakableFitAdvances[i]!
+  const len = fitAdvances.length
+  const end = to < 0 ? len : to
+  let w = 0
+  if (startsLine && breakableLineStartExtras !== null) {
+    const startExtras = breakableLineStartExtras[i]
+    if (startExtras !== undefined && startExtras !== null) w += startExtras[from]!
+  }
+  /** @invariant safeInteger(g) && safeInteger(end) && 0 <= g && end <= fitAdvances.length */
+  for (let g = from; g < end; g++) w += fitAdvances[g]! + letterSpacing
+  if (flow.data.items !== undefined) {
+    if (from > 0) {
+      if (flow.data.items.insideExtras !== null) w += flow.data.items.insideExtras[i]!
+    } else if (flow.data.items.fillExtras !== null) {
+      w += flow.data.items.fillExtras[i]!
     }
   }
-  throw new RangeError('missing value')
+  return w
 }
 
 // A line of a paragraph whose only item with segments has no extraWidth (onlyItem), as most of a
@@ -1533,7 +1542,13 @@ function createOnlyItemLine(
 // another loop or a search: a search for the item, or a call or a loop inside one for a width it
 // rarely needs, cost Firefox a third to a half of a walk's time, and a loop inside for each
 // fragment's widths 9% on items of one segment (RESEARCH.md, Rich Inline As One Paragraph).
-/** @requires safeInteger(flow.onlyItem) && flow.onlyItem < 0 */
+/** @requires safeInteger(flow.onlyItem) && flow.onlyItem < 0
+ *  @requires safeInteger(startSegmentIndex) && 0 <= startSegmentIndex && startSegmentIndex < flow.data.widths.length
+ *  @requires safeInteger(startGraphemeIndex) && 0 <= startGraphemeIndex
+ *  @requires startGraphemeIndex === 0 || (flow.data.breakableFitAdvances[startSegmentIndex] !== null && startGraphemeIndex < flow.data.breakableFitAdvances[startSegmentIndex].length)
+ *  @requires safeInteger(endSegmentIndex) && 0 <= endSegmentIndex && endSegmentIndex <= flow.data.widths.length
+ *  @requires safeInteger(endGraphemeIndex) && 0 <= endGraphemeIndex
+ *  @requires endGraphemeIndex === 0 || (endSegmentIndex < flow.data.widths.length && flow.data.breakableFitAdvances[endSegmentIndex] !== null && endGraphemeIndex < flow.data.breakableFitAdvances[endSegmentIndex].length) */
 function createLine(
   flow: InternalPreparedRichInline,
   width: number,
@@ -1552,7 +1567,6 @@ function createLine(
   if (endSegmentIndex >= widths.length) {
     endItemIndex = itemCount
   } else {
-    if (!(Number.isSafeInteger(endSegmentIndex) && 0 <= endSegmentIndex && endSegmentIndex < segmentItems.length)) return missing()
     endItemIndex = segmentItems[endSegmentIndex]!
   }
   const end: RichInlineCursor = { itemIndex: endItemIndex, segmentIndex: endSegmentIndex - itemSegments[endItemIndex]!, graphemeIndex: endGraphemeIndex }
@@ -1560,7 +1574,6 @@ function createLine(
   const itemEndHalts = items.itemEndHalts
   const lastSegmentIndex = endGraphemeIndex > 0 ? endSegmentIndex : endSegmentIndex - 1
   if (startSegmentIndex > lastSegmentIndex) return { fragments: [], width: Math.max(0, width), end }
-  if (!(Number.isSafeInteger(startSegmentIndex) && Number.isSafeInteger(lastSegmentIndex) && 0 <= startSegmentIndex && startSegmentIndex <= lastSegmentIndex && lastSegmentIndex < flow.data.widths.length)) throw new RangeError('missing value')   // PAPER: workaround (line-break.ts callback/stepper bounds): walkPreparedLinesRaw InternalLineVisitor and stepPreparedLineGeometryFromStart do not yet state segment bounds
   const firstPartWidth = startGraphemeIndex > 0 || startSegmentIndex === endSegmentIndex
     ? getPartWidth(flow, startSegmentIndex, startGraphemeIndex, startSegmentIndex < endSegmentIndex ? -1 : endGraphemeIndex, true) : 0
   const lastPartWidth = endGraphemeIndex > 0 && lastSegmentIndex > startSegmentIndex ? getPartWidth(flow, lastSegmentIndex, 0, endGraphemeIndex, false) : 0
