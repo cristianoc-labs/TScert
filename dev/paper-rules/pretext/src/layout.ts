@@ -8,6 +8,7 @@
 // Browser measurement limitations are documented in README.md and PLATFORM_BUGS.md.
 // Based on Sebastian Markbage's text-layout research (github.com/chenglou/text-layout).
 
+import { failRange } from './checked.js'
 import { clearWordSegmenter } from './line-breaks.js'
 import {
   analyzeText,
@@ -324,9 +325,32 @@ export function measureNaturalWidth(prepared: PreparedText): number {
 // Where a line stream starts without a `start`: the text's first line.
 const TEXT_START_CURSOR: LayoutCursor = { segmentIndex: 0, graphemeIndex: 0 }
 
+// Validates a caller-supplied LayoutCursor at the public streaming API entry points (#365).
+// PAPER: annotation
+/** @ensures result === false || (safeInteger(cursor.segmentIndex) && 0 <= cursor.segmentIndex && safeInteger(cursor.graphemeIndex) && 0 <= cursor.graphemeIndex)
+ *  @ensures result === false || (safeInteger(cursor.segmentIndex) && safeInteger(cursor.graphemeIndex) && (cursor.graphemeIndex === 0 || (cursor.segmentIndex < prepared.widths.length && prepared.breakableFitAdvances[cursor.segmentIndex] !== null && cursor.graphemeIndex < prepared.breakableFitAdvances[cursor.segmentIndex].length))) */
+function validateLayoutCursor(prepared: PreparedText, cursor: LayoutCursor): Modifies<{}, boolean> {   // PAPER: annotation
+  // boundary check (api): validates caller-supplied LayoutCursor segmentIndex at public streaming entry points (#365).
+  if (!(Number.isSafeInteger(cursor.segmentIndex) && 0 <= cursor.segmentIndex)) failRange('cursor segment index out of range')
+  // boundary check (api): validates caller-supplied LayoutCursor graphemeIndex at public streaming entry points (#365).
+  if (!(Number.isSafeInteger(cursor.graphemeIndex) && 0 <= cursor.graphemeIndex)) failRange('cursor grapheme index out of range')
+  if (cursor.graphemeIndex > 0) {
+    if (cursor.segmentIndex >= prepared.widths.length || cursor.segmentIndex >= prepared.breakableFitAdvances.length) return false
+    const advances = prepared.breakableFitAdvances[cursor.segmentIndex]
+    // boundary check (api): validates caller-supplied LayoutCursor graphemeIndex against breakableFitAdvances[segmentIndex] at public streaming entry points (#365).
+    if (advances === undefined || advances === null || cursor.graphemeIndex >= advances.length) failRange('cursor grapheme index out of range')
+    return true
+  }
+  return true
+}
+
 // Steps one streamed line from `start` into the result's cursors: the
 // normalized line start and the line end. Returns the reported width, or null
 // after the last line.
+// PAPER: annotation
+/** @requires safeInteger(start.segmentIndex) && 0 <= start.segmentIndex
+ *  @requires safeInteger(start.graphemeIndex) && 0 <= start.graphemeIndex
+ *  @requires start.graphemeIndex === 0 || (start.segmentIndex < prepared.widths.length && prepared.breakableFitAdvances[start.segmentIndex] !== null && start.graphemeIndex < prepared.breakableFitAdvances[start.segmentIndex].length) */
 function stepNextLine(
   prepared: PreparedText,
   maxWidth: number,
@@ -337,15 +361,6 @@ function stepNextLine(
   const internal = getInternalPrepared(prepared)
   lineEnd.segmentIndex = start.segmentIndex
   lineEnd.graphemeIndex = start.graphemeIndex
-  // boundary check: validates caller-supplied LayoutCursor (segmentIndex, graphemeIndex,
-  // and breakableFitAdvances bounds) at the public streaming API boundary (#365).
-  if (!(Number.isSafeInteger(lineEnd.segmentIndex) && 0 <= lineEnd.segmentIndex)) throw new RangeError('cursor segment index out of range')
-  if (!(Number.isSafeInteger(lineEnd.graphemeIndex) && 0 <= lineEnd.graphemeIndex)) throw new RangeError('cursor grapheme index out of range')
-  if (lineEnd.graphemeIndex > 0) {
-    if (lineEnd.segmentIndex >= internal.widths.length || lineEnd.segmentIndex >= internal.breakableFitAdvances.length) return null
-    const advances = internal.breakableFitAdvances[lineEnd.segmentIndex]
-    if (advances === undefined || advances === null || lineEnd.graphemeIndex >= advances.length) throw new RangeError('cursor grapheme index out of range')
-  }
   if (!normalizePreparedLineStart(internal, lineEnd)) return null
 
   // PAPER: workaround (object-disjointness-requires): copy lineStart fields through locals and write after step because `@requires` only supports `!==` on arrays (`lineStart !== lineEnd` is rejected), so writing `lineStart.*` before `stepPreparedLineGeometryFromStart` clobbers `lineEnd` bounds
@@ -365,6 +380,7 @@ export function layoutNextLine(
   maxWidth: number,
   start: LayoutCursor = TEXT_START_CURSOR,
 ): LayoutLine | null {
+  if (!validateLayoutCursor(prepared, start)) return null
   const lineStart = { segmentIndex: 0, graphemeIndex: 0 }
   const end = { segmentIndex: 0, graphemeIndex: 0 }
   const width = stepNextLine(prepared, maxWidth, start, lineStart, end)
@@ -385,6 +401,7 @@ export function layoutNextLineRange(
   maxWidth: number,
   start: LayoutCursor = TEXT_START_CURSOR,
 ): LayoutLineRange | null {
+  if (!validateLayoutCursor(prepared, start)) return null
   const lineStart = { segmentIndex: 0, graphemeIndex: 0 }
   const end = { segmentIndex: 0, graphemeIndex: 0 }
   const width = stepNextLine(prepared, maxWidth, start, lineStart, end)

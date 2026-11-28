@@ -1,4 +1,4 @@
-import { missing } from './checked.js'
+import { checkOrThrow, failError, failRange } from './checked.js'
 import type { LayoutCursor, WordBreakMode } from './layout.js'
 import {
   alignSegmentInSource,
@@ -342,7 +342,8 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
       // A width that isn't finite would give lines of width NaN or Infinity, and Chrome breaks lines
       // around a negative one otherwise than a negative extraWidth does (RESEARCH.md, Objects Inside
       // A Line), so Pretext refuses both.
-      if (!Number.isFinite(item.width) || item.width < 0) throw new RangeError(`Item ${index} has no text, so it's a box, whose width must be a finite number of CSS px, at least 0, not ${item.width}`)
+      // boundary check (api): upstream public API rejects negative or non-finite box item.width
+      checkOrThrow(Number.isFinite(item.width) && item.width >= 0, `Item ${index} has no text, so it's a box, whose width must be a finite number of CSS px, at least 0, not ${item.width}`)
       atomic.push(true)
       source += '￼'
       paddedOrObject = true
@@ -850,7 +851,8 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
 
   const norm = padItemSegments(itemSegments, items.length, segmentCount, segments)
 
-  if (items.length > 2147483647) throw new RangeError('Too many rich-text inline items')
+  // boundary check (api): upstream public API caps rich-inline item count at Int32Array max
+  if (items.length > 2147483647) failRange('Too many rich-text inline items')
   const segmentItems = new Int32Array(segmentCount)
   let segItemIdx: SafeInt = 0
   let segIdx: SafeInt = 0
@@ -1720,31 +1722,43 @@ function getSegmentIndex(flow: InternalPreparedRichInline, cursor: RichInlineCur
   return cursor.itemIndex < itemSegments.length ? itemSegments[cursor.itemIndex]! + cursor.segmentIndex : flow.data.widths.length   // PAPER: guard removed
 }
 
+// Validates a caller-supplied RichInlineCursor at the public streaming API entry point (#365).
+// PAPER: annotation
+/** @ensures safeInteger(start.itemIndex) && 0 <= start.itemIndex
+ *  @ensures safeInteger(start.segmentIndex) && 0 <= start.segmentIndex
+ *  @ensures safeInteger(start.graphemeIndex) && 0 <= start.graphemeIndex */
+function validateRichInlineCursor(start: RichInlineCursor): Modifies<{}, void> {   // PAPER: annotation
+  // boundary check (api): validates caller-supplied RichInlineCursor itemIndex at public streaming entry point (#365).
+  if (!(Number.isSafeInteger(start.itemIndex) && 0 <= start.itemIndex)) failRange('cursor item index out of range')
+  // boundary check (api): validates caller-supplied RichInlineCursor segmentIndex at public streaming entry point (#365).
+  if (!(Number.isSafeInteger(start.segmentIndex) && 0 <= start.segmentIndex)) failRange('cursor segment index out of range')
+  // boundary check (api): validates caller-supplied RichInlineCursor graphemeIndex at public streaming entry point (#365).
+  if (!(Number.isSafeInteger(start.graphemeIndex) && 0 <= start.graphemeIndex)) failRange('cursor grapheme index out of range')
+}
+
 export function layoutNextRichInlineLineRange(
   prepared: PreparedRichInline,
   maxWidth: number,
   start: RichInlineCursor = RICH_INLINE_START_CURSOR,
 ): RichInlineLineRange | null {
+  validateRichInlineCursor(start)
   const flow = getInternalPreparedRichInline(prepared)
   const safeWidth = Math.max(0, maxWidth)
-  // boundary check: validates caller-supplied RichInlineCursor (itemIndex, segmentIndex,
-  // graphemeIndex, and breakableFitAdvances bounds) at the public streaming API boundary (#365).
-  if (!(Number.isSafeInteger(start.itemIndex) && 0 <= start.itemIndex)) throw new RangeError('cursor item index out of range')
-  if (!(Number.isSafeInteger(start.segmentIndex) && 0 <= start.segmentIndex)) throw new RangeError('cursor segment index out of range')
-  if (!(Number.isSafeInteger(start.graphemeIndex) && 0 <= start.graphemeIndex)) throw new RangeError('cursor grapheme index out of range')
   const wholeWidth = start.itemIndex === 0 && start.segmentIndex === 0 && start.graphemeIndex === 0 ? fitsWhole(flow, safeWidth) : null
   if (wholeWidth !== null) {
     return flow.onlyItem >= 0 ? createOnlyItemLine(flow, wholeWidth, flow.wholeStart, 0, flow.wholeEnd, 0) : createLine(flow, wholeWidth, flow.wholeStart, 0, flow.wholeEnd, 0)
   }
   const lineEnd: LayoutCursor = { segmentIndex: getSegmentIndex(flow, start), graphemeIndex: start.graphemeIndex }
   const segmentAtStart = lineEnd.segmentIndex   // PAPER: a local copy for the check
-  if (!(Number.isSafeInteger(segmentAtStart) && 0 <= segmentAtStart)) throw new RangeError('cursor segment index out of range')
+  // boundary check (api): validates resolved RichInlineCursor segment index at public streaming entry point (#365).
+  if (!(Number.isSafeInteger(segmentAtStart) && 0 <= segmentAtStart)) failRange('cursor segment index out of range')
   const data = flow.data   // PAPER: the handle through a local
   const breakableFitAdvances = data.breakableFitAdvances   // PAPER: keep array read link across branch
   if (lineEnd.graphemeIndex > 0) {
     if (segmentAtStart >= data.widths.length || segmentAtStart >= breakableFitAdvances.length) return null
     const advances = breakableFitAdvances[segmentAtStart]
-    if (advances === undefined || advances === null || lineEnd.graphemeIndex >= advances.length) throw new RangeError('cursor grapheme index out of range')
+    // boundary check (api): validates caller-supplied RichInlineCursor graphemeIndex against breakableFitAdvances[segmentAtStart] at public streaming entry point (#365).
+    if (advances === undefined || advances === null || lineEnd.graphemeIndex >= advances.length) failRange('cursor grapheme index out of range')
   }
   if (!normalizePreparedLineStart(data, lineEnd)) return null
   const startSegmentIndex = lineEnd.segmentIndex
@@ -1846,8 +1860,8 @@ export function materializeRichInlineLineRange(
   line: RichInlineLineRange,
 ): RichInlineLine {
   const flow = getInternalPreparedRichInline(prepared)
-  // boundary check: validates caller-supplied line.end.itemIndex at the public API boundary (#365).
-  if (!(Number.isSafeInteger(line.end.itemIndex) && 0 <= line.end.itemIndex)) throw new RangeError('cursor item index out of range')
+  // boundary check (api): validates caller-supplied RichInlineLineRange end.itemIndex at public API boundary (#365).
+  if (!(Number.isSafeInteger(line.end.itemIndex) && 0 <= line.end.itemIndex)) failRange('cursor item index out of range')
   const { data, itemSegments } = flow
   let rawSourceStarts = flow.sourceStarts
   let rawSourceEnds = flow.sourceEnds
@@ -1876,7 +1890,8 @@ export function materializeRichInlineLineRange(
   for (let i = 0; i < line.fragments.length; i++) {
     const fragment = line.fragments[i]!
     const itemIndex = fragment.itemIndex
-    if (!(Number.isSafeInteger(itemIndex) && 0 <= itemIndex && itemIndex < itemSegments.length - 1)) throw new Error('Missing rich-text inline item for fragment')
+    // boundary check (api): upstream public API validates caller-supplied fragment.itemIndex in materializeRichInlineLineRange
+    if (!(Number.isSafeInteger(itemIndex) && 0 <= itemIndex && itemIndex < itemSegments.length - 1)) failError('Missing rich-text inline item for fragment')
     const first = itemSegments[itemIndex]!
     // A range kept from a longer paragraph can end past its item in this one: its text stops at the item's end.
     const itemEnd = itemSegments[itemIndex + 1]!
@@ -1884,7 +1899,8 @@ export function materializeRichInlineLineRange(
     const startGraphemeIndex = fragment.start.graphemeIndex
     const endSegmentIndex = Math.min(first + fragment.end.segmentIndex, itemEnd)
     const endGraphemeIndex = endSegmentIndex < itemEnd ? fragment.end.graphemeIndex : 0
-    if (!(Number.isSafeInteger(itemEnd) && itemEnd <= segCount && Number.isSafeInteger(startSegmentIndex) && 0 <= startSegmentIndex && startSegmentIndex <= itemEnd && Number.isSafeInteger(endSegmentIndex) && 0 <= endSegmentIndex && endSegmentIndex <= itemEnd)) return missing()
+    // boundary check (api): validates caller-supplied RichInlineFragmentRange segment offsets in materializeRichInlineLineRange (#365).
+    if (!(Number.isSafeInteger(itemEnd) && itemEnd <= segCount && Number.isSafeInteger(startSegmentIndex) && 0 <= startSegmentIndex && startSegmentIndex <= itemEnd && Number.isSafeInteger(endSegmentIndex) && 0 <= endSegmentIndex && endSegmentIndex <= itemEnd)) failRange('cursor segment index out of range')
     // Only the fragment a line ends with shows the hyphen of a soft hyphen it ends at.
     const endsLine = i === line.fragments.length - 1 && endSegmentIndex === lineEndSegmentIndex && endGraphemeIndex === line.end.graphemeIndex
     let sourceStart = startSegmentIndex < itemEnd ? sourceStarts[startSegmentIndex]! : startSegmentIndex > 0 && startSegmentIndex > first ? sourceEnds[startSegmentIndex - 1]! : 0

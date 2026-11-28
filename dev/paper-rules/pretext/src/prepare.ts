@@ -143,6 +143,7 @@ function getScriptFacts(c: number): Effects<{ "@state": "any" }, number> {   // 
   if (classes === null || classes.index.length !== 0x1100) {
     classes = scriptClasses = unpackClasses('chromium/script')
   }
+  // domain guard (packed-table): unpacked chromium/script class byte lookup into 25-entry scriptClassFacts
   return scriptClassFacts[getClass(classes, c)] ?? missing()
 }
 

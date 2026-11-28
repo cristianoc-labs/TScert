@@ -1,3 +1,4 @@
+import { failRange } from './checked.js'
 import {
   CONTROL,
   DROPPED,
@@ -1055,7 +1056,8 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
                     const contentStart = openingEdges !== null && (openingEdges[lineStartSegmentIndex]!) !== 0 ? lineStartSegmentIndex + 1 : lineStartSegmentIndex   // PAPER: guard removed
                     const retreated = count - moved
                     if (prevIdx > contentStart || retreated > lineStartGraphemeIndex) {
-                      if (!(Number.isSafeInteger(retreated) && 0 <= retreated && retreated < count)) throw new RangeError('missing value')   // PAPER: workaround (Math.ceil/Math.min bounds): SinglePass does not bound Math.min(count, Math.ceil(...))
+                      // domain guard (float): IEEE-754 Math.ceil/Math.min can yield NaN or count via subnormal underflow on edge widths
+                      if (!(Number.isSafeInteger(retreated) && 0 <= retreated && retreated < count)) failRange('missing value')
                       endSegmentIndex = prevIdx
                       endGraphemeIndex = retreated
                       endWidth = hangStartWidth

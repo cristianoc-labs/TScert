@@ -35,6 +35,7 @@ import {
   geckoLineLastCodepointProperty,
   geckoLinePropertyCount,
 } from './generated/engine-break-data.js'
+import { failRange } from './checked.js'
 import { findGraphemeEnds, isBidiControl, type GraphemeTable } from './graphemes.js'
 import {
   BREAK as OPPORTUNITY,
@@ -621,7 +622,8 @@ function markWordBreaks(classIndex: Uint16Array, classValues: Uint8Array, states
       }
 
       const breakState = states[leftProp * geckoLinePropertyCount + rightProp] // (:702-706, 953)
-      if (breakState === undefined) throw new RangeError('missing value')
+      // domain guard (packed-table): unpacked ICU4X Gecko line-break state table lookup at [leftProp, rightProp]
+      if (breakState === undefined) failRange('missing value')
       if (breakState === BREAK || breakState === NO_MATCH) {
         if (afterZwj) continue
         break
@@ -659,7 +661,8 @@ function markWordBreaks(classIndex: Uint16Array, classValues: Uint8Array, states
         }
 
         const next = states[index * geckoLinePropertyCount + prop] // (:1021-1061)
-        if (next === undefined) throw new RangeError('missing value')
+        // domain guard (packed-table): unpacked ICU4X Gecko line-break continuation state lookup at [index, prop]
+        if (next === undefined) failRange('missing value')
         if (next === KEEP) continue outer
         if (next === NO_MATCH) {
           front = prevFront; pos = prevPos; cp = prevCp

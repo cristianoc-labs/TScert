@@ -133,15 +133,28 @@ so that their effect parameters, which their bodies do not name, are no
 unused ones to TypeScript. Every edit is marked to distinguish permanent
 changes from temporary paper-experiment edits:
 
-**Permanent changes** (same markers as `.claude/skills/bounds-chain/SKILL.md`):
+**Permanent changes** (same core markers as `.claude/skills/bounds-chain/SKILL.md`, with all `throw` statements centralized in `pretext/src/checked.ts` (`missing`, `failRange`, `failError`, `checkOrThrow`, `checkOrThrowError`) and every call site audited by `node dev/pretext-guard-audit.mts` for 0 raw `throw`s outside `checked.ts`, 0 workarounds, and 0 unmarked guards):
 
 - `// bounds bug: <what upstream does wrong>`: an upstream bounds defect fixed
   in place;
-- `// boundary check: <what caller or host input is validated and why>`: a
-  pragmatic runtime check validating caller or host input at a public API or
-  host boundary;
 - `// contract on callers: <plain words>`: an assumed precondition on public
-  API callers.
+  API callers;
+- `// boundary check (api): <what caller input is validated and why>`: a
+  permanent runtime check validating caller-supplied input at a public API
+  boundary (distinguishing upstream throwing API specs from `#365`
+  cursor/range validations);
+- `// boundary check (host): <what browser/DOM/canvas assumption is validated and why>`:
+  a permanent runtime check validating a host environment, DOM, or Canvas
+  assumption;
+- `// domain guard (packed-table): <reason>`: a permanent runtime check
+  validating base64/packed-table decoding integrity or unpacked DFA /
+  generated table-value bounds;
+- `// domain guard (regex): <reason>`: a permanent runtime check relying on
+  regular-expression language inclusion (for example, `emojiGraphemeRe`
+  implying a non-null `emojiStretchRe` match);
+- `// domain guard (float): <reason>`: a permanent runtime check guarding
+  IEEE-754 floating-point edge cases (`NaN`, `Infinity`, or subnormal
+  underflow, as in `line-break.ts`'s `retreated` calculation).
 
 **Paper-experiment and temporary edits**:
 

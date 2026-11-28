@@ -17,6 +17,8 @@ function makeGraphemeEnds(segment: string): Effects<{ "@state": "any" }, Int32Ar
 }
 
 // The offsets in a segment's text where its graphemes end, in order, then zeros.
+// PAPER: annotation
+/** @requires safeInteger(segmentIndex) && 0 <= segmentIndex && segmentIndex < prepared.segments.length */
 export function getGraphemeEnds(prepared: PreparedSegments, segmentIndex: number): Effects<{ "@state": "any" }, Int32Array> {   // PAPER: annotation
   let cache = graphemeEndCaches.get(prepared)
   if (cache === undefined) {
@@ -25,8 +27,7 @@ export function getGraphemeEnds(prepared: PreparedSegments, segmentIndex: number
   }
   const cached = cache.get(segmentIndex)
   if (cached !== undefined) return cached
-  const segment = prepared.segments[segmentIndex]
-  if (segment === undefined) throw new RangeError('missing value')
+  const segment = prepared.segments[segmentIndex]!   // PAPER: guard removed
   const ends = makeGraphemeEnds(segment)
   cache.set(segmentIndex, ends)
   return ends
@@ -34,6 +35,8 @@ export function getGraphemeEnds(prepared: PreparedSegments, segmentIndex: number
 
 // Where grapheme `graphemeIndex` of a segment starts in its text: its end past its last grapheme,
 // where a range kept from a longer text stops.
+// PAPER: annotation
+/** @requires safeInteger(segmentIndex) && 0 <= segmentIndex && segmentIndex < prepared.segments.length */
 export function getGraphemeStart(prepared: PreparedSegments, segmentIndex: number, graphemeIndex: number): Effects<{ "@state": "any" }, number> {   // PAPER: annotation
   if (graphemeIndex <= 0) return 0
   const ends = getGraphemeEnds(prepared, segmentIndex)
