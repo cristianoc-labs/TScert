@@ -10,7 +10,7 @@
 // Chrome's rules past them: one goes with the cluster before it, or at the start with the one
 // after it, and text of only such characters holds no cluster.
 
-import { missing } from './checked.js'
+import { failRange, missing } from './checked.js'
 import type { CharTable } from './generated/engine-break-data.js'
 import { getBreakRules, getClass, readCodePoint, START_STATE, type BreakRules } from './line-breaks.js'
 
@@ -47,8 +47,11 @@ function parseGraphemeRules(table: GraphemeTable): Effects<{ "@state": "any" }, 
     /** @invariant rules.classes.index.length === 4352 */
     for (let category = 0; category < rules.catCount; category++) {
       const next = rows[state * width + 3 + category]
-      if (next === undefined) throw new RangeError('missing value')
+      // domain guard (packed-table): unpacked ICU grapheme state-table next-state cell lookup
+      if (next === undefined) failRange('missing value')
+      // domain guard (packed-table): unpacked ICU grapheme accepting-row lookup at next * width
       transitions[state * rules.catCount + category] = next === 0 || (rows[next * width] ?? missing()) > 1
+        // domain guard (packed-table): unpacked ICU grapheme start-state transition lookup
         ? CLUSTER_END | (rows[START_STATE * width + 3 + category] ?? missing())
         : next
     }
@@ -93,7 +96,8 @@ export function findGraphemeEnds(table: GraphemeTable, text: string, start: numb
     }
     // The start state takes every code point without CLUSTER_END, so none is set at `start`.
     const transition = transitions[state * catCount + category]
-    if (transition === undefined) throw new RangeError('missing value')
+    // domain guard (packed-table): unpacked grapheme transition table lookup at [state, category]
+    if (transition === undefined) failRange('missing value')
     if (i > start && (transition & CLUSTER_END) !== 0) {   // PAPER: workaround (table-bit-invariant): verifier cannot express that transitions[START_STATE * catCount + *] has no CLUSTER_END bit, so reverting fails loop-invariant preservation (incoming edge obligation)
       if (ends !== null) ends[count] = i
       count++

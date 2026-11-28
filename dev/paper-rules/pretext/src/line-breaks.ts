@@ -32,7 +32,7 @@
 //   locale for the user's first Chinese language (FontDescription.cpp:74-83, 107-113).
 //   Pretext resolves no bidi levels here and takes preparation's language as it is.
 
-import { missing } from './checked.js'
+import { checkOrThrowError, failError, failRange, missing } from './checked.js'
 import {
   appleQuoteRemaps,
   blinkLinePairsPacked,
@@ -114,9 +114,8 @@ function unpackTableWithLength(packed: string, expectedLength: number | null): E
     }
     out += length
   }
-  if (out !== bytes.length || (expectedLength !== null && bytes.length !== expectedLength)) {
-    throw new Error('A packed table unpacked to the wrong length')
-  }
+  // domain guard (packed-table): upstream base64 packed-table length integrity check
+  if (out !== bytes.length || (expectedLength !== null && bytes.length !== expectedLength)) failError('A packed table unpacked to the wrong length')
   return bytes
 }
 
@@ -154,6 +153,7 @@ export type ClassTable = {
 
 /** @requires index.length === 4352 && safeInteger(c) && 0 <= c && c <= 0x10ffff */
 export function getClassFrom(index: Uint16Array, values: Uint8Array, c: number): Effects<{}, number> {   // PAPER: annotation
+  // domain guard (packed-table): unpacked two-stage trie block index into values[]
   return values[(index[c >> 8]! << 8) | (c & 0xff)] ?? missing()
 }
 
@@ -198,8 +198,10 @@ export function unpackClassRuns(runs: Int32Array, remap: Uint8Array, blocks: num
     // the next run's class differs or no run is left.
     let nextClass = -1
     if (r < runs.length) {
+      // domain guard (packed-table): packed class-run pair length integrity check
       if (r + 1 >= runs.length) return missing()
       const cls = runs[r + 1]!
+      // domain guard (packed-table): packed joint-class index bounds check against remap[]
       if (cls < 0 || cls >= remap.length) return missing()
       nextClass = remap[cls]!
     }
@@ -234,7 +236,8 @@ export function unpackClassRuns(runs: Int32Array, remap: Uint8Array, blocks: num
     if (runLen < 0 || runLen > 0x110000 - 1 - end) { end = -1; break }
     end += runLen + 1
   }
-  if (end !== 0x110000) throw new Error('The class runs don\'t cover U+0000..U+10FFFF')
+  // domain guard (packed-table): upstream class-run coverage check over U+0000..U+10FFFF
+  checkOrThrowError(end === 0x110000, 'The class runs don\'t cover U+0000..U+10FFFF')
   return { index, values }
 }
 
@@ -348,6 +351,7 @@ export function unpackStateRows(width: number, states: number, base: Uint16Array
   if (base !== null) rows.set(base)
   /** @invariant safeInteger(i) && 0 <= i */
   for (let i = 0, row = -width; i < differences.length;) {
+    // domain guard (packed-table): packed state-row diff header triple integrity check
     if (differences.length - i < 3) return missing()
     row += (differences[i]! + 1) * width
     const back = differences[i + 1]! * width
@@ -357,6 +361,7 @@ export function unpackStateRows(width: number, states: number, base: Uint16Array
     let at = row - 1
     /** @invariant safeInteger(i) && 0 <= i */
     for (let n = count; n > 0; n--) {
+      // domain guard (packed-table): packed state-row diff cell pair integrity check
       if (differences.length - i < 2) return missing()
       at += 1 + differences[i]!
       rows[at] = differences[i + 1]!
@@ -458,14 +463,17 @@ function markRuleBoundariesWith(r: BreakRules, classIndex: Uint16Array, classVal
         }
       }
       const state = rows[row + 3 + category] // rbbi.cpp:874-877
-      if (state === undefined) throw new RangeError('missing value')
+      // domain guard (packed-table): unpacked ICU RBBI next-state lookup at [row, category]
+      if (state === undefined) failRange('missing value')
       row = state * width
 
       const accepting = rows[row] // rbbi.cpp:880-896
-      if (accepting === undefined) throw new RangeError('missing value')
+      // domain guard (packed-table): unpacked ICU RBBI accepting-state lookup at [row]
+      if (accepting === undefined) failRange('missing value')
       if (accepting === ACCEPTING_UNCONDITIONAL) {
         result = pos
       } else if (accepting > ACCEPTING_UNCONDITIONAL) {
+        // domain guard (packed-table): unpacked ICU RBBI look-ahead match slot index
         const match = matches[accepting] ?? missing()
         if (Number.isSafeInteger(match) && match >= 0) {
           boundary = match
@@ -474,7 +482,8 @@ function markRuleBoundariesWith(r: BreakRules, classIndex: Uint16Array, classVal
       }
 
       const rule = rows[row + 1] // rbbi.cpp:904-910
-      if (rule === undefined) throw new RangeError('missing value')
+      // domain guard (packed-table): unpacked ICU RBBI rule-slot index lookup at [row + 1]
+      if (rule === undefined) failRange('missing value')
       if (rule > ACCEPTING_UNCONDITIONAL) matches[rule] = pos
 
       if (state === STOP_STATE) break // rbbi.cpp:912-917

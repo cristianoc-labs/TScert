@@ -1,4 +1,4 @@
-import { missing } from './checked.js'
+import { checkOrThrow, failError, failRange, missing } from './checked.js'
 import { findGraphemeEnds, type GraphemeTable } from './graphemes.js'
 import { DEFAULT_IGNORABLE, getBlinkDefaultLocale, hasProperty, MARK } from './line-breaks.js'
 import { webkitGenericFamilies, webkitGenericFamilyNames, webkitScriptLanguages, webkitScriptSubtags } from './generated/webkit-generic-families.js'
@@ -524,7 +524,8 @@ function getWebKitGenericFamilies(language: string, ctx: CanvasRenderingContext2
       continue
     }
     const name = webkitGenericFamilyNames[r[i]!]
-    if (name === undefined) throw new RangeError('missing value')
+    // domain guard (packed-table): static WebKit generic-family row index into webkitGenericFamilyNames
+    if (name === undefined) failRange('missing value')
     const pair = name.indexOf('|')
     const family = pair < 0 ? name : hasFamily(ctx, name.slice(0, pair)) ? name.slice(0, pair) : name.slice(pair + 1)
     if (family !== '') families[i] = `"${family}"`
@@ -647,7 +648,8 @@ const MAX_APP_UNITS = (1 << 30) - 1
 // rounds to none keeps the text's ligatures (nsLayoutUtils.cpp:6896-6904).
 export function readLetterSpacing(letterSpacing: number | undefined, profile: EngineProfile): Effects<{}, number> {   // PAPER: annotation
   const value = letterSpacing ?? 0
-  if (!Number.isFinite(value)) throw new RangeError(`letterSpacing must be a finite number of CSS px, not ${value}`)
+  // boundary check (api): upstream public API rejects non-finite letterSpacing
+  checkOrThrow(Number.isFinite(value), `letterSpacing must be a finite number of CSS px, not ${value}`)
   if (!profile.letterSpacingInAppUnits) return value
   const units = Math.fround(Math.fround(value) * 60)
   return Math.min(Math.round(Math.abs(units)), MAX_APP_UNITS) * Math.sign(units) / 60
@@ -1120,7 +1122,8 @@ function readEmojiWidth(font: string): Effects<{ fields: "any"; "@state": "any" 
   if (body === null && (document.head as HTMLElement | null) === null) return NaN
   const span = document.createElement('span')
   const style = span.style
-  if (style === undefined) throw new RangeError('missing inline style')
+  // boundary check (host): validates DOM HTMLSpanElement.style is present on created span
+  if (style === undefined) failRange('missing inline style')
   style.cssText = 'all:initial!important;-webkit-locale:inherit!important;display:inline-block!important;visibility:hidden!important;position:absolute!important'
   style.setProperty('font', font, 'important')
   span.textContent = '\u{1F600}'
@@ -1212,6 +1215,7 @@ function countEmojiGlyphs(text: string, measurement: FontMeasurement): Effects<{
   for (let i = 0, start = 0; i < graphemeCount; start = ends[i++]!) {
     const grapheme = text.slice(start, ends[i])
     if (!emojiGraphemeRe.test(grapheme)) continue
+    // domain guard (regex): emojiGraphemeRe match guarantees non-null emojiStretchRe match
     for (const stretch of (grapheme.match(emojiStretchRe) ?? missing())) count += getEmojiGlyphs(stretch, measurement)
   }
   return count
@@ -1456,7 +1460,8 @@ export function getFontMeasurement(font: string, language: string | null, letter
   let measurement = fonts.get(font)
   if (measurement === undefined) {
     const canvasFont = state.genericFamilies === null ? font : getCanvasFont(font, state.genericFamilies)
-    if (!contextTakesFont(state.context, canvasFont)) throw new RangeError(`font must be a font string Canvas takes, a size in px then a family, such as 16px Inter, not "${font}"`)
+    // boundary check (api): upstream public API rejects CSS font strings ignored by Canvas
+    checkOrThrow(contextTakesFont(state.context, canvasFont), `font must be a font string Canvas takes, a size in px then a family, such as 16px Inter, not "${font}"`)
     measurement = { state, canvasFont, letterSpacing: shaped ? LETTER_SPACED_SHAPING : '0px', metrics: new Map(), followingSpaceMetrics: new Map(), spaceKerning: undefined, measuredKana: false, kanaKerning: undefined, kanaFont: canvasFont, emojiCorrection: null, emojiWidth: 0, hyphenText: null, spaceWidth: null, hanKerning: undefined, ligaturePairs: new Map(), glyphCounts: new Map() }
     fonts.set(font, measurement)
   }
@@ -1506,7 +1511,8 @@ function createContext(language: string | null): Effects<{}, CanvasRenderingCont
   let context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null = null
   if (typeof OffscreenCanvas !== 'undefined') context = new OffscreenCanvas(1, 1).getContext('2d')
   else if (typeof document !== 'undefined') context = document.createElement('canvas').getContext('2d')
-  if (context === null) throw new Error('Text measurement requires OffscreenCanvas or a DOM canvas context.')
+  // boundary check (host): upstream host check requiring OffscreenCanvas or DOM 2D canvas context
+  if (context === null) failError('Text measurement requires OffscreenCanvas or a DOM canvas context.')
   if (language !== null && 'lang' in context) context.lang = language
   return context
 }
