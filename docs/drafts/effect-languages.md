@@ -13,9 +13,9 @@ effects, reach through declared keys, and module-private confined state
 W1--W5 and evaluates all 105/105 units across Pretext's four core modules
 with zero unproved assumptions. TScert's verified footprint calculus
 embeds into the language as the monomorphic fragment $`\mathcal L_0`$.
-All nine rules (`Bound`, `Anch`, `Meet`, `Inst`, `Confined`,
-`Callback-Inv`, `Fields-Disj`, `Plain-Cells-Disj`, `Elem-Len-Extend`) are
-mechanized over an idealised heap model in
+All ten rules (`Bound`, `Anch`, `Meet`, `Inst`, `Confined`,
+`Callback-Inv`, `Callback-Pre`, `Fields-Disj`, `Plain-Cells-Disj`,
+`Elem-Len-Extend`) are mechanized over an idealised heap model in
 `lean/Verification/Paper/EffectLanguage/{Rules,Model}.lean` and
 exercised experimentally through [paper-rules-mode](paper-rules-mode.md);
 soundness for the full language in TScert's calculus remains conjectured.

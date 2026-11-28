@@ -620,7 +620,7 @@ argument, returning `(l_mk, l_call, argIndex, captureSlotsAtCall)`. -/
       if !L.wantsClosure name closureSpan callSpan then base else
       let sites := layerSites r.program r.claims r.sourceMap
       let (o, _, _, _) := SinglePass.run G I pool fuel r.program r.claims r.start r.inputs r.goal
-        r.assertions r.cuts r.candidates r.entryIndices [] known (GraphCode.admits (table ++ [entry]))
+        r.assertions r.cuts r.candidates r.entryIndices [] known (GraphCode.admits (table ++ r.codes.map (·.entry)))
         r.aliases (SinglePass.PassChecker.ofLayer (some L) name r.inputs.length sites) sumsAnswers
         #[] 1000000000 none givenImplies givenArgs r.ensures givenInputs r.entrySeparation
         (some l_call) false true

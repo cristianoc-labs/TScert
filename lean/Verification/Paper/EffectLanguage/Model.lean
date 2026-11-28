@@ -1112,10 +1112,15 @@ theorem elemLenExtend_rule (C : ModuleRegion) (F : FieldClass) : ElemLenExtendRu
   rw [hls] at hvs
   exact hmono ls.length ls'.length hlen (hQ v c u s ls hrp hc hu hsu hvs)
 
-/-- **The idealised model meets all nine paper rules**, for any universe `C` of
+theorem callbackPre_rule (C : ModuleRegion) (F : FieldClass) : CallbackPreRule (semantics C F) := by
+  intro α Φ_own Φ_cb Ψ B R Q h₀ h a hB₀ hpres hstab hwOwn haOwn hwCb haCb hsteps hR hrebased
+  exact hrebased h a (callbackInv_rule C F Φ_own Φ_cb Ψ B h₀ h hB₀ hpres hstab hwOwn haOwn hwCb haCb hsteps) hR
+
+/-- **The idealised model meets all ten paper rules**, for any universe `C` of
 confined module regions and role-typed field class `F`. -/
 theorem model_rules (C : ModuleRegion) (F : FieldClass) : PaperRules (semantics C F) :=
   ⟨bound_rule C F, anch_rule C F, meet_rule C F, inst_rule C F, confined_rule C F,
-   callbackInv_rule C F, fieldsDisj_rule C F, plainCellsDisj_rule C F, elemLenExtend_rule C F⟩
+   callbackInv_rule C F, callbackPre_rule C F, fieldsDisj_rule C F, plainCellsDisj_rule C F,
+   elemLenExtend_rule C F⟩
 
 end Verification.Paper.EffectLanguage.Model

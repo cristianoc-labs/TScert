@@ -54,6 +54,7 @@ def MeetRule           (S : Semantics) : Prop := …  -- Meet
 def InstRule           (S : Semantics) : Prop := …  -- Inst (parameter renaming)
 def ConfinedRule       (S : Semantics) : Prop := …  -- Confined (M.@state)
 def CallbackInvRule    (S : Semantics) : Prop := …  -- Callback-Inv
+def CallbackPreRule    (S : Semantics) : Prop := …  -- Callback-Pre
 def FieldsDisjRule     (S : Semantics) : Prop := …  -- Fields-Disj ("fields")
 def PlainCellsDisjRule (S : Semantics) : Prop := …  -- Plain-Cells-Disj
 def ElemLenExtendRule  (S : Semantics) : Prop := …  -- Elem-Len-Extend
@@ -64,6 +65,7 @@ structure PaperRules (S : Semantics) : Prop where
   inst : InstRule S
   confined : ConfinedRule S
   callbackInv : CallbackInvRule S
+  callbackPre : CallbackPreRule S
   fieldsDisj : FieldsDisjRule S
   plainCellsDisj : PlainCellsDisjRule S
   elemLenExtend : ElemLenExtendRule S

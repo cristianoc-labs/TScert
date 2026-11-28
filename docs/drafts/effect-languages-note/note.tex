@@ -116,12 +116,13 @@ framing, subeffecting, and callback bound checking all reduce to one
 inclusion relation. To verify higher-order functions such as collection
 and text walkers, the language adds capture-rooted regions, type-driven
 declared reach ($\reach{\pi}{T}$), module-private confined state
-($\modstate{M}$), and bounded effect polymorphism via nine rules
+($\modstate{M}$), and bounded effect polymorphism via ten rules
 (\ruleName{Bound}, \ruleName{Anch}, \ruleName{Meet}, \ruleName{Inst},
-\ruleName{Confined}, \ruleName{Callback-Inv}, \ruleName{Fields-Disj},
-\ruleName{Plain-Cells-Disj}, \ruleName{Elem-Len-Extend}). TScert's
-verified footprint fragment $\Lang_0$ embeds directly into this language;
-all nine rules are mechanized in Lean over an idealised heap model and
+\ruleName{Confined}, \ruleName{Callback-Inv}, \ruleName{Callback-Pre},
+\ruleName{Fields-Disj}, \ruleName{Plain-Cells-Disj},
+\ruleName{Elem-Len-Extend}). TScert's verified footprint fragment $\Lang_0$
+embeds directly into this language; all ten rules are mechanized in Lean
+over an idealised heap model and
 exercised through an experimental prototype mode. On Pretext's four core
 text-layout modules, all 105/105 units verify under the prototype with
 zero unproved assumptions and all 56 guarded walker and stepper reads
@@ -139,11 +140,12 @@ tiers:
 \item \textbf{Verified in TScert's calculus ($\Lang_0$):} Section~\ref{sec:l0}
   embeds TScert's existing footprint calculus into this language; verified
   rules cite their Lean theorem names inline.
-\item \textbf{Mechanized in an idealised heap model:} The nine
+\item \textbf{Mechanized in an idealised heap model:} The ten
   effect-variable, confined-state, scoped-callback, and region/monotonicity rules
   (\ruleName{Bound}, \ruleName{Anch}, \ruleName{Meet}, \ruleName{Inst},
-  \ruleName{Confined}, \ruleName{Callback-Inv}, \ruleName{Fields-Disj},
-  \ruleName{Plain-Cells-Disj}, \ruleName{Elem-Len-Extend})
+  \ruleName{Confined}, \ruleName{Callback-Inv}, \ruleName{Callback-Pre},
+  \ruleName{Fields-Disj}, \ruleName{Plain-Cells-Disj},
+  \ruleName{Elem-Len-Extend})
   are specified over an abstract semantics in
   \lean{Verification.Paper.EffectLanguage.Rules} and proved sound over a
   heap-extension model with confined module regions and role-typed fields in
@@ -767,7 +769,7 @@ stated as standalone Lean theorems in $\Lang_0$.}
 
 \subsection{Subeffecting, Effect-Variable, Confined-State, and Framing Rules}
 
-The nine rules below govern effect polymorphism, module-private confined
+The ten rules below govern effect polymorphism, module-private confined
 state, scoped callback invariants, role-typed field disjointness,
 plain-array cell disjointness, and element-length monotonicity under
 $\extend$, corresponding one-to-one to
@@ -831,6 +833,13 @@ We use four abbreviations in the rules:
    K;C\vdash_m \Phi_{\mathrm{own}}\sqsubseteq\Psi \quad \Phi_{\mathrm{own}}\text{ anchored} \\
    K;C\vdash_m \Phi_{\mathrm{cb}}\sqsubseteq\Psi \quad \Phi_{\mathrm{cb}}\text{ anchored} \quad \text{callback does not escape}}
   {\forall h.\;h_0\tr{\Phi_{\mathrm{own}}\cup\Phi_{\mathrm{cb}}}^*_\rho h\Rightarrow P(h)}
+\\
+\inferrule*[left=Callback-Pre]
+  {B(h_0) \quad B\text{ stable under }\Psi \quad \forall h_a,h_b.\;h_a\tr{\Psi}_\rho h_b\Rightarrow\Same(\Psi,h_a,h_b) \\
+   K;C\vdash_m \Phi_{\mathrm{own}}\sqsubseteq\Psi \quad \Phi_{\mathrm{own}}\text{ anchored} \quad
+   K;C\vdash_m \Phi_{\mathrm{cb}}\sqsubseteq\Psi \quad \Phi_{\mathrm{cb}}\text{ anchored} \\
+   \text{callback does not escape} \quad R(h,a) \quad (\forall u,x.\;B(u)\land R(u,x)\Rightarrow Q(u,x))}
+  {\forall h.\;h_0\tr{\Phi_{\mathrm{own}}\cup\Phi_{\mathrm{cb}}}^*_\rho h\Rightarrow Q(h,a)}
 \\
 \inferrule*[left=Fields-Disj]
   {\Phi\text{ has }\kw{else}:\any \\
@@ -910,6 +919,17 @@ We use four abbreviations in the rules:
   does not escape the callee's dynamic extent, every invocation of the
   callback occurs in such a heap, so the callback body may assume $P$ over
   its captured variables on entry.
+\item[\ruleName{Callback-Pre}] When a higher-order callee establishes a
+  callback precondition $R(h,a)$ at every invocation of a non-escaping
+  callback (relating the callback's arguments $a$ to the callee's outer
+  parameters in the call-site heap $h$) and the caller's outer-argument
+  binding relation $B$ (linking those outer parameters to the callback's
+  captures directly or through kept field paths) holds at $h_0$ and is
+  preserved by a self-stabilizing support effect $\Psi$ containing both
+  anchored $\Phi_{\mathrm{own}}$ and $\Phi_{\mathrm{cb}}$, then $B(h)$
+  holds at every invocation of the callback (by \ruleName{Callback-Inv}),
+  so the callback body may assume the rebased precondition $Q(h,a)$ on
+  entry.
 \item[\ruleName{Fields-Disj}] Non-spine object property locations
   ($\kw{fields}$) are disjoint by allocation role from array and view
   spines, array element cells, and element spines. Consequently, a helper
@@ -954,11 +974,11 @@ $F$ (\lean{FieldClass}):
   disjoint element cells (\lean{plainArray\_cells\_disjoint},
   \lean{plainCellsDisj\_of\_apart}); and $\extend$ preserves monotone
   element-length lower bounds (\lean{extend\_arr\_back}).
-\item All nine rules \ruleName{Bound}, \ruleName{Anch}, \ruleName{Meet},
+\item All ten rules \ruleName{Bound}, \ruleName{Anch}, \ruleName{Meet},
   \ruleName{Inst} (its parameter-renaming obligation \lean{RenOk}),
-  \ruleName{Confined}, \ruleName{Callback-Inv}, \ruleName{Fields-Disj},
-  \ruleName{Plain-Cells-Disj}, and \ruleName{Elem-Len-Extend} are sound
-  (\lean{model\_rules}).
+  \ruleName{Confined}, \ruleName{Callback-Inv}, \ruleName{Callback-Pre},
+  \ruleName{Fields-Disj}, \ruleName{Plain-Cells-Disj}, and
+  \ruleName{Elem-Len-Extend} are sound (\lean{model\_rules}).
 \end{enumerate}
 \end{theorem}
 
@@ -1406,7 +1426,8 @@ layers these rules on top of TScert's ordinary pass:
   calls to quantified functions and monomorphic \code{Effects<P, T>}
   helpers (\ruleName{Confined}, \ruleName{Fields-Disj},
   \ruleName{Plain-Cells-Disj}, \ruleName{Elem-Len-Extend}), and injects
-  scoped callback entry invariants (\ruleName{Callback-Inv}) for
+  scoped callback entry invariants (\ruleName{Callback-Inv}) and
+  callee-established callback preconditions (\ruleName{Callback-Pre}) for
   non-escaping inline closures. Outside non-pure variable calls, the layer
   agrees with the ordinary checker (proved, \lean{run\_eq\_base}). In
   addition, evaluating changes per location category
@@ -1446,6 +1467,7 @@ Region keys & Bounds and \code{Effects<P, T>} accept parameter-rooted paths \cod
 \ruleName{Inst} \& anchoring & Disjointness and anchoring are decided syntactically before the pass over \code{const} locals, unassigned parameters, and \code{"@state"} (fresh literal locals are apart from parameter reaches when unescaped before the call; forwarded variables discharge callee bounds on own locations of caller-allocated fresh literals via \ruleName{Anch} and \ruleName{Meet}; paths, reaches, and cells are not decided anchored; \code{Join<E, P>} is checked componentwise).\\
 \ruleName{Confined} & Checked locally per defining module for unexported module-level \code{let} variable cells (with interior writes through aliases charged to their target region, such as \code{fields}) and unexported \code{const} fresh containers (\code{Record}, \code{Map}, \code{WeakMap}, arrays, typed arrays) or lazy typed arrays that never escape; if loaded values are mutated, every stored value must be fresh and non-escaping.\\
 \ruleName{Callback-Inv} & Non-escape is checked syntactically (each reference to the callback parameter must be a direct call, a nullish/truthiness test, or a direct forward to another non-escaping parameter), and entry facts are filtered using the base knowledge separation query alone (without type-disjoint plain-array cell separation or \ruleName{Elem-Len-Extend}).\\
+\ruleName{Callback-Pre} & Stated via \code{@callbackRequires cb: (args...) => C} on bounded non-escaping callback parameters referencing unassigned outer parameters; direct calls of \code{cb} are checked by \lean{indicesCheckWith} in the pass, forwarding calls check exact syntactic inclusion of remapped clauses against the target's \code{@callbackRequires}, and caller rebasing follows alias links and kept field-read chains up to depth~8 (skipping clauses that name callback parameters omitted by a shorter inline closure).\\
 Closures \& helpers & Callback types must carry a bare effect variable \code{Modifies<E, T>}. Closure effects are inferred from field/element writes, array \code{push}, fresh array/typed-array allocations, stated/forwarded calls, and pure/host natives; \code{Effects<P, T>} helper signatures are checked coinductively against their bodies outside Lean.\\
 \ruleName{Bound} stability & Decided for single-location fields/spines at parameters, and for a reach only when the body's own effect (excluding callback calls) keeps the reach; calls through aliased callback locals or reassigned parameters are not read.\\
 Call sites \& exits & Checks \ruleName{Inst} across function declarations in the project (refusing unanalysed value escapes of quantified functions); reads plain-variable, path, or pure-identity-wrapper arguments; refuses \code{onThrow: true} in effect-language literals (never erasing contracts); and over-approximates instantiated calls using their bounds.\\

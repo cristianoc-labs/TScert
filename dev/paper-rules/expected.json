@@ -280,5 +280,42 @@
       "nestedDenseAppendOuter": "refused",
       "callerOfNestedDenseAppend": "refused"
     }
+  },
+  "callback-pre.ts": {
+    "ordinary": "unverified",
+    "units": {
+      "bumpCounter": "accepted",
+      "unsealFlow": "accepted",
+      "forEachWithIndex": "accepted",
+      "sumDirect": "accepted",
+      "walkPreparedInner": "accepted",
+      "walkPreparedForward": "accepted",
+      "createLineLike": "accepted",
+      "walkRichRanges": "accepted",
+      "findWholeLike": "accepted",
+      "badHofViolatesPre": "refused",
+      "badForwardWrongOuter": "refused",
+      "noPreHelper": "accepted",
+      "badForwardNoPre": "refused",
+      "callerStrongerBound": "refused",
+      "callerMutatesPath": "refused",
+      "escapingHof": "refused",
+      "init": "accepted"
+    }
+  },
+  "callback-pre-lib.ts": {
+    "ordinary": "verified",
+    "units": {
+      "goodHof": "accepted",
+      "badHof": "refused"
+    }
+  },
+  "callback-pre-importer.ts": {
+    "ordinary": "unverified",
+    "units": {
+      "useGoodHof": "accepted",
+      "useBadHof": "refused",
+      "forwardBadHof": "refused"
+    }
   }
 }

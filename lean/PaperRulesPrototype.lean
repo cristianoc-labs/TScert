@@ -65,6 +65,22 @@ structure Bound where
   entries : List (Nat × Key × Footprints.Change)
   otherwise : Footprints.Change
 
+/-- A callback precondition (`@callbackRequires`, rule Callback-Pre) checked at
+every direct call of `callback` inside the HOF: `arity` callback parameters at
+positions `1..arity` and the enclosing HOF's outer parameters at
+`arity+1..arity+params`. -/
+structure CallbackPre where
+  callback : Nat
+  arity : Nat
+  facts : List HeapKnowledge.IndexFact
+
+/-- A non-escaping inline callback passed at a `QCall`: its closure span,
+parameter index, and optional callee-established `Callback-Pre` clauses. -/
+structure ScopedCallback where
+  span : Nat × Nat
+  paramIndex : Nat
+  callbackPre : Option (Nat × List HeapKnowledge.IndexFact) := none
+
 /-- A call of a function with effect parameters, whose instances are
 within their bounds (rule Inst, decided by the side file): the call's
 source span and the components of its effect, each at the callee's
@@ -76,8 +92,8 @@ structure QCall where
   span : Nat × Nat
   components : List ParamEff
   callerComponents : List ParamEff := []
-  /-- Non-escaping scoped inline callbacks passed at this call: `(closureSpan, paramIndex)`. -/
-  scopedCallbacks : List ((Nat × Nat) × Nat) := []
+  /-- Non-escaping scoped inline callbacks passed at this call. -/
+  scopedCallbacks : List ScopedCallback := []
 
 /-- An unsafe assume `paperAssume(fact, "#n");`: the issue it names and its
 line. The prototype checks the statement of the checked file as
@@ -107,6 +123,9 @@ structure Unit where
   /-- Precomputed flag: true when some span in `denseWrites` has no matching
   `.writeAt` site in `sites` (set once in `layerOf`). -/
   missingDenseSite : Bool := false
+  /-- Callback preconditions (`@callbackRequires`, rule Callback-Pre) checked
+  at every direct invocation of each named callback parameter in this unit. -/
+  callbackPreChecks : List CallbackPre := []
   /-- The unit's unsafe assumes. -/
   assumes : List Assume := []
   /-- The unit's nodes as the pass gives them: expression, context width,
@@ -440,14 +459,54 @@ def hasMissingDenseSite (u : Unit) : Bool :=
   u.denseWrites.any fun sp =>
     !u.sites.any fun (t, _, s) => s == some sp && match t with | .writeAt .. => true | _ => false
 
+/-- Whether every `@callbackRequires` check on `u` holds at `j.term` (rule
+Callback-Pre): at any `.invoke (.var s) _ _` calling a callback parameter (or
+an alias of it) listed in `u.callbackPreChecks`, the actual arguments plus the
+enclosing unit's outer parameter slots must entail all required facts under
+`HeapKnowledge.indicesCheckWith`. -/
+def callbackPreCheckOk {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (u : Unit)
+    (j : Sequent ι) (k : Knowledge) : Bool :=
+  if u.callbackPreChecks.isEmpty then true
+  else match j.term with
+    | .invoke (.var s) _ args =>
+      let d := j.context.length
+      let aliases := fun (x : Nat) => x == s || k.links.any fun l => l.alias &&
+        ((l.cell == s && l.value == x) || (l.cell == x && l.value == s))
+      let matching := u.callbackPreChecks.filter fun chk => aliases (slotOf u d chk.callback)
+      matching.all fun chk =>
+        if args.length < chk.arity then false
+        else
+          let kU := HeapKnowledge.unguardedByTypes G j.context k
+          let argWithSynth := (args.take chk.arity).zipIdx.map fun (t, idx) =>
+            match t with
+            | .var a => (a, ([] : List HeapKnowledge.IndexAtom))
+            | .num b =>
+              let synth := d + 1000 + idx
+              let extra := match SafeIntegers.safeIntOfBits b with
+                | some z =>
+                  [⟨.int synth, none, false⟩,
+                   ⟨.linear (.le [(HeapKnowledge.Term.value synth, 1)] z), none, false⟩,
+                   ⟨.linear (.le [(HeapKnowledge.Term.value synth, -1)] (-z)), none, false⟩]
+                | none => []
+              (synth, extra)
+            | _ => (d + 1000 + idx, [])
+          let argSlots := 0 :: argWithSynth.map Prod.fst
+          let extraIndices := argWithSynth.flatMap Prod.snd
+          let combined := argSlots ++ (List.range u.params).map (slotOf u d)
+          chk.facts.all (fun F => F.toNow.slots.all (· < combined.length)) &&
+          HeapKnowledge.indicesCheckWith (HeapKnowledge.guardTags kU) (HeapLinks.aliases kU.links)
+            kU.links (kU.indices ++ extraIndices) (chk.facts.map fun F => ⟨F.toNow, none, false⟩) (some combined)
+    | _ => true
+
 /-- The layer's step: the ordinary checker's output, certifying any required
 in-bounds `Dense` writes (`u.denseWrites`) via `ExpressionEffects.denseWriteStep`,
-and at a call of a bounded callback parameter or annotated callee adding the
-facts the rules keep to it. -/
+discharging any `@callbackRequires` obligations (`u.callbackPreChecks`), and at
+a call of a bounded callback parameter or annotated callee adding the facts the
+rules keep to it. -/
 def run {ι : Type} [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G} (u : Unit)
     (base : Checker G images) (j : Sequent ι) (k : Knowledge) (e : StepEvidence ι) (codes : CodeEntry ι → Bool)
     (sums : List (ReadSummary ι)) : CheckResult ι Knowledge :=
-  if u.missingDenseSite then failure else
+  if u.missingDenseSite || !callbackPreCheckOk G u j k then failure else
   let r := base.run j k e codes sums
   if base.normal j k e codes sums == .empty then r else
   match j.term with
@@ -498,11 +557,12 @@ a slot or a write, when every dense-write span matches a site. -/
 theorem run_eq_base {ι : Type} [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G} (u : Unit)
     (base : Checker G images) {j : Sequent ι} {k e codes sums}
     (hmiss : u.missingDenseSite = false)
+    (hcb : callbackPreCheckOk G u j k = true)
     (h : (base.normal j k e codes sums == .empty) = true ∨
       ((∀ s t args, j.term ≠ .invoke (.var s) t args) ∧ (∀ f o v, j.term ≠ .writeAt f o v))) :
     run u base j k e codes sums = base.run j k e codes sums := by
   unfold run
-  simp only [hmiss, Bool.false_eq_true, ↓reduceIte]
+  simp only [hmiss, hcb, Bool.not_true, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
   split
   · rfl
   · rename_i hne
@@ -532,9 +592,13 @@ def layer {ι : Type} [DecidableEq ι] {G : NormalGraph ι} {images : InstanceIm
     · exact absurd hn Footprints.Closed.top_ne_empty
     · rename_i hmiss
       have hmiss' : u.missingDenseSite = false := by cases h : u.missingDenseSite <;> simp_all
+      have hcb' : callbackPreCheckOk G u j k = true := by
+        cases hcb : callbackPreCheckOk G u j k
+        · simp [run, hmiss', hcb, failure] at hrun
+        · rfl
       split at hn
       · rename_i hemp
-        have heq := run_eq_base u base (j := j) (k := k) (e := e) (codes := codes) (sums := sums) hmiss' (.inl hemp)
+        have heq := run_eq_base u base (j := j) (k := k) (e := e) (codes := codes) (sums := sums) hmiss' hcb' (.inl hemp)
         rw [heq] at hrun
         exact base.normal_sound hrun hc hs henv hk hW hok hrefs hn
       · rename_i hne
@@ -637,11 +701,22 @@ def unitsOf (side : Json) : Except String (Std.HashMap String Unit) := do
         arr.toList.mapM fun sp => do
           pure (← (← sp.getArrVal? 0).getNat?, ← (← sp.getArrVal? 1).getNat?)
       | .error _ => pure []
-    if (readable && !bounds.isEmpty) || !denseWrites.isEmpty then
+    let callbackPreChecks ← match info.getObjVal? "callbackPreChecks" with
+      | .ok cpc =>
+        let arr ← cpc.getArr?
+        arr.toList.mapM fun item => do
+          let callback ← (← item.getObjVal? "callback").getNat?
+          let arity ← (← item.getObjVal? "arity").getNat?
+          let rawFacts ← (← item.getObjVal? "facts").getArr?
+          let facts ← rawFacts.toList.mapM (EffectCodec.factOf 16)
+          pure ({ callback, arity, facts } : CallbackPre)
+      | .error _ => pure []
+    if (readable && !bounds.isEmpty) || !denseWrites.isEmpty || !callbackPreChecks.isEmpty then
       out := out.insert name {
         namePos := namePositions.get? name,
         bounds := if readable then bounds else [],
         denseWrites,
+        callbackPreChecks,
         params := params.length
       }
   -- Each caller's calls with instances within their bounds and the
@@ -674,7 +749,14 @@ def unitsOf (side : Json) : Except String (Std.HashMap String Unit) := do
           let sp ← item.getObjVal? "span"
           let span : Nat × Nat := (← (← sp.getArrVal? 0).getNat?, ← (← sp.getArrVal? 1).getNat?)
           let paramIndex ← (← item.getObjVal? "paramIndex").getNat?
-          pure (span, paramIndex)
+          let callbackPre ← match item.getObjVal? "callbackPre" with
+            | .ok cp =>
+              let arity ← (← cp.getObjVal? "arity").getNat?
+              let rawFacts ← (← cp.getObjVal? "facts").getArr?
+              let facts ← rawFacts.toList.mapM (EffectCodec.factOf 16)
+              pure (some (arity, facts))
+            | .error _ => pure none
+          pure ({ span, paramIndex, callbackPre } : ScopedCallback)
       | .error _ => pure []
     let c : QCall := { span, components, callerComponents, scopedCallbacks }
     let u := (out.get? caller).getD { bounds := [], params := 0 }
@@ -742,22 +824,92 @@ def wantsClosure (units : Std.HashMap String Unit) (name : String)
     (closureSpan callSpan : Option (Nat × Nat)) : Bool :=
   match units.get? name, closureSpan, callSpan with
   | some u, some clSp, some caSp =>
-    u.calls.any fun c => c.span == caSp && c.scopedCallbacks.any fun (sp, _) => sp == clSp
+    u.calls.any fun c => c.span == caSp && c.scopedCallbacks.any fun sc => sc.span == clSp
   | _, _, _ => false
 
-/-- **Rule Callback-Inv** (scoped callback invariant): at a call `H(..., cb)` to a
-quantified function whose callback parameter does not escape, every caller fact
-holding at the call whose support is kept by every component of the call's effect
-(`own(H)` and `cb`'s instance/bound) and whose slots all resolve (modulo alias
-links) to captures of `cb` holds at every invocation of `cb`, and is supplied on
-entry to `cb`'s code graph. -/
+/-- Re-root a quantified bound variable along `root : slot ↦ (newSlot, fieldPrefix)`. -/
+def rerootBound (root : Nat → Option (Nat × List String)) : HeapKnowledge.Bound → Option HeapKnowledge.Bound
+  | .index => some .index
+  | .elem => some .elem
+  | .offset d => some (.offset d)
+  | .project k p => some (.project k p)
+  | .parallel s p sh k ep => do
+    let (s', pre) ← root s
+    pure (.parallel s' (pre ++ p) (← sh.reroot root root) k ep)
+  | .free t => (t.reroot root root).map .free
+
+/-- Re-root a quantified element-guard target along `root`. -/
+def rerootElemTarget (root : Nat → Option (Nat × List String)) : HeapKnowledge.ElemTarget → Option HeapKnowledge.ElemTarget
+  | .self ep => some (.self ep)
+  | .parallel s p sh ep => do
+    let (s', pre) ← root s
+    pure (.parallel s' (pre ++ p) (← sh.reroot root root) ep)
+
+/-- Re-root a quantified body clause along `root`. -/
+def rerootBodyClause (root : Nat → Option (Nat × List String)) : HeapKnowledge.BodyClause → Option HeapKnowledge.BodyClause
+  | .clause c => (c.mapVars (rerootBound root)).map .clause
+  | .guarded t g b => do pure (.guarded (← rerootElemTarget root t) g (← rerootBodyClause root b))
+  | .either a b => do pure (.either (← rerootBodyClause root a) (← rerootBodyClause root b))
+
+/-- Re-root an `IndexFact` along `root : slot ↦ (newSlot, fieldPrefix)` (rule
+Callback-Pre): terms, guarded paths, quantified arrays, and separation paths
+prepend `fieldPrefix`; slot-only facts require an empty prefix. -/
+def rerootFact (root : Nat → Option (Nat × List String)) : HeapKnowledge.IndexFact → Option HeapKnowledge.IndexFact
+  | .index k => do let (s, p) ← root k; if p.isEmpty then pure (.index s) else none
+  | .length x n => do
+    let (x', px) ← root x; let (n', pn) ← root n
+    if px.isEmpty && pn.isEmpty then pure (.length x' n') else none
+  | .bound x k st => do
+    let (x', px) ← root x; let (k', pk) ← root k
+    if px.isEmpty && pk.isEmpty then pure (.bound x' k' st) else none
+  | .int k => do let (s, p) ← root k; if p.isEmpty then pure (.int s) else none
+  | .pastSafe k => do let (s, p) ← root k; if p.isEmpty then pure (.pastSafe s) else none
+  | .linear F => (F.mapVars (HeapKnowledge.Term.reroot root root)).map .linear
+  | .either A B => do pure (.either (← rerootFact root A) (← rerootFact root B))
+  | .guarded s p t B => do
+    let (s', pre) ← root s
+    pure (.guarded s' (pre ++ p) t (← rerootFact root B))
+  | .element v x k => do
+    let (v', pv) ← root v; let (x', px) ← root x
+    if pv.isEmpty && px.isEmpty then pure (.element v' x' (← k.reroot root root)) else none
+  | .fieldRead v o fld => do
+    let (v', pv) ← root v; let (o', po) ← root o
+    if pv.isEmpty && po.isEmpty then pure (.fieldRead v' o' fld) else none
+  | .every s p start stop body => do
+    let (s', pre) ← root s
+    pure (.every s' (pre ++ p) (← start.reroot root root) (← stop.reroot root root) (← body.mapM (rerootBodyClause root)))
+  | .atIndex s p idx guard body => do
+    let (s', pre) ← root s
+    pure (.atIndex s' (pre ++ p) (← idx.reroot root root) guard (← body.mapVars (rerootBound root)))
+  | .apart a p b q => do
+    let (a', pa) ← root a; let (b', pb) ← root b
+    pure (.apart a' (pa ++ p) b' (pb ++ q))
+  | .spineApart a p b q => do
+    let (a', pa) ← root a; let (b', pb) ← root b
+    pure (.spineApart a' (pa ++ p) b' (pb ++ q))
+  | .elemSpineApart a p b q => do
+    let (a', pa) ← root a; let (b', pb) ← root b
+    pure (.elemSpineApart a' (pa ++ p) b' (pb ++ q))
+  | .same a b => do
+    let (a', pa) ← root a; let (b', pb) ← root b
+    if pa.isEmpty && pb.isEmpty then pure (.same a' b') else none
+
+/-- **Rules Callback-Inv and Callback-Pre** (scoped callback invariants and
+preconditions): at a call `H(..., cb)` to a quantified function whose callback
+parameter does not escape, every caller fact holding at the call whose support
+is kept by every component of the call's effect (`own(H)` and `cb`'s
+instance/bound) and whose slots resolve to captures of `cb` holds on entry to
+`cb`'s code graph (`Callback-Inv`); and every `@callbackRequires` clause of `H`
+whose callback parameters are bound by `cb` and whose outer arguments resolve to
+captures of `cb` directly or through field paths kept by the call's effect is
+re-rooted into `cb`'s frame and supplied on entry (`Callback-Pre`). -/
 def closureFacts (units : Std.HashMap String Unit) {ι : Type} [DecidableEq ι] [Hashable ι]
     [CertificateProducer.Instantiates ι] (G : NormalGraph ι) (site : SinglePass.ClosureSite ι) :
     List HeapKnowledge.IndexAtom :=
   match units.get? site.unitName, site.closureSpan, site.callSpan, site.callTerm with
   | some u, some clSp, some caSp, .invoke (.var _) _ args =>
     let matching := u.calls.filter fun c =>
-      c.span == caSp && c.scopedCallbacks.any fun (sp, pi) => sp == clSp && pi == site.argIndex
+      c.span == caSp && c.scopedCallbacks.any fun sc => sc.span == clSp && sc.paramIndex == site.argIndex
     let u' := { u with inputs := site.unitInputs }
     let d := site.callContext.length
     match (matching.mapM (atCall u' d · args)).map List.flatten with
@@ -772,7 +924,7 @@ def closureFacts (units : Std.HashMap String Unit) {ι : Type} [DecidableEq ι] 
       let remap := fun (x : Nat) =>
         site.captureSlots.zipIdx.findSome? fun (capOpt, idx) =>
           capOpt.bind fun s => if sameSlot x s then some (site.captureOffset + idx) else none
-      k.indices.filterMap fun a =>
+      let invFacts := k.indices.filterMap fun a =>
         if !a.fact.entrySlots.isEmpty then none
         else
           let survives := a.fact.envOnly || match a.fact.support? (.ofFirst stable) with
@@ -786,6 +938,45 @@ def closureFacts (units : Std.HashMap String Unit) {ι : Type} [DecidableEq ι] 
             match a.fact.mapM remap, cond' with
             | some f, some c => some { a with fact := f, cond := c }
             | _, _ => none
+      let rec findOuterPath (fuel : Nat) (cur : Nat) (acc : List String) : Option (Nat × List String) :=
+        match remap cur with
+        | some capSlot => some (capSlot, acc)
+        | none =>
+          match fuel with
+          | 0 => none
+          | fuel' + 1 =>
+            let linkParents := k.links.filterMap fun l =>
+              if !l.alias && sameSlot l.value cur then
+                match l.field with
+                | .str f =>
+                  if keeps [(Footprints.Region.field l.cell (.str f), .keep)] then some (l.cell, f) else none
+                | .sym _ => none
+              else none
+            let factParents := k.indices.filterMap fun atom =>
+              if atom.cond.isSome then none else
+              match atom.fact with
+              | .fieldRead v c f =>
+                if sameSlot v cur && keeps [(Footprints.Region.field c (.str f), .keep)] then some (c, f) else none
+              | _ => none
+            (linkParents ++ factParents).findSome? fun (parentSlot, f) =>
+              findOuterPath fuel' parentSlot (f :: acc)
+      let resolveOuter := fun (m : Nat) => match args[m]? with
+        | some (.var actualSlot) => findOuterPath 8 actualSlot []
+        | _ => none
+      let actualArity := site.captureOffset - 1
+      let cbPreSpecs := matching.flatMap fun c =>
+        c.scopedCallbacks.filterMap fun sc =>
+          if sc.span == clSp && sc.paramIndex == site.argIndex then sc.callbackPre else none
+      let preFacts := cbPreSpecs.flatMap fun (cbArity, facts) =>
+        let root := fun (s : Nat) =>
+          if 1 ≤ s && s ≤ cbArity then
+            if s ≤ actualArity then some (s, []) else none
+          else if s > cbArity then
+            resolveOuter (s - cbArity - 1)
+          else none
+        facts.filterMap fun F =>
+          (rerootFact root F.toNow).map fun F' => ⟨F', none, false⟩
+      invFacts ++ preFacts
     | _ => []
   | _, _, _, _ => []
 
@@ -815,18 +1006,18 @@ def checkFile (units : Std.HashMap String HeapExpressionRules.PaperRules.Unit) (
   | .error e => RequestCli.refuse e
   | .ok p =>
     if prof then SinglePass.profiling.set true
-    -- Fail closed if any side-file unit carrying `denseWrites` matches no pass unit
-    -- (matching by name and `namePos` when present).
+    -- Fail closed if any side-file unit carrying `denseWrites` or
+    -- `callbackPreChecks` matches no pass unit (matching by name and `namePos`).
     for (uname, u) in units.toList do
-      if !u.denseWrites.isEmpty then
+      if !u.denseWrites.isEmpty || !u.callbackPreChecks.isEmpty then
         let matched := p.fr.units.any fun
-          | (fn, _, none) => fn.name == uname && (u.namePos.isNone || u.namePos == some fn.namePos)
+          | (fn, _, none) => fn.name == uname && (u.namePos.isNone || u.namePos == fn.namePos.offsets?)
           | _ => false
         if !matched then
-          return ← RequestCli.refuse s!"side-file unit {uname} with denseWrites matches no pass unit"
-    let isPaperWalker (name : String) (namePos : Nat × Nat) : Bool :=
+          return ← RequestCli.refuse s!"side-file unit {uname} with denseWrites/callbackPreChecks matches no pass unit"
+    let isPaperWalker (name : String) (namePos : Span) : Bool :=
       match units.get? name with
-      | some u => !u.bounds.isEmpty && u.namePos == some namePos
+      | some u => !u.bounds.isEmpty && u.namePos == namePos.offsets?
       | none => false
     let paperWalkers : List (String × Option SourceClaimJson.StandIn) :=
       p.fr.units.filterMap fun

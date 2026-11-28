@@ -129,6 +129,28 @@ def CallbackInvRule (S : Semantics) : Prop :=
     S.Steps Φ_own Φ_cb s₀ s →
     P s
 
+/-- **Callback-Pre** (scoped callback precondition): if a higher-order function
+establishes a parameter- and heap-dependent precondition `R s a` at every
+invocation of a non-escaping callback (where `s` is reached from call entry `s₀`
+by interleaving `Φ_own`-bounded and `Φ_cb`-bounded steps), and the caller's
+outer-argument binding relation `B` (linking the HOF's outer arguments passed
+at `s₀` to the callback's captures) holds at `s₀` and is preserved by a
+self-stabilizing support effect `Ψ` containing both anchored `Φ_own` and `Φ_cb`,
+then every invocation of the callback satisfies the caller-rebased precondition
+`Q s a` whenever `B u ∧ R u x → Q u x`. -/
+def CallbackPreRule (S : Semantics) : Prop :=
+  ∀ {α : Type} (Φ_own Φ_cb Ψ : S.Eff) (B : S.St → Prop) (R Q : S.St → α → Prop)
+    (s₀ s : S.St) (a : α),
+    B s₀ →
+    S.Preserves Ψ B →
+    (∀ u v, S.Act Ψ u v → S.Same Ψ u v) →
+    S.Within Φ_own Ψ s₀ → S.Anchored Φ_own s₀ →
+    S.Within Φ_cb Ψ s₀ → S.Anchored Φ_cb s₀ →
+    S.Steps Φ_own Φ_cb s₀ s →
+    R s a →
+    (∀ u x, B u → R u x → Q u x) →
+    Q s a
+
 /-- **Fields-Disj** (non-spine object fields class `"fields"`, `Role.field`):
 the class effect `{ fields : any; else : keep }` lies within every effect
 whose constrained entries cover no field location (array spines, element cells,
@@ -157,6 +179,7 @@ structure PaperRules (S : Semantics) : Prop where
   inst : InstRule S
   confined : ConfinedRule S
   callbackInv : CallbackInvRule S
+  callbackPre : CallbackPreRule S
   fieldsDisj : FieldsDisjRule S
   plainCellsDisj : PlainCellsDisjRule S
   elemLenExtend : ElemLenExtendRule S

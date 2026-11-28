@@ -343,6 +343,30 @@ so they leave every ordinary verdict unchanged.
 - **`"views"`**: as a region key in `Effects<P, T>`, denotes typed-array view
   contents (`Role.view`), disjoint from array spines, array element cells, and
   named object fields.
+- **`@callbackRequires cb: (a1, ..., aK) => C`**: in a leading JSDoc comment on
+  a function declaration with a bounded, non-escaping callback parameter `cb`,
+  states a precondition `C` (in the `@requires` clause language) over the
+  callback's `K` positional arguments `a1, ..., aK` and the enclosing
+  function's unassigned outer parameters (rule `Callback-Pre`). Every direct
+  call of `cb` inside the function establishes `C`, every forwarding call of
+  `cb` targets a callee whose `@callbackRequires` covers `C` under the
+  forwarded outer arguments, and an inline non-escaping callback passed by a
+  caller assumes each clause of `C` whose callback parameters are bound by the
+  closure and whose outer arguments resolve to captures of the closure (either
+  directly or through field paths kept by the call's effect). Multiple
+  `@callbackRequires` tags on the same declaration conjoin per callback.
+
+```ts
+/**
+ * @callbackRequires onItem: (i) => safeInteger(i) && 0 <= i && i < xs.length
+ */
+export function forEachIndex<E extends AtMost<{ "xs[*]": "keep"; else: "any" }>>(
+  xs: number[],
+  onItem: (i: number) => Modifies<E, void>,
+): void {
+  for (let i = 0; i < xs.length; i++) onItem(i);
+}
+```
 
 ```ts
 let cached: Config | null = null;
