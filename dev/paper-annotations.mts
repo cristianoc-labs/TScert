@@ -20,7 +20,8 @@ import { dirname, join, resolve } from "node:path";
 import { close as closeParser, openText } from "../tools/fragment-parse.mts";
 import { syntax as ts } from "../tools/syntax.mts";
 import { globalsOverlay } from "../tools/library-globals.mts";
-import type { CallEffect } from "../tools/declaration-types.mts";
+import { elaborateRequires, indexFactPositions, parameterKept, type ClauseParameter, type Excluded, type PathType } from "../tools/bound-annotations.mts";
+import type { BodyFact, BodyVariable, CallEffect, ElemTarget, GuardTag, IndexBound, IndexFact, IndexShift, LinearFact, LinearTerm } from "../tools/declaration-types.mts";
 
 /** A change of the paper, in its order. */
 const changes = ["keep", "init", "scalar", "extend", "grow", "any"] as const;
@@ -68,6 +69,16 @@ interface FunctionInfo {
   /** Bounded callback parameters verified never to escape this function's
    * dynamic extent (rule Callback-Inv). */
   nonEscaping?: string[];
+  /** Verified `@callbackRequires` preconditions keyed by callback parameter
+   * name (rule Callback-Pre): callback arity `K` and index facts where
+   * callback args are slots `1..K` and enclosing outer params are `K+1..`. */
+  callbackPre?: Record<string, { arity: number; facts: IndexFact[] }>;
+  /** Direct callback call-site checks to discharge in the verifier pass
+   * (rule Callback-Pre). */
+  callbackPreChecks?: { callback: number; arity: number; facts: IndexFact[] }[];
+  /** Imported callees to which a `@callbackRequires` callback parameter is
+   * forwarded, requiring paper-rules interface verification of those exports. */
+  importedCallbackPreTargets?: { file: string; name: string }[];
   /** Why the function's own verdict cannot rest on its bounds: a bound or
   a callback's type is not read, or its own steps are not shown to keep the
   regions its bounds read (rule Bound's second premise). */
@@ -84,7 +95,9 @@ interface FunctionInfo {
 interface CallInfo {
   caller: string; callee: string; instance: Record<string, Effect>; ok: boolean; reason: string | null;
   params: string[]; bounds: Effect[]; callerParams?: string[]; callerBounds?: Effect[]; own: Effect | string; span: [number, number];
-  scopedCallbacks?: { span: [number, number]; paramIndex: number }[];
+  scopedCallbacks?: { span: [number, number]; paramIndex: number; callbackPre?: { arity: number; facts: IndexFact[] } }[];
+  /** Resolved defining file and export name when `callee` is imported from another module. */
+  calleeOrigin?: { file: string; name: string };
 }
 
 /** An unsafe assume `paperAssume(fact, "#n");`: the condition `fact` states
@@ -2970,6 +2983,572 @@ function nonEscapingCallback(decl: ts.FunctionDeclaration, paramName: string, vi
   return ok;
 }
 
+/** Leading JSDoc `@callbackRequires` tags of `trivia`. */
+function callbackRequiresTags(trivia: string): string[] {
+  const open = trivia.lastIndexOf("/**");
+  if (open < 0) return [];
+  const close = trivia.indexOf("*/", open + 3);
+  if (close < 0) return [];
+  const lines = trivia.slice(open + 3, close).split("\n").map((l) => l.replace(/^\s*\*?\s?/, ""));
+  const tags: string[] = [];
+  let current: string[] | null = null;
+  for (const line of lines) {
+    const tag = /^@(\w+)\b(.*)$/.exec(line.trim());
+    if (tag) {
+      if (current) tags.push(current.join(" "));
+      current = tag[1] === "callbackRequires" ? [tag[2] ?? ""] : null;
+    } else if (current) current.push(line);
+  }
+  if (current) tags.push(current.join(" "));
+  return tags.map((t) => t.trim());
+}
+
+/** Parse `<cbName>: (<p1>, ..., <pK>) => <clause>`. */
+function parseCallbackRequiresTag(text: string): { cbName: string; cbParams: string[]; clause: string } | string {
+  const m = /^([A-Za-z_$][\w$]*)\s*:\s*\(([^)]*)\)\s*=>\s*([\s\S]+)$/.exec(text);
+  if (m === null) return `@callbackRequires must have the form "cb: (a1, ..., aK) => clause", got "${text}"`;
+  const cbName = m[1] ?? "";
+  const rawParams = (m[2] ?? "").trim();
+  const clause = (m[3] ?? "").trim();
+  if (clause.length === 0) return `@callbackRequires ${cbName} has an empty clause`;
+  const cbParams = rawParams.length === 0 ? [] : rawParams.split(",").map((p) => p.trim());
+  const seen = new Set<string>();
+  for (const p of cbParams) {
+    if (!/^[A-Za-z_$][\w$]*$/.test(p)) return `@callbackRequires ${cbName} has invalid parameter name "${p}"`;
+    if (seen.has(p)) return `@callbackRequires ${cbName} has duplicate parameter name "${p}"`;
+    seen.add(p);
+  }
+  return { cbName, cbParams, clause };
+}
+
+/** Resolve a callback parameter's type annotation to its underlying
+ * `FunctionTypeNode` (unwrapping parens, optional `| undefined | null` arms,
+ * and local/imported type aliases), rejecting rest parameters. */
+function callbackFunctionType(type: ts.TypeNode | undefined, sf: ts.SourceFile, depth: number = 0):
+    { fn: ts.FunctionTypeNode; file: ts.SourceFile } | null {
+  if (type === undefined || depth > 8) return null;
+  const members = ts.isUnionTypeNode(type)
+    ? type.types.filter((t) => t.kind !== ts.SyntaxKind.UndefinedKeyword &&
+        !(ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword))
+    : [type];
+  if (members.length !== 1) return null;
+  let cur = members[0];
+  while (cur !== undefined && ts.isParenthesizedTypeNode(cur)) cur = cur.type;
+  if (cur === undefined) return null;
+  if (ts.isFunctionTypeNode(cur)) {
+    if (cur.parameters.some((p) => p.dotDotDotToken !== undefined)) return null;
+    return { fn: cur, file: sf };
+  }
+  if (ts.isTypeReferenceNode(cur) && ts.isIdentifier(cur.typeName)) {
+    const resolved = resolveTypeDecl(cur.typeName.text, sf);
+    if (resolved !== null && ts.isTypeAliasDeclaration(resolved.node))
+      return callbackFunctionType(resolved.node.type, resolved.file, depth + 1);
+  }
+  return null;
+}
+
+/** AST-based `ClauseParameter` over a TypeScript `TypeNode`, resolving local
+ * and imported type aliases and interfaces via `resolveTypeDecl`. */
+function clauseParameterFromTsType(name: string, position: number, type: ts.TypeNode | undefined, sf: ts.SourceFile): ClauseParameter {
+  const isViewName = (s: string): boolean => /^(?:Uint8|Uint8Clamped|Int8|Uint16|Int16|Uint32|Int32|Float32|Float64)Array$/.test(s);
+  const unwrap = (n: ts.TypeNode, curSf: ts.SourceFile, depth: number = 0): { node: ts.TypeNode; file: ts.SourceFile } => {
+    if (depth > 16) return { node: n, file: curSf };
+    if (ts.isParenthesizedTypeNode(n)) return unwrap(n.type, curSf, depth + 1);
+    if (ts.isTypeReferenceNode(n) && ts.isIdentifier(n.typeName)) {
+      const nm = n.typeName.text;
+      if ((nm === "Dense" || nm === "Fresh") && n.typeArguments?.length === 1 && n.typeArguments[0] !== undefined)
+        return unwrap(n.typeArguments[0], curSf, depth + 1);
+      if ((nm === "Modifies" || nm === "Effects") && n.typeArguments?.length === 2 && n.typeArguments[1] !== undefined)
+        return unwrap(n.typeArguments[1], curSf, depth + 1);
+      if (nm !== "SafeInt" && nm !== "Array" && nm !== "ReadonlyArray" && !isViewName(nm) && (n.typeArguments ?? []).length === 0) {
+        const resolved = resolveTypeDecl(nm, curSf);
+        if (resolved !== null && ts.isTypeAliasDeclaration(resolved.node) && (resolved.node.typeParameters ?? []).length === 0)
+          return unwrap(resolved.node.type, resolved.file, depth + 1);
+      }
+    }
+    return { node: n, file: curSf };
+  };
+  const matchesTag = (arm: ts.TypeNode, tags: readonly GuardTag[]): boolean => {
+    let a = arm;
+    while (ts.isParenthesizedTypeNode(a)) a = a.type;
+    if (a.kind === ts.SyntaxKind.UndefinedKeyword) return tags.includes("undefined");
+    if (a.kind === ts.SyntaxKind.NullKeyword) return tags.includes("null");
+    if (ts.isLiteralTypeNode(a)) {
+      if (a.literal.kind === ts.SyntaxKind.NullKeyword) return tags.includes("null");
+      if (a.literal.kind === ts.SyntaxKind.TrueKeyword) return tags.includes("true");
+      if (a.literal.kind === ts.SyntaxKind.FalseKeyword) return tags.includes("false");
+    }
+    return false;
+  };
+  const withoutTags = (cur: { node: ts.TypeNode; file: ts.SourceFile }, tags: readonly GuardTag[]): { node: ts.TypeNode; file: ts.SourceFile } => {
+    if (tags.length === 0) return cur;
+    const u = unwrap(cur.node, cur.file);
+    if (!ts.isUnionTypeNode(u.node)) return u;
+    const parts = u.node.types.filter((arm) => !matchesTag(arm, tags));
+    if (parts.length === 1 && parts[0] !== undefined) return unwrap(parts[0], u.file);
+    return u;
+  };
+  const arrayElem = (n: ts.TypeNode): ts.TypeNode | null => {
+    if (ts.isArrayTypeNode(n)) return n.elementType;
+    if (ts.isTypeOperatorNode(n) && n.operator === ts.SyntaxKind.ReadonlyKeyword && ts.isArrayTypeNode(n.type))
+      return n.type.elementType;
+    if (ts.isTypeReferenceNode(n) && ts.isIdentifier(n.typeName) &&
+        (n.typeName.text === "Array" || n.typeName.text === "ReadonlyArray") &&
+        n.typeArguments?.length === 1 && n.typeArguments[0] !== undefined)
+      return n.typeArguments[0];
+    return null;
+  };
+  const isIntegral = (n: ts.TypeNode, curSf: ts.SourceFile, depth: number = 0): boolean => {
+    if (depth > 16) return false;
+    const u = unwrap(n, curSf, depth);
+    if (ts.isTypeReferenceNode(u.node) && ts.isIdentifier(u.node.typeName) && u.node.typeName.text === "SafeInt") return true;
+    if (ts.isLiteralTypeNode(u.node)) {
+      if (ts.isNumericLiteral(u.node.literal)) return Number.isSafeInteger(Number(u.node.literal.text));
+      if (ts.isPrefixUnaryExpression(u.node.literal) && u.node.literal.operator === ts.SyntaxKind.MinusToken &&
+          ts.isNumericLiteral(u.node.literal.operand))
+        return Number.isSafeInteger(-Number(u.node.literal.operand.text));
+    }
+    if (ts.isUnionTypeNode(u.node)) return u.node.types.length > 0 && u.node.types.every((arm) => isIntegral(arm, u.file, depth + 1));
+    return false;
+  };
+  const memberField = (ms: ts.NodeArray<ts.TypeElement>, f: string, optional: boolean): ts.TypeNode | null => {
+    for (const m of ms) {
+      if (ts.isPropertySignatureDeclaration(m) && (ts.isIdentifier(m.name) || ts.isStringLiteral(m.name)) && m.name.text === f)
+        return (optional || m.postfixToken === undefined) && m.type !== undefined ? m.type : null;
+    }
+    return null;
+  };
+  const fieldType = (cur: { node: ts.TypeNode; file: ts.SourceFile }, f: string, optional: boolean, depth: number = 0):
+      { node: ts.TypeNode; file: ts.SourceFile } | null => {
+    if (depth > 16) return null;
+    const u = unwrap(cur.node, cur.file, depth);
+    if (f === "[]") {
+      const elem = arrayElem(u.node);
+      return elem === null ? null : { node: elem, file: u.file };
+    }
+    if (ts.isTypeLiteralNode(u.node)) {
+      const ft = memberField(u.node.members, f, optional);
+      return ft === null ? null : { node: ft, file: u.file };
+    }
+    if (ts.isIntersectionTypeNode(u.node)) {
+      const found = u.node.types.flatMap((part) => {
+        const r = fieldType({ node: part, file: u.file }, f, optional, depth + 1);
+        return r === null ? [] : [r];
+      });
+      return found.length === 1 ? found[0] ?? null : null;
+    }
+    if (ts.isTypeReferenceNode(u.node) && ts.isIdentifier(u.node.typeName) && (u.node.typeArguments ?? []).length === 0) {
+      const resolved = resolveTypeDecl(u.node.typeName.text, u.file);
+      if (resolved !== null && ts.isInterfaceDeclaration(resolved.node) && (resolved.node.typeParameters ?? []).length === 0) {
+        const own = memberField(resolved.node.members, f, optional);
+        if (own !== null) return { node: own, file: resolved.file };
+        for (const h of resolved.node.heritageClauses ?? []) {
+          for (const t of h.types) {
+            if (ts.isIdentifier(t.expression) && (t.typeArguments ?? []).length === 0) {
+              const parentResolved = resolveTypeDecl(t.expression.text, resolved.file);
+              if (parentResolved !== null && (ts.isInterfaceDeclaration(parentResolved.node) || ts.isTypeAliasDeclaration(parentResolved.node))) {
+                const parentNode = ts.isTypeAliasDeclaration(parentResolved.node) ? parentResolved.node.type : undefined;
+                if (parentNode !== undefined) {
+                  const r = fieldType({ node: parentNode, file: parentResolved.file }, f, optional, depth + 1);
+                  if (r !== null) return r;
+                } else if (ts.isInterfaceDeclaration(parentResolved.node)) {
+                  const m = memberField(parentResolved.node.members, f, optional);
+                  if (m !== null) return { node: m, file: parentResolved.file };
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    return null;
+  };
+  return {
+    name,
+    position,
+    at: (path: readonly string[], excluded: Excluded = () => [], optionalLast: boolean = false): PathType => {
+      let cur: { node: ts.TypeNode; file: ts.SourceFile } | null =
+        type === undefined ? null : withoutTags({ node: type, file: sf }, excluded(0));
+      for (const [i, f] of path.entries()) {
+        if (cur === null) break;
+        const out = excluded(i + 1);
+        const next = fieldType(cur, f, out.includes("undefined") || (optionalLast && i === path.length - 1));
+        cur = next === null ? null : withoutTags(next, out);
+      }
+      if (cur === null) return null;
+      const u = unwrap(cur.node, cur.file);
+      if (arrayElem(u.node) !== null) return "array";
+      if (ts.isTypeReferenceNode(u.node) && ts.isIdentifier(u.node.typeName) && isViewName(u.node.typeName.text)) return "view";
+      if (u.node.kind === ts.SyntaxKind.StringKeyword) return "string";
+      if (isIntegral(u.node, u.file)) return "int";
+      return "other";
+    },
+  };
+}
+
+function remapLinearTerm(t: LinearTerm, map: (s: number) => number | null): LinearTerm | null {
+  const s = map(t.slot);
+  return s === null ? null : { ...t, slot: s };
+}
+function remapLinearFact(f: LinearFact, map: (s: number) => number | null): LinearFact | null {
+  const mapForm = (form: readonly (readonly [LinearTerm, number | string])[]): (readonly [LinearTerm, number | string])[] | null => {
+    const out: (readonly [LinearTerm, number | string])[] = [];
+    for (const [t, c] of form) {
+      const nt = remapLinearTerm(t, map);
+      if (nt === null) return null;
+      out.push([nt, c]);
+    }
+    return out;
+  };
+  if ("le" in f) {
+    const form = mapForm(f.le.form);
+    return form === null ? null : { le: { form, bound: f.le.bound } };
+  }
+  const form = mapForm(f.ne.form);
+  return form === null ? null : { ne: { form, bound: f.ne.bound } };
+}
+function remapIndexShift(sh: IndexShift, map: (s: number) => number | null): IndexShift | null {
+  const terms: (readonly [LinearTerm, number | string])[] = [];
+  for (const [t, c] of sh.terms) {
+    const nt = remapLinearTerm(t, map);
+    if (nt === null) return null;
+    terms.push([nt, c]);
+  }
+  return { terms, offset: sh.offset };
+}
+function remapIndexBound(b: IndexBound, map: (s: number) => number | null): IndexBound | null {
+  if (b.base === null) return b;
+  const nb = remapLinearTerm(b.base, map);
+  return nb === null ? null : { base: nb, offset: b.offset };
+}
+function remapBodyVariable(v: BodyVariable, map: (s: number) => number | null): BodyVariable | null {
+  if (typeof v === "string" || "offset" in v || "project" in v) return v;
+  if ("free" in v) {
+    const nt = remapLinearTerm(v.free.t, map);
+    return nt === null ? null : { free: { t: nt } };
+  }
+  const s = map(v.parallel.slot);
+  const sh = remapIndexShift(v.parallel.shift, map);
+  return s === null || sh === null ? null : { parallel: { ...v.parallel, slot: s, shift: sh } };
+}
+function remapElemTarget(t: ElemTarget, map: (s: number) => number | null): ElemTarget | null {
+  if ("self" in t) return t;
+  const s = map(t.parallel.slot);
+  const sh = remapIndexShift(t.parallel.shift, map);
+  return s === null || sh === null ? null : { parallel: { ...t.parallel, slot: s, shift: sh } };
+}
+function remapBodyFact(b: BodyFact, map: (s: number) => number | null): BodyFact | null {
+  if ("guarded" in b) {
+    const nt = remapElemTarget(b.guarded.target, map);
+    const nb = remapBodyFact(b.guarded.body, map);
+    return nt === null || nb === null ? null : { guarded: { target: nt, tag: b.guarded.tag, body: nb } };
+  }
+  if ("bodyEither" in b) {
+    const l = remapBodyFact(b.bodyEither.left, map);
+    const r = remapBodyFact(b.bodyEither.right, map);
+    return l === null || r === null ? null : { bodyEither: { left: l, right: r } };
+  }
+  if ("either" in b) {
+    const l = remapBodyFact(b.either.left, map);
+    const r = remapBodyFact(b.either.right, map);
+    return l === null || r === null ? null : { either: { left: l, right: r } };
+  }
+  const mapForm = (form: readonly (readonly [BodyVariable, number | string])[]): (readonly [BodyVariable, number | string])[] | null => {
+    const out: (readonly [BodyVariable, number | string])[] = [];
+    for (const [v, c] of form) {
+      const nv = remapBodyVariable(v, map);
+      if (nv === null) return null;
+      out.push([nv, c]);
+    }
+    return out;
+  };
+  if ("le" in b) {
+    const form = mapForm(b.le.form);
+    return form === null ? null : { le: { form, bound: b.le.bound } };
+  }
+  const form = mapForm(b.ne.form);
+  return form === null ? null : { ne: { form, bound: b.ne.bound } };
+}
+function remapIndexFact(f: IndexFact, map: (s: number) => number | null): IndexFact | null {
+  if ("index" in f) { const s = map(f.index.slot); return s === null ? null : { index: { slot: s } }; }
+  if ("length" in f) {
+    const a = map(f.length.array); const l = map(f.length.length);
+    return a === null || l === null ? null : { length: { array: a, length: l } };
+  }
+  if ("bound" in f) {
+    const a = map(f.bound.array); const i = map(f.bound.index);
+    return a === null || i === null ? null : { bound: { array: a, index: i, strict: f.bound.strict } };
+  }
+  if ("int" in f) { const s = map(f.int.slot); return s === null ? null : { int: { slot: s } }; }
+  if ("pastSafe" in f) { const s = map(f.pastSafe.slot); return s === null ? null : { pastSafe: { slot: s } }; }
+  if ("linear" in f) { const lf = remapLinearFact(f.linear.fact, map); return lf === null ? null : { linear: { fact: lf } }; }
+  if ("either" in f) {
+    const l = remapIndexFact(f.either.left, map); const r = remapIndexFact(f.either.right, map);
+    return l === null || r === null ? null : { either: { left: l, right: r } };
+  }
+  if ("guarded" in f) {
+    const s = map(f.guarded.slot); const b = remapIndexFact(f.guarded.body, map);
+    return s === null || b === null ? null : { guarded: { ...f.guarded, slot: s, body: b } };
+  }
+  if ("element" in f) {
+    const v = map(f.element.value); const a = map(f.element.array); const idx = remapIndexShift(f.element.index, map);
+    return v === null || a === null || idx === null ? null : { element: { value: v, array: a, index: idx } };
+  }
+  if ("fieldRead" in f) {
+    const v = map(f.fieldRead.value); const o = map(f.fieldRead.object);
+    return v === null || o === null ? null : { fieldRead: { ...f.fieldRead, value: v, object: o } };
+  }
+  if ("every" in f) {
+    const s = map(f.every.slot); const st = remapIndexBound(f.every.start, map); const sp = remapIndexBound(f.every.stop, map);
+    if (s === null || st === null || sp === null) return null;
+    const body: BodyFact[] = [];
+    for (const bf of f.every.body) {
+      const nb = remapBodyFact(bf, map);
+      if (nb === null) return null;
+      body.push(nb);
+    }
+    return { every: { ...f.every, slot: s, start: st, stop: sp, body } };
+  }
+  if ("atIndex" in f) {
+    const s = map(f.atIndex.slot); const idx = remapIndexShift(f.atIndex.index, map); const body = remapBodyFact(f.atIndex.body, map);
+    return s === null || idx === null || body === null ? null : { atIndex: { ...f.atIndex, slot: s, index: idx, body } };
+  }
+  if ("apart" in f) {
+    const s = map(f.apart.slot); const o = map(f.apart.other);
+    return s === null || o === null ? null : { apart: { ...f.apart, slot: s, other: o } };
+  }
+  if ("same" in f) {
+    const s = map(f.same.slot); const o = map(f.same.other);
+    return s === null || o === null ? null : { same: { slot: s, other: o } };
+  }
+  if ("spineApart" in f) {
+    const s = map(f.spineApart.slot); const o = map(f.spineApart.other);
+    return s === null || o === null ? null : { spineApart: { ...f.spineApart, slot: s, other: o } };
+  }
+  const s = map(f.elemSpineApart.slot); const o = map(f.elemSpineApart.other);
+  return s === null || o === null ? null : { elemSpineApart: { ...f.elemSpineApart, slot: s, other: o } };
+}
+
+type ParsedCallbackPre = {
+  map: Record<string, { index: number; arity: number; facts: IndexFact[] }>;
+  error?: string;
+};
+const parsedCallbackPreCache = new Map<string, ParsedCallbackPre>();
+
+/** Parse and elaborate `@callbackRequires` tags on `decl` without inspecting
+ * forwarding calls (memoized by file and position). */
+function parsedCallbackPreOf(decl: ts.FunctionDeclaration, sf: ts.SourceFile): ParsedCallbackPre {
+  const key = `${sf.fileName}:${decl.pos}`;
+  const cached = parsedCallbackPreCache.get(key);
+  if (cached !== undefined) return cached;
+  const rawTags = callbackRequiresTags(sf.text.slice(decl.pos, decl.getStart(sf)));
+  if (rawTags.length === 0) {
+    const empty: ParsedCallbackPre = { map: {} };
+    parsedCallbackPreCache.set(key, empty);
+    return empty;
+  }
+  if (decl.parameters.some((p) => ts.isIdentifier(p.name) && p.name.text === "this")) {
+    const err: ParsedCallbackPre = { map: {}, error: `@callbackRequires is not supported on functions with an explicit this parameter` };
+    parsedCallbackPreCache.set(key, err);
+    return err;
+  }
+  const paramNames = decl.parameters.map((p) => ts.isIdentifier(p.name) ? p.name.text : "");
+  const grouped = new Map<string, { cbParams: string[]; clause: string }[]>();
+  for (const tag of rawTags) {
+    const parsed = parseCallbackRequiresTag(tag);
+    if (typeof parsed === "string") {
+      const err: ParsedCallbackPre = { map: {}, error: parsed };
+      parsedCallbackPreCache.set(key, err);
+      return err;
+    }
+    const list = grouped.get(parsed.cbName) ?? [];
+    list.push({ cbParams: parsed.cbParams, clause: parsed.clause });
+    grouped.set(parsed.cbName, list);
+  }
+  const map: Record<string, { index: number; arity: number; facts: IndexFact[] }> = {};
+  for (const [cbName, entries] of grouped) {
+    const cbIndex = paramNames.indexOf(cbName);
+    const cbParam = cbIndex >= 0 ? decl.parameters[cbIndex] : undefined;
+    if (cbParam === undefined || cbParam.dotDotDotToken !== undefined) {
+      const err: ParsedCallbackPre = { map: {}, error: `@callbackRequires names unknown parameter ${cbName}` };
+      parsedCallbackPreCache.set(key, err);
+      return err;
+    }
+    const cbFn = callbackFunctionType(cbParam.type, sf);
+    if (cbFn === null) {
+      const err: ParsedCallbackPre = { map: {}, error: `@callbackRequires ${cbName}: callback parameter type is not a fixed-arity function type` };
+      parsedCallbackPreCache.set(key, err);
+      return err;
+    }
+    const arity = cbFn.fn.parameters.length;
+    const firstParams = entries[0]?.cbParams ?? [];
+    for (const entry of entries) {
+      if (entry.cbParams.length !== arity) {
+        const err: ParsedCallbackPre = { map: {}, error: `@callbackRequires ${cbName} expects ${arity} callback parameters, got ${entry.cbParams.length}` };
+        parsedCallbackPreCache.set(key, err);
+        return err;
+      }
+      if (entry.cbParams.some((p, i) => p !== firstParams[i])) {
+        const err: ParsedCallbackPre = { map: {}, error: `@callbackRequires ${cbName}: multiple tags for the same callback must use the same parameter names` };
+        parsedCallbackPreCache.set(key, err);
+        return err;
+      }
+    }
+    for (const p of firstParams) {
+      if (paramNames.includes(p)) {
+        const err: ParsedCallbackPre = { map: {}, error: `@callbackRequires ${cbName}: callback parameter ${p} shadows enclosing parameter` };
+        parsedCallbackPreCache.set(key, err);
+        return err;
+      }
+    }
+    const clauseParams: ClauseParameter[] = [
+      ...firstParams.map((pName, j) => clauseParameterFromTsType(pName, j + 1, cbFn.fn.parameters[j]?.type, cbFn.file)),
+      ...decl.parameters.flatMap((p, m) =>
+        ts.isIdentifier(p.name) && p.dotDotDotToken === undefined
+          ? [clauseParameterFromTsType(p.name.text, arity + 1 + m, p.type, sf)]
+          : []),
+    ];
+    const elaborated = elaborateRequires(entries.map((e) => e.clause), clauseParams);
+    if ("refused" in elaborated) {
+      const err: ParsedCallbackPre = { map: {}, error: `@callbackRequires ${cbName}: ${elaborated.refused}` };
+      parsedCallbackPreCache.set(key, err);
+      return err;
+    }
+    for (const fact of elaborated.facts) {
+      for (const pos of indexFactPositions(fact)) {
+        if (pos === 0) {
+          const err: ParsedCallbackPre = { map: {}, error: `@callbackRequires ${cbName} names the receiver, which is not supported` };
+          parsedCallbackPreCache.set(key, err);
+          return err;
+        }
+        if (pos >= arity + 1) {
+          const m = pos - arity - 1;
+          const outerParam = decl.parameters[m];
+          if (outerParam === undefined || !parameterKept(outerParam, decl.body)) {
+            const err: ParsedCallbackPre = { map: {}, error: `@callbackRequires ${cbName} references reassigned parameter ${paramNames[m] ?? String(m)}` };
+            parsedCallbackPreCache.set(key, err);
+            return err;
+          }
+        }
+      }
+    }
+    map[cbName] = { index: cbIndex, arity, facts: elaborated.facts };
+  }
+  const res: ParsedCallbackPre = { map };
+  parsedCallbackPreCache.set(key, res);
+  return res;
+}
+
+/** Verify every forwarding call of callback parameter `cbName` in `decl`
+ * targets a function whose `@callbackRequires` covers `facts` under the
+ * forwarded outer arguments (rule Callback-Pre). */
+function verifyCallbackPreForwarding(decl: ts.FunctionDeclaration, cbName: string, arity: number, facts: IndexFact[]):
+    { error: string | null; importedTargets: { file: string; name: string }[] } {
+  if (decl.body === undefined) return { error: `@callbackRequires ${cbName}: function has no body`, importedTargets: [] };
+  let error: string | null = null;
+  const importedTargets: { file: string; name: string }[] = [];
+  const declFile = resolve(decl.getSourceFile().fileName);
+  const checkRef = (id: ts.Identifier): string | null => {
+    const cur = climbWrappers(id);
+    const p = cur.parent;
+    if (p === undefined) return `@callbackRequires ${cbName}: invalid reference`;
+    if (ts.isCallExpression(p) && p.expression === cur) return null;
+    if (ts.isPrefixUnaryExpression(p) && p.operator === ts.SyntaxKind.ExclamationToken) return null;
+    if (ts.isTypeOfExpression(p)) return null;
+    if (ts.isIfStatement(p) && p.expression === cur) return null;
+    if (ts.isConditionalExpression(p) && p.condition === cur) return null;
+    if (ts.isBinaryExpression(p)) {
+      const op = p.operatorToken.kind;
+      if (op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+          op === ts.SyntaxKind.EqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken)
+        return null;
+      if (op === ts.SyntaxKind.AmpersandAmpersandToken && p.left === cur) return null;
+    }
+    if (ts.isCallExpression(p)) {
+      const argIdx = p.arguments.findIndex((a) => a === cur);
+      if (argIdx >= 0 && !p.arguments.slice(0, argIdx).some(ts.isSpreadElement)) {
+        const callee = unwrapExpr(p.expression);
+        if (ts.isIdentifier(callee)) {
+          const d = declOf(callee.text, callee);
+          const target = d?.kind === "function" ? d.node : d === null ? importedDecl(callee.text, callee) : undefined;
+          const targetParam = target?.parameters[argIdx];
+          if (target !== undefined && targetParam !== undefined && ts.isIdentifier(targetParam.name) &&
+              targetParam.dotDotDotToken === undefined && targetParam.initializer === undefined) {
+            const targetPreParsed = parsedCallbackPreOf(target, target.getSourceFile());
+            if (targetPreParsed.error !== undefined)
+              return `@callbackRequires ${cbName}: forwarded target ${callee.text} has invalid @callbackRequires (${targetPreParsed.error})`;
+            const targetPre = targetPreParsed.map[targetParam.name.text];
+            if (targetPre === undefined)
+              return `@callbackRequires ${cbName}: forwarded to ${callee.text}, whose parameter ${targetParam.name.text} has no @callbackRequires`;
+            if (targetPre.arity !== arity)
+              return `@callbackRequires ${cbName}: forwarded to ${callee.text} with mismatched callback arity`;
+            const mapSlot = (slot: number): number | null => {
+              if (slot >= 1 && slot <= arity) return slot;
+              if (slot >= arity + 1) {
+                const tm = slot - arity - 1;
+                const argNode = p.arguments[tm];
+                if (argNode === undefined) return null;
+                const unwrapped = unwrapExpr(argNode);
+                if (!ts.isIdentifier(unwrapped)) return null;
+                const ad = declOf(unwrapped.text, unwrapped);
+                if (ad === null || ad.kind !== "param" || ad.owner !== decl) return null;
+                const dm = decl.parameters.findIndex((dp) => ts.isIdentifier(dp.name) && dp.name.text === unwrapped.text);
+                const dp = dm >= 0 ? decl.parameters[dm] : undefined;
+                if (dp === undefined || !parameterKept(dp, decl.body)) return null;
+                return arity + 1 + dm;
+              }
+              return null;
+            };
+            const targetRemapped = new Set<string>();
+            for (const tf of targetPre.facts) {
+              const rf = remapIndexFact(tf, mapSlot);
+              if (rf !== null) targetRemapped.add(JSON.stringify(rf));
+            }
+            for (const req of facts) {
+              if (!targetRemapped.has(JSON.stringify(req)))
+                return `@callbackRequires ${cbName}: forwarded call to ${callee.text} does not establish all required callback clauses`;
+            }
+            const targetFile = resolve(target.getSourceFile().fileName);
+            if (targetFile !== declFile) {
+              const targetName = target.name?.text ?? callee.text;
+              if (!importedTargets.some((t) => t.file === targetFile && t.name === targetName))
+                importedTargets.push({ file: targetFile, name: targetName });
+            }
+            return null;
+          }
+        }
+      }
+    }
+    return `@callbackRequires ${cbName}: unsupported non-call reference`;
+  };
+  const walk = (n: ts.Node): undefined => {
+    if (error !== null) return undefined;
+    if (n !== decl && isFn(n)) {
+      const checkNested = (m: ts.Node): undefined => {
+        if (error !== null) return undefined;
+        if (ts.isIdentifier(m) && m.text === cbName && isValueReference(m)) {
+          const d = declOf(m.text, m);
+          if (d !== null && d.kind === "param" && d.owner === decl)
+            error = `@callbackRequires ${cbName}: callback captured by nested function`;
+        }
+        m.forEachChild(checkNested);
+        return undefined;
+      };
+      checkNested(n);
+      return undefined;
+    }
+    if (ts.isIdentifier(n) && n.text === cbName && isValueReference(n)) {
+      const d = declOf(n.text, n);
+      if (d !== null && d.kind === "param" && d.owner === decl) error = checkRef(n);
+    }
+    n.forEachChild(walk);
+    return undefined;
+  };
+  for (const p of decl.parameters) if (p.initializer !== undefined) walk(p.initializer);
+  walk(decl.body);
+  return { error, importedTargets };
+}
+
 /** A file's functions with their effect parameters, its function bodies and
  * its type declarations. A function with a bound whose reach its own steps
  * may change, or whose callback's type is not read, is refused
@@ -3056,6 +3635,35 @@ function functionInfos(tree: ts.SourceFile): { functions: Record<string, Functio
       }
     const nonEscaping = refusal !== undefined || bounded.length === 0 ? []
       : bounded.map((b) => b.param).filter((name) => name !== "" && nonEscapingCallback(s, name));
+    const parsedCbPre = parsedCallbackPreOf(s, tree);
+    let callbackPre: Record<string, { arity: number; facts: IndexFact[] }> | undefined;
+    let callbackPreChecks: { callback: number; arity: number; facts: IndexFact[] }[] | undefined;
+    let importedCallbackPreTargets: { file: string; name: string }[] | undefined;
+    if (parsedCbPre.error !== undefined) {
+      refusal ??= parsedCbPre.error;
+    } else if (Object.keys(parsedCbPre.map).length > 0 && refusal === undefined) {
+      const cbPreMap: Record<string, { arity: number; facts: IndexFact[] }> = {};
+      const checks: { callback: number; arity: number; facts: IndexFact[] }[] = [];
+      const impTargets: { file: string; name: string }[] = [];
+      for (const [cbName, entry] of Object.entries(parsedCbPre.map)) {
+        if (!bounded.some((b) => b.param === cbName) || !nonEscaping.includes(cbName)) {
+          refusal = `@callbackRequires ${cbName} requires ${cbName} to be a bounded, non-escaping callback parameter`;
+          break;
+        }
+        const fwd = verifyCallbackPreForwarding(s, cbName, entry.arity, entry.facts);
+        if (fwd.error !== null) { refusal = fwd.error; break; }
+        for (const t of fwd.importedTargets) {
+          if (!impTargets.some((x) => x.file === t.file && x.name === t.name)) impTargets.push(t);
+        }
+        cbPreMap[cbName] = { arity: entry.arity, facts: entry.facts };
+        checks.push({ callback: entry.index, arity: entry.arity, facts: entry.facts });
+      }
+      if (refusal === undefined) {
+        callbackPre = cbPreMap;
+        callbackPreChecks = checks;
+        if (impTargets.length > 0) importedCallbackPreTargets = impTargets;
+      }
+    }
     const info: FunctionInfo = {
       namePos: [s.name.getStart(tree), s.name.getEnd()],
       typeParams: (s.typeParameters ?? []).map((tp) => tp.name.text),
@@ -3065,6 +3673,9 @@ function functionInfos(tree: ts.SourceFile): { functions: Record<string, Functio
     if (stated !== undefined) info.stated = stated;
     if (denseWrites.length > 0) info.denseWrites = denseWrites;
     if (nonEscaping.length > 0) info.nonEscaping = nonEscaping;
+    if (callbackPre !== undefined) info.callbackPre = callbackPre;
+    if (callbackPreChecks !== undefined && callbackPreChecks.length > 0) info.callbackPreChecks = callbackPreChecks;
+    if (importedCallbackPreTargets !== undefined) info.importedCallbackPreTargets = importedCallbackPreTargets;
     if (refusal !== undefined) info.refusal = refusal;
     if (unread !== undefined) info.unread = unread;
     functions[s.name.text] = info;
@@ -3204,12 +3815,18 @@ export function annotations(path: string): {
           if (!e.isTypeOnly) imported.set(e.name.text, { file, name: e.propertyName?.getText() ?? e.name.text });
     }
   const loaded = new Map<string, Record<string, FunctionInfo>>();
+  const calleeOriginOf = (name: string, at: ts.Node): { file: string; name: string } | undefined => {
+    const d = declOf(name, at);
+    if (d !== null) return undefined;
+    const imp = imported.get(name);
+    const found = imp === undefined ? null : exportedFrom(imp.file, imp.name);
+    return found === null ? undefined : { file: resolve(found.file), name: found.name };
+  };
   const calleeOf = (name: string, at: ts.Node): FunctionInfo | undefined => {
     const d = declOf(name, at);
     if (d !== null) return d.kind === "function" && d.node.parent !== undefined && ts.isSourceFile(d.node.parent) ? functions[name] : undefined;
-    const imp = imported.get(name);
-    const found = imp === undefined ? null : exportedFrom(imp.file, imp.name);
-    if (found === null) return undefined;
+    const found = calleeOriginOf(name, at);
+    if (found === undefined) return undefined;
     let fs = loaded.get(found.file);
     if (fs === undefined) {
       fs = functionInfos(treeOf(found.file)).functions;
@@ -3457,21 +4074,31 @@ export function annotations(path: string): {
           }
         }
         // Inline closures passed directly to verified non-escaping bounded
-        // callback parameters of `callee` (rule Callback-Inv).
-        const scopedCallbacks: { span: [number, number]; paramIndex: number }[] = [];
+        // callback parameters of `callee` (rules Callback-Inv and Callback-Pre).
+        const scopedCallbacks: { span: [number, number]; paramIndex: number; callbackPre?: { arity: number; facts: IndexFact[] } }[] = [];
         if (reason === null && callee.refusal === undefined && callee.nonEscaping !== undefined) {
           for (const b of callee.bounded) {
             if (!callee.nonEscaping.includes(b.param)) continue;
             const rawArg = n.arguments[b.index];
             const passed = rawArg === undefined ? undefined : unwrapExpr(rawArg);
-            if (passed !== undefined && (ts.isArrowFunction(passed) || ts.isFunctionExpression(passed)))
-              scopedCallbacks.push({ span: [passed.getStart(), passed.getEnd()], paramIndex: b.index });
+            if (passed !== undefined && (ts.isArrowFunction(passed) || ts.isFunctionExpression(passed))) {
+              const cbPre = !passed.parameters.some((p) => p.dotDotDotToken !== undefined)
+                ? callee.callbackPre?.[b.param]
+                : undefined;
+              scopedCallbacks.push({
+                span: [passed.getStart(), passed.getEnd()],
+                paramIndex: b.index,
+                ...(cbPre !== undefined ? { callbackPre: cbPre } : {}),
+              });
+            }
           }
         }
+        const calleeOrigin = calleeOriginOf(n.expression.text, n.expression);
         calls.push({ caller, callee: n.expression.text, instance, ok: reason === null, reason,
           params: callee.params, bounds: calleeBounds,
           ...(callerBounds.length > 0 ? { callerParams: callerParamList, callerBounds } : {}),
           ...(scopedCallbacks.length > 0 ? { scopedCallbacks } : {}),
+          ...(calleeOrigin !== undefined ? { calleeOrigin } : {}),
           own: callee.own ?? "has no effect parameters", span: [n.getStart(), n.getEnd()] });
       } else if (callee && callee.stated !== undefined && callee.refusal === undefined) {
         // A call to a monomorphic function with a verified `Effects<P, T>`
@@ -3505,6 +4132,7 @@ export function annotations(path: string): {
   moduleConfinementCache.clear();
   verifiedEffects.clear();
   verifyingEffects.clear();
+  parsedCallbackPreCache.clear();
   typeDeclsOf.clear();
   return { functions, calls, unannotatedCalls, assumes, refusals };
 }

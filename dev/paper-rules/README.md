@@ -109,6 +109,19 @@ Build first: `(cd lean && lake build verifier paper-rules-prototype)` and
   negative controls refusing mutation before the call, a walker mutating the
   handle before calling the visitor, a walker escaping the visitor into module
   state, a self-mutating visitor, and an aliased closure mutated before calling.
+- `callback-pre.ts`: rule `Callback-Pre` (`@callbackRequires` on bounded
+  non-escaping callback parameters): positive cases for direct outer-argument
+  capture (`forEachWithIndex` + `sumDirect`), Pretext-shaped forwarding and kept
+  field paths (`walkPreparedInner`, `walkPreparedForward`, `walkRichRanges`,
+  `createLineLike`), and shorter inline closure arity (`findWholeLike`);
+  negative controls refusing an HOF violating `@callbackRequires`, forwarding
+  with the wrong outer argument, forwarding to an unannotated helper, a callback
+  assuming a stronger bound, a caller mutating the outer field path, and an
+  escaping callback.
+- `callback-pre-lib.ts`, `callback-pre-importer.ts`: cross-module `Callback-Pre`
+  verification: an importer calling a verified `@callbackRequires` export
+  (`useGoodHof`) is accepted, while calling or forwarding to an imported HOF
+  that violates `@callbackRequires` (`useBadHof`, `forwardBadHof`) is refused.
 
 ## The Pretext copy
 

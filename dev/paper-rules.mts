@@ -97,6 +97,36 @@ function hasUnestablished(res: Canonical, requestedNames?: readonly Canonical[])
   return false;
 }
 
+/** In-process cache of per-unit prototype verdicts for imported modules that
+ * supply `@callbackRequires` obligations (rule Callback-Pre), plus a cycle set
+ * so mutual imports fail closed. */
+const importedRunCache = new Map<string, Run>();
+const verifyingImports = new Set<string>();
+
+/** Whether export `exportName` of imported module `originFile` is accepted
+ * under the paper-rules prototype with zero `paperAssume`s (verifying both
+ * direct `callbackPreCheckOk` obligations and forwarding checks even when the
+ * export has the ordinary effect and is skipped by `--module-interface`). */
+function importedCallbackPreVerified(originFile: string, exportName: string, project: string | undefined): boolean {
+  const abs = resolve(originFile);
+  if (verifyingImports.has(abs)) return false;
+  let depRun = importedRunCache.get(abs);
+  if (depRun === undefined) {
+    if (!existsSync(abs)) return false;
+    verifyingImports.add(abs);
+    try {
+      depRun = run(abs, project, true);
+      importedRunCache.set(abs, depRun);
+    } catch {
+      return false;
+    } finally {
+      verifyingImports.delete(abs);
+    }
+  }
+  const v = depRun.units.get(exportName);
+  return v !== undefined && v.kind === "accepted" && !v.text.includes("; assumes ");
+}
+
 /** Establish imported module interfaces under the paper's rules when the
  * ordinary check could not establish them (e.g. a dependency that itself needs
  * the paper's rules, such as prepare.ts). Each component tries the ordinary
@@ -160,18 +190,41 @@ function resolvePaperInterfaces(artifacts: string, project: string | undefined):
     });
     const needsPaperCheck = depSides.some(({ side }) =>
       side !== null && (side.refusals.length > 0 || side.calls.some((c) => !c.ok) || side.assumes.length > 0 ||
-        Object.values(side.functions).some((f) => (f.denseWrites?.length ?? 0) > 0)),
+        side.calls.some((c) => c.calleeOrigin !== undefined && c.scopedCallbacks?.some((sc) => sc.callbackPre !== undefined)) ||
+        Object.values(side.functions).some((f) =>
+          (f.denseWrites?.length ?? 0) > 0 || (f.callbackPreChecks?.length ?? 0) > 0 || (f.importedCallbackPreTargets?.length ?? 0) > 0)),
     );
     if (ordParsed !== null && !hasUnestablished(ordParsed, raw.names) && !needsPaperCheck) {
       stdout = ordRun.stdout;
       depKey = ordRun.record.key ?? "executed-without-replay";
     } else {
+      const memberFiles = new Set(members.map((loc) => resolve(baseDir, loc)));
       const sideMap: Record<string, unknown> = {};
       for (const { loc, side } of depSides) {
         const depSide = side ?? annotations(resolve(baseDir, loc));
         if (depSide.refusals.length > 0 || depSide.calls.some((c) => !c.ok) || depSide.assumes.length > 0) {
           trace(`refused annotations for ${loc}`);
           return null;
+        }
+        // Fail closed if this dependency relies on an imported `@callbackRequires`
+        // export outside this component that is not verified under paper rules.
+        for (const c of depSide.calls) {
+          if (c.calleeOrigin !== undefined && c.scopedCallbacks?.some((sc) => sc.callbackPre !== undefined)) {
+            const originFile = resolve(c.calleeOrigin.file);
+            if (!memberFiles.has(originFile) && !importedCallbackPreVerified(originFile, c.calleeOrigin.name, project)) {
+              trace(`unverified imported @callbackRequires callee ${c.calleeOrigin.name} from ${loc}`);
+              return null;
+            }
+          }
+        }
+        for (const fn of Object.values(depSide.functions)) {
+          for (const t of fn.importedCallbackPreTargets ?? []) {
+            const targetFile = resolve(t.file);
+            if (!memberFiles.has(targetFile) && !importedCallbackPreVerified(targetFile, t.name, project)) {
+              trace(`unverified forwarded @callbackRequires target ${t.name} from ${loc}`);
+              return null;
+            }
+          }
         }
         sideMap[loc] = depSide;
         const docFile = docFiles.get(loc);
@@ -210,7 +263,7 @@ function resolvePaperInterfaces(artifacts: string, project: string | undefined):
           }
         } catch (e) {
           trace(`prototype --module-interface failed on ${members.join(",")}: ${e instanceof Error ? e.message.slice(0, 200) : String(e)}`);
-          if (ordRun.status === 0) {
+          if (ordRun.status === 0 && !needsPaperCheck) {
             stdout = ordRun.stdout;
             depKey = ordRun.record.key ?? "executed-without-replay";
           } else {
@@ -241,8 +294,25 @@ function run(file: string, project: string | undefined, quiet: boolean = false):
   if (!quiet) process.stdout.write(`ordinary: ${ordinary.status}${detail}\n`);
   const artifacts = ordinary.artifacts;
   const side = annotations(resolve(file));
-  const sidePath = join(artifacts, "paper-side.json");
-  writeFileSync(sidePath, JSON.stringify(side));
+  // Verify any imported `@callbackRequires` callee or forwarding target under
+  // the paper-rules prototype before accepting its clauses (even when the
+  // imported function has the ordinary effect and is skipped by `--module-interface`).
+  const importedCbPreFailures = new Map<string, string>();
+  for (const c of side.calls) {
+    if (c.calleeOrigin !== undefined && c.scopedCallbacks?.some((sc) => sc.callbackPre !== undefined)) {
+      if (!importedCallbackPreVerified(c.calleeOrigin.file, c.calleeOrigin.name, project)) {
+        c.scopedCallbacks = c.scopedCallbacks.map((sc) => ({ span: sc.span, paramIndex: sc.paramIndex }));
+        importedCbPreFailures.set(c.caller, `imported callee ${c.callee} did not pass paper-rules @callbackRequires verification`);
+      }
+    }
+  }
+  for (const [fname, fn] of Object.entries(side.functions)) {
+    for (const t of fn.importedCallbackPreTargets ?? []) {
+      if (!importedCallbackPreVerified(t.file, t.name, project)) {
+        importedCbPreFailures.set(fname, `forwarded imported callee ${t.name} did not pass paper-rules @callbackRequires verification`);
+      }
+    }
+  }
   // The interfaces the ordinary check read: its imports' established module
   // interfaces where it established them, else paper-established interfaces
   // where dependencies need the paper's rules.
@@ -253,6 +323,8 @@ function run(file: string, project: string | undefined, quiet: boolean = false):
     return parsed !== null && !hasUnestablished(parsed);
   })();
   const interfaces = estComplete ? established : (resolvePaperInterfaces(artifacts, project) ?? established);
+  const sidePath = join(artifacts, "paper-side.json");
+  writeFileSync(sidePath, JSON.stringify(side));
   if (process.env.PAPER_TRACE) process.stderr.write(`paper-rules: artifacts=${artifacts} estComplete=${estComplete} interfaces=${interfaces}\n`);
   const out = execFileSync(prototype, [sidePath, "fragment.json", interfaces,
     sourceKey(artifacts), "12"], { cwd: artifacts, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", process.env.PAPER_TRACE ? "inherit" : "ignore"], timeout: 300_000 });
@@ -260,6 +332,7 @@ function run(file: string, project: string | undefined, quiet: boolean = false):
     ...side.refusals.map((r): [string, string] => [r.unit, r.reason]),
     ...side.calls.filter((c) => !c.ok).map((c): [string, string] => [c.caller, c.reason ?? "instance"]),
     ...side.assumes.filter((a) => !a.ok).map((a): [string, string] => [a.caller, `assume at line ${a.line}: ${a.reason ?? "form"}`]),
+    ...importedCbPreFailures,
   ]);
   for (const line of out.split("\n").filter((l) => l.startsWith("{"))) {
     const parsed: unknown = JSON.parse(line);
