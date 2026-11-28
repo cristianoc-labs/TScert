@@ -339,6 +339,13 @@ export function normalizePreparedLineStart(
 }
 
 // Walks every line of the text into `stats`, visiting each, and returns the line count.
+// PAPER: annotation
+/** @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => safeInteger(startSegmentIndex) && 0 <= startSegmentIndex && startSegmentIndex < prepared.widths.length
+ *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => safeInteger(startGraphemeIndex) && 0 <= startGraphemeIndex
+ *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => startGraphemeIndex === 0 || (prepared.breakableFitAdvances[startSegmentIndex] !== null && startGraphemeIndex < prepared.breakableFitAdvances[startSegmentIndex].length)
+ *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => safeInteger(endSegmentIndex) && 0 <= endSegmentIndex && endSegmentIndex <= prepared.widths.length
+ *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => safeInteger(endGraphemeIndex) && 0 <= endGraphemeIndex
+ *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => endGraphemeIndex === 0 || (endSegmentIndex < prepared.widths.length && prepared.breakableFitAdvances[endSegmentIndex] !== null && endGraphemeIndex < prepared.breakableFitAdvances[endSegmentIndex].length) */
 export function walkPreparedLinesRaw<E extends AtMost<{ "prepared.**": "keep"; else: "any" }>>(   // PAPER
   prepared: PreparedLineData,
   maxWidth: number,
@@ -539,7 +546,13 @@ function returnsFromUnfitHyphen(
  *  @ensures safeInteger(cursor.segmentIndex) && 0 <= cursor.segmentIndex
  *  @ensures singleLine === false || cursor.segmentIndex <= prepared.widths.length
  *  @ensures safeInteger(cursor.graphemeIndex) && 0 <= cursor.graphemeIndex
- *  @ensures singleLine === false || cursor.graphemeIndex === 0 || (cursor.segmentIndex < prepared.widths.length && prepared.breakableFitAdvances[cursor.segmentIndex] !== null && cursor.graphemeIndex < prepared.breakableFitAdvances[cursor.segmentIndex].length) */
+ *  @ensures singleLine === false || cursor.graphemeIndex === 0 || (cursor.segmentIndex < prepared.widths.length && prepared.breakableFitAdvances[cursor.segmentIndex] !== null && cursor.graphemeIndex < prepared.breakableFitAdvances[cursor.segmentIndex].length)
+ *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => safeInteger(startSegmentIndex) && 0 <= startSegmentIndex && startSegmentIndex < prepared.widths.length
+ *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => safeInteger(startGraphemeIndex) && 0 <= startGraphemeIndex
+ *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => startGraphemeIndex === 0 || (prepared.breakableFitAdvances[startSegmentIndex] !== null && startGraphemeIndex < prepared.breakableFitAdvances[startSegmentIndex].length)
+ *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => safeInteger(endSegmentIndex) && 0 <= endSegmentIndex && endSegmentIndex <= prepared.widths.length
+ *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => safeInteger(endGraphemeIndex) && 0 <= endGraphemeIndex
+ *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => endGraphemeIndex === 0 || (endSegmentIndex < prepared.widths.length && prepared.breakableFitAdvances[endSegmentIndex] !== null && endGraphemeIndex < prepared.breakableFitAdvances[endSegmentIndex].length) */
 function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cursor.segmentIndex": "keep"; "cursor.graphemeIndex": "keep"; else: "any" }>>(   // PAPER
   prepared: PreparedLineData,
   cursor: LayoutCursor,
