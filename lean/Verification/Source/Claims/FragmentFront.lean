@@ -687,7 +687,7 @@ def plansOnFront (ast claims : Json) (fr : Front) (frInit : Thunk Front)
     let F ← EquationStore.freeze T
     -- Provider identities are used by the final verdict only.
     let f : FilePlans := ⟨⟨ast, withStandIns claims sis, qualified, [], []⟩, fr', F,
-      plans.map fun e => e.bind (FunctionPlan.over F), [], []⟩
+      plans.map fun e => e.bind (FunctionPlan.over F), [], [], {}⟩
     return f.withHeadFacts {} false (inferred := true) : Except String FilePlans)
   -- The functions' footprints their own steps establish, as stand-ins
   -- (`PassProposals.proposals`); the claims and the front again where any
@@ -697,21 +697,21 @@ def plansOnFront (ast claims : Json) (fr : Front) (frInit : Thunk Front)
     | none => PassProposals.calleesFirst fr (wantedOf fr names)
   let fold (prior : List StandIn) (answers : List (String × Option StandIn))
       (state : PassProposals.RoundState (List (TypedInitialization fr force))) :
-      List StandIn × List String × PassProposals.RoundState (List (TypedInitialization fr force)) :=
+      List StandIn × List String × Std.HashMap String SettledDrops × PassProposals.RoundState (List (TypedInitialization fr force)) :=
     SinglePass.timedKind "lower: declarations' footprints" fun _ =>
-      let (out, rounds) : List (String × Option StandIn) × PassProposals.RoundState _ :=
+      let ((out, dropped), rounds) : (List (String × Option StandIn) × Std.HashMap String SettledDrops) × PassProposals.RoundState _ :=
         (PassProposals.proposals fr order standIns force prior planOf answers).run state
       let computed := out.filterMap (·.2) |>.filter fun s =>
         s.footprint != .top || s.resultFootprint != .top || s.returnAlias.isSome
       let refused := if !force.isEmpty || !standIns.functions.isEmpty then [] else
         out.filterMap fun (n, o) => if o.isNone && !answers.any (·.1 == n) then some n else none
-      (computed, refused, rounds)
-  let (computed, refused, rounds) : List StandIn × List String × PassProposals.RoundState _ :=
-    if force.contains "callees" || force.contains "throws" then ([], [], cached) else
-    let (first, refused, rounds) := fold [] known cached
+      (computed, refused, dropped, rounds)
+  let (computed, refused, dropped, rounds) : List StandIn × List String × Std.HashMap String SettledDrops × PassProposals.RoundState _ :=
+    if force.contains "callees" || force.contains "throws" then ([], [], {}, cached) else
+    let (first, refused, dropped, rounds) := fold [] known cached
     if proposalInputs.any (·.inheritedReturn) || first.any (fun s => s.resultFootprint != .top && initReads.contains s.name) then
         SinglePass.work "propose: returned-callable round" (fileItem ast) fun _ => fold first ((proposalInputs.map (·.below)).getD []) rounds
-    else (first, refused, rounds)
+    else (first, refused, dropped, rounds)
   let claims := if computed.isEmpty then claims else withStandIns claims computed
   let (fr, cached) := SinglePass.timedKind "lower: initialization's walk" fun _ => (initWith computed).run rounds.planning
   -- With `proposed`, the selected functions whose footprint is more than
@@ -736,7 +736,7 @@ def plansOnFront (ast claims : Json) (fr : Front) (frInit : Thunk Front)
     SinglePass.work "prepare: plans over the store" (fileItem ast) fun _ => plans.map fun e => e.bind (FunctionPlan.over F)
   let slots := slotTypes.filterMap fun (n, A) =>
     ((fromJson? (toJson A) : Except String (Ty (EquationStore.CheckedLabel F.equations F.primitive))).toOption).map (n, ·)
-  return (⟨⟨ast, claims, qualified, [], depends⟩, fr, F, plans, slots, refused⟩, { rounds with planning := cached, result := computed })
+  return (⟨⟨ast, claims, qualified, [], depends⟩, fr, F, plans, slots, refused, dropped⟩, { rounds with planning := cached, result := computed })
 
 /-- **A selected unit's plans from the fragment alone** (mode 8): the front
 of `fragmentClaims`, no import planned, each import read at its declared
