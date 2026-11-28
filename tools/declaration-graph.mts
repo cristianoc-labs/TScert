@@ -39,10 +39,10 @@ import { computedType, enclosingBinders, evaluateConditionalOnTerm, evaluateLite
 import type { DeclarationIdentity, DeclarationDocument, PropertyKey, Reference, Region, SourceTypeParameter, TypeDefinition, TypeRoot, TypeTerm, ValueRoot, WrittenApplication } from "./declaration-types.mts";
 import { FRAME_ARGUMENT, literal, parameterKinds, SweepError, withoutMeaning, writtenApplications, type Entity, type ParameterKind } from "./written-applications.mts";
 import { makeProbe, type MergedParameter, type ProbeProgram } from "./type-probe.mts";
-import { withPromise, footprintEffect, emptyFootprint, emptyEffect, ordinaryEffect, promiseEffect, type CallEffect } from "./type-graph.mts";
+import { withConditions, withPromise, footprintEffect, emptyFootprint, emptyEffect, ordinaryEffect, promiseEffect, type CallEffect } from "./type-graph.mts";
 import { messageOf, passToolFailure, toolFailureOf } from "./thrown.mts";
 // named-record.mts reads a named type's record shape, at which a mapped type read before its definition is expanded.
-import { definitionKey, deferredInDocument, identityText, settleDocument, settleTerm, termsText, termText, type NamedRecords } from "./named-record.mts";
+import { definitionKey, deferredInDocument, elaboratePreconditionWithRecords, identityText, settleDocument, settleTerm, termsText, termText, type NamedRecords } from "./named-record.mts";
 import { documentHolds } from "./fragment-parts.mts";
 import { closureRequiresTags, clauseParameterName, ensuresTags, invariantTags, parameterKept, plainParameter, representationTags, requiresTags, type ImportedInvariants } from "./bound-annotations.mts";
 // files.mts makes every file-system failure a tool failure.
@@ -1895,6 +1895,17 @@ export function collectDeclarations(file: string, options: DeclarationOptions = 
     };
     const deferredTransforms = new Map<string, MappedTransform>();
     let nextTransformId = 0;
+    const pendingFunctionRequires = new Map<CallEffect, { clauses: readonly string[]; paramNames: readonly string[]; hasReceiver: boolean; span: Span; what: string }>();
+    const registerFunctionRequires = (source: SourceFile, what: string): TermScope["functionRequires"] =>
+      (fnNode, clauses, forms, paramNames, hasReceiver) => {
+        if (!programFile(source) || ambient(fnNode)) return forms;
+        const span: Span = [fnNode.getStart(source), fnNode.end];
+        return forms.map(f => {
+          const eff: CallEffect = { ...f.effect };
+          pendingFunctionRequires.set(eff, { clauses, paramNames, hasReceiver, span, what });
+          return { ...f, effect: eff };
+        });
+      };
     const instantiatedApplications: WrittenApplication[] = [];
     const recordedInstantiatedApps = new Set<string>();
     const pendingComputedValues: { index: number; reading: DeclarationReading; node: ts.FunctionDeclaration; what: string; external: boolean; span: Span }[] = [];
@@ -1922,6 +1933,7 @@ export function collectDeclarations(file: string, options: DeclarationOptions = 
         fresh: part => statement(reading, part, null, "Fresh"),
         safeInt: safeIntReference,
         dense: denseReference,
+        functionRequires: registerFunctionRequires(source, what),
         associatedAlias: part => {
           const target = ts.isIdentifier(part.typeName) ? targetOf(checker, part.typeName)?.declarations[0]?.resolve() : undefined;
           return target && isTypeAlias(target) && associatedAlias(target) ? target : null;
@@ -5820,6 +5832,13 @@ export function collectDeclarations(file: string, options: DeclarationOptions = 
       fresh: (part, owner) => statement({ owner, externalReads: 0 }, part, owner, "Fresh"),
       safeInt: safeIntReference,
       dense: denseReference,
+      functionRequires: registerFunctionRequires,
+      checkAliasRequires: (alias, aliasBody, what) => {
+        const file = alias.getSourceFile();
+        if (!programFile(file) || ambient(alias) || ts.isFunctionTypeNode(aliasBody)) return;
+        if (requiresTags(file.text.slice(alias.pos, alias.getStart(file))).length > 0)
+          throw Error(`a precondition (\`@requires\`) on a type alias requires a function type in ${what}`);
+      },
       record: identity => {
         records.add(definitionKey(identity));
         observations.record?.(identity);
@@ -5927,6 +5946,49 @@ export function collectDeclarations(file: string, options: DeclarationOptions = 
       collectFrom(valueStarts.slice(prevValues).map(node => ({ node, span: settledAt })), seenExtra, extraDefs, collectionContext);
       collectedInstCount = collectInstances(instances, collectedInstCount, seenExtra, extraDefs, collectionContext);
       definitions.push(...extraDefs);
+    }
+    if (pendingFunctionRequires.size > 0) {
+      const byKey = new Map(definitions.map(d => [definitionKey(d.declaration), d] as const));
+      const finalRecords: NamedRecords = {
+        record: id => records.has(definitionKey(id)),
+        definition: id => byKey.get(definitionKey(id)),
+        transform: transformLookup,
+      };
+      const resolvedEffects = new Map<CallEffect, CallEffect>();
+      const attachRequires = (term: TypeTerm): TypeTerm => {
+        const mapped = mapTypeParts(term, attachRequires);
+        if (mapped.k !== "function") return mapped;
+        const cached = resolvedEffects.get(mapped.effect);
+        if (cached !== undefined) return { ...mapped, effect: cached };
+        const pending = pendingFunctionRequires.get(mapped.effect);
+        if (pending === undefined) return mapped;
+        const paramTypes = pending.hasReceiver ? [mapped.receiver ?? undefined, ...mapped.params] : mapped.params;
+        const pre = elaboratePreconditionWithRecords(finalRecords, pending.clauses,
+          pending.paramNames.map((name, i) => ({ name, type: paramTypes[i] })), pending.hasReceiver);
+        if (typeof pre === "string") return refuseAt(pending.span, Error(`${pre} in ${pending.what}`));
+        const updated = withConditions(mapped.effect, pre, []);
+        resolvedEffects.set(mapped.effect, updated);
+        return { ...mapped, effect: updated };
+      };
+      for (let i = 0; i < definitions.length; i++) {
+        const d = definitions[i];
+        if (!d) continue;
+        definitions[i] = { ...d, bases: d.bases.map(attachRequires), expression: d.expression && attachRequires(d.expression) };
+      }
+      for (let i = 0; i < values.length; i++) {
+        const v = values[i];
+        if (!v) continue;
+        values[i] = { ...v, typeParams: v.typeParams.map(tp => ({ ...tp, bound: tp.bound && attachRequires(tp.bound) })),
+          type: attachRequires(v.type) };
+      }
+      applications = applications.map(a => ({ ...a, args: a.args.map(attachRequires),
+        bounds: a.bounds.map(b => b && attachRequires(b)) }));
+      for (const entry of pendingComputedAnswers) {
+        if (entry.result.ok) entry.result = { ok: true, value: attachRequires(entry.result.value) };
+      }
+      for (const entry of pendingTermAnswers) {
+        if (!entry.failed) entry.terms = entry.terms.map(attachRequires);
+      }
     }
     for (const entry of pendingComputedAnswers) typeAnswers.computedType?.(entry.span, entry.result);
     for (const entry of pendingTermAnswers) {
@@ -7420,6 +7482,10 @@ interface DeclarationElaborationContext {
   safeInt: (reference: ts.TypeReferenceNode) => boolean;
   /** Whether a reference names the verifier's `Dense`. */
   dense: (reference: ts.TypeReferenceNode) => boolean;
+  /** Records `@requires` clauses on function type nodes inside collected declarations. */
+  functionRequires: (source: SourceFile, what: string) => TermScope["functionRequires"];
+  /** Refuses `@requires` on a type alias whose body is not a function type. */
+  checkAliasRequires: (alias: TypeAliasDeclaration, body: TypeNode, what: string) => void;
   /** A mapped type's keys as TypeScript computes them. */
   keys: KeysHook;
   /** Told each definition that is a record written as one (`NamedRecords`). */
@@ -7583,6 +7649,7 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
   if (isTypeAlias(node)) {
     body = node.type;
     while (ts.isParenthesizedTypeNode(body)) body = body.type;
+    context.checkAliasRequires(node, body, `${identity.module}#${identity.name}`);
   }
   // A declaration's own parameters are positional: a computed type that
   // reaches a function's binder has no reading in its equation.
@@ -7602,6 +7669,7 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
     fresh: part => context.fresh(part, key),
     safeInt: context.safeInt,
     dense: context.dense,
+    functionRequires: context.functionRequires(source, `${identity.module}#${identity.name}`),
     ...(body ? { body } : {}),
     symbol,
     literalKey: context.literalKey,

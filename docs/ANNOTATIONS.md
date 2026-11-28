@@ -17,15 +17,20 @@ lists what each tag may name.
 
 ### `@requires C`
 
-On a function declaration, an arrow, a function expression, or the
-statement binding one. A precondition: the body assumes it, and every call
-establishes it. [Preconditions](ARITHMETIC.md#preconditions).
+On a function declaration, an arrow, a function expression, the statement
+binding one, a function type (inline or on a callback parameter), or a type
+alias whose body is a function type. A precondition: the body (or any callback
+closure typed by that function type) assumes it, and every call establishes it.
+[Preconditions](ARITHMETIC.md#preconditions).
 
 ```ts
 /** @requires safeInteger(i) && 0 <= i && i < xs.length */
 function at(xs: number[], i: number): number {
   return xs[i]!;
 }
+
+/** @requires safeInteger(i) && 0 <= i && i < xs.length */
+type IndexedVisitor = (xs: number[], i: number) => number;
 ```
 
 A quantified atom states its body of every element, optionally under

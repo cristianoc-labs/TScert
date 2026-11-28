@@ -4,12 +4,14 @@
  * definitions they reach were complete. Both readers use it: the
  * declaration graph once its collection ends, and the gate for the file's
  * annotations, read after the declaration document is complete. */
-import type { CallEffect, CallPromise, DeclarationDocument, ElementKinds, DeclarationIdentity, PropertyKey, TypeDefinition, TypeTerm, ValueRoot, WrittenApplication } from "./declaration-types.mts";
+import type { CallEffect, CallPromise, DeclarationDocument, ElementKinds, DeclarationIdentity, GuardTag, IndexFact, PropertyKey, TypeDefinition, TypeTerm, ValueRoot, WrittenApplication } from "./declaration-types.mts";
 import type { Ast, ModuleAst } from "./fragment.mts";
 import type { Span } from "./span.mts";
 import { astHolds, documentHolds, moduleHolds } from "./fragment-parts.mts";
 import { effectText } from "./type-graph.mts";
 import { DEFERRED_MODULE, deferredOf, expandMapped, mapTypeParts, substitute, type AliasHook, type MappedTransform, type RecordHook } from "./type-term.mts";
+import { elaborateRequires, indexFactPositions, type ClauseParameter } from "./bound-annotations.mts";
+import { namesView } from "./library-types.mts";
 
 type Reference = Extract<TypeTerm, { k: "reference" }>;
 type ObjectTerm = Extract<TypeTerm, { k: "object" }>;
@@ -297,4 +299,100 @@ export function deferredInAst(ast: Ast): Modifies<{ values: "any"; spines: "grow
  * deferred mapped type. */
 export function deferredInModule(module: ModuleAst): Modifies<{ values: "any"; spines: "grow" }, boolean> {
   return moduleHolds(module, deferredTerm, deferredDeclaration);
+}
+
+class UnresolvedClauseField extends Error {}
+
+function unwrapClauseAlias(records: NamedRecords | null, t: TypeTerm, depth: number = 0): TypeTerm {
+  if (depth > 16 || t.k !== "reference" || namesView(t) || records === null) return t;
+  try {
+    const meaning = aliasMeaning(t, records, (): never => { throw new UnresolvedClauseField(); });
+    return meaning === "record" ? t : unwrapClauseAlias(records, meaning, depth + 1);
+  } catch (e) {
+    if (e instanceof UnresolvedClauseField) return t;
+    throw e;
+  }
+}
+
+function clauseWithoutTags(t: TypeTerm, tags: readonly GuardTag[]): TypeTerm {
+  if (tags.length === 0 || t.k !== "union") return t;
+  const parts = t.parts.filter(p => !(p.k === "atom" && (p.name === "null" || p.name === "undefined") &&
+    tags.includes(p.name)) && !(p.k === "literal" && (p.name === "true" || p.name === "false") && tags.includes(p.name)));
+  return parts.length === 1 ? parts[0] ?? t : { ...t, parts };
+}
+
+function clauseIntegral(records: NamedRecords | null, t: TypeTerm, depth: number = 0): boolean {
+  if (depth > 16) return false;
+  if (t.k === "atom") return t.name === "safeInt";
+  if (t.k === "literal") return t.name === "number" && Number.isSafeInteger(Number(t.text));
+  if (t.k === "union") return t.parts.length > 0 && t.parts.every(p => clauseIntegral(records, p, depth + 1));
+  if (t.k === "reference" && records !== null) {
+    try {
+      const meaning = aliasMeaning(t, records, (): never => { throw new UnresolvedClauseField(); });
+      return meaning !== "record" && clauseIntegral(records, meaning, depth + 1);
+    } catch (e) {
+      if (e instanceof UnresolvedClauseField) return false;
+      throw e;
+    }
+  }
+  return false;
+}
+
+function clauseFieldType(records: NamedRecords | null, t: TypeTerm, f: string, depth: number = 0, optional: boolean = false): TypeTerm | null {
+  if (records === null || depth > 16) return null;
+  const refused = (): never => { throw new UnresolvedClauseField(); };
+  try {
+    if (f === "[]" && t.k === "array") return t.element;
+    if (t.k === "object") {
+      const field = t.fields.find(x => x.name === f);
+      return field !== undefined && (optional || !field.optional) ? field.type : null;
+    }
+    if (t.k === "intersection") {
+      const found = t.parts.flatMap(p => { const r = clauseFieldType(records, p, f, depth + 1, optional); return r === null ? [] : [r]; });
+      return found.length === 1 ? found[0] ?? null : null;
+    }
+    if (t.k === "reference") {
+      const meaning = aliasMeaning(t, records, refused);
+      return clauseFieldType(records, meaning === "record" ? recordShape(t, records, refused) : meaning,
+        f, depth + 1, optional);
+    }
+  } catch (e) {
+    if (e instanceof UnresolvedClauseField) return null;
+    throw e;
+  }
+  return null;
+}
+
+/** A clause parameter whose field paths resolve through `records`. */
+export function clauseParameterWithRecords(records: NamedRecords | null, name: string, position: number, type: TypeTerm | undefined): ClauseParameter {
+  return {
+    name,
+    position,
+    at: (path, excluded = () => [], optionalLast = false) => {
+      let t: TypeTerm | null = type === undefined ? null : clauseWithoutTags(unwrapClauseAlias(records, type), excluded(0));
+      for (const [i, f] of path.entries()) {
+        if (t === null) break;
+        const out = excluded(i + 1);
+        const field = clauseFieldType(records, t, f, 0, out.includes("undefined") || (optionalLast && i === path.length - 1));
+        t = field === null ? null : clauseWithoutTags(unwrapClauseAlias(records, field), out);
+      }
+      if (t !== null) t = unwrapClauseAlias(records, t);
+      return t === null ? null : t.k === "array" ? "array" : namesView(t) ? "view"
+        : t.k === "atom" && t.name === "string" ? "string" : clauseIntegral(records, t) ? "int" : "other";
+    },
+  };
+}
+
+/** Elaborates `@requires` clauses over named parameters at call positions
+ * (`0` for `this` when `receiver` holds, `1..` for ordinary parameters), using
+ * `records` to resolve record field paths and type aliases. */
+export function elaboratePreconditionWithRecords(records: NamedRecords | null, clauses: readonly string[],
+    parameters: readonly { name: string; type: TypeTerm | undefined }[], receiver: boolean): Modifies<{ values: "any"; spines: "grow" }, IndexFact[] | string> {
+  const named = parameters.map(({ name, type }, i): ClauseParameter =>
+    ({ ...clauseParameterWithRecords(records, name, receiver ? i : i + 1, type), entry: receiver ? i : i + 1 }));
+  const elaborated = elaborateRequires(clauses, named);
+  if ("refused" in elaborated) return `a precondition (\`@requires\`): ${elaborated.refused}`;
+  if (!receiver && elaborated.facts.some(f => indexFactPositions(f).includes(0)))
+    return "a precondition (`@requires`) names the receiver, which the function does not declare";
+  return elaborated.facts;
 }
