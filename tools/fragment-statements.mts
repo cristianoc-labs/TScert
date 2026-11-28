@@ -19,7 +19,7 @@ import { literalDefaultName } from "./type-term.mts";
 import { clauseCurrentRoots, clauseParameterName, clauseRoots, elaborateRequires, ensuresTags, indexFactPositions, loopBindings, loopInvariantTags, parameterKept, plainParameter,
   requiresTags, type ClauseParameter } from "./bound-annotations.mts";
 import { namesView } from "./library-types.mts";
-import { aliasMeaning, definitionKey, recordShape } from "./named-record.mts";
+import { aliasMeaning, clauseParameterWithRecords, definitionKey, elaboratePreconditionWithRecords, recordShape } from "./named-record.mts";
 import { isImport, isTypeAlias } from "./syntax.mts";
 
 /** The declarator `d` of a pattern, the statement `node` holds it, lowered
@@ -2259,15 +2259,7 @@ export function functionDecl(this: Gate, node: FunctionDeclaration, signature: F
  * refused. */
 export function precondition(gate: Gate, clauses: readonly string[],
     parameters: readonly { name: string; type: TypeTerm | undefined }[], receiver: boolean): Modifies<{ values: "any"; spines: "grow" }, IndexFact[] | string> {
-  // A precondition is read at the call's entry, where `old(p)` is `p`: the
-  // entry's position of a name is its own.
-  const named = parameters.map(({ name, type }, i): ClauseParameter =>
-    ({ ...clauseParameter(gate, name, receiver ? i : i + 1, type), entry: receiver ? i : i + 1 }));
-  const elaborated = elaborateRequires(clauses, named);
-  if ("refused" in elaborated) return `a precondition (\`@requires\`): ${elaborated.refused}`;
-  if (!receiver && elaborated.facts.some(f => indexFactPositions(f).includes(0)))
-    return "a precondition (`@requires`) names the receiver, which the function does not declare";
-  return elaborated.facts;
+  return elaboratePreconditionWithRecords(gate.namedRecords(), clauses, parameters, receiver);
 }
 
 /** Written normal-return facts, over the result and unchanged parameter
@@ -2345,68 +2337,8 @@ function loopInvariant(gate: Gate, loop: ts.Statement): LoopInvariant | null {
  * tags a guard excludes of it (`withoutTags`), an optional field read where
  * `undefined` is excluded of it or, at the path's end, where `optionalLast`
  * (ARITHMETIC.md, "Guarded clauses"). */
-function unwrapTypeAlias(gate: Gate, t: TypeTerm, depth: number = 0): TypeTerm {
-  if (depth > 16 || t.k !== "reference" || namesView(t)) return t;
-  const records = gate.namedRecords();
-  if (records === null) return t;
-  try {
-    const meaning = aliasMeaning(t, records, (): never => { throw new UnresolvedField(); });
-    return meaning === "record" ? t : unwrapTypeAlias(gate, meaning, depth + 1);
-  } catch (e) {
-    if (e instanceof UnresolvedField) return t;
-    throw e;
-  }
-}
-
 function clauseParameter(gate: Gate, name: string, position: number, type: TypeTerm | undefined): ClauseParameter {
-  return {
-    name,
-    position,
-    at: (path, excluded = () => [], optionalLast = false) => {
-      let t: TypeTerm | null = type === undefined ? null : withoutTags(unwrapTypeAlias(gate, type), excluded(0));
-      for (const [i, f] of path.entries()) {
-        if (t === null) break;
-        const out = excluded(i + 1);
-        const field = fieldType(gate, t, f, 0, out.includes("undefined") || (optionalLast && i === path.length - 1));
-        t = field === null ? null : withoutTags(unwrapTypeAlias(gate, field), out);
-      }
-      if (t !== null) t = unwrapTypeAlias(gate, t);
-      return t === null ? null : t.k === "array" ? "array" : namesView(t) ? "view"
-        : t.k === "atom" && t.name === "string" ? "string" : integral(gate, t) ? "int" : "other";
-    },
-  };
-}
-
-/** Whether every value of a type is a safe integer: each arm of the type,
- * an alias followed to its equation, is the verifier's `SafeInt` or a
- * numeric literal that is a safe integer (the clause `int` and the literals
- * at most it, `PositiveRules`). */
-function integral(gate: Gate, t: TypeTerm, depth: number = 0): boolean {
-  if (depth > 16) return false;
-  if (t.k === "atom") return t.name === "safeInt";
-  if (t.k === "literal") return t.name === "number" && Number.isSafeInteger(Number(t.text));
-  if (t.k === "union") return t.parts.length > 0 && t.parts.every(p => integral(gate, p, depth + 1));
-  if (t.k === "reference") {
-    const records = gate.namedRecords();
-    if (records === null) return false;
-    try {
-      const meaning = aliasMeaning(t, records, (): never => { throw new UnresolvedField(); });
-      return meaning !== "record" && integral(gate, meaning, depth + 1);
-    } catch (e) {
-      if (e instanceof UnresolvedField) return false;
-      throw e;
-    }
-  }
-  return false;
-}
-
-/** A type without the parts a guard's failed test excludes: the arms of a
- * union naming `null` or `undefined`, as the tags list. */
-function withoutTags(t: TypeTerm, tags: readonly GuardTag[]): TypeTerm {
-  if (tags.length === 0 || t.k !== "union") return t;
-  const parts = t.parts.filter(p => !(p.k === "atom" && (p.name === "null" || p.name === "undefined") &&
-    tags.includes(p.name)) && !(p.k === "literal" && (p.name === "true" || p.name === "false") && tags.includes(p.name)));
-  return parts.length === 1 ? parts[0] ?? t : { ...t, parts };
+  return clauseParameterWithRecords(gate.namedRecords(), name, position, type);
 }
 
 /** A function declaration's type invariants (`@invariant`;

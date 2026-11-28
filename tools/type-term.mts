@@ -5,7 +5,7 @@
 import * as ts from "typescript/unstable/ast";
 import type { Identifier, Node, SourceFile, TypeAliasDeclaration, TypeElement, TypeNode, TypeReferenceNode } from "typescript/unstable/ast";
 import type { Span } from "./span.mts";
-import { statesTag } from "./bound-annotations.mts";
+import { clauseParameterName, functionTypeRequiresTags, statesTag } from "./bound-annotations.mts";
 import { childrenOf, isTypeAlias, unparenthesized } from "./syntax.mts";
 import type { ClosedFootprint, PropertyKey, ResolutionSlots, TypeTerm } from "./declaration-types.mts";
 import { withPromise, footprintEffect, ordinaryEffect, promiseEffect, sameEffect } from "./type-graph.mts";
@@ -305,6 +305,11 @@ export type TermScope = {
   /** Call-site-instantiated contract for a generic method whose signature or bounds
    * mention computed/mapped forms over its own type parameters. */
   computedMethod?: ComputedMethodHook;
+  /** Elaborates `@requires` clauses written on a function type node (or its
+   * enclosing type alias / parameter declaration) onto its signatures. */
+  functionRequires?: (node: ts.FunctionTypeNode, clauses: readonly string[],
+    forms: Extract<TypeTerm, { k: "function" }>[], paramNames: readonly string[],
+    hasReceiver: boolean) => Extract<TypeTerm, { k: "function" }>[];
 };
 
 /** The hooks of a scope its readers pass on or implement apart from it:
@@ -582,12 +587,30 @@ function readTypeTerm(scope: TermScope, node: TypeNode | undefined, at: Node | n
     // A rest admitting no argument list, `(...args: never) => R`: no call
     // is possible, and the type is every value with call code.
     const typeParameters = node.typeParameters;
+    const reqClauses = scope.functionRequires ? functionTypeRequiresTags(node) : [];
     const last = node.parameters[node.parameters.length - 1];
     if (!typeParameters?.length && last?.dotDotDotToken && last.type) {
       const rest = typeTerm(scope, last.type, last);
-      if (rest.k === "atom" && rest.name === "never") return atom("function");
+      if (rest.k === "atom" && rest.name === "never") {
+        if (reqClauses.length > 0)
+          scope.fail(node, "a precondition (`@requires`) on a function type with a rest parameter");
+        return atom("function");
+      }
     }
-    if (!typeParameters?.length) return oneTerm(signatures(scope, node.parameters, node.type, node, span), span);
+    if (!typeParameters?.length) {
+      let forms = signatures(scope, node.parameters, node.type, node, span);
+      if (reqClauses.length > 0 && scope.functionRequires) {
+        if (node.parameters.some(p => !clauseParameterName(p)))
+          scope.fail(node, "a precondition (`@requires`) on a function type whose parameters are not named, or one with a rest parameter");
+        const head = node.parameters[0];
+        const hasReceiver = !!head && ts.isIdentifier(head.name) && head.name.text === "this";
+        const paramNames = node.parameters.map(p => ts.isIdentifier(p.name) ? p.name.text : "");
+        forms = scope.functionRequires(node, reqClauses, forms, paramNames, hasReceiver);
+      }
+      return oneTerm(forms, span);
+    }
+    if (reqClauses.length > 0)
+      scope.fail(node, "a precondition (`@requires`) on a generic function type is outside the fragment");
     // A generic function type, `<A>(x: A) => R`, in a declaration or an
     // annotation, is a scheme whose signatures take any receiver, or the one
     // a `this` parameter states.

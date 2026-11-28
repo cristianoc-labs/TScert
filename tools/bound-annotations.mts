@@ -107,6 +107,23 @@ export function closureRequiresTags(node: ts.Node): string[] {
   return [...new Set([...own, ...requiresTags(file.text.slice(owner.pos, owner.getStart(file)))])];
 }
 
+/** The leading JSDoc `@requires` tags of a function type node, its enclosing
+ * type alias declaration (when the function type is the alias's body), or its
+ * enclosing parameter declaration (when the function type is the parameter's
+ * type annotation). */
+export function functionTypeRequiresTags(node: ts.FunctionTypeNode): string[] {
+  const file = node.getSourceFile();
+  const own = requiresTags(file.text.slice(node.pos, node.getStart(file)));
+  let owner: ts.Node = node;
+  while (ts.isParenthesizedTypeNode(owner.parent)) owner = owner.parent;
+  const parent = owner.parent;
+  const extra = (ts.isTypeAliasDeclaration(parent) && parent.type === owner) ||
+      (ts.isParameterDeclaration(parent) && parent.type === owner)
+    ? requiresTags(file.text.slice(parent.pos, parent.getStart(file)))
+    : [];
+  return [...new Set([...extra, ...own])];
+}
+
 /** The text of each `@invariant` tag in the last leading JSDoc comment. */
 export function invariantTags(trivia: string): string[] {
   return tagsOf(trivia, "invariant");

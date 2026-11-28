@@ -1797,9 +1797,17 @@ def constructCallee (F : Ty Tree) (typeArgs : List Json) (internal : Bool) : Com
     return { fixed := L.map (·.withReceiver [Labels.undef]), rests := S.map (·.withReceiver [Labels.undef]), construct := true }
   | _ => throw "a construction of a value of no construct signature"
 
+/-- The fixed call signatures of a callable type, stripping `null`/`undefined`
+union arms so optional callback parameters (`cb?: Visitor`) supply contextual
+parameter types and preconditions to closure arguments. -/
+def callableSigsOf (G : PositiveGraphs.NormalGraph Tree) (P : Ty Tree) : List (CallEffects.Arrow (Ty Tree)) :=
+  match (PositiveRules.expand G P).filter (fun | .undef | .nul => false | _ => true) with
+  | [.arrs L _] | [.callable _ _ L _ _] => L
+  | _ => []
+
 /-- The signature of a callable type taking the most parameters. -/
 def widestOf (G : PositiveGraphs.NormalGraph Tree) (P : Ty Tree) : Option (CallEffects.Arrow (Ty Tree)) :=
-  (ProgramTyping.callSigs G P).foldl (fun (best : Option (CallEffects.Arrow (Ty Tree))) a =>
+  (callableSigsOf G P).foldl (fun (best : Option (CallEffects.Arrow (Ty Tree))) a =>
     match best with
     | some b => if Nat.blt b.arguments.length a.arguments.length then some a else some b
     | none => some a) none
@@ -5220,7 +5228,7 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
   -- count admits.
   -- The signature taking the most parameters of a callback parameter.
   let widest (P : Ty Tree) : Option (CallEffects.Arrow (Ty Tree)) :=
-    (ProgramTyping.callSigs G P).foldl (fun (best : Option (CallEffects.Arrow (Ty Tree))) a =>
+    (callableSigsOf G P).foldl (fun (best : Option (CallEffects.Arrow (Ty Tree))) a =>
       match best with
       | some b => if Nat.blt b.arguments.length a.arguments.length then some a else some b
       | none => some a) none
@@ -5678,9 +5686,13 @@ partial def walkLambda (env : Env) (e : Expr) (sig : Option (CallEffects.Arrow (
   -- result is a proposal checked at each body return.
   let R := written <|> R
   let forced := (← get).force.contains "literals"
+  -- A closure without its own `@requires` inherits the precondition of its
+  -- contextual signature (for example a callback parameter's function type).
+  let ctxSig := sig <|> ctx.bind (widestOf G)
+  let effPre := if requires.isEmpty then (ctxSig.map (·.effect.pre)).getD [] else requires
   -- A written effect (`Modifies<…>`) is the one it states.
-  let kept := match stated with | some s => s.effect requires | none => { kept with pre := requires }
-  let changed := match stated with | some s => s.effect requires | none => { changed with pre := requires }
+  let kept := match stated with | some s => s.effect effPre | none => { kept with pre := effPre }
+  let changed := match stated with | some s => s.effect effPre | none => { changed with pre := effPre }
   -- A generic closure: at the scheme its annotations state, its body walked
   -- with each binder a rigid row (`Scheme.closureRows`), where that scheme's
   -- effect covers its body's.
@@ -5723,8 +5735,8 @@ partial def walkLambda (env : Env) (e : Expr) (sig : Option (CallEffects.Arrow (
         else
           let bounded := Footprints.Footprint.boundBelow [] a.effect.schema.exceptional.frame != .top
           pure { a with result := R, effect := match stated with
-            | some s => if bounded then s.effect requires else (s.effect requires).throwUnbounded
-            | none => { proposal bounded with pre := requires } }
+            | some s => if bounded then s.effect effPre else (s.effect effPre).throwUnbounded
+            | none => { proposal bounded with pre := effPre } }
       -- Any other literal at its own parameters and written receiver (a
       -- method's `this`), else a receiver admitting every value.
       | none => do pure ⟨← match thisTy with

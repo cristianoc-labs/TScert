@@ -264,7 +264,7 @@ by subtyping; or a scheme row's variadic signatures. -/
     | .ctor _ => "construct signature claim is outside the source annotation"
     | _ => "closure signature claim is outside the source annotation"
   for row in rows do
-    if !CallEffects.preCovers row.effect.pre requires then
+    if !requires.isEmpty && !CallEffects.preCovers row.effect.pre requires then
       throw (locatedRefusal T pos .bindingAnnotation "closure claim strengthens its written precondition")
     if arity > row.arguments.length then throw (locatedRefusal T pos .bindingAnnotation reason)
     for (D, B) in (row.arguments.take arity).zip sourceDs do
@@ -320,7 +320,8 @@ by subtyping; or a scheme row's variadic signatures. -/
     let some written := ret | throw (locatedRefusal T pos .bindingAnnotation reason)
     let R ← lower (Fragment.callableType written)
     let T ← table
-    let some row := rows.find? (fun r => r.effect.covers (s.effect requires) && r.arguments.length == arity)
+    let some row := rows.find? (fun r =>
+        r.effect.covers (s.effect (if requires.isEmpty then r.effect.pre else requires)) && r.arguments.length == arity)
       | throw (locatedRefusal T pos .bindingAnnotation reason)
     requireWithin T pos .bindingAnnotation Rsource row.receiver reason
     for (D, B) in row.arguments.zip sourceDs do

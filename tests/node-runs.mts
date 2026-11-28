@@ -129,6 +129,12 @@ assert.equal(runExample("invalid-bounds-pattern-map-invariant", '(poison("x"), t
 
 assert.equal(runExample("invalid-closure-precondition-call", "typeof broken([1])"), "undefined",
   "a local arrow called at the length reads an absent element");
+assert.equal(runExample("invalid-callback-type-requires-call", "typeof broken([1], (xs, i) => xs[i])"), "undefined",
+  "calling a callback past its callback type's precondition reads an absent element");
+assert.equal(runExample("invalid-callback-type-requires-body", "typeof broken([1])"), "undefined",
+  "a callback body reading past its callback type's precondition reads an absent element");
+assert.equal(runExample("invalid-callback-type-requires-weaken", "typeof broken([1])"), "undefined",
+  "passing a guarded callback where an unguarded callback is expected reads an absent element");
 
 assert.equal(runExample("invalid-table-constant-stride", "typeof lastCell(new Uint8Array(28), 1)"), "undefined",
   "a row start at the length does not bound its last cell");

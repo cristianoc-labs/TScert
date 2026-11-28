@@ -40,7 +40,7 @@ import { fieldOf, messageOf, passToolFailure, toolFailureOf, toolFailureText, ty
 import { childOf, isImport, isStatic, nameOf, isTypeAlias, namedAccess } from "./syntax.mts";
 import { enclosingBinders } from "./computed-types.mts";
 // named-record.mts reads a named type's record shape, which a mapped type over it maps.
-import { aliasMeaning, definitionKey, deferredInAst, deferredInModule, recordShape, settleTerm, type NamedRecords } from "./named-record.mts";
+import { aliasMeaning, definitionKey, deferredInAst, deferredInModule, elaboratePreconditionWithRecords, recordShape, settleTerm, type NamedRecords } from "./named-record.mts";
 // declaration-graph.mts collects the declarations the source reaches: the declaration document the Fragment carries for Lean to lower.
 import { collectDeclarations, expressionAt, libraryArguments, libraryTerm, declarationSpanOf, rootedAtModule, tsconfigOf, type Answered,
   type BlockType, type LibraryType, type SeenDiagnostic }
@@ -756,6 +756,15 @@ export class Gate {
       // `Dense`, likewise.
       dense: node => this.standardDense && ts.isIdentifier(node.typeName) && node.typeName.text === "Dense" &&
         !this.hasTypeParam("Dense") && !this.blockTypeAt(node) && !this.declaredTypes.has("Dense"),
+      functionRequires: (fnNode, clauses, forms, paramNames, hasReceiver) => {
+        const [firstForm] = forms;
+        if (!firstForm) return forms;
+        const paramTypes = hasReceiver ? [firstForm.receiver ?? undefined, ...firstForm.params] : firstForm.params;
+        const pre = elaboratePreconditionWithRecords(this.namedRecords(), clauses,
+          paramNames.map((name, i) => ({ name, type: paramTypes[i] })), hasReceiver);
+        if (typeof pre === "string") this.fail(fnNode, pre);
+        return forms.map(f => ({ ...f, effect: withConditions(f.effect, pre, []) }));
+      },
       associatedAlias: node => ts.isIdentifier(node.typeName) && !this.hasTypeParam(node.typeName.text) &&
           !this.blockTypeAt(node)
         ? this.resolutionAliases.get(node.typeName.text) ?? null : null,
