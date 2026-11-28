@@ -471,12 +471,51 @@ def openUnbounded (f : FilePlans) (i : Nat) : Bool :=
   | some (.ok (.graph _ _ r)) => !r.fresh && r.regional.isNone
   | _ => false
 
+/-- The implications listed in `given` for unit `u`, as `(label, test, target)`. -/
+private def implicationsIn («given» : Option (Std.HashMap String Json)) (u : String) :
+    List (Nat × Nat × Nat) :=
+  match given.bind (·.get? u) with
+  | none => []
+  | some line =>
+    match ((line.getObjVal? "graph").bind Json.getArr?).toOption with
+    | none => []
+    | some rows =>
+      rows.toList.flatMap fun row =>
+        match (row.getObjValAs? Nat "label").toOption,
+            ((row.getObjVal? "implies").bind Json.getArr?).toOption with
+        | some l, some imps =>
+          imps.toList.filterMap fun x => do
+            let a ← (x.getObjValAs? Nat "test").toOption
+            let b ← (x.getObjValAs? Nat "target").toOption
+            pure (l, a, b)
+        | _, _ => []
+
+/-- The head candidates and implications dropped while settling member `i`
+from `(orig, origGiven)` to `(settled, settledGiven)`. -/
+private def settledDropsOf (orig settled : FilePlans) (origGiven settledGiven : Option (Std.HashMap String Json))
+    (i : Nat) : SettledDrops :=
+  let origCands : List (Nat × List HeapKnowledge.Candidate) := match orig.plans[i]? with
+    | some (.ok (.graph _ _ r)) => r.candidates
+    | _ => []
+  let settledCands : List (Nat × List HeapKnowledge.Candidate) := match settled.plans[i]? with
+    | some (.ok (.graph _ _ r)) => r.candidates
+    | _ => []
+  let candDrops := origCands.filterMap fun (l, cs) =>
+    let kept := (settledCands.filter (·.1 == l)).flatMap (·.2)
+    let dropped := cs.filter (!kept.contains ·)
+    if dropped.isEmpty then none else some (l, dropped)
+  let u := orig.fr.unitId i
+  let settledImps := implicationsIn settledGiven u
+  let implDrops := (implicationsIn origGiven u).filter (!settledImps.contains ·)
+  (candDrops, implDrops)
+
 /-- Member `i`'s plans and given lines settled with its footprint open, as
 `passGroupMode8` settles them (`inferredSettle`'s runs and next states),
 each run reporting its visits' records (`passMember`'s `grading`),
 then its interface from its steps there: from the last run's, where that
-run walked its graph with no bound. -/
-def settledInterface (f : FilePlans) (fuel : Nat) (i : Nat) : Option Established :=
+run walked its graph with no bound. Also returns the proposals dropped
+during settling (`SettledDrops`). -/
+def settledInterface (f : FilePlans) (fuel : Nat) (i : Nat) : Option Established × SettledDrops :=
   let f := openAt f i
   let group := f.fr.group i
   let given := some (f.computedGiven {} false false none group)
@@ -509,15 +548,17 @@ def settledInterface (f : FilePlans) (fuel : Nat) (i : Nat) : Option Established
       | .error _ => (none, none))
     (fun (res : Option (String × Option (Nat × List HeapKnowledge.Candidate)) ×
           Option (Option (Array SinglePass.VisitRecord × Nat))) => res.1)
-    (fun (g : FilePlans) gv w => g.inferredNextAll fuel false [] gv i w)
+    (fun runs (g : FilePlans) gv w => g.inferredNextAll fuel false [] gv i w (diagnose := runs % 2 == 0))
     (4 * heads + 3) f given [] 0 0
-  SinglePass.work "propose: member interface" (f.fr.workItem i) fun _ =>
+  let drops := settledDropsOf f s.state given s.given i
+  let est := SinglePass.work "propose: member interface" (f.fr.workItem i) fun _ =>
     match s.last.2 with
     -- (the last run's walk with no bound refused: the walk `interface`
     -- would make is that walk, so the pass establishes nothing)
     | some none => none
     | some (some (gs, v)) => interface s.state fuel i s.given (some gs) v
     | none => interface s.state fuel i s.given none 0
+  (est, drops)
 
 /-- The search depth of a proposal's runs: the pipeline's
 (`pipeline/verify-source.mts`, `searchDepth`), which every check is given. -/
@@ -538,7 +579,7 @@ def written (f : Fragment.Fn) : Option SourceElaboration.ClassSummary :=
 /-- Inference at one fixed front and member planner, shared across groups
 and proposal rounds. The index selects a member and list equality checks every
 ordered stand-in, including its normal and exceptional effects. -/
-abbrev RoundAnswers := Std.HashMap Nat (List (List StandIn × Option Established))
+abbrev RoundAnswers := Std.HashMap Nat (List (List StandIn × Option Established × SettledDrops))
 
 structure RoundState (σ : Type) where
   answers : RoundAnswers := {}
@@ -571,7 +612,7 @@ With `results` (`--force-proposals`, the adversarial proposal), each returned
 function's footprint keep/keep. -/
 @[nospecialize] def proposeOne {σ : Type} (fr : Front) (controls : List String) (force : List String) (prior : List StandIn)
     (found : List StandIn) (planOf : List StandIn → String → StateM σ (Except String FilePlans)) (i : Nat) (f : Fragment.Fn) :
-    StateM (RoundState σ) (Option StandIn) := do
+    StateM (RoundState σ) (Option StandIn × SettledDrops) := do
   let cycle := (fr.group i).filterMap fun j => match fr.units[j]? with
     | some (g, _, none) => if j != i && (fr.group i).length > 1 then some g.name else none
     | _ => none
@@ -584,30 +625,34 @@ function's footprint keep/keep. -/
       | some p, _ => some p
       | none, some S => some { name := nm, summary := S }
       | none, none => some { name := nm }
-  let establish (own : Option StandIn) : StateM (RoundState σ) (Option Established) := do
+  let establish (own : Option StandIn) : StateM (RoundState σ) (Option Established × SettledDrops) := do
     let inputs := reads own
     let state ← get
     let previous := state.answers.getD i []
-    if let some (_, answer) := previous.find? (·.1 == inputs) then return answer
+    if let some (_, answer, drops) := previous.find? (·.1 == inputs) then return (answer, drops)
     let (planned, planning) := (planOf inputs f.name).run state.planning
-    let answer := SinglePass.work "propose: establish" (fr.nameItem f.name) fun _ => do
-      let fp ← planned.toOption
-      let j ← (List.range fp.fr.units.length).find? fun j => match fp.fr.units[j]? with
-        | some (g, _, none) => g.name == f.name && g.namePos == f.namePos
-        | _ => false
-      settledInterface fp proposalDepth j
-    set (σ := RoundState σ) { answers := state.answers.insert i ((inputs, answer) :: previous), planning }
-    return answer
+    let (answer, drops) : Option Established × SettledDrops := SinglePass.work "propose: establish" (fr.nameItem f.name) fun _ =>
+      match planned.toOption with
+      | none => (none, ([], []))
+      | some fp =>
+        match (List.range fp.fr.units.length).find? fun j => match fp.fr.units[j]? with
+          | some (g, _, none) => g.name == f.name && g.namePos == f.namePos
+          | _ => false with
+        | none => (none, ([], []))
+        | some j => settledInterface fp proposalDepth j
+    set (σ := RoundState σ) { state with answers := state.answers.insert i ((inputs, answer, drops) :: previous), planning }
+    return (answer, drops)
   -- A written effect fixes `summary` to `S`; `establish` can only contribute a
   -- returned function's footprint, which `resultWithFootprint` rejects unless
   -- `f.ret` is a function type whose signatures state no effect.
   let canReturnFn := (resultWithFootprint fr.d.types f.ret keepAll).isOk
-  let infer : StateM (RoundState σ) (Option Established) := do
+  let infer : StateM (RoundState σ) (Option Established × SettledDrops) := do
     if let some S := written f then
       if !canReturnFn then
-        pure (some { summary := S, result := .top, visits := 0 })
+        pure (some { summary := S, result := .top, visits := 0 }, ([], []))
       else do
-        return (← establish (some { name := f.name, summary := S })).map fun got => { got with summary := S }
+        let (got, drops) ← establish (some { name := f.name, summary := S })
+        return (got.map fun got => { got with summary := S }, drops)
     else if (fr.mentions i).contains f.name then do
       -- A recursion assumption, per exit, found by a bounded search: first
       -- both exits keeping everything; kept where each exit of what the
@@ -618,19 +663,24 @@ function's footprint keep/keep. -/
       -- not stop raises a component of an exit's bound, at most 4 raises
       -- for each of the 3 components of the 2 exits.)
       let mut assumed : SourceElaboration.ClassSummary := .ofFormat keepAll true
+      let mut lastDrops : SettledDrops := ([], [])
       for _ in List.range 25 do
-        match ← establish (some { name := f.name, summary := assumed }) with
-        | none => return none
+        let (got, drops) ← establish (some { name := f.name, summary := assumed })
+        lastDrops := drops
+        match got with
+        | none => return (none, lastDrops)
         | some got =>
           if got.summary.within assumed then
-            return some { got with summary := assumed }
+            return (some { got with summary := assumed }, lastDrops)
           assumed := assumed.choice got.summary
-      return none
+      return (none, lastDrops)
     else establish none
-  return (← infer).map fun got =>
+  let (r, drops) ← infer
+  return (r.map fun got =>
     let R := if force.contains "results" then keepAll else got.result
     let R := if (resultWithFootprint fr.d.types f.ret R).isOk then R else .top
-    { name := f.name, summary := got.summary, resultFootprint := R, returnAlias := got.returnAlias }
+    { name := f.name, summary := got.summary, resultFootprint := R, returnAlias := got.returnAlias },
+    drops)
 
 /-- Postorder over a finite graph with at most `size` vertices and
 `size²` edges. A completed dependency terminates that path. -/
@@ -659,12 +709,13 @@ unit reaches, callees first (`calleesFirst`; async functions `top` by the
 language, stand-ins at their controls' footprints), proposed by
 `proposeOne`; a function `known` names taken as known (`none`: nothing
 proposed, read at its written effect or `top`). Every function proposed
-and known, with its proposal. -/
+and known, with its proposal and the settled drops recorded during proposal. -/
 @[nospecialize] def proposals {σ : Type} (fr : Front) (order : List Nat) (standIns : StandIns) (force : List String) (prior : List StandIn)
     (planOf : List StandIn → String → StateM σ (Except String FilePlans)) (known : List (String × Option StandIn) := []) :
-    StateM (RoundState σ) (List (String × Option StandIn)) := do
+    StateM (RoundState σ) (List (String × Option StandIn) × Std.HashMap String SettledDrops) := do
   let controls := standIns.functions.map (·.name)
   let mut out : List (String × Option StandIn) := []
+  let mut dropped : Std.HashMap String SettledDrops := {}
   for i in order do
     let some (f, _, none) := fr.units[i]? | continue
     if f.async || controls.contains f.name || out.any (·.1 == f.name) then continue
@@ -672,9 +723,11 @@ and known, with its proposal. -/
       out := out ++ [(f.name, k)]
       continue
     let found := out.filterMap (·.2)
-    let got ← proposeOne fr controls force prior found planOf i f
+    let (got, drops) ← proposeOne fr controls force prior found planOf i f
+    if !drops.1.isEmpty || !drops.2.isEmpty then
+      dropped := dropped.insert f.name drops
     out := out ++ [(f.name, got)]
-  return out
+  return (out, dropped)
 
 end PassProposals
 
