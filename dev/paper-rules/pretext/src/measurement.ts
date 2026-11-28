@@ -687,10 +687,10 @@ export const noExtraSpacings: Dense<number[]> = []
 // for each prefix new to the font, which WebKit shapes each time, since it keeps no width
 // measured under a letter spacing (TextMeasurementCache.h:165-167). Under a context that
 // takes no letterSpacing every grapheme takes one.
-export function getExtraSpacings(seg: string, measurement: FontMeasurement): Effects<{ fields: "any"; "@state": "any" }, Dense<number[]>> {   // PAPER: annotation
-  if (!measurement.state.takesLetterSpacing) return noExtraSpacings
-  const ends = new Int32Array(seg.length)
-  const count = findGraphemeEnds(getEngineProfile().graphemeTable, seg, 0, seg.length, ends)
+/** @requires safeInteger(count) && 0 <= count && count <= ends.length
+ *  @ensures result === null || result.length === count */
+function computeExtraSpacings(seg: string, ends: Int32Array, count: number, measurement: FontMeasurement): Effects<{ fields: "any"; "@state": "any" }, Dense<number[]> | null> {   // PAPER: annotation
+  if (!measurement.state.takesLetterSpacing) return null
   const prefixes = count <= MAX_PREFIX_FIT_GRAPHEMES
   const counts = measurement.glyphCounts
   // The font's context once Canvas is asked, under the counting spacing from then on, so
@@ -723,7 +723,14 @@ export function getExtraSpacings(seg: string, measurement: FontMeasurement): Eff
   } finally {
     if (context !== null) context.letterSpacing = measurement.letterSpacing
   }
-  return extras ?? noExtraSpacings
+  return extras
+}
+
+export function getExtraSpacings(seg: string, measurement: FontMeasurement): Effects<{ fields: "any"; "@state": "any" }, Dense<number[]>> {   // PAPER: annotation
+  if (!measurement.state.takesLetterSpacing) return noExtraSpacings
+  const ends = new Int32Array(seg.length)
+  const count = findGraphemeEnds(getEngineProfile().graphemeTable, seg, 0, seg.length, ends)
+  return computeExtraSpacings(seg, ends, count, measurement) ?? noExtraSpacings
 }
 
 // The lookup internalizes seg, and a string V8 hashes for the first time there gets a one-byte
@@ -1216,8 +1223,11 @@ export function getCorrectedSegmentWidth(seg: string, metrics: SegmentMetrics, m
   return metrics.width - metrics.emojiCount * emojiCorrection
 }
 
-/** @ensures result.advances === null || 1 <= result.advances.length
- *  @ensures result.advances === null || result.lineStartExtras === null || result.advances.length <= result.lineStartExtras.length */
+/** @requires graphemeEnds === null || (0 <= graphemeCount && graphemeCount <= graphemeEnds.length)
+ *  @ensures result.advances === null || 1 <= result.advances.length
+ *  @ensures result.advances === null || result.lineStartExtras === null || result.advances.length <= result.lineStartExtras.length
+ *  @ensures result.advances === null || graphemeEnds === null || result.advances.length === graphemeCount
+ *  @ensures result.advances === null || metrics.extraSpacings === null || metrics.extraSpacings.length <= result.advances.length */
 export function getSegmentFit(
   seg: string,
   metrics: SegmentMetrics,
@@ -1226,7 +1236,9 @@ export function getSegmentFit(
   mode: BreakableFitMode,
   // When metrics measured seg together with one following U+0020, the width of
   // that space alone. The last grapheme then keeps its kerning with the space.
-  followingSpaceWidth: number | null = null,
+  followingSpaceWidth: number | null,
+  graphemeEnds: Int32Array | null,
+  graphemeCount: SafeInt,
 ): Effects<{ fields: "any"; views: "grow"; "@state": "any" }, SegmentFit> {   // PAPER: annotation
   // PAPER: workaround (map-type-invariant): re-check cached SegmentFit bounds because reading `metrics.fit` from `Map<string, SegmentMetrics>` does not assume `SegmentFit` field invariants (`source ensures refusal` on `return metrics.fit`)
   const cached = metrics.fit
@@ -1234,11 +1246,17 @@ export function getSegmentFit(
     const cachedAdvances = cached.advances
     if (cachedAdvances === null) return cached
     const cachedExtras = cached.lineStartExtras
-    if (cachedAdvances.length >= 1 && (cachedExtras === null || cachedAdvances.length <= cachedExtras.length)) return cached
+    const cachedExtraSpacings = metrics.extraSpacings
+    if (
+      cachedAdvances.length >= 1 &&
+      (cachedExtras === null || cachedAdvances.length <= cachedExtras.length) &&
+      (graphemeEnds === null || cachedAdvances.length === graphemeCount) &&
+      (cachedExtraSpacings === null || cachedExtraSpacings.length <= cachedAdvances.length)
+    ) return cached
   }
   const profile = getEngineProfile()
-  const ends = new Int32Array(seg.length)
-  const count = findGraphemeEnds(profile.graphemeTable, seg, 0, seg.length, ends)
+  const ends = graphemeEnds !== null ? graphemeEnds : new Int32Array(seg.length)
+  const count = graphemeEnds !== null ? graphemeCount : findGraphemeEnds(profile.graphemeTable, seg, 0, seg.length, ends)
   if (count <= 1) return metrics.fit = { mode, advances: null, lineStartExtras: null }
   let advances: Dense<number[]>
   let lineStartExtras: Dense<number[]> | null = null
@@ -1262,8 +1280,9 @@ export function getSegmentFit(
       pairs = count > MAX_PREFIX_FIT_GRAPHEMES || addUpTo(advances, width)
       if (!pairs) advances = measureFitAdvances(seg, ends, count, 'segment-prefixes', metrics, measurement, emojiCorrection, followingSpaceWidth)
       lineStartExtras = [0]
-      /** @invariant safeInteger(count) && safeInteger(i) && 1 <= i && i <= count && alone.length === count && advances.length === count
-       *  @invariant lineStartExtras === null || lineStartExtras.length === i */
+      /** @invariant safeInteger(count) && safeInteger(i) && 1 <= i && i <= count && 2 <= count && count <= ends.length && alone.length === count && advances.length === count
+       *  @invariant lineStartExtras === null || lineStartExtras.length === i
+       *  @invariant graphemeEnds === null || count === graphemeCount */
       for (let i = 1; i < count; i++) lineStartExtras.push(alone[i]! - advances[i]!)
     }
   } else {
@@ -1285,7 +1304,8 @@ export function getSegmentFit(
     const kernings = getFontKanaKerning(measurement)
     if (kernings !== null) {
       /** @invariant safeInteger(count) && safeInteger(g) && 1 <= g && g <= count && 2 <= count && count <= ends.length && advances.length === count
-       *  @invariant lineStartExtras === null || lineStartExtras.length === count */
+       *  @invariant lineStartExtras === null || lineStartExtras.length === count
+       *  @invariant graphemeEnds === null || count === graphemeCount */
       for (let g = 1; g < count; g++) {
         const kerning = getKanaKerning(seg, pairs && g > 1 ? ends[g - 2]! : 0, ends[g - 1]!, measurement, kernings)
         if (kerning > 0) {
@@ -1298,7 +1318,23 @@ export function getSegmentFit(
       }
     }
   }
-  return metrics.fit = { mode, advances, lineStartExtras }
+  if (metrics.extraSpacings === null || metrics.extraSpacings.length <= count) {
+    const fit: SegmentFit = { mode, advances, lineStartExtras }
+    metrics.fit = fit
+    return fit
+  }
+  const recomputed = computeExtraSpacings(seg, ends, count, measurement)
+  if (recomputed !== null) {
+    metrics.extraSpacings = recomputed
+    const fit: SegmentFit = { mode, advances, lineStartExtras }
+    metrics.fit = fit
+    return fit
+  }
+  const empty: Dense<number[]> = []
+  metrics.extraSpacings = empty
+  const fit: SegmentFit = { mode, advances, lineStartExtras }
+  metrics.fit = fit
+  return fit
 }
 
 // Moves the advance of each later letter of a ligature onto the ligature's first letter, in a

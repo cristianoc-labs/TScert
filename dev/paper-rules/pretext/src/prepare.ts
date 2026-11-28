@@ -279,19 +279,28 @@ function spaceSharesScriptRun(text: string, at: number, end: number): Effects<{ 
 // character is a letter of a cursive script; in Blink those whose first character is in a
 // run that resolves to one and isn't a no-break space. A rich item's text starts a run of
 // its own (ENGINE_FOLLOWUPS.md, Letter spacing).
-function getUnspacedGraphemes(text: string, start: number, end: number, graphemeTable: GraphemeTable, useRuns: boolean): Effects<{ "@state": "any" }, number[] | null> {   // PAPER: annotation
-  if (!(Number.isSafeInteger(start) && Number.isSafeInteger(end) && 0 <= start && start <= end && end <= text.length)) return null   // PAPER: workaround (analysis.ts @ensures): TextAnalysis does not prove starts[mi] - ownStart + text.length <= own.length for findGraphemeEnds
-  const ends = new Int32Array(end - start)
-  const count = findGraphemeEnds(graphemeTable, text, start, end, ends)
-  let unspaced: number[] | null = null
-  /** @invariant safeInteger(g) && safeInteger(at) && safeInteger(count) && 0 <= g && g <= count && count <= ends.length */
-  for (let g = 0, at = start; g < count; at = ends[g++]!) {
-    if (at < 0 || at >= text.length) break
+type UnspacedGraphemes = {
+  readonly ends: Int32Array
+  readonly count: number
+  readonly unspaced: Dense<number[]>
+}
+
+/** @ensures safeInteger(result.count) && 0 <= result.count && result.count <= result.ends.length
+ *  @ensures forall k in result.unspaced: safeInteger(result.unspaced[k]) && 0 <= result.unspaced[k] && result.unspaced[k] < result.count */
+function getUnspacedGraphemes(text: string, start: number, end: number, seg: string, graphemeTable: GraphemeTable, useRuns: boolean): Effects<{ "@state": "any" }, UnspacedGraphemes> {   // PAPER: annotation
+  const ends = new Int32Array(seg.length)
+  const count = findGraphemeEnds(graphemeTable, seg, 0, seg.length, ends)
+  const unspaced: Dense<number[]> = []
+  if (!(Number.isSafeInteger(start) && Number.isSafeInteger(end) && 0 <= start && start <= end && end <= text.length)) return { ends, count, unspaced }   // PAPER: workaround (analysis.ts @ensures): TextAnalysis does not prove starts[mi] - ownStart + text.length <= own.length for findGraphemeEnds
+  /** @invariant safeInteger(g) && safeInteger(count) && safeInteger(start) && 0 <= count && 0 <= g && g <= count && count <= ends.length
+   *  @invariant forall k in unspaced: safeInteger(unspaced[k]) && 0 <= unspaced[k] && unspaced[k] < count */
+  for (let g = 0, at = start; g < count; at = start + ends[g++]!) {
+    if (!Number.isSafeInteger(at) || at < 0 || at >= text.length) break
     const joins = !useRuns ? (getScriptFacts(text.codePointAt(at)!) & CURSIVE_LETTER) !== 0
       : readScriptRuns(text, at + 1) === CURSIVE_SCRIPT && text.charCodeAt(at) !== 0xA0
-    if (joins) (unspaced ??= []).push(g)
+    if (joins) unspaced.push(g)
   }
-  return unspaced
+  return { ends, count, unspaced }
 }
 
 // The lists of a rich-inline paragraph's handle that each item's measurement adds its segments
@@ -435,41 +444,55 @@ function sumExtraSpacings(extraSpacings: readonly number[], letterSpacing: numbe
 
 // PAPER: workaround (SinglePass CFG scaling): extracted from measureAnalysisInto's loop to avoid nested loops and branch merges blowing past 60s
 /** @requires 1 <= advances.length
+ *  @requires extraSpacings === null || extraSpacings.length <= advances.length
+ *  @requires unspaced === null || advances.length === _graphemeCount
+ *  @requires unspaced === null || forall k in unspaced: safeInteger(unspaced[k]) && 0 <= unspaced[k] && unspaced[k] < _graphemeCount
  *  @ensures result.length === advances.length */
 function adjustFitAdvances(
   advances: Dense<number[]>,
   followingSpaceKerning: number,
-  extraSpacings: readonly number[],
-  unspaced: number[] | null,
+  extraSpacings: readonly number[] | null,
+  unspaced: Dense<number[]> | null,
+  _graphemeCount: SafeInt,
   letterSpacing: number,
 ): Effects<{}, Dense<number[]>> {   // PAPER: annotation
-  let fitAdvances: Dense<number[]> = advances
+  if (unspaced === null || unspaced.length === 0) {
+    if (followingSpaceKerning === 0 && (letterSpacing === 0 || extraSpacings === null || extraSpacings.length === 0)) return advances
+    const copy = advances.slice()
+    if (followingSpaceKerning !== 0) {
+      const idx = copy.length - 1
+      copy[idx] = copy[idx]! + followingSpaceKerning
+    }
+    if (letterSpacing !== 0 && extraSpacings !== null && extraSpacings.length !== 0) {
+      const es = extraSpacings
+      /** @invariant safeInteger(k) && 0 <= k && copy.length === advances.length && es.length <= advances.length */
+      for (let k = 0; k < es.length; k++) {
+        copy[k] = copy[k]! + es[k]! * letterSpacing
+      }
+    }
+    return copy
+  }
+  const u = unspaced
+  const copy = advances.slice()
   if (followingSpaceKerning !== 0) {
-    const copy = fitAdvances.slice()
     const idx = copy.length - 1
     copy[idx] = copy[idx]! + followingSpaceKerning
-    fitAdvances = copy
   }
-  if (extraSpacings.length !== 0) {
-    const copy = fitAdvances.slice()
-    if (extraSpacings.length > copy.length) throw new RangeError('index')
-    /** @invariant copy.length === advances.length && extraSpacings.length <= copy.length */
-    for (let k = 0; k < extraSpacings.length; k++) {
-      copy[k] = copy[k]! + extraSpacings[k]! * letterSpacing
+  if (letterSpacing !== 0 && extraSpacings !== null && extraSpacings.length !== 0) {
+    const es = extraSpacings
+    /** @invariant safeInteger(k) && 0 <= k && copy.length === advances.length && copy !== u && advances.length === _graphemeCount && es.length <= advances.length
+     *  @invariant forall j in u: safeInteger(u[j]) && 0 <= u[j] && u[j] < _graphemeCount */
+    for (let k = 0; k < es.length; k++) {
+      copy[k] = copy[k]! + es[k]! * letterSpacing
     }
-    fitAdvances = copy
   }
-  if (unspaced !== null) {
-    const copy = fitAdvances.slice()
-    /** @invariant copy.length === advances.length */
-    for (let k = 0; k < unspaced.length; k++) {
-      const idx = unspaced[k]!
-      if (!(Number.isSafeInteger(idx) && 0 <= idx && idx < copy.length)) throw new RangeError('index')
-      copy[idx] = copy[idx]! - letterSpacing
-    }
-    fitAdvances = copy
+  /** @invariant safeInteger(k) && 0 <= k && copy.length === advances.length && copy !== u && advances.length === _graphemeCount
+   *  @invariant forall j in u: safeInteger(u[j]) && 0 <= u[j] && u[j] < _graphemeCount */
+  for (let k = 0; k < u.length; k++) {
+    const idx = u[k]!
+    copy[idx] = copy[idx]! - letterSpacing
   }
-  return fitAdvances
+  return copy
 }
 
 // A text segment's width as measured: alone, or together with the following space less
@@ -711,8 +734,7 @@ function measureAnalysisInto(
     let fitTextMetrics: SegmentMetrics | null = null
     let fitFollowingSpaceTail: string | null = null
     let fitFollowingSpaceKerning = 0
-    let fitExtraSpacings: readonly number[] = noExtraSpacings
-    let fitUnspaced: number[] | null = null
+    let checkCursive = false
     switch (kind) {
       case TEXT: {
         // A control the engine hides takes no advance, only letter spacing.
@@ -762,16 +784,14 @@ function measureAnalysisInto(
         // a break inside the segment falls by, and one whose glyphs WebKit gives more or
         // fewer takes the difference (EngineProfile's letterSpacesGlyphs), in text of its
         // complex path.
-        let unspaced: number[] | null = null
-        let extraSpacings = noExtraSpacings
         if (hasLetterSpacing) {
-          spacingGraphemeCount = countRenderedSpacingGraphemes(text, kind, engineProfile.graphemeTable)
           if (cursiveSpacing) {
-            unspaced = getUnspacedGraphemes(own, starts[mi]! - ownStart, starts[mi]! - ownStart + text.length, engineProfile.graphemeTable, useUnspacedRuns)
-            if (unspaced !== null) width -= unspaced.length * letterSpacing
+            checkCursive = true
+          } else {
+            spacingGraphemeCount = countRenderedSpacingGraphemes(text, kind, engineProfile.graphemeTable)
           }
           if (engineProfile.letterSpacesGlyphs) {
-            extraSpacings = textMetrics.extraSpacings ??= needsComplexTextPath(text) ? getExtraSpacings(text, fontMeasurement) : noExtraSpacings
+            const extraSpacings = textMetrics.extraSpacings ??= needsComplexTextPath(text) ? getExtraSpacings(text, fontMeasurement) : noExtraSpacings
             width += sumExtraSpacings(extraSpacings, letterSpacing)
           }
         }
@@ -784,8 +804,6 @@ function measureAnalysisInto(
         fitTextMetrics = textMetrics
         fitFollowingSpaceTail = followingSpaceTail
         fitFollowingSpaceKerning = followingSpaceKerning
-        fitExtraSpacings = extraSpacings
-        fitUnspaced = unspaced
         break
       }
       case SPACE:
@@ -819,38 +837,116 @@ function measureAnalysisInto(
     }
     if (kind !== TEXT && kind !== SPACE && kind !== ZERO_WIDTH_BREAK) simpleKinds = false
     if (kind !== TEXT && kind !== SOFT_HYPHEN) previousJoinablePiece = null
-    const flagsByte = (segment & ~ONE_CLUSTER) | (hasLetterSpacing && spacingGraphemeCount > 0 ? SPACED : 0)
-    segmentFlags[at] = flagsByte
-    widths[at] = addInternalLetterSpacing(width, spacingGraphemeCount, letterSpacing)
     // PAPER: workaround (parallel push ordering): defer getSegmentFit out of switch and branch on breakableLineStartExtras === null so breakableFitAdvances.push and breakableLineStartExtras.push stay paired
-    if (fitTextMetrics !== null) {
-      const fitMode: BreakableFitMode = letterSpacing !== 0 ? 'segment-prefixes'
-        : numericRunRe.test(text) ? 'pair-context'
-        : fitTextMetrics.width < engineProfile.prefixFitMinWidth ? 'sum-graphemes'
-        : engineProfile.cutWordFit
-      const cachedFit = getSegmentFit(text, fitTextMetrics, fontMeasurement, emojiCorrection, fitMode, fitFollowingSpaceTail === '' ? spaceWidth : null)
-      const origAdvances = cachedFit.advances
-      if (origAdvances !== null) {
-        // A difference from the advance, so it holds whatever the advances take below.
-        const startExtras = cachedFit.lineStartExtras
-        if (startExtras !== null) {
-          // The cached advances are shared by every occurrence of this text; only
-          // the final grapheme touches the following space.
-          const fitAdvances = adjustFitAdvances(origAdvances, fitFollowingSpaceKerning, fitExtraSpacings, fitUnspaced, letterSpacing)
-          if (breakableLineStartExtras === null) {
-            breakableLineStartExtras = emptyExtrasFor(breakableFitAdvances, base, s)
-            breakableFitAdvances.push(fitAdvances)
-            breakableLineStartExtras.push(startExtras)
+    let flagsByte: number
+    if (checkCursive) {
+      const segStart = starts[mi]! - ownStart
+      const cursive = getUnspacedGraphemes(own, segStart, segStart + text.length, text, engineProfile.graphemeTable, useUnspacedRuns)
+      const ends = cursive.ends
+      const count = cursive.count
+      const unspaced = cursive.unspaced
+      spacingGraphemeCount = count
+      if (unspaced.length !== 0) width -= unspaced.length * letterSpacing
+      flagsByte = (segment & ~ONE_CLUSTER) | (hasLetterSpacing && spacingGraphemeCount > 0 ? SPACED : 0)
+      segmentFlags[at] = flagsByte
+      if (fitTextMetrics !== null) {
+        const metrics = fitTextMetrics
+        const fitMode: BreakableFitMode = letterSpacing !== 0 ? 'segment-prefixes'
+          : numericRunRe.test(text) ? 'pair-context'
+          : metrics.width < engineProfile.prefixFitMinWidth ? 'sum-graphemes'
+          : engineProfile.cutWordFit
+        const cachedFit = getSegmentFit(text, metrics, fontMeasurement, emojiCorrection, fitMode, fitFollowingSpaceTail === '' ? spaceWidth : null, ends, count)
+        const origAdvances = cachedFit.advances
+        if (origAdvances !== null) {
+          const fitExtraSpacings = metrics.extraSpacings
+          // A difference from the advance, so it holds whatever the advances take below.
+          const startExtras = cachedFit.lineStartExtras
+          if (startExtras !== null) {
+            const fitAdvances = adjustFitAdvances(origAdvances, fitFollowingSpaceKerning, fitExtraSpacings, unspaced, count, letterSpacing)
+            widths[at] = addInternalLetterSpacing(width, spacingGraphemeCount, letterSpacing)
+            if (breakableLineStartExtras === null) {
+              breakableLineStartExtras = emptyExtrasFor(breakableFitAdvances, base, s)
+              breakableFitAdvances.push(fitAdvances)
+              breakableLineStartExtras.push(startExtras)
+            } else {
+              breakableFitAdvances.push(fitAdvances)
+              breakableLineStartExtras.push(startExtras)
+            }
           } else {
-            breakableFitAdvances.push(fitAdvances)
-            breakableLineStartExtras.push(startExtras)
+            const fitAdvances = adjustFitAdvances(origAdvances, fitFollowingSpaceKerning, fitExtraSpacings, unspaced, count, letterSpacing)
+            widths[at] = addInternalLetterSpacing(width, spacingGraphemeCount, letterSpacing)
+            if (breakableLineStartExtras === null) {
+              breakableFitAdvances.push(fitAdvances)
+            } else {
+              breakableFitAdvances.push(fitAdvances)
+              const noExtras: number[] | null = null
+              breakableLineStartExtras.push(noExtras)
+            }
           }
         } else {
-          const fitAdvances = adjustFitAdvances(origAdvances, fitFollowingSpaceKerning, fitExtraSpacings, fitUnspaced, letterSpacing)
+          widths[at] = addInternalLetterSpacing(width, spacingGraphemeCount, letterSpacing)
+          const noFit: number[] | null = null
           if (breakableLineStartExtras === null) {
-            breakableFitAdvances.push(fitAdvances)
+            breakableFitAdvances.push(noFit)
           } else {
-            breakableFitAdvances.push(fitAdvances)
+            breakableFitAdvances.push(noFit)
+            const noExtras: number[] | null = null
+            breakableLineStartExtras.push(noExtras)
+          }
+        }
+      } else {
+        widths[at] = addInternalLetterSpacing(width, spacingGraphemeCount, letterSpacing)
+        const noFit: number[] | null = null
+        if (breakableLineStartExtras === null) {
+          breakableFitAdvances.push(noFit)
+        } else {
+          breakableFitAdvances.push(noFit)
+          const noExtras: number[] | null = null
+          breakableLineStartExtras.push(noExtras)
+        }
+      }
+    } else {
+      flagsByte = (segment & ~ONE_CLUSTER) | (hasLetterSpacing && spacingGraphemeCount > 0 ? SPACED : 0)
+      segmentFlags[at] = flagsByte
+      widths[at] = addInternalLetterSpacing(width, spacingGraphemeCount, letterSpacing)
+      if (fitTextMetrics !== null) {
+        const metrics = fitTextMetrics
+        const fitMode: BreakableFitMode = letterSpacing !== 0 ? 'segment-prefixes'
+          : numericRunRe.test(text) ? 'pair-context'
+          : metrics.width < engineProfile.prefixFitMinWidth ? 'sum-graphemes'
+          : engineProfile.cutWordFit
+        const cachedFit = getSegmentFit(text, metrics, fontMeasurement, emojiCorrection, fitMode, fitFollowingSpaceTail === '' ? spaceWidth : null, null, 0)
+        const origAdvances = cachedFit.advances
+        if (origAdvances !== null) {
+          const fitExtraSpacings = metrics.extraSpacings
+          // A difference from the advance, so it holds whatever the advances take below.
+          const startExtras = cachedFit.lineStartExtras
+          if (startExtras !== null) {
+            const fitAdvances = adjustFitAdvances(origAdvances, fitFollowingSpaceKerning, fitExtraSpacings, null, 0, letterSpacing)
+            if (breakableLineStartExtras === null) {
+              breakableLineStartExtras = emptyExtrasFor(breakableFitAdvances, base, s)
+              breakableFitAdvances.push(fitAdvances)
+              breakableLineStartExtras.push(startExtras)
+            } else {
+              breakableFitAdvances.push(fitAdvances)
+              breakableLineStartExtras.push(startExtras)
+            }
+          } else {
+            const fitAdvances = adjustFitAdvances(origAdvances, fitFollowingSpaceKerning, fitExtraSpacings, null, 0, letterSpacing)
+            if (breakableLineStartExtras === null) {
+              breakableFitAdvances.push(fitAdvances)
+            } else {
+              breakableFitAdvances.push(fitAdvances)
+              const noExtras: number[] | null = null
+              breakableLineStartExtras.push(noExtras)
+            }
+          }
+        } else {
+          const noFit: number[] | null = null
+          if (breakableLineStartExtras === null) {
+            breakableFitAdvances.push(noFit)
+          } else {
+            breakableFitAdvances.push(noFit)
             const noExtras: number[] | null = null
             breakableLineStartExtras.push(noExtras)
           }
@@ -864,15 +960,6 @@ function measureAnalysisInto(
           const noExtras: number[] | null = null
           breakableLineStartExtras.push(noExtras)
         }
-      }
-    } else {
-      const noFit: number[] | null = null
-      if (breakableLineStartExtras === null) {
-        breakableFitAdvances.push(noFit)
-      } else {
-        breakableFitAdvances.push(noFit)
-        const noExtras: number[] | null = null
-        breakableLineStartExtras.push(noExtras)
       }
     }
     if (segments !== null) {
