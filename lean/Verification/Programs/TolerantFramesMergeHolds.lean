@@ -48,7 +48,7 @@ def GuardedHolds (preds : List State) (width fresh0 : Nat) (ε : HeapKnowledge.E
   let met0 := mergeMet0 preds (mNames preds width fresh0) (mRen preds width fresh0)
   let diffs := mergeDiffs live preds (mRen preds width fresh0) variants met0
   let views := mergeViews (mNames preds width fresh0).toList diffs met0
-  let met := mergeEntailed live diffs views (mergeBounds diffs met0)
+  let met := mergeEntailed live diffs views (SinglePass.mergeSep diffs (mergeBounds diffs met0))
   ∀ x ∈ mergeGuarded width (mNames preds width fresh0).toList live (mRen preds width fresh0) met0 met diffs views,
     HeapKnowledge.IndexHolds ε [x] ρ h
 
@@ -82,6 +82,21 @@ theorem OnPath.bounds_ok (P : OnPath preds width fresh0 p ε ρ η h) {met : Sto
   have := linear_weaken (hd _ hF0) hle
   rw [hn] at this; exact this
 
+/-- **The intersected separations hold** on the path. -/
+theorem OnPath.sep_ok (P : OnPath preds width fresh0 p ε ρ η h) {met : Store}
+    (hm : StoreOk ε met (mVal preds width fresh0 ρ η) h) :
+    StoreOk ε (SinglePass.mergeSep (mergeDiffs (Std.HashSet.ofList (mNames preds width fresh0).toList) preds (mRen preds width fresh0)
+      (mergeVariants preds (mNames preds width fresh0) (mRen preds width fresh0))
+      (mergeMet0 preds (mNames preds width fresh0) (mRen preds width fresh0))) met) (mVal preds width fresh0 ρ η) h := by
+  obtain ⟨hl, hd⟩ := P.diffs_get
+  refine mergeSep_inv (fun s => StoreOk ε s (mVal preds width fresh0 ρ η) h)
+    (fun a => AtomHolds ε a (mVal preds width fresh0 ρ η) h) (fun _ _ hs ha => add_ok hs ha) ?_ hm
+  intro key partners _ _ hall pr hpr g hg
+  obtain ⟨pm, ks, hpm, hks, hgk⟩ := hall pr hpr g hg _ (List.mem_map.mpr ⟨_, List.getElem_mem hl, rfl⟩)
+  obtain ⟨f, hf, hslot, hfields, pr', hpr', hpeq, hgk'⟩ := sepOf_get hpm ⟨ks, hks, hgk⟩
+  have := hd _ hf pr' hpr' g hgk'
+  simpa [hslot, hfields, hpeq] using this
+
 theorem OnPath.view_ok (P : OnPath preds width fresh0 p ε ρ η h) :
     let met0 := mergeMet0 preds (mNames preds width fresh0) (mRen preds width fresh0)
     let diffs := mergeDiffs (Std.HashSet.ofList (mNames preds width fresh0).toList) preds (mRen preds width fresh0)
@@ -108,7 +123,7 @@ theorem OnPath.guarded_ok (P : OnPath preds width fresh0 p ε ρ η h) (hguard :
     let diffs := mergeDiffs live preds (mRen preds width fresh0)
       (mergeVariants preds (mNames preds width fresh0) (mRen preds width fresh0)) met0
     let views := mergeViews (mNames preds width fresh0).toList diffs met0
-    let met1 := mergeEntailed live diffs views (mergeBounds diffs met0)
+    let met1 := mergeEntailed live diffs views (SinglePass.mergeSep diffs (mergeBounds diffs met0))
     StoreOk ε (mergeAddGuarded (mNames preds width fresh0).toList (mergeGuarded width (mNames preds width fresh0).toList
       live (mRen preds width fresh0) met0 met1 diffs views) met) (mVal preds width fresh0 ρ η) h := by
   intro live met0 diffs views met1
@@ -233,8 +248,9 @@ theorem mergeState_wf {G : NormalGraph ι} {context : List (Ty ι)} {preds : Lis
     unfold mergeStore
     exact mergeAddGuarded_inv StoreWF (fun _ => True) (fun s a hs _ => add_wf hs a) (fun _ _ _ _ => trivial)
       (mergeEntailed_inv StoreWF (fun _ => True) (fun s a hs _ => add_wf hs a) (fun _ _ _ _ => trivial)
-        (mergeBounds_inv StoreWF (fun _ => True) (fun s a hs _ => add_wf hs a) (fun _ _ _ => trivial)
-          (mergeMet0_wf hwf)))
+        (mergeSep_inv StoreWF (fun _ => True) (fun s a hs _ => add_wf hs a) (fun _ _ _ _ _ => trivial)
+          (mergeBounds_inv StoreWF (fun _ => True) (fun s a hs _ => add_wf hs a) (fun _ _ _ => trivial)
+            (mergeMet0_wf hwf))))
   · have hrl : 0 < (mergeSlots (q :: qs) context.length fresh).2.2.1.length := by rw [I.len]; simp
     revert hx
     show x ∈ mergeFresh (q :: qs) (mergeSlots (q :: qs) context.length fresh).2.2.1 → _

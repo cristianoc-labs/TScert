@@ -3476,6 +3476,9 @@ contract below,
 `find` and `findIndex` visit every index below the length they read first.
 At a callback whose footprint keeps array spines (`spine: keep`), the
 receiver's length stays as it was, so they pass `T` (`find-stable-counter`);
+on a dense receiver, every footprint whose change to spines is at most `grow`
+keeps every index below the captured length present (`map_rely`), so both
+plain `find`/`findIndex` and `find`'s guard overload pass `T` there too;
 at any other a spine may shrink, and they pass `T | undefined`
 (`invalid-native-find-mutation`). `map` relies on every index below the length it captured staying
 present until it tests it, a fact every closed footprint whose change to spines

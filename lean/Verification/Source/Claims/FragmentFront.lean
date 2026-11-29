@@ -397,14 +397,17 @@ def retypeFromFragment (force : List String := []) : Retype Synthesis.Walk := fu
     -- iterator's `return` method)
     let route := (node.scope.find? fun d => d.name.startsWith "%return@" && d.name.endsWith "%").bind fun d =>
       declarations.get? (node.source.1, d.name)
-    let bindings : List (String × SourceClaims.Candidate Tree) := if let some vs := route then
+    let declEntry := match node.action with
+      | .declaration _ _ b _ => declarations.get? (node.source.1, b.name)
+      | _ => none
+    let bindings : List (String × SourceClaims.Candidate Tree) := if let some (vs, _) := route then
       vs.map fun (n, A) => (n, .ok A) else match node.action with
       | .finish => if g.owner != owner then atEntry else match completion with
         | some vs => vs.map fun (n, A) => (n, .ok A)
         | none => atEntry.map fun (n, _) => (n, .ok [])
       -- A declaration of a statement declaring several: the bindings before it.
-      | .declaration _ _ b _ => match declarations.get? (node.source.1, b.name) with
-        | some vs => vs.map fun (n, A) => (n, .ok A)
+      | .declaration _ _ _ _ => match declEntry with
+        | some (vs, _) => vs.map fun (n, A) => (n, .ok A)
         | none => atEntry
       | _ => atEntry
     let facts := headClaims g node
@@ -416,15 +419,16 @@ def retypeFromFragment (force : List String := []) : Retype Synthesis.Walk := fu
       envs := if bindings.isEmpty && (envMap.get? node.source.1).isNone then [] else [(node.source.1, bindings)]
       -- The member paths the walk narrowed there (their `current` contents).
       -- `iteratorStart` runs once before the `for...of` loop head, so it keeps
-      -- the pre-loop narrowed paths; `iteratorStep` reads the loop-invariant ones.
+      -- the pre-loop narrowed paths; `iteratorStep` reads the loop-invariant
+      -- ones, and a return-route finalizer copy reads its own currents.
       entryCurrent := match node.action with
         | .iteratorStart .. => match iteratorStartCurrents.get? node.source with
           | some cs => [(node.source.1, cs)]
           | none => []
-        | _ => match own, currentMap.get? node.source.1 with
-          | some (_, []), _ => []
-          | some (_, cs), _ | none, some cs => [(node.source.1, cs)]
-          | none, none => []
+        | _ => match route, own, currentMap.get? node.source.1 with
+          | some (_, cs), _, _ | none, some (_, cs), _ | none, none, some cs =>
+            if cs.isEmpty then [] else [(node.source.1, cs)]
+          | none, none, none => []
       entryFacts := facts.map fun (pos, fs) => (pos, fs.filterMap HeadInference.Fact.claim)
       entrySpinesApart := facts.map fun (pos, fs) => (pos, fs.filterMap HeadInference.Fact.spinesClaim)
       entryEvery := facts.map fun (pos, fs) => (pos, fs.filterMap HeadInference.Fact.everyClaim)

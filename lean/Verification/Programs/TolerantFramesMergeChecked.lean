@@ -136,7 +136,7 @@ theorem mergeState_holdsAt_checked {G : NormalGraph ι} {context : List (Ty ι)}
   rw [mergeState_state, mergeState_implies]
   refine ⟨P.slotsNamed, ?_, mergeImplies_ok P.slotsNamed hI,
     P.fresh_ok (hbel _ (List.getElem_mem hp)).2.2 hfresh, fun q x hq => ?_⟩
-  · exact P.guarded_ok (guardedHolds_of_path P) (P.entailed_ok_checked hn (P.bounds_ok P.met0_ok))
+  · exact P.guarded_ok (guardedHolds_of_path P) (P.entailed_ok_checked hn (P.sep_ok (P.bounds_ok P.met0_ok)))
   rw [show mVal preds context.length fresh ρ η x = η x from mergeVal_below (hstart x (List.mem_of_getElem? hq))]
   exact hst q x hq
 

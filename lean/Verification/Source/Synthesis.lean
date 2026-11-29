@@ -148,7 +148,8 @@ structure Walk where
   by the statement's start and the declared name: the entry of that
   declaration's own node. By a statement's start and `%return@p%`, the
   statement's entry in the copy of a finalizer the return at `p` passes. -/
-  declarations : Std.HashMap (SourcePoint × String) (List (String × Ty Tree)) := {}
+  declarations : Std.HashMap (SourcePoint × String)
+    (List (String × Ty Tree) × List (String × List (List PropKey × Ty Tree))) := {}
   /-- Each statement entry's narrowed member paths, by root: what a test or
   a write found a field to hold (the entry's `current` contents). -/
   currents : Std.HashMap SourcePoint (List (String × List (List PropKey × Ty Tree))) := {}
@@ -408,6 +409,19 @@ def literal : Claim.Val → Compiler (Ty Tree)
   | .vnum b => prim (.numLit b)
   | .vstr s => lower (SourceTypes.numberLabels ⟨false, [.strLit s]⟩)
   | .vbigint i => lower (SourceTypes.numberLabels ⟨false, [.bigintLit i]⟩)
+
+/-- Whether an expression produces a fresh primitive literal whose type widens
+in a mutable object field or key-adding write (TypeScript's widening of fresh
+literal types; calls, reads, names, `as const` and explicit casts keep their
+own literal union types). -/
+def freshLiteral : Expr → Bool
+  | .lit _ (.vbool _) | .lit _ (.vnum _) | .lit _ (.vstr _) | .lit _ (.vbigint _) => true
+  | .unary _ _ e => freshLiteral e
+  | .ifBody _ _ t e => freshLiteral t || freshLiteral e
+  | .logical _ _ l r | .coalesce _ l r => freshLiteral l || freshLiteral r
+  | .comma _ _ r => freshLiteral r
+  | .assign _ _ _ r | .write _ _ _ r | .indexWrite _ _ _ _ r | .elemWrite _ _ _ r => freshLiteral r
+  | _ => false
 
 /-- A `let`'s declared type from its initializer: each literal type widened
 to its primitive (TypeScript's widening of a mutable location). -/
@@ -3003,11 +3017,14 @@ partial def throwOnly : List Stmt → Bool
     | _ => false
 
 /-- A return's copy of a finalizer (or of a loop's close) walked to the
-entries `walked`: its statements' entries at `positions`, read by that
-copy's points (their scope holds `key`, `%return@p%`). -/
-def recordCopy (positions : List SourcePoint) (key : String) (walked : Std.HashMap SourcePoint (List (String × Ty Tree))) : W Unit :=
+entries `walked` and narrowed paths `walkedCurrents`: its statements' entries
+and narrowed paths at `positions`, read by that copy's points (their scope
+holds `key`, `%return@p%`). -/
+def recordCopy (positions : List SourcePoint) (key : String)
+    (walked : Std.HashMap SourcePoint (List (String × Ty Tree)))
+    (walkedCurrents : Std.HashMap SourcePoint (List (String × List (List PropKey × Ty Tree)))) : W Unit :=
   modify fun w => { w with declarations := positions.foldl (fun m k =>
-    ((walked.get? k).map (m.insert (k, key) ·)).getD m) w.declarations }
+    ((walked.get? k).map fun vs => m.insert (k, key) (vs, walkedCurrents.getD k [])).getD m) w.declarations }
 
 /-- After a loop's close, each of the `nr` latest returns held at its
 copy's completion: its held value's entry, and the return held only where
@@ -4170,16 +4187,11 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
       As := As ++ [A]
       e1 := e'
     let r ← attempt e do
-      -- A literal's type widens in a mutable field, as TypeScript's fresh
-      -- literal types do; a name's or a read's type does not, nor a const
-      -- assertion's (the producer's `fresh`;
-      -- a literal's cast of no annotation is its `as const`).
-      let fresh (y : Expr) : Bool := match y with
-        | .var .. | .read .. | .cast _ none (.alloc ..) | .cast _ none (.arrayLit ..) | .cast _ none (.lit ..) => false
-        | _ => true
+      -- A fresh literal's type widens in a mutable field, as TypeScript's
+      -- fresh literal types do (`freshLiteral`).
       let fields ← (names.zip (As.zip es)).mapM fun (n, A, y) => do
         let A ← need A "a field"
-        return (n, ← if fresh y then widen A else pure A)
+        return (n, ← if freshLiteral y then widen A else pure A)
       -- Its own keys exactly (`HasTyUsing.alloc`'s bound); an object
       -- literal's fields are ordinary properties, role `field`.
       prim (.refs (withRole .field fields) [] [] [] [] [⟨true, names⟩] [])
@@ -4204,13 +4216,14 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
       let (A, e') ← expr e1 y D
       As := As ++ [A]
       e1 := e'
-    -- Each copy the parts give, a named field at its value's widened type.
+    -- Each copy the parts give, a named field at its value's type (a fresh
+    -- literal's widened).
     let r ← attempt e do
       let mut parts : List (Option PropKey × Ty Tree) := []
-      for (k, A) in names.zip As do
+      for (k, A, y) in names.zip (As.zip es) do
         let A ← need A "a part"
         match k with
-        | some k => parts := parts ++ [(some (.str k), ← widen A)]
+        | some k => parts := parts ++ [(some (.str k), ← if freshLiteral y then widen A else pure A)]
         | none => parts := parts ++ [(none, A)]
       let alts ← copyParts [{}] parts forceSpreads
       let alts := if forceIndexes then alts.map fun c => { c with numeric := c.numeric.map fun _ => [Labels.tru] } else alts
@@ -4290,7 +4303,7 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
     -- the key at, and the constant's records owning it after.
     if let (.var _ n, some O, some R) := (recv, O, R) then
       if (← get).consts.contains n then
-        let literal_ := match rhs with | .var .. | .read .. => false | _ => true
+        let literal_ := freshLiteral rhs
         let value := if (← get).force.contains "growth" then [Labels.tru] else exp.getD R
         if let some (c, grown) ← StateT.lift (tryCatch (growth O fld value (literal_ && exp.isNone)) fun _ => pure none) then
           return (← record e (.ok c), growHolders e2 (← get) n grown)
@@ -4375,7 +4388,7 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
       if (← get).consts.contains n then
         let names ← StateT.lift (keyNames K)
         if let some names := names then
-          let literal_ := match rhs with | .var .. | .read .. => false | _ => true
+          let literal_ := freshLiteral rhs
           let mut grown : Ty Tree := []
           let mut contract : Option (Ty Tree) := none
           for k in names do
@@ -6536,7 +6549,7 @@ partial def stmt (env : Env) (s : Stmt) : W (Option Env) := do
       modify fun w => { w with holders := w.holders.filter (fun (a, c) => a != b.name && c != b.name) }
       if let .var _ n := b.init then
         modify fun w => { w with holders := (b.name, n) :: w.holders }
-      modify fun w => { w with declarations := w.declarations.insert (p.1, b.name) env.vars }
+      modify fun w => { w with declarations := w.declarations.insert (p.1, b.name) (env.vars, currentOf env) }
       let written ← match b.annot with
         | some ty => StateT.lift (tryCatch (some <$> lower (Fragment.translate ty)) fun _ => pure none)
         | none => pure (if b.name.startsWith "%items@" || b.name.startsWith "%rest@" then collected else none)
@@ -6628,7 +6641,7 @@ partial def stmt (env : Env) (s : Stmt) : W (Option Env) := do
     modify fun w => { w with freshConsts := w.freshConsts.filter fun n => !bs.any (·.name == n) }
     for (b, idx) in bs.zipIdx do
       modify fun w => { w with holders := w.holders.filter (fun (a, c) => a != b.name && c != b.name) }
-      modify fun w => { w with declarations := w.declarations.insert (p.1, b.name) env.vars }
+      modify fun w => { w with declarations := w.declarations.insert (p.1, b.name) (env.vars, currentOf env) }
       let written ← match b.annot with
         | some ty => StateT.lift (tryCatch (some <$> lower (Fragment.translate ty)) fun _ => pure none)
         | none => pure none
@@ -6931,8 +6944,9 @@ partial def stmt (env : Env) (s : Stmt) : W (Option Env) := do
         let saved ← get
         let fq ← stmts (some e) fs
         let walked := (← get).entries
+        let walkedCurrents := (← get).currents
         set saved
-        recordCopy positions s!"%return@{q.1}%" walked
+        recordCopy positions s!"%return@{q.1}%" walked walkedCurrents
         copies := copies ++ [(q, xs, fq.map fun fe => { fe with ghost := fe.ghost || e.ghost })]
       -- After the finalizer: at the statement's start (its rethrow, and the
       -- dead end of a body that never completes, `SourceFlow.sequence`), at
@@ -6988,8 +7002,9 @@ partial def stmt (env : Env) (s : Stmt) : W (Option Env) := do
       let saved ← get
       let fq ← stmts (some e) close
       let walked := (← get).entries
+      let walkedCurrents := (← get).currents
       set saved
-      recordCopy positions s!"%return@{q.1}%" walked
+      recordCopy positions s!"%return@{q.1}%" walked walkedCurrents
       copies := copies ++ [(q, xs, fq.map fun fe => { fe with ghost := fe.ghost || e.ghost })]
     closeCopies nr copies
     return b
@@ -7107,7 +7122,7 @@ def undetermined (m : String) : String :=
 def retypeFromWalk (T' : EquationStore.State) (w : Walk) (fc : SourceClaims.Function Tree)
     (parts : String := "xec") :
     EquationStore.State × SourceClaims.Function Tree × Option (List (String × Ty Tree)) ×
-      Std.HashMap (SourcePoint × String) (List (String × Ty Tree)) ×
+      Std.HashMap (SourcePoint × String) (List (String × Ty Tree) × List (String × List (List PropKey × Ty Tree))) ×
       Std.HashMap Span (List (String × Ty Tree) × List (String × List (List PropKey × Ty Tree))) ×
       Std.HashMap Span (List (String × List (List PropKey × Ty Tree))) ×
       Std.HashMap (Span × Span) (SourceClaims.Candidate Tree) × (List ContractRead × List String) :=
@@ -7136,6 +7151,7 @@ def retypeFromWalk (T' : EquationStore.State) (w : Walk) (fc : SourceClaims.Func
   let iteratorStartCurrents := if keep then {} else w.iteratorStartCurrents.fold (fun m sp cs =>
     let cs := filterCurrent cs
     if cs.isEmpty then m else m.insert sp cs) {}
+  let declarations := w.declarations.fold (fun m k (vs, cs) => m.insert k (vs, filterCurrent cs)) {}
   (T', ({ fc with
     exprs, envs, contracts, ctorBinders := w.ctorBinders
     entryCurrent := if keep then fc.entryCurrent else currents
@@ -7145,7 +7161,7 @@ def retypeFromWalk (T' : EquationStore.State) (w : Walk) (fc : SourceClaims.Func
       (id, { row with exprs := exprs, envs := envs,
                       entryCurrent := if keep then row.entryCurrent else currents,
                       exprCurrent := if keep then row.exprCurrent else [] }) } : SourceClaims.Function Tree), w.completion,
-    w.declarations, w.spanEntries, iteratorStartCurrents, w.exprsAt.fold (fun m k r => m.insert k (r.mapError undetermined)) {},
+    declarations, w.spanEntries, iteratorStartCurrents, w.exprsAt.fold (fun m k r => m.insert k (r.mapError undetermined)) {},
     w.contractReads)
 
 /-- A unit's claims with what the walk computes in place of what a producer
@@ -7161,7 +7177,7 @@ def retypeUnitWith (T : EquationStore.State) (f : Fragment.Fn) (fc : SourceClaim
     (scope : Option (PositiveGraphs.SchemeRow Tree × List String) := none)
     (initBinders : List (String × Tree × Option (Ty Tree)) := []) (moduleCells : List String := []) :
     Except String (EquationStore.State × SourceClaims.Function Tree × Option (List (String × Ty Tree)) ×
-      Std.HashMap (SourcePoint × String) (List (String × Ty Tree)) ×
+      Std.HashMap (SourcePoint × String) (List (String × Ty Tree) × List (String × List (List PropKey × Ty Tree))) ×
       Std.HashMap Span (List (String × Ty Tree) × List (String × List (List PropKey × Ty Tree))) ×
       Std.HashMap Span (List (String × List (List PropKey × Ty Tree))) ×
       Std.HashMap (Span × Span) (SourceClaims.Candidate Tree) × (List ContractRead × List String)) := do

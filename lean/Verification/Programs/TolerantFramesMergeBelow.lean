@@ -271,6 +271,22 @@ theorem PredsBelow.store (B : PredsBelow preds width fresh0) (hne : preds ≠ []
   refine mergeEntailed_inv (fun s => FactsBelow s (mNext preds width fresh0)) (AtomBelow (mNext preds width fresh0))
     (fun _ _ hs ha => add_below hs ha) (fun F neg hlive _ y hy =>
       B.names hne y (List.contains_iff_mem.mp (Std.HashSet.mem_ofList.mp (Std.HashSet.contains_iff_mem.mp (List.all_eq_true.mp hlive y hy))))) ?_
+  refine mergeSep_inv (fun s => FactsBelow s (mNext preds width fresh0)) (AtomBelow (mNext preds width fresh0))
+    (fun _ _ hs ha => add_below hs ha) ?_ ?_
+  · intro key partners hpne hkne hall y hy
+    simp only [Atom.names, List.mem_cons, List.mem_map] at hy
+    rcases hy with rfl | ⟨pr, hpr, rfl⟩
+    · obtain ⟨pr, _, rfl⟩ := List.exists_cons_of_ne_nil hpne
+      obtain ⟨g, _, hgs⟩ := List.exists_cons_of_ne_nil (hkne pr (List.mem_cons_self))
+      obtain ⟨pm, ks, hpm, hks, hgk⟩ := hall pr List.mem_cons_self g (hgs ▸ List.mem_cons_self) _
+        (List.mem_map.mpr ⟨_, List.getElem_mem hdl, rfl⟩)
+      obtain ⟨f, hf, hslot, -, -⟩ := sepOf_get hpm ⟨ks, hks, hgk⟩
+      exact hD _ (List.getElem_mem hdl) _ hf _ (by simp [Atom.names, hslot])
+    · obtain ⟨g, _, hgs⟩ := List.exists_cons_of_ne_nil (hkne pr hpr)
+      obtain ⟨pm, ks, hpm, hks, hgk⟩ := hall pr hpr g (hgs ▸ List.mem_cons_self) _
+        (List.mem_map.mpr ⟨_, List.getElem_mem hdl, rfl⟩)
+      obtain ⟨f, hf, -, -, pr', hpr', hpeq, -⟩ := sepOf_get hpm ⟨ks, hks, hgk⟩
+      exact hD _ (List.getElem_mem hdl) _ hf _ (by simp [Atom.names]; exact .inr ⟨pr'.2, hpeq ▸ hpr'⟩)
   refine mergeBounds_inv (fun s => FactsBelow s (mNext preds width fresh0)) (AtomBelow (mNext preds width fresh0))
     (fun _ _ hs ha => add_below hs ha) ?_ (B.met0 hne)
   intro key w hall

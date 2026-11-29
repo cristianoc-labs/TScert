@@ -327,7 +327,7 @@ def mergeStore (preds : List State) (width : Nat) (names : Array Nat) (renames :
   let met0 := mergeMet0 preds names renames
   let diffs := mergeDiffs live preds renames variants met0
   let views := mergeViews names.toList diffs met0
-  let met := mergeEntailed live diffs views (mergeBounds diffs met0)
+  let met := mergeEntailed live diffs views (SinglePass.mergeSep diffs (mergeBounds diffs met0))
   mergeAddGuarded names.toList (mergeGuarded width names.toList live renames met0 met diffs views) met
 
 /-- **The merge's state is the composition of its parts**, by unfolding. -/

@@ -2517,6 +2517,49 @@ def entailLinearView (qs : State) (F : Linear.Fact HeapKnowledge.Term) (neg : Bo
   (qs.store.holds a' || HeapKnowledge.entailsKnown (qs.store.linearNear a'.names) F') &&
     entailDefinedCheck qs a' F'
 
+/-- For each `(slot, fields)` in a predecessor's differing facts, the partner
+key lists it states apart from `(slot, fields)`, grouped by partner name. -/
+def sepOf (d : List Atom) :
+    Std.HashMap (Nat × Option (List PropKey)) (Std.HashMap Nat (List PropKey)) :=
+  d.foldl (fun acc a => match a with
+    | .sep f =>
+      let pm := f.partners.foldl (fun m (p, ks) =>
+        match m[p]? with
+        | none => m.insert p ks
+        | some ks' => if same ks ks' then m else m.insert p (ks ++ ks')) (acc.getD (f.slot, f.fields) {})
+      acc.insert (f.slot, f.fields) pm
+    | _ => acc) {}
+
+/-- Common partners and keys of one `(slot, fields)` across every other
+predecessor's separation map `ss`, added as one `.sep` fact to `acc` where at
+least one partner keeps a key. Fast-paths pointer-equal partner key lists
+(`same`) and uses `Std.HashSet` when lists differ. -/
+def mergeSepStep (ss : List (Std.HashMap (Nat × Option (List PropKey)) (Std.HashMap Nat (List PropKey))))
+    (acc : Store) (key : Nat × Option (List PropKey)) (pm0 : Std.HashMap Nat (List PropKey)) : Store :=
+  if ss.any (fun m => m[key]?.isNone) then acc
+  else
+    let partners := pm0.toList.filterMap fun (p, ks0) =>
+      if ss.all (fun m => match m[key]? with
+          | some pm => match pm[p]? with | some ks' => same ks0 ks' | none => false
+          | none => false) then
+        if ks0.isEmpty then none else some (p, ks0)
+      else
+        let sets := ss.map fun m => match m[key]? with
+          | some pm => match pm[p]? with | some ks' => Std.HashSet.ofList ks' | none => {}
+          | none => {}
+        let ks := (ks0.filter fun g => sets.all (·.contains g)).eraseDups
+        if ks.isEmpty then none else some (p, ks)
+    if partners.isEmpty then acc
+    else acc.add (.sep ⟨key.1, key.2, partners⟩)
+
+/-- The separation facts every predecessor states for one `(slot, fields)`
+over their common partners and keys, added to `met`. -/
+def mergeSep (diffs : List (List Atom)) (met : Store) : Store :=
+  timedKind "meet sep" fun _ =>
+    match diffs.map sepOf with
+    | s0 :: ss => if s0.isEmpty then met else s0.fold (mergeSepStep ss) met
+    | [] => met
+
 /-- Linear candidate atoms for `mergeEntailed`: each predecessor's differing
 linear facts, plus any unconditional linear fact of a predecessor's view over
 the value of a differing read link `o.f ↦ v` (with `o` live) restated over
@@ -2768,6 +2811,7 @@ def mergeState (G : NormalGraph ι) (context : List (Ty ι)) (preds : List State
         let (F, c, neg) := key
         return acc.add (.index ⟨.linear (.le F weakest), c, neg⟩)) met
     | [] => met
+  met := mergeSep diffs met
   -- Each predecessor's state at the merge's names: the met facts and its
   -- own differences, sharing the met store.
   let views : List State := diffs.map fun d =>

@@ -404,24 +404,44 @@ export const overlay: readonly OverlayEntry[] = [
   // `find` is reviewed against its guard overload, whose declaration binds
   // `S`, and states both of TypeScript's: the predicate one at each
   // footprint, and the guard one at each footprint keeping array spines
-  // (`native-guard-find`). There every visit passes an element at the
-  // receiver's contract, and where the answer is `true` the native returns
-  // that very value, which the promise leaves an `S`, running no client code
-  // after the callback's call; where none answers `true`, `undefined`.
+  // (`native-guard-find`), plus both at each density-preserving footprint
+  // (`stableForDensity`, `spine <= grow`) on a dense receiver, where every
+  // index below the captured length stays present (`map_rely`). There every
+  // visit passes an element at the receiver's contract, and where the answer
+  // is `true` the native returns that very value, which the promise leaves an
+  // `S`, running no client code after the callback's call; where none answers
+  // `true`, `undefined`.
   { name: "find", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.find", "top"),
     signature: "find<S extends T>(predicate: (value: T, index: number, obj: readonly T[]) => value is S, thisArg?: any): S | undefined;",
     stated: [
       ...atEachFootprint((effect, footprint) => ({ params: [findCallback(effect, footprint)],
         result: maybeElement })),
+      ...stableForDensity.filter((footprint) => footprint.spine !== "keep").map((footprint) => ({
+        receiver: arrayOf(element, true, "dense"),
+        params: [callback(element, atomOf("unknown"), footprintEffect(footprint))],
+        result: maybeElement,
+        effect: footprintEffect(footprint) })),
       ...closedFootprints.filter((footprint) => footprint.spine === "keep").map((footprint) => ({
+        params: [callback(element, guarded, footprintEffect(footprint, { promise: { guards: { param: 0 } } }))],
+        result: { k: "union", parts: [guarded, atomOf("undefined")], span: at } satisfies TypeTerm,
+        effect: footprintEffect(footprint) })),
+      ...stableForDensity.filter((footprint) => footprint.spine !== "keep").map((footprint) => ({
+        receiver: arrayOf(element, true, "dense"),
         params: [callback(element, guarded, footprintEffect(footprint, { promise: { guards: { param: 0 } } }))],
         result: { k: "union", parts: [guarded, atomOf("undefined")], span: at } satisfies TypeTerm,
         effect: footprintEffect(footprint) })),
     ] },
   { name: "findIndex", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.findindex", "top"),
     signature: "findIndex(predicate: (value: T, index: number, obj: readonly T[]) => unknown, thisArg?: any): number;",
-    stated: atEachFootprint((effect, footprint) => ({ params: [findCallback(effect, footprint)],
-      result: atomOf("number") })) },
+    stated: [
+      ...atEachFootprint((effect, footprint) => ({ params: [findCallback(effect, footprint)],
+        result: atomOf("number") })),
+      ...stableForDensity.filter((footprint) => footprint.spine !== "keep").map((footprint) => ({
+        receiver: arrayOf(element, true, "dense"),
+        params: [callback(element, atomOf("unknown"), footprintEffect(footprint))],
+        result: atomOf("number"),
+        effect: footprintEffect(footprint) })),
+    ] },
   // Mutators take a mutable array.
   { name: "sort", from: "Array", trust: withinB("ECMA-262 sec-array.prototype.sort", "top"),
     signature: "sort(compareFn?: (a: T, b: T) => number): this;",
