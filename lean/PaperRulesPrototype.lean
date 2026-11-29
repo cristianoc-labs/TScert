@@ -1037,13 +1037,25 @@ def checkFile (units : Std.HashMap String HeapExpressionRules.PaperRules.Unit) (
     for i in p.units do
       let known ← p.known i
       let unit := p.fr.unitId i
-      match (← p.plan i false (known ++ paperWalkers)).planned with
+      let group ← p.plan i false (known ++ paperWalkers)
+      if !((← p.proposals.get).contains i) then
+        p.proposals.modify (·.insert i group.answers)
+        let returned ← p.returned.get
+        if (p.fr.dependencies (p.fr.group i)).any returned.contains ||
+            group.answers.any (fun (name, answer) =>
+              p.index.initMentions.contains name && answer.any (·.resultFootprint != .top)) then
+          p.returned.modify (·.insert i)
+      match group.planned with
       | .error reason => IO.println (Json.compress (Json.mkObj [("unit", unit), ("refusal", reason)]))
       | .ok f =>
+        let some localIndex := (List.range f.fr.units.length).find? (f.fr.unitId · == unit)
+          | do
+              IO.println (Json.compress (Json.mkObj [("unit", unit), ("refusal", s!"missing planned unit {unit}")]))
+              continue
         let t0 ← if prof then IO.monoNanosNow else pure 0
         -- The verifier's own route (`PreparedFile.check`): the pass over the
         -- group with inferred loop-head facts, here with the layer.
-        let (diagLines, verdict, _, _) := f.passGroupMode8 true p.force (f.givenAt p.givenLines) fuel (p.fr.group i)
+        let (diagLines, verdict, _, _) := f.passGroupMode8 true p.force (f.givenAt p.givenLines) fuel (f.fr.group localIndex)
           (located := true) (layer := some (layerOf units))
         if prof then
           let t1 ← IO.monoNanosNow
