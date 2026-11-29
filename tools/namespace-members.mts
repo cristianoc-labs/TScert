@@ -27,7 +27,7 @@
  * import of that module: each member read `fs.x` is the binding `fs.x`, of
  * the named export `x`, and any other mention is refused as a namespace
  * import's is. The binding `fs` itself is never read. */
-import { moduleEntries, moduleObjectDefault } from "./library-modules.mts";
+import { moduleEntries, moduleObjectDefault, moduleObjectExport } from "./library-modules.mts";
 import { isImport } from "./syntax.mts";
 import type { Checker } from "typescript/unstable/sync";
 import * as ts from "typescript/unstable/ast";
@@ -65,7 +65,22 @@ export function namespaceMembers(file: SourceFile, checker: Checker,
   const objects = file.statements.filter((s): s is ImportDeclaration =>
     isImport(s) && !!s.importClause?.name && ts.isStringLiteral(s.moduleSpecifier) &&
     moduleObjectDefault(s.moduleSpecifier.text));
-  if (!imports.length && !functions.length && !objects.length) return members;
+  // Named imports of a Node built-in module that re-export another built-in
+  // module's object (`import { types } from "node:util"` for `node:util/types`).
+  const exportedObjects = file.statements.flatMap(declaration => {
+    if (!isImport(declaration) || !ts.isStringLiteral(declaration.moduleSpecifier)) return [];
+    const bindings = declaration.importClause?.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings)) return [];
+    const specifier = declaration.moduleSpecifier.text;
+    const clauseTypeOnly = declaration.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword;
+    return bindings.elements.flatMap(element => {
+      const imported = element.propertyName?.text ?? element.name.text;
+      const target = moduleObjectExport(specifier, imported);
+      return target === null ? [] : [{ declaration, namespace: element.name, what: "named import",
+        targetSpecifier: target, typeOnly: clauseTypeOnly || element.isTypeOnly }];
+    });
+  });
+  if (!imports.length && !functions.length && !objects.length && !exportedObjects.length) return members;
   const occurrences = new Map<string, Identifier[]>();
   const collect = (node: Node): void => {
     if (ts.isIdentifier(node)) {
@@ -98,7 +113,8 @@ export function namespaceMembers(file: SourceFile, checker: Checker,
       else members.set(local, { local, imported: `default.${parent.name.text}`, specifier, uses: [use] });
     });
   }
-  const namespaces: { declaration: ImportDeclaration; namespace: Identifier; what: string }[] = [
+  const namespaces: { declaration: ImportDeclaration; namespace: Identifier; what: string;
+      targetSpecifier?: string; typeOnly?: boolean }[] = [
     ...imports.flatMap(declaration => {
       const clause = declaration.importClause;
       const bindings = clause?.namedBindings;
@@ -109,15 +125,16 @@ export function namespaceMembers(file: SourceFile, checker: Checker,
     ...objects.flatMap(declaration => {
       const name = declaration.importClause?.name;
       return name ? [{ declaration, namespace: name, what: "default import" }] : [];
-    })];
-  for (const { declaration, namespace, what } of namespaces) {
+    }),
+    ...exportedObjects];
+  for (const { declaration, namespace, what, targetSpecifier, typeOnly: elementTypeOnly } of namespaces) {
     const clause = declaration.importClause;
     if (!clause) continue;
     if (declaration.attributes) fail(declaration, "import attributes are outside the source fragment");
     if (!ts.isStringLiteral(declaration.moduleSpecifier))
       fail(declaration, "a namespace import names its module by a string literal");
-    const specifier = declaration.moduleSpecifier.text;
-    const typeOnly = clause.phaseModifier === ts.SyntaxKind.TypeKeyword;
+    const specifier = targetSpecifier ?? declaration.moduleSpecifier.text;
+    const typeOnly = elementTypeOnly ?? (clause.phaseModifier === ts.SyntaxKind.TypeKeyword);
     const symbol = checker.getSymbolAtLocation(namespace);
     if (!symbol) fail(namespace, `TypeScript binds no ${what} to ${namespace.text}`);
     const candidates = (occurrences.get(namespace.text) ?? []).filter(id => id !== namespace);

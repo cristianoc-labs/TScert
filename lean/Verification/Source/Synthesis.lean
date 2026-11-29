@@ -3666,22 +3666,56 @@ def literalRows (span : Span) (a : CallEffects.Arrow (Ty Tree)) (qs : List (Ty T
     ([{ a with arguments := qs ++ a.arguments.drop qs.length }], []) else (rows, restOffers)
   return [← StateT.lift (lower (SourceTypes.use (.arrs rows restOffers)))]
 
+/-- Whether an expression yields `name` directly or through a conditional or
+logical branch. -/
+partial def escapesVar (name : String) : Expr → Bool
+  | .var _ n => n == name
+  | .ifBody _ _ t f => escapesVar name t || escapesVar name f
+  | .logical _ _ l r => escapesVar name l || escapesVar name r
+  | .coalesce _ l r => escapesVar name l || escapesVar name r
+  | .comma _ _ r => escapesVar name r
+  | _ => false
+
+/-- Whether `expected` contains a mutable general array arm (no required
+positions) and no tuple arm with required positions: returning a required-position
+tuple there fails because a mutable general array permits shrinking. -/
+def expectsMutableGeneralArray (G : PositiveGraphs.NormalGraph Tree) (expected : Option (Ty Tree)) : Bool :=
+  match expected with
+  | none => false
+  | some R =>
+    let cs := PositiveRules.expand G R
+    let hasRequired := cs.any fun c => match c with
+      | .refs fs [] vs _ _ _ _ =>
+        match ((Stored.views fs).lookup SourceTypes.spineField <|> vs.lookup SourceTypes.spineField).map (PositiveRules.expand G) with
+        | some [.list t []] => !t.required.isEmpty
+        | _ => false
+      | _ => false
+    let hasMutableGeneral := cs.any fun c => match c with
+      | .refs fs [] _ _ _ _ _ =>
+        match ((Stored.views fs).lookup SourceTypes.spineField).map (PositiveRules.expand G) with
+        | some [.list t []] => t.required.isEmpty
+        | _ => false
+      | _ => false
+    hasMutableGeneral && !hasRequired
+
 /-- Definite non-reading uses from Source.reads_only:
-an alias or a mutating member prevents a required-position result contract.
+an alias, a mutating member, or a return to a mutable general array contract
+prevents a required-position result contract.
 Other uses leave the existing proposal unchanged. -/
-partial def generalArrayUse (name : String) : Stmt → Bool
+partial def generalArrayUse (name : String) (generalReturn : Bool := false) : Stmt → Bool
   | .constants _ bs | .mutables _ bs => bs.any fun b => match b.init with
     | .var _ n => n == name
     | _ => false
+  | .ret _ e => generalReturn && escapesVar name e
   | .effect _ (.invoke _ (.read _ (.str m) (.var _ n)) _ _ _) =>
     n == name && !["map", "filter", "every", "some", "forEach", "join", "slice", "at", "indexOf",
       "lastIndexOf", "includes", "find", "findIndex", "flatMap", "reduce", "reduceRight", "entries", "keys", "values"].contains m
   | .effect _ (.write _ _ (.var _ n) _) | .effect _ (.indexWrite _ _ (.var _ n) _ _) => n == name
-  | .ite _ _ a b => (a ++ b.getD []).any (generalArrayUse name)
-  | .loop _ _ b u _ => (b ++ u).any (generalArrayUse name)
-  | .block _ _ b | .forOf _ _ _ _ _ b => b.any (generalArrayUse name)
-  | .tryStmt _ b h f => (b ++ (h.map (·.2)).getD [] ++ f.getD []).any (generalArrayUse name)
-  | .closing _ c b => (c ++ b).any (generalArrayUse name)
+  | .ite _ _ a b => (a ++ b.getD []).any (generalArrayUse name generalReturn)
+  | .loop _ _ b u _ => (b ++ u).any (generalArrayUse name generalReturn)
+  | .block _ _ b | .forOf _ _ _ _ _ b => b.any (generalArrayUse name generalReturn)
+  | .tryStmt _ b h f => (b ++ (h.map (·.2)).getD [] ++ f.getD []).any (generalArrayUse name generalReturn)
+  | .closing _ c b => (c ++ b).any (generalArrayUse name generalReturn)
   | _ => false
 
 /-- The producer's matching overloads without required result positions,
@@ -6292,7 +6326,8 @@ partial def stmt (env : Env) (s : Stmt) : W (Option Env) := do
       let written ← match b.annot with
         | some ty => StateT.lift (tryCatch (some <$> lower (Fragment.translate ty)) fun _ => pure none)
         | none => pure (if b.name.startsWith "%items@" || b.name.startsWith "%rest@" then collected else none)
-      if b.annot.isNone && (← get).following.any (generalArrayUse b.name) then
+      let generalRet := expectsMutableGeneralArray (← StateT.lift graphNow) (← get).expected
+      if b.annot.isNone && (← get).following.any (generalArrayUse b.name generalRet) then
         modify fun w => { w with generalCalls := b.init.span :: w.generalCalls }
       let written ← declarationHint env b false written
       if let some D := written then modify fun w => { w with hints := (b.init.span, D) :: w.hints }

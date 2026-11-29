@@ -29,7 +29,7 @@ import { compareTags, familyTable, footprintReading, type FamilyArm, type Family
 import { type BrandPredicate, compilerApiFamily, statedGuards, brandedTypes, hostBrands, hostEnums, hostNodeBuilders, hostNodeList, hostTypeRoots, nodeListMembers, hostViews, readsAsOptionalUnknown, requestReading, tableReading } from "./compiler-api.mts";
 import { activeFamilies, familyOfFile, familyOfGuard, guardOfExport, importedExport, installationPath, isHostFile, selectionGuard, tagEnumMatches, hostEnumObject } from "./family-activation.mts";
 import { errorInstance, reviewedErrorMembers, globalEntry, globalOrigins, globalsOverlay, importMetaName, type GlobalEntry, type Stated } from "./library-globals.mts";
-import { moduleEntries, moduleObjectDefault, reviewedText, reviewedTexts, type ModuleEntry } from "./library-modules.mts";
+import { moduleEntries, moduleObjectDefault, moduleObjectExport, reviewedText, reviewedTexts, type ModuleEntry } from "./library-modules.mts";
 import { bufferDefinition, canvasGetters, canvasSetters, domSetters, definitions as typeDefinitions, namedDefinitions, typeEntry, viewDefinitions, type TypeEntry } from "./library-types.mts";
 import { literalParts, regexpShape } from "./regexp-shape.mts";
 import { dispatchIntrinsic, dispatchName, isDispatchMethod, libraryRegExpNames, libraryRegExpTerm, marks, nativeIterator, nativeIteratorDefinition,
@@ -530,9 +530,12 @@ function importBindings(client: SourceFile, members: readonly NamespaceMemberSpa
     const defaulted = clause.name && !moduleObjectDefault(specifier) ? [{ name: clause.name.text, at: clause.name, imported: "default", specifier, span,
       typeOnly: clauseTypeOnly }] : [];
     if (!clause.namedBindings || ts.isNamespaceImport(clause.namedBindings)) return defaulted;
-    return [...defaulted, ...clause.namedBindings.elements.map(element => ({ name: element.name.text, at: element.name,
-      imported: element.propertyName?.text ?? element.name.text, specifier, span,
-      typeOnly: clauseTypeOnly || element.isTypeOnly }))];
+    return [...defaulted, ...clause.namedBindings.elements.flatMap(element => {
+      const imported = element.propertyName?.text ?? element.name.text;
+      if (moduleObjectExport(specifier, imported) !== null) return [];
+      return [{ name: element.name.text, at: element.name, imported, specifier, span,
+        typeOnly: clauseTypeOnly || element.isTypeOnly }];
+    })];
   });
   const namespaced = members.map(member => {
     const [first] = member.uses;
@@ -2353,14 +2356,26 @@ export function collectDeclarations(file: string, options: DeclarationOptions = 
       if (!overloads.length || (!viaInterface && overloads.length !== callable.length) ||
           overloads.some(o => !idOf(o.getSourceFile()).includes("@types/node/")))
         throw Error(`${what} is not a function Node's declarations declare, as the reviewed overlay of library modules states it`);
-      const forms = entries.map(entry => {
+      const forms = entries.flatMap(entry => {
         const match = overloads.find(o => reviewedTexts(entry).includes(o.getText(o.getSourceFile())));
         if (!match) throw Error(`${what} is not declared as reviewed: ${entry.signature}`);
         const source = match.getSourceFile();
         const span: Span = [match.getStart(source), match.end];
-        const term: Extract<TypeTerm, { k: "function" }> = { k: "function", effect: entry.effect ?? ordinaryEffect, receiver: null,
+        const effect = entry.effect ?? ordinaryEffect;
+        const plain: Extract<TypeTerm, { k: "function" }> = { k: "function", effect, receiver: null,
           params: entry.stated.params, rest: entry.stated.rest ?? null, result: entry.stated.result, span };
-        return { module: idOf(source), span, term };
+        if (!entry.promise) return [{ module: idOf(source), span, term: plain }];
+        const promise = entry.promise.kind === "guards"
+          ? { guards: { param: entry.promise.param } }
+          : { asserts: { param: entry.promise.param } };
+        const guarded: Extract<TypeTerm, { k: "function" }> = {
+          ...plain, effect: withPromise(effect, promise), result: entry.promise.type };
+        if (entry.promise.kind === "guards" && entry.stated.rest === undefined) {
+          const rest: TypeTerm = { k: "atom", name: "unknown", span };
+          return [plain, guarded, { ...plain, rest }, { ...guarded, rest }]
+            .map(term => ({ module: idOf(source), span, term }));
+        }
+        return [plain, guarded].map(term => ({ module: idOf(source), span, term }));
       });
       const [first] = forms;
       if (!first) throw Error(`${what} has no reviewed overload`);
@@ -3414,7 +3429,9 @@ export function collectDeclarations(file: string, options: DeclarationOptions = 
         const plain: FunctionTerm = { k: "function", effect, receiver, params: entry.stated.params,
           rest: entry.stated.rest ?? null, result: entry.stated.result, span: at };
         return entry.promise
-          ? [plain, { ...plain, effect: withPromise(effect, { asserts: { param: entry.promise.param } }), result: entry.promise.type }]
+          ? [plain, { ...plain, effect: withPromise(effect, entry.promise.kind === "guards"
+              ? { guards: { param: entry.promise.param } } : { asserts: { param: entry.promise.param } }),
+              result: entry.promise.type }]
           : [plain];
       };
       // The value: the forms of each overload its calls resolve to; the

@@ -38,9 +38,9 @@ export type ModuleEntry = {
    * reviews, absent for the call of the function itself. */
   member?: string;
   /** A promise on normal return about the actual at `param`: it holds a
-   * value of `type` (`asserts actual is T`), which the host's comparison
-   * establishes before it returns. */
-  promise?: { param: number; type: TypeTerm };
+   * value of `type` (`asserts actual is T`, or `actual is T` when `kind` is
+   * `"guards"`), which the host's test establishes before it returns. */
+  promise?: { param: number; type: TypeTerm; kind?: "asserts" | "guards" };
   /** The export is a constant, not a function: its value has the type
    * `stated.result`, and `stated` has no parameters. */
   constant?: true;
@@ -537,6 +537,31 @@ export const modulesOverlay: readonly ModuleEntry[] = [
   // answer is the running Node's, a Boolean.
   { module: "module", name: "isBuiltin", trust: withinB("Node.js module.isBuiltin", "top"), signature: "function isBuiltin(moduleName: string): boolean;",
     stated: { binders: [], params: [atom("string")], result: atom("boolean") }, effect: emptyEffect },
+  // `createRequire(filename)` with a string (an absolute path or `file:` URL
+  // string; Node 26.13.0's `lib/internal/modules/cjs/loader.js`) validates
+  // the string, builds a fresh `Module` and returns its `require` function
+  // `(id: string) => unknown`, leaving `require.cache` unchanged; a relative
+  // path or non-file URL throws. Calling the returned function loads and runs
+  // modules (unrestricted effect), and `createRequire` itself states no
+  // effect. A `URL` object is outside the stated call, avoiding own getters.
+  { module: "module", name: "createRequire", trust: withinB("Node.js module.createRequire", "top"),
+    signature: "function createRequire(path: string | URL): NodeJS.Require;",
+    stated: { binders: [], params: [atom("string")],
+      result: { k: "function", effect: ordinaryEffect, receiver: null, params: [atom("string")], rest: null,
+        result: atom("unknown"), span: at } } },
+  // `util.types.isUint8Array(value)` (Node 26.13.0's `src/node_types.cc`,
+  // V8's `Value::IsUint8Array`) checks V8's internal instance type for a
+  // `Uint8Array` (a `Buffer` included, which subclasses `Uint8Array` and
+  // meets the `Uint8Array` view contract in `library-types.mts`): it reads no
+  // JavaScript property, invokes no proxy trap or client code, allocates and
+  // writes nothing, does not throw, and ignores further arguments. Within the
+  // empty footprint, guarding its first parameter at `Uint8Array`.
+  { module: "util/types", name: "isUint8Array", trust: withinB("Node.js util.types.isUint8Array", "top"),
+    signature: "function isUint8Array(object: unknown): object is Uint8Array;",
+    effect: emptyEffect,
+    promise: { param: 0, type: bytes, kind: "guards" },
+    stated: { binders: [], params: [atom("unknown")], result: atom("boolean") },
+    definitions: [stated.bytes] },
   // Only strings enter fileURLToPath. The URL it parses reaches no other code: it has no own
   // auth/path/hostname/pathname hooks or externally aliased search params.
   // POSIX rejects hosts and encoded slashes; Windows accepts UNC hosts and
@@ -610,4 +635,13 @@ export function moduleObjectDefault(specifier: string): boolean {
   const module = moduleOf(specifier);
   return modulesOverlay.some(e => e.module === module) &&
     !modulesOverlay.some(e => e.module === module && e.name === "default");
+}
+
+/** A named export of a Node built-in module that is another built-in module's
+ * exported object (`node:util`'s `types` is `node:util/types`, Node 26.13.0's
+ * `lib/util.js`), read through its members as a namespace import of that
+ * module is (`namespace-members.mts`) under the untampered standard-object
+ * assumption. */
+export function moduleObjectExport(specifier: string, imported: string): string | null {
+  return moduleOf(specifier) === "util" && imported === "types" ? "node:util/types" : null;
 }

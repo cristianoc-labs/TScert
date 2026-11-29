@@ -3361,24 +3361,28 @@ with $`R_m`$ the member's result: $`T[\,]`$, `boolean`,
 `push`, `pop`, `shift`, `unshift`, `reverse`, `splice`) and those that call an
 unrestricted callback do not.
 
-`some` admits a sparse receiver through the same prototype-contract
-mechanism. Its callback receives a present element of type $`T`$, its numeric
-index and the same sparse readonly array. The native captures the length
-before visiting positions, tests presence before each read, and skips holes,
-including positions removed by an earlier callback. It converts each answer
-to a Boolean without calling conversion hooks, stops at the first truthy
-answer and otherwise returns `false`. It allocates no result object and
-performs no writes beside those of its callback, so each closed callback
+`some`, `every`, `forEach` and `map` admit a sparse receiver through the same
+prototype-contract mechanism. Each callback receives a present element of type
+$`T`$, its numeric index and a sparse readonly array. Each native captures the
+length before visiting positions, tests presence before each read, and skips
+holes, including positions removed by an earlier callback. `map` leaves holes
+in its fresh sparse result and preserves the captured-length relationship for
+each spine-preserving or growing footprint; `every` at a guard within the empty
+footprint establishes the elements fact over present elements of the sparse
+receiver (`native-sparse-every-map`). `some` and `every` convert each answer to
+a Boolean without calling conversion hooks, allocate no result object and
+perform no writes beside those of their callbacks, so each closed callback
 footprint is also the call's footprint. Callback throws propagate.
 
-The signature retains sparse presence in the callback's third
+Each sparse-receiver signature retains sparse presence in the callback's third
 argument; visiting one position establishes no other position's presence.
-The third argument has this contract even for a readable receiver; indexed
-reads through it can return `undefined`.
-This contract uses the existing numeric data-property and stable standard
-prototype assumptions. `blocker-round-mapped-array-some` checks a mapped
-receiver. `invalid-some-sparse-callback` reads a missing position through
-the third argument and throws a `TypeError` under Node.
+`some`'s third argument has this contract even for a readable receiver, while
+`every`, `forEach` and `map` keep their readable-receiver signatures beside the
+sparse ones. This contract uses the existing numeric data-property and stable
+standard prototype assumptions. `blocker-round-mapped-array-some` checks a
+mapped receiver. `invalid-some-sparse-callback`, `invalid-every-sparse-callback`
+and `invalid-map-sparse-callback` read a missing position through the third
+argument and throw a `TypeError` under Node.
 
 `filter` is stated at TypeScript's guard overload too,
 `filter<S extends T>(predicate: (value: T, index: number, array: readonly T[]) => value is S): S[]`,
@@ -4071,11 +4075,12 @@ array prototype its result's members need; a structural `split` does not
 (`tests/trusted-inputs.mts`). Its result's spine contract has
 a required position, which forbids a removal, so the walk types a call at
 the overloads without a required result position where a later statement
-aliases the unannotated constant holding its result or calls a member that
+aliases the unannotated constant holding its result, returns it to a
+mutable general array contract, or calls a member that
 mutates it (`Synthesis.generalArrayUse`, `generalArrayCallee`), a result
 held at an annotation is read at it, and the pass checks whichever form a
 call is typed at (`split-non-empty`'s `popped`, `aliasShrunk` and
-`annotated`). It has no limit parameter, so a
+`annotated`; `split-non-empty-returned`). It has no limit parameter, so a
 call passing a limit takes the general form: a limit is not stated, since a
 numeric literal of at least `1` does not exclude `[]`, `ToUint32` reducing it
 modulo $`2^{32}`$ (`split(",", 4294967296)` is `[]`). A `RegExp` separator
@@ -6137,6 +6142,33 @@ type names does, and a definition's methods name it as their receiver
   and load of the process (`invalid-module-register-hooks`, run under
   Node): the front end runs it through the host boundary
   [module customization hooks](SOURCE-REWRITES.md#module-customization-hooks).
+- `node:module`'s `createRequire(filename)` at a string (an absolute path or a
+  `file:` URL string; Node 26.13.0's `lib/internal/modules/cjs/loader.js`)
+  validates the string, constructs a fresh `Module` leaving `require.cache`
+  unchanged, and returns its `require` function
+  $`(\mathtt{string})\Rightarrow((\mathtt{string})\Rightarrow\mathtt{unknown})`$,
+  each unrestricted in its effect: a relative path or non-file URL throws, and
+  calling the returned function loads and executes modules (`node-create-require`,
+  `blocker-node-create-require`). A `URL` object is outside the stated parameter,
+  avoiding own getters (`invalid-node-create-require-url`), and the returned
+  function states no extra properties (`invalid-node-create-require-resolve`).
+  `@types/node` 22.10.7 declares it as a static member of the module's class,
+  which no entry names.
+- `node:util/types`'s `isUint8Array(value)` (Node 26.13.0's `src/node_types.cc`,
+  V8's `Value::IsUint8Array`) inspects V8's internal instance type for a
+  `Uint8Array` (a `Buffer` included, which subclasses `Uint8Array` and meets the
+  `Uint8Array` view contract): it reads no JavaScript property, runs no proxy
+  trap or client code, allocates and writes nothing, does not throw, and ignores
+  further arguments. Its entry states the plain Boolean signature and the type
+  guard promising `Uint8Array` on parameter 0, each within the empty footprint
+  and extended by an `unknown` rest (`node-util-types-uint8array`). Node's
+  `node:util` exports `types` as the `node:util/types` module object (`lib/util.js`,
+  `util.types === require("node:util/types")`), so `import { types } from "node:util"`
+  (`moduleObjectExport`, `library-modules.mts`) is read through its members as a
+  namespace import of `node:util/types` under the untampered standard-object
+  assumption: unreviewed members, aliasing `types` as a value, and writing its
+  members are refused (`invalid-node-util-types-unreviewed`,
+  `invalid-node-util-types-alias`, `invalid-node-util-types-write`).
 - `node:path`'s `sep`, a constant: a data property of the exported object,
   `"/"` on POSIX and `"\\"` on Windows, set when Node loads the module
   (`lib/path.js`). It is writable: no code writes it, an assumption, as of

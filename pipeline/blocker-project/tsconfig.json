@@ -34,6 +34,8 @@
     "../examples/node-url-*.ts",
     "../examples/node-array-*.ts",
     "../examples/invalid-node-array-*.ts",
+    "../examples/node-create-require.ts",
+    "../examples/invalid-node-create-require-*.ts",
     "../examples/compiler-overlay-*.ts",
     "../examples/invalid-compiler-overlay-*.ts"
   ],

@@ -85,7 +85,7 @@ describes an item's design and evidence, not its progress.
 Each is a refusal or a failure whose cause is not established. Those of a
 function of `tools/` were measured on the claims route; a targeted census
 of `single-pass` at a 60 s limit (2026-11-21) refuses those it reached
-(`print`, `printSignature`, `checkedGuards`, `activeGuards`,
+(`checkedGuards`, `activeGuards`,
 `decodeFlowDocument`, `moduleEntries`, `moduleObjectDefault`). Their next
 action is the same: read the function's refusal in the `single-pass` census
 and name the failing rule.
@@ -113,7 +113,6 @@ and name the failing rule.
 | Computed reference result claim | `type-probe.mts#makeProbe` is refused at `readReference(name, args, span)`. | The call has a cause and a derivation or a documented rewrite. |
 | Flow node result record claim | `source-flow.mts#decodeFlowDocument` is refused at its constructed node record; its caller `checkUnowned` at a `Math.round` overlay. | The record has a cause and a derivation or a documented rewrite. |
 | refusalStatus completion claim | `pipeline/verify-source.mts#refusalStatus` is refused at its completion. | The completion has a cause and a derivation or a documented rewrite. |
-| Shadow signature parameter map claim | `shadow-contracts.mts#printSignature` is refused at `params.map((p, i) => …)`. | The map has a checked derivation. |
 | Unchecked worker file-map closure claim | `unchecked.mts#check` is refused at `[...roots].map((file) => path.relative(".", file))`. | The closure has a checked derivation. |
 | Decoded finding allocation claim | `unchecked.mts#decodeResult` is refused at its finding record. | The record has a checked derivation. |
 | Early-marking after a map-keys spread | `fragment-statements.mts`'s `markEarly` and `hoisting` are refused at an expression after their `Map` keys spread. | The expression has a cause and a derivation or a documented rewrite. |
@@ -204,7 +203,7 @@ anything is checked.
 
 Gap cases standing for census refusals, each header naming its census
 functions, are worked in the gap round's order: `blocker-prep-api-constructor`,
-`blocker-node-create-require`, `blocker-contextual-default-argument`,
+`blocker-contextual-default-argument`,
 `blocker-compiler-api-generic-meet-field`,
 `blocker-compiler-api-contextual-host-shape`, `blocker-in-unknown-walk`,
 `blocker-next-compiler-api-ancestor-cell`, `blocker-api-indexed-method` and

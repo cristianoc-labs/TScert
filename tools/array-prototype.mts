@@ -177,8 +177,13 @@ export const overlay: readonly OverlayEntry[] = [
   // below: within the callback's footprint.
   { name: "forEach", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.foreach", "top"),
     signature: "forEach(callbackfn: (value: T, index: number, array: readonly T[]) => void, thisArg?: any): void;",
-    stated: atEachFootprint((effect) => ({ params: [callback(element, atomOf("unknown"), effect)],
-      result: atomOf("undefined") })) },
+    stated: [
+      ...atEachFootprint((effect) => ({ params: [callback(element, atomOf("unknown"), effect)],
+        result: atomOf("undefined") })),
+      ...atEachFootprint((effect) => ({ params: [callback(element, atomOf("unknown"), effect, "sparse")],
+        result: atomOf("undefined") })).map((signature) =>
+          ({ ...signature, receiver: arrayOf(element, true, "sparse") })),
+    ] },
   { name: "map", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.map", "top"),
     signature: "map<U>(callbackfn: (value: T, index: number, array: readonly T[]) => U, thisArg?: any): U[];",
     // `map` relies on every index below the length it captured staying
@@ -188,8 +193,10 @@ export const overlay: readonly OverlayEntry[] = [
     // receiver gives a dense result, and the call's own footprint is the
     // callback's: `map` reads the receiver and allocates its result, a fresh
     // array, whose spine its result is (each signature states it). Any
-    // other callback gives a result that may hold holes. These are ordinary
-    // per-signature call contracts.
+    // other callback gives a result that may hold holes. A sparse receiver
+    // is tested for presence before each visit, skips holes and leaves them
+    // in its fresh sparse result; its callback's third argument stays sparse.
+    // These are ordinary per-signature call contracts.
     stated: [
       ...stableForDensity.map((footprint) => ({
         receiver: arrayOf(element, true, "dense"),
@@ -197,6 +204,11 @@ export const overlay: readonly OverlayEntry[] = [
         result: arrayOf(mappedElement, false), effect: footprintEffect(footprint, { fresh: true, ensures: mapEnsures(footprint.spine) }) })),
       { params: [callback(element, mappedElement, ordinaryEffect)],
         result: arrayOf(mappedElement, false, "sparse"), effect: footprintEffect(topFootprint, { fresh: true }) },
+      ...closedFootprints.map((footprint) => ({
+        receiver: arrayOf(element, true, "sparse"),
+        params: [callback(element, mappedElement, footprintEffect(footprint), "sparse")],
+        result: arrayOf(mappedElement, false, "sparse"),
+        effect: footprintEffect(footprint, { fresh: true, ensures: mapEnsures(footprint.spine) }) })),
       // At a receiver whose present elements all have the predicate's kind
       // when the call starts (`requires`), and a callback within the empty
       // footprint, every element `map` passes has it: the callback changes
@@ -209,6 +221,8 @@ export const overlay: readonly OverlayEntry[] = [
         { receiver: arrayOf(element, true, "dense"), params: [callback(type, mappedElement, emptyEffect)],
           result: arrayOf(mappedElement, false), effect: footprintEffect(emptyFootprint, { fresh: true, requires: [kind], ensures: mapEnsures("keep") }) },
         { params: [callback(type, mappedElement, emptyEffect)],
+          result: arrayOf(mappedElement, false, "sparse"), effect: footprintEffect(emptyFootprint, { fresh: true, requires: [kind], ensures: mapEnsures("keep") }) },
+        { receiver: arrayOf(element, true, "sparse"), params: [callback(type, mappedElement, emptyEffect, "sparse")],
           result: arrayOf(mappedElement, false, "sparse"), effect: footprintEffect(emptyFootprint, { fresh: true, requires: [kind], ensures: mapEnsures("keep") }) },
       ]),
     ] },
@@ -272,6 +286,13 @@ export const overlay: readonly OverlayEntry[] = [
         result: atomOf("boolean") })),
       ...elementPredicates.map(({ kind, type }) => ({
         params: [callback(element, type, footprintEffect(emptyFootprint, { promise: { guards: { param: 0 } } }))],
+        result: atomOf("boolean"), effect: footprintEffect(emptyFootprint, { elements: [kind] }) })),
+      ...atEachFootprint((effect) => ({ params: [callback(element, atomOf("unknown"), effect, "sparse")],
+        result: atomOf("boolean") })).map((signature) =>
+          ({ ...signature, receiver: arrayOf(element, true, "sparse") })),
+      ...elementPredicates.map(({ kind, type }) => ({
+        receiver: arrayOf(element, true, "sparse"),
+        params: [callback(element, type, footprintEffect(emptyFootprint, { promise: { guards: { param: 0 } } }), "sparse")],
         result: atomOf("boolean"), effect: footprintEffect(emptyFootprint, { elements: [kind] }) })),
     ] },
   { name: "some", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.some", "top"),
