@@ -3673,4 +3673,27 @@ for (const [file, call] of [
   assert.equal(runExample(negative("invalid-type-invariant-wrapper-alias"),
     "(() => { const p = badTaggedPair(); return String(Number.isNaN(p.xs[1] + p.ys[1])); })()"),
     "true", "invalid-type-invariant-wrapper-alias: badTaggedPair returns mismatched lengths reading ys[1]/NaN");
+  assert.deepEqual(runPlain(ofKind("dataview-arraybuffer", ["positive"]),
+    "[numberOfBits(0x3ff8000000000000n), writeGeneralView(new DataView(new ArrayBuffer(8)), 7)]"),
+    [1.5, 23], "dataview-arraybuffer: private and general DataView operations");
+  assert.equal(runExample(negative("invalid-dataview-aliased-write"),
+    "(() => { const ab = new ArrayBuffer(4); const u8 = new Uint8Array(ab); const dv = new DataView(ab); return String(Number.isNaN(readAfterWrite(dv, u8, [10]))); })()"),
+    "true", "invalid-dataview-aliased-write: DataView sharing ArrayBuffer with Uint8Array mutates u8[0] past xs.length and reads NaN");
+  assert.deepEqual(runPlain(ofKind("instanceof-native-error", ["positive"]),
+    "[isNativeError(new RangeError('x')), isNativeError(new TypeError('x')), isNativeError(new Error('x')), isNativeError(null)]"),
+    [true, true, false, false], "instanceof-native-error: checks NativeError and AggregateError constructors");
+  assert.equal(runExample(negative("invalid-instanceof-range-error-message"),
+    "typeof text(Object.assign(Object.create(RangeError.prototype), { message: 1 }))"),
+    "number", "invalid-instanceof-range-error-message: Object.create(RangeError.prototype) holds non-string message");
+  assert.deepEqual(runPlain(ofKind("module-init-early-const", ["positive"]),
+    "[initialized, run(4)]"),
+    [7, 9], "module-init-early-const: top-level const closure referencing later const closure");
+  assert.throws(() => runExample(negative("invalid-module-init-early-const-order"), "tooEarly"),
+    /ReferenceError/, "invalid-module-init-early-const-order: calling closure before later const throws ReferenceError at module load");
+  assert.deepEqual(runPlain(ofKind("optional-never-ternary-narrowing", ["positive"]),
+    "[sameEntry({ guards: { param: 1 } }, { guards: { param: 1 } }), sameEntry({ returns: { param: 2 } }, { returns: { param: 2 } }), sameEntry({ guards: { param: 1 } }, { returns: { param: 1 } })]"),
+    [true, true, false], "optional-never-ternary-narrowing: narrows present and absent optional-never union arms");
+  assert.throws(() => runExample(negative("invalid-optional-never-ternary-narrowing"),
+    "badSameEntry({ guards: { param: 1 } }, { returns: { param: 1 } })"),
+    /TypeError/, "invalid-optional-never-ternary-narrowing: unchecked b.guards!.param throws TypeError on returns arm");
 }

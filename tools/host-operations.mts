@@ -23,7 +23,7 @@ import type { Expr, PatternAst, Stmt } from "./fragment.mts";
 import {
   asyncCompleteName, asyncReturnName, awaitName, elementAtName, forInName, hasPropertyName, iterateForInName,
   iterateIteratorName, iterateMapName, iterateName, iterateRegExpStringName, iterateSegmentsName, iterateSetName, iterateStringName,
-  newPromiseName, newSegmenterName, newDateTimeFormatName, promiseAllName, promiseRejectName, promiseResolveName, symbolForName, symbolKeyForName,
+  newPromiseName, newSegmenterName, newDateTimeFormatName, newPrivateBufferName, newPrivateDataViewName, promiseAllName, promiseRejectName, promiseResolveName, symbolForName, symbolKeyForName,
   instanceOfErrorName, instanceOfMapName, instanceOfSetName, assertionFailureName, ownKeysName, prototypeIsObjectName, ownStringName,
   ordinaryHasInstanceName, importMetaDirnameName, importMetaFilenameName, importMetaResolveName, importMetaUrlName,
   urlHrefName, pathToFileHrefName, throwUninitializedName, arrayLengthName, arrayFilledName, byteAtName, byteLengthName, byteSetName,
@@ -143,6 +143,8 @@ export const intrinsicForms: Readonly<Record<string, HostClass>> = {
   [promiseRejectName]: value, [newPromiseName]: calls,
   [newDateTimeFormatName]: transparent("no arguments; constructs a host formatter"),
   [newSegmenterName]: transparent("a locale string and a record of string options, which no node list is"),
+  [newPrivateBufferName]: transparent("allocates a fresh ArrayBuffer from a numeric byte length"),
+  [newPrivateDataViewName]: transparent("constructs a DataView over a fresh unshared ArrayBuffer from numeric bounds"),
   [assertionFailureName]: transparent("allocates an AssertionError from a string message"),
   [instanceOfErrorName]: transparent("a prototype chain walk for Error.prototype, which no host prototype is"),
   [instanceOfMapName]: transparent("a prototype chain walk for Map.prototype, which no host prototype is"),

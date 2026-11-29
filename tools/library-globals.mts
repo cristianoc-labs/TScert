@@ -27,11 +27,11 @@ import { obligated, transparent, type HostClass } from "./host-operations.mts";
 import type { DeclarationIdentity, LinearTerm, TypeDefinition, TypeTerm } from "./declaration-types.mts";
 import type { Span } from "./span.mts";
 import { asyncCompleteName, instanceOfErrorName, instanceOfMapName, instanceOfSetName, ownKeysName, promiseResolveName, prototypeIsObjectName, ownStringName, newPromiseName, promiseAllName, promiseRejectName, symbolForName,
-  symbolKeyForName, typeOfDocumentName, typeOfNavigatorName, typeOfOffscreenCanvasName, urlHrefName, newSegmenterName, newDateTimeFormatName, arrayLengthName, arrayFilledName } from "./intrinsics.mts";
+  symbolKeyForName, typeOfDocumentName, typeOfNavigatorName, typeOfOffscreenCanvasName, urlHrefName, newSegmenterName, newDateTimeFormatName, newPrivateBufferName, newPrivateDataViewName, arrayLengthName, arrayFilledName } from "./intrinsics.mts";
 import { footprintEffect, emptyFootprint, emptyEffect, ordinaryEffect } from "./type-graph.mts";
 import type { CallEffect } from "./type-graph.mts";
 import { checkTrust, withinB, type BuiltinTrust } from "./builtin-trust.mts";
-import { buffer, bytes, canvas, computedStyle, definitions as stated, documentType, element, navigatorType, textDecoder, url, viewDefinitions, viewKinds } from "./library-types.mts";
+import { arrayBuffer, buffer, bytes, canvas, computedStyle, dataView, definitions as stated, documentType, element, navigatorType, textDecoder, url, viewDefinitions, viewKinds } from "./library-types.mts";
 
 type AtomName = Extract<TypeTerm, { k: "atom" }>["name"];
 
@@ -107,6 +107,13 @@ export type GlobalEntry = {
    * the construct's arguments. No other code reaches the object the
    * construct makes before the read. */
   serialized?: string;
+  /** For `DataView` constructed directly over `new ArrayBuffer(n)` and bound
+   * to an unexported, unannotated `const` whose every reference in the file
+   * is a direct `DataView` method call or `byteLength`/`byteOffset` read:
+   * lowers the inner buffer construct to `buffer` and the view construct to
+   * `view`, returning `PrivateDataView`, whose `set*` methods write only
+   * that unshared buffer. */
+  privateView?: { buffer: string; view: string };
   /** For a construct signature of a length: the construct is read only as
    * the receiver of a call of the standard `fill` of one argument written
    * directly on it, `new X<T>(n).fill(v)`, which is a call of `fill` at a
@@ -441,6 +448,32 @@ const typedArrayEntries: GlobalEntry[] = viewKinds.map(({ name, type }): GlobalE
       { binders: [], params: [{ k: "union", span: at, parts: [atom("number"), readonlyArray(atom("number"))] }],
         result: type }], definitions: [...viewDefinitions] }));
 
+/** The standard library's `ArrayBuffer` and `DataView` (ECMA-262 §25.1,
+ * §25.3), only constructed:
+ * - `new ArrayBuffer(byteLength)` converts `byteLength` by `ToIndex` (no
+ *   client code on a number; throws `RangeError` if negative or past 2^53−1)
+ *   and allocates a fresh fixed-size zero-filled buffer (`emptyEffect`).
+ *   An `options` object (resizable buffers) is not admitted.
+ * - `new DataView(buffer, byteOffset?, byteLength?)` checks `buffer`'s
+ *   `[[ArrayBufferData]]` internal slot, converts numeric bounds by
+ *   `ToIndex`, validates them (throwing `RangeError` out of bounds), and
+ *   allocates a fresh `DataView` over `buffer` (`emptyEffect`). General
+ *   `DataView` writes (`set*`) carry `{ views: grow }`, because `buffer` may
+ *   also back a typed array; an unescaped `const view = new DataView(new
+ *   ArrayBuffer(n), ...)` whose only uses are direct `get*`/`set*` calls or
+ *   `byteLength`/`byteOffset` reads lowers via `privateView` to
+ *   `PrivateDataView`, whose `set*` writes only its unshared buffer. */
+const dataViewEntries: GlobalEntry[] = [
+  { host: contract, trust: withinB("ECMA-262 sec-arraybuffer-length", "top"), global: "ArrayBuffer",
+    signature: "ArrayBuffer: ArrayBufferConstructor", constructs: true, effect: emptyEffect,
+    stated: { binders: [], params: [atom("number")], result: arrayBuffer }, definitions: [stated.arrayBuffer] },
+  { host: contract, trust: withinB("ECMA-262 sec-dataview-buffer-byteoffset-bytelength", "top"), global: "DataView",
+    signature: "DataView: DataViewConstructor", constructs: true, effect: emptyEffect,
+    privateView: { buffer: newPrivateBufferName, view: newPrivateDataViewName },
+    stated: { binders: [], params: [arrayBuffer, optional(atom("number")), optional(atom("number"))], result: dataView },
+    definitions: [stated.arrayBuffer, stated.dataView] },
+];
+
 /** The standard library's `Intl.Segmenter` (SOURCE-CONTRACTS.md,
  * "`Intl.Segmenter`"), only constructed, at its one construct signature: a
  * call of `%NewSegmenter%`, which states the constructor's steps at a locale
@@ -545,6 +578,7 @@ export const globalsOverlay: readonly GlobalEntry[] = [
   ...processEntries,
   ...bytesEntries,
   ...typedArrayEntries,
+  ...dataViewEntries,
   ...intlEntries,
   ...urlEntries,
   ...domEntries,
@@ -1023,16 +1057,20 @@ export const globalsOverlay: readonly GlobalEntry[] = [
       effect: footprintEffect(emptyFootprint, { onThrow: true }),
       stated: library => ({ binders: [], params: signature.includes("flags")
         ? [atom("string"), optional(atom("string"))] : [atom("string")], result: library("RegExp", []) }) })),
-  // `e instanceof Error`: `Error` owns no `[Symbol.hasInstance]` and
+  // `e instanceof Error` and the standard `NativeError` constructors
+  // (`EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`, `TypeError`,
+  // `URIError`, and `AggregateError`): none owns a `[Symbol.hasInstance]` and
   // `Function.prototype`'s cannot be replaced, so the operator walks `e`'s
-  // prototype chain for `Error.prototype`, a data property that is neither
-  // writable nor configurable: no code runs, no object being a proxy, and
-  // nothing is written. The answer says nothing of `e`'s fields: an object
-  // gets `Error.prototype` without `Error` constructing it
-  // (`Object.create`, a class extending `Error`), so the test narrows
-  // nothing (SOURCE-FRAGMENT.md), and is read as the intrinsic stating the
-  // Boolean alone.
-  { host: contract, trust: withinB("ECMA-262 sec-instanceofoperator", "top"), global: "Error", signature: "Error: ErrorConstructor", intrinsic: instanceOfErrorName },
+  // prototype chain for `*.prototype`, a data property that is neither
+  // writable nor configurable (ECMA-262 §20.5.6.2.1, §20.5.7.2.1): no code
+  // runs, no object being a proxy, and nothing is written. The answer says
+  // nothing of `e`'s fields: an object gets `*.prototype` without the
+  // constructor constructing it (`Object.create`, a subclass), so the test
+  // narrows nothing (SOURCE-FRAGMENT.md), and is read as the intrinsic
+  // stating the Boolean alone.
+  ...(["Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError", "AggregateError"] as const).map(
+    (global): GlobalEntry => ({ host: contract, trust: withinB("ECMA-262 sec-instanceofoperator", "top"), global,
+      signature: `${global}: ${global}Constructor`, intrinsic: instanceOfErrorName })),
   // `e instanceof Map` and `e instanceof Set`: neither owns a
   // `[Symbol.hasInstance]`, so the operator walks `e`'s prototype chain for
   // `Map.prototype` or `Set.prototype`, as for `Error`. The answer `true`

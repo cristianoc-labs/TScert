@@ -4595,13 +4595,18 @@ Node), as is every other function of `Reflect` (`invalid-reflect-unreviewed`,
   within the empty footprint on its throw too
   (`regexp-dynamic`). A regex pattern would be read by its `Symbol.match`,
   `source` and `flags` (`invalid-regexp-object-pattern`, run under Node).
-- `e instanceof Error` walks `e`'s prototype chain for `Error.prototype`,
-  which runs no code, `Error` owning no `[Symbol.hasInstance]`:
-  `%InstanceOf:Error%`, $`(\mathtt{unknown})\Rightarrow\mathtt{boolean}`$ within
-  the empty footprint (`instanceof-error`, run under Node). It narrows
-  nothing: an object gets `Error.prototype` without `Error` constructing it,
-  its `message` any value (`invalid-instanceof-error-message`, run under
-  Node; [source fragment](SOURCE-FRAGMENT.md)).
+- `e instanceof C` for `Error`, the standard `NativeError` constructors
+  (`EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`, `TypeError`,
+  `URIError`), and `AggregateError` walks `e`'s prototype chain for
+  `C.prototype`, which runs no code, none owning a `[Symbol.hasInstance]` and
+  each `C.prototype` non-writable and non-configurable
+  (ECMA-262 §20.5.6.2.1, §20.5.7.2.1): `%InstanceOf:Error%`,
+  $`(\mathtt{unknown})\Rightarrow\mathtt{boolean}`$ within the empty footprint
+  (`instanceof-error`, `instanceof-native-error`, run under Node). It narrows
+  nothing: an object gets `C.prototype` without `C` constructing it, its
+  `message` any value (`invalid-instanceof-error-message`,
+  `invalid-instanceof-range-error-message`, run under Node;
+  [source fragment](SOURCE-FRAGMENT.md)).
 - `e instanceof Map` and `e instanceof Set` walk `e`'s prototype chain for
   `Map.prototype` or `Set.prototype` alike, neither owning a
   `[Symbol.hasInstance]`: `%InstanceOf:Map%` and `%InstanceOf:Set%`, each a
@@ -4918,6 +4923,48 @@ the untampered constructor's `prototype` and allocates: it runs no code of
 the client's and writes no location it did not allocate. A view as the
 argument (`new Uint8Array(v)`) is refused, an argument no form states
 (`typed-array-views`, the `blocker-pretext-*-construct` cases).
+
+#### `ArrayBuffer` and `DataView`
+
+**Audited against:** TypeScript 7.0.2's standard library (`lib.es5.d.ts`,
+`lib.es2020.bigint.d.ts`, `lib.es2024.arraybuffer.d.ts`,
+`lib.es2025.float16.d.ts`); host behaviour from ECMA-262 §25.1 (`ArrayBuffer`)
+and §25.3 (`DataView`) and probes run under Node 26.13.0 (2026-11-29).
+
+The globals `ArrayBuffer` and `DataView` are read only as constructors through
+`library-global-constructs`, their results the
+[stated library types](#stated-library-types) of their names:
+
+- `new ArrayBuffer(byteLength)` converts `byteLength` by `ToIndex` (no client
+  code on a number; throws `RangeError` if negative or past $`2^{53}-1`$) and
+  allocates a fresh fixed-size zero-filled `ArrayBuffer` (`emptyEffect`). The
+  optional `options` argument (resizable buffers) is not stated; only
+  `byteLength: number` is stated on `ArrayBuffer`.
+- `new DataView(buffer, byteOffset?, byteLength?)` validates `buffer`'s
+  `[[ArrayBufferData]]` internal slot, converts numeric bounds by `ToIndex`,
+  checks them against the buffer's byte length, and allocates a `DataView` over
+  `buffer` (`emptyEffect`). `DataView` states `byteLength: number`,
+  `byteOffset: number`, and the twenty typed read/write methods
+  (`getInt8`/`setInt8`, `getUint8`/`setUint8`, `getInt16`/`setInt16`,
+  `getUint16`/`setUint16`, `getInt32`/`setInt32`, `getUint32`/`setUint32`,
+  `getFloat32`/`setFloat32`, `getFloat64`/`setFloat64`,
+  `getBigInt64`/`setBigInt64`, `getBigUint64`/`setBigUint64`). `buffer` is not
+  stated (`invalid-dataview-buffer-read`).
+- Every `get*` method converts its numeric offset by `ToIndex` and optional
+  `littleEndian` Boolean by `ToBoolean`, runs no client code, and writes
+  nothing (`emptyEffect`). Every `set*` method on `DataView` runs no client
+  code on numeric/`bigint`/Boolean arguments and changes only the bytes of its
+  backing `ArrayBuffer`, which may alias a typed array's view spine, so `set*`
+  carries `{ views: "grow" }` (`invalid-dataview-aliased-write`, run under
+  Node).
+- An unescaped local `const view = new DataView(new ArrayBuffer(n), ...)`
+  without an annotation whose every reference in the file is a direct
+  non-optional call of a stated `DataView` method or read of
+  `byteLength`/`byteOffset` lowers through `%NewPrivateBuffer%` and
+  `%NewPrivateDataView%` to `PrivateDataView`. No typed array can share that
+  fresh buffer, so `PrivateDataView`'s `set*` methods carry `emptyEffect`
+  (`dataview-arraybuffer`; escaped views remain `DataView`,
+  `invalid-dataview-escaped-pure`).
 
 #### Formatter locale
 

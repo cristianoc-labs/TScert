@@ -30,7 +30,7 @@ import { type BrandPredicate, compilerApiFamily, statedGuards, brandedTypes, hos
 import { activeFamilies, familyOfFile, familyOfGuard, guardOfExport, importedExport, installationPath, isHostFile, selectionGuard, tagEnumMatches, hostEnumObject } from "./family-activation.mts";
 import { errorInstance, reviewedErrorMembers, globalEntry, globalOrigins, globalsOverlay, importMetaName, type GlobalEntry, type Stated } from "./library-globals.mts";
 import { moduleEntries, moduleObjectDefault, moduleObjectExport, reviewedText, reviewedTexts, type ModuleEntry } from "./library-modules.mts";
-import { bufferDefinition, canvasGetters, canvasSetters, domSetters, definitions as typeDefinitions, namedDefinitions, typeEntry, viewDefinitions, type TypeEntry } from "./library-types.mts";
+import { bufferDefinition, canvasGetters, canvasSetters, dataViewMethodNames, dataViewPropertyNames, domSetters, definitions as typeDefinitions, namedDefinitions, typeEntry, viewDefinitions, type TypeEntry } from "./library-types.mts";
 import { literalParts, regexpShape } from "./regexp-shape.mts";
 import { dispatchIntrinsic, dispatchName, isDispatchMethod, libraryRegExpNames, libraryRegExpTerm, marks, nativeIterator, nativeIteratorDefinition,
   nativeRegExp, regexpIntrinsicName, reviewedRegExpMembers,
@@ -6345,8 +6345,9 @@ type SelectionContext = {
 
 /** Whether a reference is written: an assignment's target or an update's
  * operand. */
-function isWritten(use: Identifier): boolean {
+function isWritten(use: ts.Expression): boolean {
   const parent = use.parent;
+  if (!parent) return false;
   if (ts.isBinaryExpression(parent) && parent.left === use)
     return parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
       parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
@@ -6695,6 +6696,75 @@ function ownStringRead(checker: Checker, call: ts.CallExpression): ts.PropertyAc
   return admitted ? access : null;
 }
 
+/** The inner `new ArrayBuffer(n)` of an unescaped local private `DataView`:
+ * a non-top-level `const view = new DataView(new ArrayBuffer(n), ...)` where
+ * `view` is an unannotated `const` identifier whose every reference in the
+ * file is either a direct non-optional call of a stated `DataView` method
+ * (`get*`/`set*`) or a non-optional read of `byteLength`/`byteOffset`.
+ * No other reference or typed array can share that `ArrayBuffer`, so the
+ * `DataView`'s writes cannot mutate any modeled view spine. Null otherwise. */
+function privateDataViewBuffer(checker: Checker, made: ts.NewExpression,
+    libraryFile: (file: SourceFile) => boolean): ts.NewExpression | null {
+  const args = made.arguments;
+  if (!args || args.length < 1 || args.length > 3 || args.some(ts.isSpreadElement)) return null;
+  let firstArg: Node | undefined = args[0];
+  while (firstArg && ts.isParenthesizedExpression(firstArg)) firstArg = firstArg.expression;
+  if (!firstArg || !ts.isNewExpression(firstArg) || !ts.isIdentifier(firstArg.expression) ||
+      !firstArg.arguments || firstArg.arguments.length !== 1 || firstArg.arguments.some(ts.isSpreadElement))
+    return null;
+  const bufDecls = (checker.getSymbolAtLocation(firstArg.expression)?.declarations ?? []).map(d => d.resolve());
+  const bufVars = bufDecls.filter((d): d is ts.VariableDeclaration =>
+    !!d && ts.isVariableDeclaration(d) && !!d.type && ts.isIdentifier(d.name));
+  const [bufDecl] = bufVars;
+  if (!bufDecl || bufVars.length !== 1 || !libraryFile(bufDecl.getSourceFile()) ||
+      bufDecl.getText(bufDecl.getSourceFile()).trim() !== "ArrayBuffer: ArrayBufferConstructor" ||
+      bufDecls.some(d => !d || (!ts.isInterfaceDeclaration(d) && !typesOnly(d) && d !== bufDecl)))
+    return null;
+  let init: Node = made;
+  while (init.parent && ts.isParenthesizedExpression(init.parent)) init = init.parent;
+  const declaration = init.parent;
+  const list = declaration?.parent;
+  const statement = list?.parent;
+  if (!declaration || !ts.isVariableDeclaration(declaration) || declaration.initializer !== init ||
+      !ts.isIdentifier(declaration.name) || declaration.type ||
+      !list || !ts.isVariableDeclarationList(list) ||
+      !(list.flags & ts.NodeFlags.Const) || !statement || !ts.isVariableStatement(statement) ||
+      !statement.parent || ts.isSourceFile(statement.parent) ||
+      statement.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword))
+    return null;
+  const name = declaration.name;
+  const symbol = checker.getSymbolAtLocation(name);
+  if (!symbol) return null;
+  let admitted = true;
+  const visit = (node: Node): void => {
+    if (!admitted) return;
+    if (ts.isIdentifier(node) && node !== name && node.text === name.text) {
+      const parent = node.parent;
+      if (parent && (ts.isShorthandPropertyAssignment(parent) || ts.isExportSpecifier(parent))) admitted = false;
+      else if (checker.getSymbolAtLocation(node)?.id === symbol.id) {
+        if (!parent || !ts.isPropertyAccessExpression(parent) || parent.expression !== node ||
+            parent.questionDotToken || !ts.isIdentifier(parent.name)) {
+          admitted = false;
+        } else if (dataViewMethodNames.includes(parent.name.text)) {
+          const call = parent.parent;
+          if (!call || !ts.isCallExpression(call) || call.expression !== parent || call.questionDotToken ||
+              call.typeArguments?.length || call.arguments.some(ts.isSpreadElement))
+            admitted = false;
+        } else if (dataViewPropertyNames.includes(parent.name.text)) {
+          const outer = parent.parent;
+          if (isWritten(parent) || (outer && ts.isCallExpression(outer) && outer.expression === parent))
+            admitted = false;
+        } else {
+          admitted = false;
+        }
+      }
+    }
+    node.forEachChild(visit);
+  };
+  visit(made.getSourceFile());
+  return admitted ? firstArg : null;
+}
+
 function selectGlobal(checker: Checker, uses: readonly Identifier[], context: SelectionContext):
     { definition: TypeDefinition; construct?: never; constant?: never } |
     { construct: { declaration: DeclarationIdentity; typeParams: ValueRoot["typeParams"]; type: TypeTerm }; constant?: never } |
@@ -6793,6 +6863,14 @@ function selectGlobal(checker: Checker, uses: readonly Identifier[], context: Se
         throw Error(`new ${name}(…) is read with at most ${most} argument(s)`);
       const read = constructed.serialized === undefined ? null : hrefRead(parent);
       if (read && constructed.serialized !== undefined) context.intrinsic(spanOf(read), constructed.serialized);
+      const privateBuf = constructed.privateView === undefined ? null
+        : privateDataViewBuffer(checker, parent, context.libraryFile);
+      if (privateBuf && constructed.privateView !== undefined) {
+        context.intrinsic(spanOf(privateBuf), constructed.privateView.buffer);
+        context.intrinsic(spanOf(parent), constructed.privateView.view);
+        context.define(typeDefinitions.privateArrayBuffer);
+        context.define(typeDefinitions.privateDataView);
+      }
     }
     const source = declaration.getSourceFile();
     const span: Span = [declaration.getStart(source), declaration.end];

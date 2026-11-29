@@ -151,6 +151,93 @@ export const viewKinds: readonly { name: string; type: TypeTerm; range: [number,
   { name: "Int32Array", type: int32, range: [-2147483648, 2147483647], write: "exactInt32" },
   { name: "Float64Array", type: float64, range: null, write: "exactFloat64" }];
 
+/** The standard library's `ArrayBuffer` (ECMA-262 §25.1, "ArrayBuffer
+ * Objects"): a fixed-size byte buffer whose `byteLength` getter returns its
+ * length in bytes (a number, `0` if detached), running no client code and
+ * writing nothing. `slice`, `resize`, and `transfer` are not stated. */
+const arrayBufferIdentity = identity("ArrayBuffer");
+export const arrayBuffer: TypeTerm = named(arrayBufferIdentity);
+const arrayBufferDefinition: TypeDefinition = definitionOf(arrayBufferIdentity,
+  { k: "object", stringIndex: null, calls: [], host: "js:array-buffer", span: at,
+    fields: [field("byteLength", atom("number"))] });
+
+/** A freshly allocated `ArrayBuffer` constructed directly as the buffer
+ * argument of an unescaped `DataView` (`%NewPrivateBuffer%`): no other code
+ * or typed array holds a reference to it. */
+const privateArrayBufferIdentity = identity("PrivateArrayBuffer");
+export const privateArrayBuffer: TypeTerm = named(privateArrayBufferIdentity);
+const privateArrayBufferDefinition: TypeDefinition = definitionOf(privateArrayBufferIdentity,
+  { k: "object", stringIndex: null, calls: [], host: "js:private-array-buffer", span: at,
+    fields: [field("byteLength", atom("number"))] });
+
+/** The standard `DataView.prototype` methods (ECMA-262 §25.3.4):
+ * - each `get*` runs `GetViewValue` (`ToIndex` on `byteOffset`, `ToBoolean`
+ *   on `littleEndian`, throwing `TypeError` on a non-DataView or detached
+ *   buffer and `RangeError` out of bounds): no client code runs and nothing
+ *   is written (`emptyEffect`);
+ * - each `set*` runs `SetViewValue` (`ToIndex` on `byteOffset`, `ToNumber` or
+ *   `ToBigInt` on `value`, `ToBoolean` on `littleEndian`, throwing `TypeError`
+ *   or `RangeError` before writing): no client code runs, and on a general
+ *   `DataView`, whose underlying `ArrayBuffer` may also back a typed array,
+ *   the write may change typed-array view spines (`elementsWritten`, i.e.,
+ *   `{ views: grow }`). On a `PrivateDataView` over a fresh, unescaped
+ *   `ArrayBuffer`, no typed array can view its bytes, so `set*` writes only
+ *   the private buffer (`emptyEffect`).
+ * `.buffer` is not stated, so verified code cannot alias a `DataView`'s
+ * underlying `ArrayBuffer`. */
+const optionalBoolean = union(atom("boolean"), atom("undefined"));
+type DataViewMethodSpec = {
+  readonly name: string;
+  readonly kind: "get" | "set";
+  readonly value: "number" | "bigint";
+  readonly endian: boolean;
+  readonly spec: string;
+};
+const dataViewMethodSpecs: readonly DataViewMethodSpec[] = [
+  { name: "getInt8", kind: "get", value: "number", endian: false, spec: "ECMA-262 sec-dataview.prototype.getint8" },
+  { name: "getUint8", kind: "get", value: "number", endian: false, spec: "ECMA-262 sec-dataview.prototype.getuint8" },
+  { name: "getInt16", kind: "get", value: "number", endian: true, spec: "ECMA-262 sec-dataview.prototype.getint16" },
+  { name: "getUint16", kind: "get", value: "number", endian: true, spec: "ECMA-262 sec-dataview.prototype.getuint16" },
+  { name: "getInt32", kind: "get", value: "number", endian: true, spec: "ECMA-262 sec-dataview.prototype.getint32" },
+  { name: "getUint32", kind: "get", value: "number", endian: true, spec: "ECMA-262 sec-dataview.prototype.getuint32" },
+  { name: "getFloat32", kind: "get", value: "number", endian: true, spec: "ECMA-262 sec-dataview.prototype.getfloat32" },
+  { name: "getFloat64", kind: "get", value: "number", endian: true, spec: "ECMA-262 sec-dataview.prototype.getfloat64" },
+  { name: "getBigInt64", kind: "get", value: "bigint", endian: true, spec: "ECMA-262 sec-dataview.prototype.getbigint64" },
+  { name: "getBigUint64", kind: "get", value: "bigint", endian: true, spec: "ECMA-262 sec-dataview.prototype.getbiguint64" },
+  { name: "setInt8", kind: "set", value: "number", endian: false, spec: "ECMA-262 sec-dataview.prototype.setint8" },
+  { name: "setUint8", kind: "set", value: "number", endian: false, spec: "ECMA-262 sec-dataview.prototype.setuint8" },
+  { name: "setInt16", kind: "set", value: "number", endian: true, spec: "ECMA-262 sec-dataview.prototype.setint16" },
+  { name: "setUint16", kind: "set", value: "number", endian: true, spec: "ECMA-262 sec-dataview.prototype.setuint16" },
+  { name: "setInt32", kind: "set", value: "number", endian: true, spec: "ECMA-262 sec-dataview.prototype.setint32" },
+  { name: "setUint32", kind: "set", value: "number", endian: true, spec: "ECMA-262 sec-dataview.prototype.setuint32" },
+  { name: "setFloat32", kind: "set", value: "number", endian: true, spec: "ECMA-262 sec-dataview.prototype.setfloat32" },
+  { name: "setFloat64", kind: "set", value: "number", endian: true, spec: "ECMA-262 sec-dataview.prototype.setfloat64" },
+  { name: "setBigInt64", kind: "set", value: "bigint", endian: true, spec: "ECMA-262 sec-dataview.prototype.setbigint64" },
+  { name: "setBigUint64", kind: "set", value: "bigint", endian: true, spec: "ECMA-262 sec-dataview.prototype.setbiguint64" },
+];
+export const dataViewMethodNames: readonly string[] = dataViewMethodSpecs.map(m => m.name);
+export const dataViewPropertyNames: readonly string[] = ["byteLength", "byteOffset"];
+const dataViewFields = (writeEffect: CallEffect): Field[] => [
+  field("byteLength", atom("number")),
+  field("byteOffset", atom("number")),
+  ...dataViewMethodSpecs.map(m =>
+    m.kind === "get"
+      ? field(m.name, method(m.endian ? [atom("number"), optionalBoolean] : [atom("number")], atom(m.value), emptyEffect))
+      : field(m.name, method(m.endian ? [atom("number"), atom(m.value), optionalBoolean] : [atom("number"), atom(m.value)],
+          atom("undefined"), writeEffect))),
+];
+const dataViewIdentity = identity("DataView");
+export const dataView: TypeTerm = named(dataViewIdentity);
+const dataViewDefinition: TypeDefinition = definitionOf(dataViewIdentity,
+  { k: "object", stringIndex: null, calls: [], host: "js:data-view", span: at,
+    fields: dataViewFields(elementsWritten) });
+
+const privateDataViewIdentity = identity("PrivateDataView");
+export const privateDataView: TypeTerm = named(privateDataViewIdentity);
+const privateDataViewDefinition: TypeDefinition = definitionOf(privateDataViewIdentity,
+  { k: "object", stringIndex: null, calls: [], host: "js:private-data-view", span: at,
+    fields: dataViewFields(emptyEffect) });
+
 /** A `Buffer`, a view of bytes with the methods of `Buffer.prototype` the
  * overlay states (Node 26.13.0's `lib/buffer.js`),
  *
@@ -512,11 +599,14 @@ export const navigatorType: TypeTerm = named(navigatorIdentity);
 const navigatorDefinition = definitionOf(navigatorIdentity, { k: "object", stringIndex: null, calls: [],
   host: navigatorMarker, span: at, fields: [field("userAgent", atom("string")), field("platform", atom("string"))] });
 
-export const definitions: { bytes: TypeDefinition; buffer: TypeDefinition; bigIntStats: TypeDefinition;
+export const definitions: { bytes: TypeDefinition; buffer: TypeDefinition; arrayBuffer: TypeDefinition;
+  privateArrayBuffer: TypeDefinition; dataView: TypeDefinition; privateDataView: TypeDefinition; bigIntStats: TypeDefinition;
   dirent: TypeDefinition; textDecoder: TypeDefinition; url: TypeDefinition; segmenter: TypeDefinition;
   segments: TypeDefinition; textMetrics: TypeDefinition; canvasContext: TypeDefinition; canvas: TypeDefinition;
   element: TypeDefinition; document: TypeDefinition; navigator: TypeDefinition; computedStyle: TypeDefinition; inlineStyle: TypeDefinition; htmlElement: TypeDefinition; dateTimeFormat: TypeDefinition } = {
-  bytes: bytesDefinition, buffer: bufferDefinition, bigIntStats: bigIntStatsDefinition, dirent: direntDefinition,
+  bytes: bytesDefinition, buffer: bufferDefinition, arrayBuffer: arrayBufferDefinition,
+  privateArrayBuffer: privateArrayBufferDefinition, dataView: dataViewDefinition, privateDataView: privateDataViewDefinition,
+  bigIntStats: bigIntStatsDefinition, dirent: direntDefinition,
   textDecoder: textDecoderDefinition, url: urlDefinition, segmenter: segmenterDefinition, segments: segmentsDefinition,
   textMetrics: textMetricsDefinition, canvasContext: canvasContextDefinition, canvas: canvasDefinition,
   element: elementDefinition, document: documentDefinition, navigator: navigatorDefinition,
@@ -570,6 +660,8 @@ export const typeMemberTrust: ReadonlyMap<string, BuiltinTrust> = new Map<string
   ["InlineStyle.setProperty", storesOther("CSSOM dom-cssstyledeclaration-setproperty, update-style-attribute-for; WHATWG DOM queueing-a-mutation-record", "top")],
   ["DateTimeFormat.resolvedOptions", withinB("ECMA-402 sec-intl.datetimeformat.prototype.resolvedoptions", "top")],
   ["Document.createElement", withinB("WHATWG DOM dom-document-createelement, concept-create-element", "top")],
+  ...["DataView", "PrivateDataView"].flatMap((owner): [string, BuiltinTrust][] =>
+    dataViewMethodSpecs.map(m => [`${owner}.${m.name}`, withinB(m.spec, "top")])),
 ]);
 
 /** Every definition the overlay states: each entry's, the views', and those
@@ -618,6 +710,11 @@ export const typesOverlay: readonly TypeEntry[] = [
   { name: "Buffer", definition: bufferDefinition, view: "bytes", parts: [
     { origin: node, heading: "interface Buffer<TArrayBuffer extends ArrayBufferLike = ArrayBufferLike> extends Uint8Array<TArrayBuffer> {" },
     { origin: node, heading: "interface Buffer {" }] },
+  { name: "ArrayBuffer", definition: arrayBufferDefinition, parts: [
+    { origin: library, heading: "interface ArrayBuffer {" }] },
+  { name: "DataView", definition: dataViewDefinition, parts: [
+    { origin: library, heading: "interface DataView<TArrayBuffer extends ArrayBufferLike = ArrayBufferLike> {" },
+    { origin: library, heading: "interface DataView<TArrayBuffer extends ArrayBufferLike> {" }] },
   { name: "BigIntStats", definition: bigIntStatsDefinition, parts: [
     { origin: node, heading: "export interface BigIntStats extends StatsBase<bigint> {" }] },
   { name: "Dirent", definition: direntDefinition, arguments: [atom("string")], parts: [

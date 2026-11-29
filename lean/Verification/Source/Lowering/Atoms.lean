@@ -1300,7 +1300,10 @@ with the knowledge their edges carry, such as the field a failed test left
         | .refs fs _ vs .. => (Stored.views fs ++ vs).any (·.1 == f)
         | _ => false
       let refines := [true, false].any fun q =>
-        (BranchRefinement.fieldSlice G T f .truthy q).length != T.length
+        let slice := if BranchRefinement.excludesUndef (.tag .truthy q)
+          then BranchRefinement.presentSlice G T f .truthy q
+          else BranchRefinement.fieldSlice G T f .truthy q
+        slice.length != T.length
       if refines && !T.all fixes then
         let A ← exprType fc cond
         let width := scope.length

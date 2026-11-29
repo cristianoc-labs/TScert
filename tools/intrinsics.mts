@@ -97,7 +97,7 @@ import { join } from "node:path";
 import type { CallEffect, GuardTag, IndexFact, LinearTerm, SourceTypeParameter, TypeDefinition, TypeTerm } from "./declaration-types.mts";
 import { resolutionSlots, resolvableSlots } from "./type-term.mts";
 import { emptyFootprint, emptyEffect, footprintEffect, frameEffect, ordinaryEffect, viewWriteFrame } from "./type-graph.mts";
-import { buffer, viewKinds, views, canvasContext, canvasGetters, canvasSetters, domSetters, dateTimeFormat, segmentData, segmenter, segments } from "./library-types.mts";
+import { buffer, viewKinds, views, canvasContext, canvasGetters, canvasSetters, domSetters, dateTimeFormat, privateArrayBuffer, privateDataView, segmentData, segmenter, segments } from "./library-types.mts";
 import { moduleLocation } from "./files.mts";
 import { checkTrust, signatureEffects, throwBound, withinB, type BuiltinTrust } from "./builtin-trust.mts";
 
@@ -138,6 +138,8 @@ export const promiseRejectName = "%PromiseReject%";
 export const newPromiseName = "%NewPromise%";
 export const newDateTimeFormatName = "%NewDateTimeFormat%";
 export const newSegmenterName = "%NewSegmenter%";
+export const newPrivateBufferName = "%NewPrivateBuffer%";
+export const newPrivateDataViewName = "%NewPrivateDataView%";
 export const symbolForName = "%SymbolFor%";
 export const symbolKeyForName = "%SymbolKeyFor%";
 /** `e instanceof C` of a class `C` a block declares: whether the prototype
@@ -579,6 +581,8 @@ export const intrinsicTrust: ReadonlyMap<string, BuiltinTrust> = new Map<string,
   [promiseRejectName, withinB("ECMA-262 sec-promise.reject", "footprint")],
   [newDateTimeFormatName, withinB("ECMA-402 sec-intl-datetimeformat-constructor", "top")],
   [newSegmenterName, withinB("ECMA-402 sec-intl-segmenter-constructor", "top")],
+  [newPrivateBufferName, withinB("ECMA-262 sec-arraybuffer-length", "top")],
+  [newPrivateDataViewName, withinB("ECMA-262 sec-dataview-buffer-byteoffset-bytelength", "top")],
   [newPromiseName, { onThrow: "footprint", stores: "operands", callsArgs: "during", passesOwnAllocations: true,
     spec: "ECMA-262 sec-promise-executor, sec-createresolvingfunctions" }],
   [iterateForInName, withinB("ECMA-262 sec-enumerate-object-properties, sec-createlistiteratorrecord", "footprint")],
@@ -675,6 +679,11 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
     // locale list and options read from an object it creates with a `null`
     // prototype, so it runs no code and allocates the formatter alone.
     [newDateTimeFormatName]: () => ({ typeParams: [], type: { ...fn([], dateTimeFormat), effect: emptyEffect } }),
+    [newPrivateBufferName]: () => ({ typeParams: [],
+      type: { ...fn([atom("number")], privateArrayBuffer), effect: emptyEffect } }),
+    [newPrivateDataViewName]: () => ({ typeParams: [],
+      type: { ...fn([privateArrayBuffer, either(atom("number"), atom("undefined")), either(atom("number"), atom("undefined"))],
+        privateDataView), effect: emptyEffect } }),
     [newSegmenterName]: () => {
       const literals = (...texts: string[]): TypeTerm =>
         either(...texts.map((text): TypeTerm => ({ k: "literal", name: "string", text, span })), atom("undefined"));

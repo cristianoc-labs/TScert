@@ -1552,14 +1552,14 @@ function keyAddedConstant(source: SourceFile, s: ts.VariableStatement, exported:
   return writes(source);
 }
 
-/** Whether a block can read a lexical binding before its initialization. */
-function hasEarlyBindingReference(source: SourceFile, block: ts.Block): boolean {
+/** Whether a statement list can read a lexical binding before its initialization. */
+function hasEarlyBindingReference(source: SourceFile, statements: readonly Statement[]): boolean {
   const declared = new Map<string, ts.VariableDeclaration>();
-  for (const st of block.statements)
+  for (const st of statements)
     if (ts.isVariableStatement(st) && st.declarationList.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const))
       for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name)) declared.set(d.name.text, d);
   // A function declaration mentioned in an earlier one's closure.
-  const functions = block.statements.filter((s): s is FunctionDeclaration => ts.isFunctionDeclaration(s) && !!s.name);
+  const functions = statements.filter((s): s is FunctionDeclaration => ts.isFunctionDeclaration(s) && !!s.name);
   const order = new Map(functions.map((f, i) => [f.name?.text ?? "", i]));
   const forward = (n: Node, i: number): boolean => {
     if (ts.isTypeNode(n)) return false;
@@ -1587,7 +1587,7 @@ function hasEarlyBindingReference(source: SourceFile, block: ts.Block): boolean 
       : ts.isFunctionLikeDeclaration(n) || ts.isClassLikeDeclaration(n) ? n.getStart(source) : null);
     return n.forEachChild((c) => visit(c, inner) || undefined) ?? false;
   };
-  return block.statements.some((st) => visit(st, null));
+  return statements.some((st) => visit(st, null));
 }
 
 function lowerFile(file: string, carriesContext: boolean,
@@ -2098,7 +2098,7 @@ function lowerFile(file: string, carriesContext: boolean,
     // A block whose `let` or `const` may be mentioned before its
     // initialization (`markEarly`, by spelling here) throws through
     // `%ThrowUninitialized%` where a checked access finds it so.
-    if (ts.isBlock(node) && hasEarlyBindingReference(source, node)) add(throwUninitializedName);
+    if (ts.isBlock(node) && hasEarlyBindingReference(source, node.statements)) add(throwUninitializedName);
     // A module `let` is a module cell, every mention a checked access.
     if (ts.isVariableStatement(node) && node.parent && ts.isSourceFile(node.parent) &&
         (node.declarationList.flags & ts.NodeFlags.Let || gate.moduleCellConstants.has(node.declarationList)))
@@ -2114,7 +2114,13 @@ function lowerFile(file: string, carriesContext: boolean,
       add(asyncReturnName, asyncCompleteName);
     node.forEachChild(findAsync);
   };
-  if (!carriesContext) scan(findAsync);
+  if (!carriesContext) {
+    scan(findAsync);
+    if (hasEarlyBindingReference(source, initNodes)) {
+      firstAsync ??= initNodes[0];
+      intrinsicNames.add(throwUninitializedName);
+    }
+  }
   // The keys of `k in o` tests: TypeScript's type of each decides whether
   // the test is the model's key test or the host's `%HasProperty%`.
   const inKeyNodes: Node[] = [];
@@ -2856,6 +2862,7 @@ function lowerFile(file: string, carriesContext: boolean,
   const parsed = lowered.flatMap(({ fns }) => fns);
   // Every enum's members must have values, whether or not it runs.
   for (const e of enumNodes) gate.enumMembers(e.name.text);
+  gate.markEarly(initNodes, new Map());
   const init = initNodes.flatMap((s) => ts.isClassDeclaration(s) ? [gate.classStmt(s)]
     : ts.isEnumDeclaration(s) ? gate.enumStmt(s) : [gate.stmt(s)]);
   // The module's top-level code runs as written: its read of a function left
