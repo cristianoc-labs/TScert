@@ -1,0 +1,520 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commit Records</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@400;600&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<style>
+:root { --bg:#fbfcfd; --surface:#ffffff; --ink:#0b1a2e; --muted:#56627a; --rule:#d5dce6; --accent:#8a6410; --code-bg:#eef2f7; --math-bg:#f2f4f8; --ok:#2f6b47; --ok-bg:#e2efe4; --principled:#a0521a; --principled-bg:#f7e6d6; --gap:#6b6f78; --gap-bg:#ecebe6; --neutral:#2c4f7c; --neutral-bg:#e6ebf2; --trust:#7c2f4a; --trust-bg:#f2e1e7; --neg:#9b3524; --neg-bg:#f5e1da; --run:#7a5414; --run-bg:#f3e7cc; --brand-ink:#0b1a2e; --brand-gold:#b8840f;
+  --display:"Bricolage Grotesque","Helvetica Neue",Arial,sans-serif; --body:"Inter","Helvetica Neue",Arial,sans-serif; --mono:"Source Code Pro",Menlo,Consolas,monospace; --math:"STIX Two Text","STIX Two Math","STIXGeneral","Cambria Math","Apple Symbols",Georgia,serif; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#0e1626; --surface:#16213a; --ink:#efe7d4; --muted:#9aa3b5; --rule:#2a3756; --accent:#e0ac4a; --code-bg:#131d33; --math-bg:#1a2540; --ok:#7fd0a2; --ok-bg:#17322a; --principled:#f0a868; --principled-bg:#3a2a1c; --gap:#9aa3b5; --gap-bg:#1c2639; --neutral:#8fb4e8; --neutral-bg:#1b2b49; --trust:#e79bb6; --trust-bg:#3a2131; --neg:#f0907d; --neg-bg:#3a1f22; --run:#e0ac4a; --run-bg:#2e2a24; --brand-ink:#efe7d4; --brand-gold:#e0ac4a; color-scheme:dark } }
+:root[data-theme="dark"] { --bg:#0e1626; --surface:#16213a; --ink:#efe7d4; --muted:#9aa3b5; --rule:#2a3756; --accent:#e0ac4a; --code-bg:#131d33; --math-bg:#1a2540; --ok:#7fd0a2; --ok-bg:#17322a; --principled:#f0a868; --principled-bg:#3a2a1c; --gap:#9aa3b5; --gap-bg:#1c2639; --neutral:#8fb4e8; --neutral-bg:#1b2b49; --trust:#e79bb6; --trust-bg:#3a2131; --neg:#f0907d; --neg-bg:#3a1f22; --run:#e0ac4a; --run-bg:#2e2a24; --brand-ink:#efe7d4; --brand-gold:#e0ac4a; color-scheme:dark }
+* { box-sizing:border-box } body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 var(--body) }
+main { max-width:900px; margin:0 auto; padding-inline:20px; padding-block:32px 64px; display:flex; flex-direction:column; gap:22px }
+h1 { font:600 32px/1.15 var(--display); margin:0 } h2 { font:600 22px/1.2 var(--display); margin:12px 0 8px; padding-top:12px; border-top:2px solid var(--ink) }
+h3 { font:600 19px/1.3 var(--display); margin:2px 0 0; text-wrap:balance }
+h4 { font:600 11px/1 var(--body); letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:12px 0 4px }
+p { margin:2px 0; max-width:72ch } .lede { color:var(--muted) }
+code { font:13px/1.5 var(--mono); background:var(--code-bg); padding:1px 4px; border-radius:3px }
+pre { margin:4px 0; padding:12px 14px; border-radius:6px; overflow-x:auto }
+pre.code { font:13px/1.55 var(--mono); background:var(--code-bg) }
+.rules { display:flex; flex-direction:column; gap:14px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:14px 18px; overflow-x:auto; font:16px/1.6 var(--math) }
+.rules sub, .rules sup { font-size:.72em; line-height:0 }
+.formulas { display:flex; flex-direction:column; gap:4px }
+.formulas .row { display:flex; flex-wrap:wrap; gap:4px 28px } .formulas .row.cont { padding-left:2em }
+.infer { display:flex; align-items:center; gap:12px }
+.frac { display:inline-flex; flex-direction:column; align-items:center; min-width:0 }
+.premises { display:flex; flex-wrap:wrap; justify-content:center; gap:4px 26px; padding:0 6px 3px }
+.bar { align-self:stretch; border-top:1.5px solid var(--ink) }
+.conclusion { padding:3px 6px 0; text-align:center }
+.rule-name { font:15px/1 var(--math); font-variant:small-caps; letter-spacing:.02em; color:var(--accent); white-space:nowrap }
+.card { background:var(--surface); border:1px solid var(--rule); border-radius:8px; padding:20px 22px; display:flex; flex-direction:column; gap:6px; min-width:0 }
+.card > header { display:flex; justify-content:space-between; gap:12px; align-items:flex-start }
+.sha { font:12px/1.4 var(--mono); color:var(--muted) }
+.pill { font:600 11px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; padding:6px 9px; border-radius:99px; white-space:nowrap }
+.pill.ok { color:var(--ok); background:var(--ok-bg) } .pill.principled { color:var(--principled); background:var(--principled-bg) }
+.pill.gap { color:var(--gap); background:var(--gap-bg) } .pill.neutral { color:var(--neutral); background:var(--neutral-bg) }
+.units { display:flex; flex-wrap:wrap; gap:6px } .units span { font:12px/1 var(--mono); border:1px solid var(--rule); border-radius:4px; padding:5px 7px }
+dl.facts { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:6px 16px; margin:12px 0 0; padding-top:12px; border-top:1px solid var(--rule); font-size:13.5px }
+dt { font:600 11px/1.9 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted) }
+dd { margin:0; min-width:0; display:flex; flex-wrap:wrap; gap:5px; align-items:baseline }
+.chip { font:500 12px/1 var(--body); border:1px solid var(--rule); border-radius:4px; padding:4px 7px } .chip.strong { color:var(--accent); border-color:var(--accent) }
+.trust { color:var(--trust); background:var(--trust-bg); padding:2px 6px; border-radius:4px } .none { color:var(--muted) }
+.test { font:12px/1 var(--mono); padding:4px 7px; border-radius:4px }
+.test.pos { color:var(--ok); background:var(--ok-bg) } .test.pos::before { content:"✓ " }
+.test.neg { color:var(--neg); background:var(--neg-bg) } .test.neg::before { content:"✗ " }
+.test.forged { color:var(--principled); background:var(--principled-bg) } .test.forged::before { content:"forged " }
+.test.forced { color:var(--principled); background:var(--principled-bg) } .test.forced::before { content:"forced " }
+details { margin-top:8px; font-size:13px; color:var(--muted) } summary { cursor:pointer }
+.table-wrap { overflow-x:auto; border:1px solid var(--rule); border-radius:8px; background:var(--surface) }
+table { border-collapse:collapse; width:100%; font-size:13px } th, td { text-align:left; vertical-align:top; padding:8px 10px; border-bottom:1px solid var(--rule) }
+th { font:600 11px/1.2 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); white-space:nowrap } td.num { font-variant-numeric:tabular-nums }
+h4.change { display:flex; align-items:center; gap:8px; text-transform:none; letter-spacing:0; font:600 14px/1.3 var(--body); color:var(--ink); margin:16px 0 6px }
+h4.change .target { font-weight:400; color:var(--muted) }
+.act { font:600 10.5px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; padding:4px 7px; border-radius:4px }
+.act.added { color:var(--ok); background:var(--ok-bg) } .act.removed { color:var(--neg); background:var(--neg-bg) }
+.act.modified, .act.replaced { color:var(--principled); background:var(--principled-bg) }
+.versions { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px }
+.versions figure { margin:0; min-width:0 } .versions figcaption { font:600 11px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 0 4px }
+.versions .rules { height:calc(100% - 18px); box-sizing:border-box }
+pre.code .ln { display:block; white-space:pre } pre.code .ln.add { background:var(--ok-bg) } pre.code .ln.del { background:var(--neg-bg) }
+.tk-k { color:#7a3b8c } .tk-s { color:#2f6b47 } .tk-n { color:#a35a12 } .tk-c { color:var(--muted); font-style:italic } .tk-t { color:#2c4f7c }
+.prose p { margin:4px 0 }
+ul.effect, ul.summary { margin:4px 0; padding-left:20px } ul.effect li, ul.summary li { margin:3px 0 } ul.summary ul { padding-left:18px; color:var(--muted) }
+ul.effect .arrow { color:var(--accent); font-weight:600 }
+ul.effect details { margin:0; color:inherit; font-size:inherit } ul.effect summary { list-style-position:outside }
+ul.effect .kind { font-size:11px; text-transform:uppercase; letter-spacing:.04em; padding:1px 6px; border-radius:4px; background:var(--chip, #eee) }
+ul.effect .kind.negative { color:#8a3b12 } ul.effect .kind.positive { color:#22663a } ul.effect .kind.gap { color:#7a5b00 }
+ul.effect .was.unsound { color:#b3261e; font-weight:600 } ul.effect .now { font-weight:500 } ul.effect .why { color:var(--muted) }
+ul.effect mark { background:#ffe08a; color:inherit; border-radius:2px }
+@media (max-width:720px) { .versions { grid-template-columns:minmax(0,1fr) } }
+.lowering { display:flex; flex-direction:column; gap:6px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:12px 16px; overflow-x:auto }
+.lowering .map, .lowering .cond, .lowering .result { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 10px }
+.lowering .map:not(:has(.sem)) { flex-direction:column; align-items:stretch; gap:4px }
+.lowering .result { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:baseline; gap:2px 10px; padding-left:1em } .lowering .result .note { grid-column:2 }
+.m-intr { font:14px/1.5 var(--mono); color:#2c4f7c } .m-lit { font:13px/1.5 var(--mono); color:#7a3b8c }
+.lowering code.src { font:13px/1.5 var(--mono); background:var(--surface); border:1px solid var(--rule); padding:2px 6px; border-radius:4px }
+.lowering .to { color:var(--accent); font-weight:600; font-size:17px }
+.lowering .tgt { font:16px/1.5 var(--math) } .rules .lowering { background:none; border:0; padding:0 } .lowering .sem code.src { margin:0 2px }
+var { font-style:italic } .m-op { color:#2c4f7c; font-style:normal } .m-con { color:#8f6416; font-style:normal; font-variant:small-caps }
+.m-kw { color:#7a3b8c; font-weight:600; font-style:normal } .m-bind { color:#7a3b8c } .m-rel { color:var(--accent); padding:0 .12em }
+.m-text { font:14px/1.5 var(--body); color:var(--muted) } code.m-code { font:13px/1.5 var(--mono); background:var(--surface); border:1px solid var(--rule); padding:1px 5px; border-radius:4px }
+.refused { color:var(--neg); font-weight:600 }
+.lowering .refused { color:var(--neg); font-weight:600 }
+.lowering .label { font:600 11px/1 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted); min-width:7em }
+.lowering .cond { padding-left:1.5em } .lowering .note { color:var(--muted); font:italic 13px/1.4 var(--body) }
+.obligations { display:flex; flex-direction:column; gap:6px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:12px 16px; overflow-x:auto }
+.obligation { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px } .obligation .tgt { font:16px/1.5 var(--math) } .obligation .m-text { color:var(--ink) }
+.obligation .where { font:500 13px/1.5 var(--body); color:var(--muted) } .obligation .where::after { content:":" } .obligation .at { color:var(--accent); font-weight:600 }
+.control { border:1px solid var(--rule); border-left:3px solid var(--principled); border-radius:6px; padding:10px 14px; display:flex; flex-direction:column; gap:6px; background:var(--surface) }
+.control-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.control .outcomes { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px } .control .label { font:600 11px/1 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted) }
+.control .arrow { color:var(--accent); font-weight:600 } .control .why { color:var(--muted) }
+.unit { font:12px/1 var(--mono); border:1px solid var(--rule); border-radius:4px; padding:3px 6px }
+.verdict { font-weight:600 } .verdict.ok { color:var(--ok) } .verdict.principled { color:var(--principled) } .verdict.gap { color:var(--gap) }
+ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261e; font-weight:600 }
+a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">1 commit, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-450"><code>1447e52452c7f4a0fe8af61b2a279627875f7a11..pr-450</code></a><ul><li>1 commit</li><li>changes: 1 Tooling, 1 Check</li><li>parts: <span class="chip">lean</span> <span class="chip">tooling</span></li></ul></li></ul></section>
+<h2 id="g-pr-450"><code>1447e52452c7f4a0fe8af61b2a279627875f7a11..pr-450</code></h2><article class="card" id="c-65447334f"><header><div><div class="sha">65447334f · Cristiano Calcagno · Nov 29, 06:15</div><h3>Migrate Lean verification codebase to Lean 4 module system</h3></div><span class="pill neutral">no-behaviour-change</span></header>
+<h4 class="change">Why</h4><div class="prose"><p>Lean 4's module system separates each module's public interface (<code>.olean</code>) from its private implementation and proof bodies (<code>.olean.private</code>), so editing a proof body rebuilds only that module instead of re-elaborating and relinking downstream importers. Enabling <code>module</code> across all 413 <code>.lean</code> files isolates theorem proofs and keeps implementation bodies of 44 runtime/wire/lowering modules opaque to downstream importers.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Tooling <span class="target">lean/**/*.lean</span></h4><div class="versions"><figure><figcaption>Before</figcaption><pre class="code"><span class="ln">All 413 `.lean` files under `lean/` used legacy (non-module) imports and</span><span class="ln">default visibility, so editing any theorem proof invalidated downstream</span><span class="ln">`.olean` files across the dependency graph.</span></pre></figure><figure><figcaption>After</figcaption><pre class="code"><span class="ln">Every `.lean` file under `lean/` declares `module`:</span><span class="ln">- Proof and library modules use `public import` and `@[expose] public section`.</span><span class="ln">- 44 runtime/wire/lowering modules under `Verification/Source/`</span><span class="ln">  (`ReplayEffectCodec`, `ReplayText`, `ExpressionPlan`, `RequestJson`,</span><span class="ln">  `RequestCli`, `Lowering/*`, `Claims/*`, `Equations/*`) use</span><span class="ln">  `public section`, exposing types/signatures and marking individual defs</span><span class="ln">  `@[expose]` where downstream proofs unfold them; proof modules verifying</span><span class="ln">  unexposed runtime defs use private `import all`.</span><span class="ln">- 14 files with `#guard` compile-time checks add private `meta import` for</span><span class="ln">  evaluated runtime definitions; `ReplayCodec.lean` marks metaprogramming</span><span class="ln">  helpers `private meta` and calls `Lean.enableRealizationsForConst` on</span><span class="ln">  generated codec defs; `TolerantFramesStepLink.lean` marks `matchersOn`</span><span class="ln">  as `private meta partial def`.</span><span class="ln">- `Verification/Tests/AxiomCheck.lean` and</span><span class="ln">  `Verification/Paper/TolerantFrames/Tests/AxiomCheck.lean` use</span><span class="ln">  `import all` and `meta import Lean.*`.</span><span class="ln">- Visibility and proof-isolation adjustments under `module`: removed</span><span class="ln">  `private` on defs referenced by exposed declarations/`@[csimp]` lemmas</span><span class="ln">  (including `IndexFacts.Term.mk`), moved `DefinitionCache`/`Compiler`</span><span class="ln">  instance bodies to unexposed public defs, replaced unexposed `Nat.repr`</span><span class="ln">  with `Nat.toList_repr`, added private `import all` for `Json`/`Init.Util`</span><span class="ln">  where unfolded, and factored shared matchers/helpers where isolated `by`</span><span class="ln">  proofs require identical matcher names.</span></pre></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Check <span class="target">tests/axiom-check-imports.mts tests/prototype-isolation.mts</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p>Import scanners in <code>tests/axiom-check-imports.mts</code> and <code>tests/prototype-isolation.mts</code> matched only <code>^\s*import\s+</code>.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p>Both scripts match <code>(?:(?:public|meta)\s+)*import(?:\s+all)?\s+</code> so <code>public import</code>, <code>meta import</code>, and <code>import all</code> lines are checked.</p></div></figure></div>
+<h4 class="change">Soundness</h4><div class="prose"><p>No theorem statements, typing rules, semantics, or runtime algorithms change. <code>Verification.Tests.AxiomCheck</code> and <code>Verification.Paper.TolerantFrames.Tests.AxiomCheck</code> both pass with <code>warningAsError = true</code>, confirming no new axioms are introduced.</p></div>
+<h4 class="change">Validation</h4><div class="prose"><p>- <code>(cd lean &amp;&amp; lake build --log-level=warning)</code>: pass (1050 jobs, 0 warnings) - <code>(cd lean &amp;&amp; lake build paper-rules-prototype Verification.Tests.AxiomCheck Verification.Paper.TolerantFrames.Tests.AxiomCheck --log-level=warning)</code>: pass (1048 jobs, 0 warnings) - <code>lean/.lake/build/bin/verifier --export rules arithmetic</code>: exit 0 - <code>node tests/axiom-check-imports.mts</code>: pass (387 + 21 modules covered) - <code>node tests/prototype-isolation.mts</code>: pass (69 TS, 411 Lean clean; 3 prototype files marked) - <code>node tests/json-field-names.mts</code>: pass (17 comparisons agree) - <code>node tests/rule-inventory.mts</code>: pass (144 signatures match)</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">lean</span> <span class="chip">tooling</span></dd><dt>Lean</dt><dd>lake build (1050 jobs, warningAsError), paper-rules-prototype, AxiomCheck</dd><dt>Trust</dt><dd><span class="none">none</span></dd><dt>Measured</dt><dd>Footprints.lean proof edit 6.38s verifier / 12.21s full build incl. AxiomCheck (0 downstream .olean rebuilds)</dd></dl>
+<details><summary>415 files changed, 3356 insertions(+), 1589 deletions(-)</summary><pre class="code"> lean/Main.lean                                     |   8 +-
+ lean/PaperRulesPrototype.lean                      |   6 +-
+ lean/ProposalsExperiment.lean                      |   6 +-
+ lean/Verification/Paper/EffectLanguage/Model.lean  |  12 +-
+ lean/Verification/Paper/EffectLanguage/Rules.lean  |   4 +
+ .../TolerantFrames/Bridges/ExitProposals.lean      |  10 +-
+ .../Paper/TolerantFrames/Bridges/Grow.lean         |  12 +-
+ .../Paper/TolerantFrames/Bridges/ModelTyped.lean   |   8 +-
+ .../Bridges/ParityArithmeticBridges.lean           |   8 +-
+ .../Paper/TolerantFrames/Bridges/Transfer.lean     |   6 +-
+ .../Paper/TolerantFrames/CommandBodies.lean        |   8 +-
+ .../Paper/TolerantFrames/CommandComposition.lean   |   8 +-
+ .../Paper/TolerantFrames/CommandLoops.lean         |   6 +-
+ .../Paper/TolerantFrames/CommandSummaries.lean     |  10 +-
+ .../Paper/TolerantFrames/Examples.lean             |   8 +-
+ .../Paper/TolerantFrames/Instances.lean            |   6 +-
+ .../Paper/TolerantFrames/KindsModelRules.lean      |  15 +-
+ .../Paper/TolerantFrames/ModelLoop.lean            |   6 +-
+ .../Paper/TolerantFrames/ModelRules.lean           |  10 +-
+ .../Paper/TolerantFrames/NamedCounterexample.lean  |   8 +-
+ .../Paper/TolerantFrames/ParityAssertions.lean     |  10 +-
+ .../Paper/TolerantFrames/ParityDerivations.lean    |  16 +-
+ .../Paper/TolerantFrames/ParityEvidence.lean       |  10 +-
+ .../Paper/TolerantFrames/Tests/AxiomCheck.lean     |  48 +-
+ .../Tests/ParityDerivationTests.lean               |   7 +-
+ .../Programs/ArgumentPathTracking.lean             |  10 +-
+ .../Programs/ArgumentRegionCertificates.lean       |   6 +-
+ .../Verification/Programs/ArgumentRegionFresh.lean |   6 +-
+ .../Verification/Programs/ArgumentRegionGraph.lean |   6 +-
+ lean/Verification/Programs/BranchRefinement.lean   |  20 +-
+ lean/Verification/Programs/CallableObjects.lean    |   9 +-
+ lean/Verification/Programs/CellClaims.lean         |   8 +-
+ .../Verification/Programs/CertificateProducer.lean |  10 +-
+ lean/Verification/Programs/CodeConditions.lean     |   8 +-
+ lean/Verification/Programs/ComputedKey.lean        |   6 +-
+ lean/Verification/Programs/ControlFlow.lean        |  14 +-
+ lean/Verification/Programs/DebugText.lean          |  14 +-
+ lean/Verification/Programs/DirectObligation.lean   |   6 +-
+ lean/Verification/Programs/DirectProof.lean        |   6 +-
+ lean/Verification/Programs/ExpressionClaims.lean   |   8 +-
+ lean/Verification/Programs/ExpressionEffects.lean  |   8 +-
+ lean/Verification/Programs/FrameChecks.lean        |   6 +-
+ lean/Verification/Programs/GraphCode.lean          |  12 +-
+ .../Verification/Programs/HeapExpressionRules.lean |  18 +-
+ lean/Verification/Programs/IndexWrites.lean        |  26 +-
+ lean/Verification/Programs/JsonTraversal.lean      |   6 +-
+ lean/Verification/Programs/LocalConfinement.lean   |  35 +-
+ lean/Verification/Programs/ObjectMerge.lean        |   8 +-
+ lean/Verification/Programs/OperatorTyping.lean     |   6 +-
+ lean/Verification/Programs/Parametricity.lean      |  26 +-
+ lean/Verification/Programs/PointClaims.lean        |   6 +-
+ .../Verification/Programs/ProgramCertificates.lean |  10 +-
+ lean/Verification/Programs/ProgramTyping.lean      |   6 +-
+ lean/Verification/Programs/PromiseCalls.lean       |  53 +-
+ lean/Verification/Programs/RestCalls.lean          |   6 +-
+ lean/Verification/Programs/SinglePass.lean         |  22 +-
+ .../Programs/SinglePass/GraphSafety.lean           |  10 +-
+ lean/Verification/Programs/SinglePassClose.lean    |   6 +-
+ .../Verification/Programs/SinglePassDiagnosis.lean |   8 +-
+ lean/Verification/Programs/SinglePassStats.lean    |   6 +-
+ .../Programs/TolerantFramesComposeEdges.lean       |   8 +-
+ .../Programs/TolerantFramesComposeRunSound.lean    |  18 +-
+ .../Programs/TolerantFramesComposeShape.lean       |   6 +-
+ .../Programs/TolerantFramesComposeYields.lean      |   8 +-
+ .../Programs/TolerantFramesConfined.lean           |   8 +-
+ .../Verification/Programs/TolerantFramesDelta.lean |   6 +-
+ .../Programs/TolerantFramesDriverChecks.lean       |   6 +-
+ .../Programs/TolerantFramesDriverEntry.lean        |   6 +-
+ .../Programs/TolerantFramesDriverExitGrowth.lean   |   8 +-
+ .../Programs/TolerantFramesDriverExitTrace.lean    |   6 +-
+ .../Programs/TolerantFramesDriverExits.lean        |   6 +-
+ .../Programs/TolerantFramesDriverHeads.lean        |   6 +-
+ .../Programs/TolerantFramesDriverHeadsFuel.lean    |   6 +-
+ .../Programs/TolerantFramesDriverNames.lean        |   6 +-
+ .../Programs/TolerantFramesDriverReached.lean      |   6 +-
+ .../Programs/TolerantFramesDriverRecords.lean      |  12 +-
+ .../Programs/TolerantFramesDriverSettle.lean       |  12 +-
+ .../Programs/TolerantFramesDriverSettleEntry.lean  |   6 +-
+ .../Programs/TolerantFramesDriverSetup.lean        |   8 +-
+ .../Programs/TolerantFramesDriverSummaries.lean    |   6 +-
+ .../Programs/TolerantFramesDriverVisit.lean        |   8 +-
+ .../Programs/TolerantFramesDriverVisitRest.lean    |   8 +-
+ .../Programs/TolerantFramesDriverWalk.lean         |   8 +-
+ lean/Verification/Programs/TolerantFramesEdge.lean |  26 +-
+ .../Verification/Programs/TolerantFramesEntry.lean |   6 +-
+ .../Programs/TolerantFramesExitAux.lean            |   8 +-
+ .../Programs/TolerantFramesExitChecks.lean         |   6 +-
+ .../Programs/TolerantFramesExitDelivers.lean       |  10 +-
+ .../Programs/TolerantFramesExitExecution.lean      |   8 +-
+ .../Programs/TolerantFramesExitFresh.lean          |   6 +-
+ .../Programs/TolerantFramesExitHeadChecks.lean     |   6 +-
+ .../Programs/TolerantFramesExitHeadExtraction.lean |  10 +-
+ .../TolerantFramesExitNonHeadExtraction.lean       |   8 +-
+ .../Programs/TolerantFramesExitRecords.lean        |   8 +-
+ .../Programs/TolerantFramesExitStart.lean          |   6 +-
+ .../Programs/TolerantFramesExitStructural.lean     |  14 +-
+ .../Programs/TolerantFramesExitTypeChecks.lean     |   8 +-
+ .../Programs/TolerantFramesExitTyped.lean          |  10 +-
+ .../Programs/TolerantFramesExitTypes.lean          |   6 +-
+ .../Programs/TolerantFramesExitVacuity.lean        |   6 +-
+ .../Programs/TolerantFramesExitWidths.lean         |   6 +-
+ .../Programs/TolerantFramesExitYieldCache.lean     |   8 +-
+ .../Programs/TolerantFramesExitsYield.lean         |   8 +-
+ .../Programs/TolerantFramesFootprint.lean          |   6 +-
+ .../Programs/TolerantFramesGuarantee.lean          |  14 +-
+ .../Programs/TolerantFramesGuaranteeRuns.lean      |  10 +-
+ .../Programs/TolerantFramesGuaranteeTarget.lean    |   8 +-
+ .../Programs/TolerantFramesGuaranteeWalk.lean      |   8 +-
+ .../Programs/TolerantFramesInvocation.lean         |   8 +-
+ .../Programs/TolerantFramesMapNames.lean           |   8 +-
+ .../Programs/TolerantFramesMaterialize.lean        |   6 +-
+ .../Verification/Programs/TolerantFramesMerge.lean |   6 +-
+ .../Programs/TolerantFramesMergeBelow.lean         |   6 +-
+ .../Programs/TolerantFramesMergeChecked.lean       |   6 +-
+ .../Programs/TolerantFramesMergeEntailed.lean      |   6 +-
+ .../Programs/TolerantFramesMergeExits.lean         |   6 +-
+ .../Programs/TolerantFramesMergeGraph.lean         |   8 +-
+ .../Programs/TolerantFramesMergeGuarded.lean       |  14 +-
+ .../Programs/TolerantFramesMergeHead.lean          |   6 +-
+ .../Programs/TolerantFramesMergeHolds.lean         |   6 +-
+ .../Programs/TolerantFramesMergeJoin.lean          |   6 +-
+ .../Programs/TolerantFramesMergeMeet.lean          |   6 +-
+ .../Programs/TolerantFramesMergeMirror.lean        |   6 +-
+ .../Programs/TolerantFramesMergeNames.lean         |   6 +-
+ .../Programs/TolerantFramesMergeNear.lean          |   6 +-
+ .../Programs/TolerantFramesMergeNearRounds.lean    |   8 +-
+ .../Programs/TolerantFramesMergeWritten.lean       |   8 +-
+ .../Verification/Programs/TolerantFramesNamed.lean |   8 +-
+ .../Programs/TolerantFramesNodeAsserted.lean       |   6 +-
+ .../Programs/TolerantFramesNodeAsserts.lean        |  12 +-
+ .../Programs/TolerantFramesNodeBound.lean          |   8 +-
+ .../Programs/TolerantFramesNodeCallFresh.lean      |   8 +-
+ .../Programs/TolerantFramesNodeEdges.lean          |   6 +-
+ .../Programs/TolerantFramesNodeExitTrace.lean      |   6 +-
+ .../Programs/TolerantFramesNodeGoals.lean          |   8 +-
+ .../Programs/TolerantFramesNodeJoined.lean         |   6 +-
+ .../Programs/TolerantFramesNodeLabels.lean         |   6 +-
+ .../Programs/TolerantFramesNodePromise.lean        |   6 +-
+ .../Programs/TolerantFramesNodeRefined.lean        |   6 +-
+ .../Programs/TolerantFramesNodeReturns.lean        |   8 +-
+ .../Programs/TolerantFramesNodeSound.lean          |   8 +-
+ .../Programs/TolerantFramesNodeWalk.lean           |   6 +-
+ .../Programs/TolerantFramesNodeYieldChecks.lean    |   8 +-
+ .../Programs/TolerantFramesNodeYielded.lean        |  10 +-
+ .../Programs/TolerantFramesNodeYields.lean         |   6 +-
+ .../Programs/TolerantFramesRegionalAlignment.lean  |  12 +-
+ .../Programs/TolerantFramesRegionalFacts.lean      |   6 +-
+ .../Programs/TolerantFramesRegionalHeld.lean       |   8 +-
+ .../Programs/TolerantFramesRegionalInputs.lean     |   8 +-
+ .../Programs/TolerantFramesRegionalNode.lean       |   8 +-
+ .../Programs/TolerantFramesRegionalReadback.lean   |   6 +-
+ .../Programs/TolerantFramesRegionalRecorded.lean   |   8 +-
+ .../Programs/TolerantFramesRegionalRuns.lean       |   8 +-
+ .../Programs/TolerantFramesRegionalTyping.lean     |   8 +-
+ .../Programs/TolerantFramesRunSound.lean           |  14 +-
+ .../Programs/TolerantFramesSelect.lean             |   6 +-
+ .../Programs/TolerantFramesSinglePassSound.lean    |  20 +-
+ .../Verification/Programs/TolerantFramesState.lean |   6 +-
+ .../Programs/TolerantFramesStepLink.lean           |  18 +-
+ .../Programs/TolerantFramesStepLinkReturns.lean    |   6 +-
+ .../Programs/TolerantFramesStepLinkSound.lean      |   6 +-
+ .../Programs/TolerantFramesStepSummaries.lean      |   8 +-
+ .../Verification/Programs/TolerantFramesSteps.lean |   6 +-
+ .../Verification/Programs/TolerantFramesStore.lean |   6 +-
+ .../Programs/TolerantFramesStoreOpsBelow.lean      |   6 +-
+ .../Programs/TolerantFramesStoreOpsBelowNames.lean |  89 ++-
+ .../Programs/TolerantFramesStoreOpsDrop.lean       |  77 +-
+ .../Programs/TolerantFramesStoreOpsEdge.lean       |   8 +-
+ .../Programs/TolerantFramesStoreOpsNames.lean      |   8 +-
+ .../Programs/TolerantFramesVisitSummaries.lean     |   8 +-
+ .../Programs/TolerantFramesWalkExtends.lean        |   6 +-
+ .../Programs/TolerantFramesWalkJoined.lean         |   8 +-
+ .../Programs/TolerantFramesWalkReassign.lean       |   6 +-
+ .../Programs/TolerantFramesWalkReassignCall.lean   |   6 +-
+ .../Programs/TolerantFramesWalkReassignChecks.lean |   8 +-
+ .../Programs/TolerantFramesWalkReassignNodes.lean  |  10 +-
+ .../Programs/TolerantFramesWalkReassignSelect.lean |   6 +-
+ .../Programs/TolerantFramesWalkReassignStep.lean   |  10 +-
+ .../Programs/TolerantFramesWalkReassignWalk.lean   |   8 +-
+ .../Programs/TolerantFramesWrites.lean             |   6 +-
+ lean/Verification/Programs/TypingBasics.lean       |  12 +-
+ lean/Verification/Programs/VariadicTyping.lean     |   6 +-
+ lean/Verification/Programs/WorkTable.lean          |   6 +-
+ lean/Verification/Semantics/AdmissibleCells.lean   |   6 +-
+ lean/Verification/Semantics/AllocationWorlds.lean  |   8 +-
+ lean/Verification/Semantics/ApartSupport.lean      |   6 +-
+ lean/Verification/Semantics/ArgumentContracts.lean |   6 +-
+ .../Semantics/ArgumentSpineRegions.lean            |  12 +-
+ lean/Verification/Semantics/ArithmeticRules.lean   |   8 +-
+ lean/Verification/Semantics/AssertionScopes.lean   |   6 +-
+ lean/Verification/Semantics/Bindings.lean          |   6 +-
+ lean/Verification/Semantics/Calculus.lean          |  10 +-
+ lean/Verification/Semantics/CallArguments.lean     |   6 +-
+ lean/Verification/Semantics/CallEffects.lean       |   6 +-
+ lean/Verification/Semantics/CanonicalLists.lean    |   8 +-
+ lean/Verification/Semantics/ClosedFootprints.lean  |   8 +-
+ lean/Verification/Semantics/ComponentTags.lean     |   6 +-
+ lean/Verification/Semantics/Confinement.lean       |  12 +-
+ lean/Verification/Semantics/ContractExits.lean     |  18 +-
+ lean/Verification/Semantics/EffectSignatures.lean  |  18 +-
+ lean/Verification/Semantics/ElementWrites.lean     |  11 +-
+ lean/Verification/Semantics/ExceptionalPosts.lean  |   6 +-
+ lean/Verification/Semantics/ExitComposition.lean   |   8 +-
+ lean/Verification/Semantics/ExitConjunction.lean   |   6 +-
+ lean/Verification/Semantics/ExitPosts.lean         |   6 +-
+ lean/Verification/Semantics/ExitRenaming.lean      |  10 +-
+ lean/Verification/Semantics/ExitSchemas.lean       |   6 +-
+ lean/Verification/Semantics/ExitScopes.lean        |   8 +-
+ lean/Verification/Semantics/ExitSummaries.lean     |   6 +-
+ lean/Verification/Semantics/ExitWorlds.lean        |   6 +-
+ lean/Verification/Semantics/FootprintJoin.lean     |   6 +-
+ lean/Verification/Semantics/FootprintNatives.lean  |   6 +-
+ .../Semantics/FootprintProvenance.lean             |   6 +-
+ lean/Verification/Semantics/FootprintRebase.lean   |   6 +-
+ .../Verification/Semantics/FootprintStability.lean |   6 +-
+ lean/Verification/Semantics/Footprints.lean        |   6 +-
+ lean/Verification/Semantics/ForgetActuals.lean     |   8 +-
+ lean/Verification/Semantics/FormulaScopes.lean     |   8 +-
+ lean/Verification/Semantics/HeapAtoms.lean         |   8 +-
+ lean/Verification/Semantics/HeapFacts.lean         |   8 +-
+ lean/Verification/Semantics/HeapKnowledge.lean     | 108 ++-
+ lean/Verification/Semantics/HeapLinks.lean         |  10 +-
+ lean/Verification/Semantics/HeapObservations.lean  |   6 +-
+ lean/Verification/Semantics/HeapSeparation.lean    |   6 +-
+ lean/Verification/Semantics/Heaps.lean             |   7 +-
+ lean/Verification/Semantics/IndexFacts.lean        |  12 +-
+ lean/Verification/Semantics/IndexNumbers.lean      |   6 +-
+ lean/Verification/Semantics/IndexedStates.lean     |   6 +-
+ lean/Verification/Semantics/Kinds.lean             |   7 +-
+ lean/Verification/Semantics/KindsAllocation.lean   |   7 +-
+ lean/Verification/Semantics/KindsCalls.lean        |  11 +-
+ lean/Verification/Semantics/KindsCapabilities.lean |   9 +-
+ lean/Verification/Semantics/KindsEffects.lean      |   7 +-
+ lean/Verification/Semantics/KindsNatives.lean      |  11 +-
+ lean/Verification/Semantics/KindsWrites.lean       |   9 +-
+ lean/Verification/Semantics/KnowledgeExpand.lean   |   6 +-
+ lean/Verification/Semantics/KnowledgeNormal.lean   |  14 +-
+ lean/Verification/Semantics/Linear.lean            |  12 +-
+ lean/Verification/Semantics/LinkClasses.lean       |  12 +-
+ lean/Verification/Semantics/ObjectCoherence.lean   |   6 +-
+ lean/Verification/Semantics/OperationResults.lean  |   6 +-
+ lean/Verification/Semantics/OperationWorlds.lean   |   6 +-
+ lean/Verification/Semantics/Partitions.lean        |   8 +-
+ lean/Verification/Semantics/PointerEquality.lean   |   4 +
+ lean/Verification/Semantics/Purity.lean            |   6 +-
+ lean/Verification/Semantics/Reach/Runs.lean        |   8 +-
+ lean/Verification/Semantics/Reach/Scoped.lean      |   6 +-
+ lean/Verification/Semantics/Reach/Steps.lean       |   6 +-
+ lean/Verification/Semantics/Reach/Values.lean      |   6 +-
+ lean/Verification/Semantics/RegionBounds.lean      |   8 +-
+ lean/Verification/Semantics/Rules.lean             |   9 +-
+ lean/Verification/Semantics/SafeIntegers.lean      |   7 +-
+ lean/Verification/Semantics/SafeRet.lean           |   6 +-
+ lean/Verification/Semantics/SafeUnder.lean         |   6 +-
+ lean/Verification/Semantics/Safety.lean            |   9 +-
+ .../Verification/Semantics/SeparationEvidence.lean |  22 +-
+ lean/Verification/Semantics/SeparationNormal.lean  |  12 +-
+ lean/Verification/Semantics/SpineRegions.lean      |   6 +-
+ lean/Verification/Semantics/StepRelations.lean     |   6 +-
+ lean/Verification/Semantics/StorageRoles.lean      |   7 +-
+ .../Semantics/StringPostconditions.lean            |   6 +-
+ lean/Verification/Semantics/Support.lean           |   6 +-
+ lean/Verification/Semantics/Survival.lean          |  10 +-
+ .../Verification/Semantics/SurvivalSeparation.lean |   8 +-
+ lean/Verification/Semantics/Tower.lean             |   6 +-
+ lean/Verification/Semantics/TwoStateFormulas.lean  |  18 +-
+ lean/Verification/Semantics/ValueSets.lean         |  10 +-
+ lean/Verification/Semantics/ViewConversion.lean    |   8 +-
+ lean/Verification/Semantics/ViewFormats.lean       |   4 +
+ lean/Verification/Semantics/ViewSpines.lean        |   8 +-
+ lean/Verification/Semantics/Worlds.lean            |   7 +-
+ lean/Verification/Source/BindingPlan.lean          |   8 +-
+ lean/Verification/Source/Claims/Diagnostics.lean   |   6 +-
+ lean/Verification/Source/Claims/Elaboration.lean   |  18 +-
+ lean/Verification/Source/Claims/FragmentFront.lean |  20 +-
+ .../Source/Claims/GraphAssertions.lean             |   6 +-
+ lean/Verification/Source/Claims/HeadDiagnosis.lean |   8 +-
+ lean/Verification/Source/Claims/HeadInference.lean |  10 +-
+ lean/Verification/Source/Claims/Imports.lean       |   8 +-
+ lean/Verification/Source/Claims/InterfaceRows.lean |   8 +-
+ lean/Verification/Source/Claims/Json.lean          |  29 +-
+ .../Verification/Source/Claims/LoweredModules.lean |   6 +-
+ lean/Verification/Source/Claims/MemberSettle.lean  |  16 +-
+ .../Source/Claims/ModuleInterfaces.lean            |   6 +-
+ lean/Verification/Source/Claims/PassProposals.lean |   8 +-
+ lean/Verification/Source/Claims/PassUnit.lean      |  10 +-
+ lean/Verification/Source/Claims/PassUnitCodes.lean |   8 +-
+ lean/Verification/Source/Claims/PassUnitCross.lean |   7 +-
+ lean/Verification/Source/Claims/PassUnitFile.lean  |   8 +-
+ .../Source/Claims/PassUnitHeadline.lean            |   9 +-
+ .../Source/Claims/PassUnitInferred.lean            |  10 +-
+ lean/Verification/Source/Claims/PassUnitInit.lean  |   6 +-
+ .../Source/Claims/PassUnitInterfaces.lean          |  11 +-
+ lean/Verification/Source/Claims/PassUnitLink.lean  |   6 +-
+ .../Verification/Source/Claims/PassUnitMember.lean |   8 +-
+ .../Source/Claims/PassUnitMemberRun.lean           |  10 +-
+ .../Source/Claims/PassUnitModules.lean             |   6 +-
+ .../Source/Claims/PassUnitObligations.lean         |   7 +-
+ lean/Verification/Source/Claims/PassUnitPlans.lean |   9 +-
+ .../Source/Claims/PassUnitRealize.lean             |  10 +-
+ lean/Verification/Source/Claims/PassUnitRun.lean   |  11 +-
+ lean/Verification/Source/Claims/PassUnitSafe.lean  |   6 +-
+ .../Source/Claims/PassUnitSignatures.lean          |  14 +-
+ .../Source/Claims/PassUnitVerdict.lean             |   8 +-
+ .../Source/Claims/PassUnitWrapper.lean             |   7 +-
+ lean/Verification/Source/Claims/Plans.lean         |   8 +-
+ lean/Verification/Source/Claims/Preparation.lean   |  12 +-
+ .../Source/Claims/RegionInference.lean             |   6 +-
+ lean/Verification/Source/Claims/Schemes.lean       |  10 +-
+ lean/Verification/Source/Claims/Sites.lean         |  14 +-
+ .../Verification/Source/Claims/TypeComparison.lean |   8 +-
+ lean/Verification/Source/Claims/Wire.lean          |  18 +-
+ lean/Verification/Source/EffectCodec.lean          |  23 +-
+ lean/Verification/Source/EffectJson.lean           |  12 +-
+ .../Verification/Source/Equations/Annotations.lean |   8 +-
+ lean/Verification/Source/Equations/ClaimWire.lean  |   6 +-
+ lean/Verification/Source/Equations/Core.lean       |   6 +-
+ .../Source/Equations/Declarations.lean             |   6 +-
+ lean/Verification/Source/Equations/Finishing.lean  |   8 +-
+ lean/Verification/Source/Equations/Instances.lean  |   6 +-
+ lean/Verification/Source/Equations/Interning.lean  |   8 +-
+ lean/Verification/Source/Equations/Lowering.lean   |  44 +-
+ lean/Verification/Source/Equations/Source.lean     |   6 +-
+ lean/Verification/Source/Equations/State.lean      |   8 +-
+ lean/Verification/Source/Equations/Store.lean      |  30 +-
+ lean/Verification/Source/Equations/Trees.lean      |  16 +-
+ lean/Verification/Source/ExecutionRoots.lean       |   8 +-
+ lean/Verification/Source/ExpressionPlan.lean       |   6 +-
+ lean/Verification/Source/FlowGraph.lean            |   8 +-
+ lean/Verification/Source/FlowJson.lean             |  14 +-
+ lean/Verification/Source/Fragment.lean             |  23 +-
+ lean/Verification/Source/FragmentTypes.lean        |   6 +-
+ lean/Verification/Source/GroupProjection.lean      |   6 +-
+ lean/Verification/Source/LabelStore.lean           |  12 +-
+ lean/Verification/Source/Lowering.lean             |  48 +-
+ lean/Verification/Source/Lowering/Atoms.lean       |  12 +-
+ lean/Verification/Source/Lowering/Bindings.lean    |  10 +-
+ lean/Verification/Source/Lowering/Callbacks.lean   |   8 +-
+ .../Verification/Source/Lowering/ClosureSetup.lean |  14 +-
+ lean/Verification/Source/Lowering/Closures.lean    |  14 +-
+ lean/Verification/Source/Lowering/Compact.lean     |   6 +-
+ lean/Verification/Source/Lowering/Control.lean     |  12 +-
+ lean/Verification/Source/Lowering/Execution.lean   |  10 +-
+ lean/Verification/Source/Lowering/Expression.lean  |  10 +-
+ lean/Verification/Source/Lowering/Flow.lean        |  12 +-
+ .../Verification/Source/Lowering/Observations.lean |   8 +-
+ lean/Verification/Source/Lowering/Operands.lean    |  14 +-
+ lean/Verification/Source/Lowering/Plans.lean       |  12 +-
+ lean/Verification/Source/Lowering/State.lean       |  47 +-
+ lean/Verification/Source/Lowering/Types.lean       |  10 +-
+ lean/Verification/Source/ReplayCodec.lean          |  37 +-
+ lean/Verification/Source/ReplayEffectCodec.lean    |   8 +-
+ lean/Verification/Source/ReplayText.lean           |   9 +-
+ lean/Verification/Source/RequestCli.lean           |  16 +-
+ lean/Verification/Source/RequestJson.lean          |  38 +-
+ .../Source/ResolutionCapabilities.lean             |   8 +-
+ lean/Verification/Source/ResolutionWire.lean       |  12 +-
+ lean/Verification/Source/RuleExport.lean           |  12 +-
+ lean/Verification/Source/SliceWire.lean            |   8 +-
+ lean/Verification/Source/SourceClaims.lean         |   6 +-
+ lean/Verification/Source/SourceFacts.lean          |   8 +-
+ lean/Verification/Source/SourceRequests.lean       |  14 +-
+ lean/Verification/Source/SourceResolution.lean     |  12 +-
+ lean/Verification/Source/SourceTypes.lean          |  10 +-
+ lean/Verification/Source/Synthesis.lean            |  10 +-
+ .../Source/Synthesis/ExitProposals.lean            |   8 +-
+ lean/Verification/Source/WorkerWire.lean           |   8 +-
+ lean/Verification/Tests/AxiomCheck.lean            | 780 +++++++++++----------
+ lean/Verification/Tests/BaseWorldControls.lean     |   6 +-
+ lean/Verification/Tests/ConfinementControls.lean   |   9 +-
+ lean/Verification/Tests/EffectCodecControls.lean   |  10 +-
+ lean/Verification/Tests/ExecutionModelTests.lean   |   6 +-
+ lean/Verification/Tests/FootprintControls.lean     |  24 +-
+ lean/Verification/Tests/LinkControls.lean          |   7 +-
+ lean/Verification/Tests/SelectionControls.lean     |   7 +-
+ lean/Verification/Tests/SeparationControls.lean    |   7 +-
+ lean/Verification/Tests/StableKeyControls.lean     |   7 +-
+ lean/Verification/Tests/WireTextControls.lean      |   7 +-
+ lean/Verification/Types/CallableConjunctions.lean  |  10 +-
+ lean/Verification/Types/CellUnion.lean             |   6 +-
+ lean/Verification/Types/Claim.lean                 |   8 +-
+ lean/Verification/Types/ClauseSelection.lean       |   6 +-
+ lean/Verification/Types/Decode.lean                |   6 +-
+ lean/Verification/Types/EquationCertificates.lean  |   8 +-
+ lean/Verification/Types/EquationCongruence.lean    |   6 +-
+ lean/Verification/Types/EquationDomains.lean       |   8 +-
+ lean/Verification/Types/EquationFamilies.lean      |  12 +-
+ lean/Verification/Types/EquationGraphs.lean        |  20 +-
+ lean/Verification/Types/EquationJson.lean          |  14 +-
+ lean/Verification/Types/EquationMeets.lean         |   8 +-
+ lean/Verification/Types/EquationSubstitution.lean  |   6 +-
+ lean/Verification/Types/EquationSupport.lean       |  12 +-
+ lean/Verification/Types/EquationValidator.lean     |  16 +-
+ lean/Verification/Types/GraphRows.lean             |   6 +-
+ lean/Verification/Types/ListEquality.lean          |   8 +-
+ lean/Verification/Types/MethodMembers.lean         |  10 +-
+ .../Types/NativePromiseSeparation.lean             |   6 +-
+ lean/Verification/Types/PairFamilies.lean          |   6 +-
+ lean/Verification/Types/PositiveCertificates.lean  |  28 +-
+ lean/Verification/Types/PositiveGraphs.lean        |  10 +-
+ lean/Verification/Types/PositiveNormalization.lean |  10 +-
+ lean/Verification/Types/PositiveRules.lean         |   6 +-
+ lean/Verification/Types/ProtoFree.lean             |   6 +-
+ lean/Verification/Types/QualifiedGraphs.lean       |   8 +-
+ .../Types/QualifiedTemplateEmbedding.lean          |   8 +-
+ lean/Verification/Types/ReferenceConjunctions.lean |   8 +-
+ lean/Verification/Types/ResolutionDescriptors.lean |   6 +-
+ lean/Verification/Types/SchemeInstances.lean       |   6 +-
+ lean/Verification/Types/SelectionPreservation.lean |   6 +-
+ lean/Verification/Types/StoreMaps.lean             |   6 +-
+ lean/Verification/Types/StoreMapsBuiltins.lean     |   6 +-
+ lean/Verification/Types/StoreMapsCheck.lean        |  10 +-
+ lean/Verification/Types/Types.lean                 |  11 +-
+ tests/axiom-check-imports.mts                      |   2 +-
+ tests/prototype-isolation.mts                      |   2 +-</pre></details>
+</article>
+</main></body></html>
