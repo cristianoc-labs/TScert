@@ -1038,50 +1038,105 @@ def checkFile (units : Std.HashMap String HeapExpressionRules.PaperRules.Unit) (
             | some (u, _, none) => some (u.name, none)
             | _ => none
           p.proposals.modify (·.insert g entries)
+    let planGroupShared (g : Nat) (demand : Bool) (below : RequestCli.GroupAnswers) : IO RequestCli.PlannedGroup := do
+      let names := some [SourceClaimJson.memberName (p.fr.unitId g)]
+      let reads := SourceClaimJson.groupImports p.imports.get p.ast names {} p.est
+      let inputs ← match reads with
+        | .error reason => pure (.error reason)
+        | .ok imports => pure (.ok (imports, ← p.frontAt imports))
+      let (group, updated) := p.groupOperation g demand below inputs
+      if let some fr := updated then
+        p.fronts.modify fun fs => fr :: fs.filter (·.qualified != fr.qualified)
+      return group
+    let ensureDeps (i : Nat) : IO RequestCli.GroupAnswers := do
+      let deps := RequestCli.groupsBelow p.fr i
+      for g in deps do
+        if (← p.proposals.get).contains g then continue
+        let propMap ← p.proposals.get
+        let depBelow := (RequestCli.groupsBelow p.fr g).flatMap fun d => propMap.getD d []
+        let group ← planGroupShared g (p.needsInterface g) (depBelow ++ paperWalkers)
+        p.plans.modify (·.insert g group)
+        p.proposals.modify (·.insert g group.answers)
+      let propMap ← p.proposals.get
+      return deps.flatMap fun d => propMap.getD d []
+    let mut totalKnownMs : Nat := 0
+    let mut totalPlanMs : Nat := 0
+    let mut totalPassMs : Nat := 0
+    let mut plannedItems : Array (String × Nat × Except String SourceClaimJson.FilePlans × List HeapExpressionRules.PaperRules.Assume × Nat × Nat) := #[]
     for i in p.units do
-      let known ← p.known i
+      let tk0 ← if prof then IO.monoNanosNow else pure 0
+      let below ← ensureDeps i
+      let tk1 ← if prof then IO.monoNanosNow else pure 0
       let unit := p.fr.unitId i
-      let group ← p.plan i false (known ++ paperWalkers)
-      if !((← p.proposals.get).contains i) then
-        p.proposals.modify (·.insert i group.answers)
-        let returned ← p.returned.get
-        if (p.fr.dependencies (p.fr.group i)).any returned.contains ||
-            group.answers.any (fun (name, answer) =>
-              p.index.initMentions.contains name && answer.any (·.resultFootprint != .top)) then
-          p.returned.modify (·.insert i)
-      match group.planned with
-      | .error reason => IO.println (Json.compress (Json.mkObj [("unit", unit), ("refusal", reason)]))
-      | .ok f =>
-        let some localIndex := (List.range f.fr.units.length).find? (f.fr.unitId · == unit)
-          | do
-              IO.println (Json.compress (Json.mkObj [("unit", unit), ("refusal", s!"missing planned unit {unit}")]))
-              continue
-        let t0 ← if prof then IO.monoNanosNow else pure 0
-        -- The verifier's own route (`PreparedFile.check`): the pass over the
-        -- group with inferred loop-head facts, here with the layer.
-        let (diagLines, verdict, _, _) := f.passGroupMode8 true p.force (f.givenAt p.givenLines) fuel (f.fr.group localIndex)
-          (located := true) (layer := some (layerOf units))
-        if prof then
+      let group ← match (← p.plans.get).get? i with
+        | some cached => do
+          p.plans.modify (·.erase i)
+          pure cached
+        | none => do
+          let preSeeded := (← p.proposals.get).contains i
+          let g ← planGroupShared i (!preSeeded && p.needsInterface i) (below ++ paperWalkers)
+          if !preSeeded then
+            p.proposals.modify (·.insert i g.answers)
+          pure g
+      let tp1 ← if prof then IO.monoNanosNow else pure 0
+      let knownMs := (tk1 - tk0) / 1000000
+      let planMs := (tp1 - tk1) / 1000000
+      if prof then
+        totalKnownMs := totalKnownMs + knownMs
+        totalPlanMs := totalPlanMs + planMs
+      -- The unsafe assumes the group's units rely on, by issue and line.
+      let assumes := (p.fr.group i).flatMap fun j => match p.fr.units[j]? with
+        | some (fn, _, _) => ((units.get? fn.name).map (·.assumes)).getD []
+        | none => []
+      plannedItems := plannedItems.push (unit, i, group.planned, assumes, knownMs, planMs)
+    let fullTrace := (← IO.getEnv "PAPER_TRACE").isSome
+    let runCheck := fun (unit : String) (i : Nat) (f : SourceClaimJson.FilePlans) =>
+      let localIndex := ((List.range f.fr.units.length).find? (f.fr.unitId · == unit)).getD i
+      -- The verifier's own route (`PreparedFile.check`): the pass over the
+      -- group with inferred loop-head facts, here with the layer.
+      f.passGroupMode8 true p.force (f.givenAt p.givenLines) fuel (f.fr.group localIndex)
+        (located := true) (layer := some (layerOf units))
+    let emitVerdict (unit : String) (assumes : List HeapExpressionRules.PaperRules.Assume)
+        (diagLines : List String) (verdict : Except String (List String)) : IO Unit := do
+      let assumesJson := Json.arr (assumes.map fun a => Json.str s!"{a.issue} at line {a.line}").toArray
+      -- Every verdict accepted by the prototype stays its own and names the
+      -- prototype's axiom (including when imported dependencies were
+      -- established via `--module-interface` under the paper's rules).
+      match verdict with
+      | .ok _ => IO.println (Json.compress (Json.mkObj
+          [("unit", unit), ("acceptedUnderPaperRules", true), ("assumed", "paperKeptFactsSurvive"),
+           ("assumes", assumesJson)]))
+      | .error reason =>
+        if fullTrace then
+          for dl in diagLines do IO.eprintln s!"diag {unit}: {dl}"
+        let msg := if fullTrace then reason else (reason.take 400).toString
+        IO.println (Json.compress (Json.mkObj [("unit", unit), ("refusal", msg)]))
+    if prof then
+      for (unit, i, planned, assumes, knownMs, planMs) in plannedItems do
+        match planned with
+        | .error reason => IO.println (Json.compress (Json.mkObj [("unit", unit), ("refusal", reason)]))
+        | .ok f =>
+          let t0 ← IO.monoNanosNow
+          let (diagLines, verdict, _, _) := runCheck unit i f
           let t1 ← IO.monoNanosNow
-          IO.eprintln s!"profile unit {unit}: {(t1 - t0) / 1000000} ms"
-        -- The unsafe assumes the group's units rely on, by issue and line.
-        let assumes := (p.fr.group i).flatMap fun j => match p.fr.units[j]? with
-          | some (fn, _, _) => ((units.get? fn.name).map (·.assumes)).getD []
-          | none => []
-        let assumesJson := Json.arr (assumes.map fun a => Json.str s!"{a.issue} at line {a.line}").toArray
-        -- Every verdict accepted by the prototype stays its own and names the
-        -- prototype's axiom (including when imported dependencies were
-        -- established via `--module-interface` under the paper's rules).
-        match verdict with
-        | .ok _ => IO.println (Json.compress (Json.mkObj
-            [("unit", unit), ("acceptedUnderPaperRules", true), ("assumed", "paperKeptFactsSurvive"),
-             ("assumes", assumesJson)]))
-        | .error reason =>
-          let full := (← IO.getEnv "PAPER_TRACE").isSome
-          if full then
-            for dl in diagLines do IO.eprintln s!"diag {unit}: {dl}"
-          let msg := if full then reason else (reason.take 400).toString
-          IO.println (Json.compress (Json.mkObj [("unit", unit), ("refusal", msg)]))
+          let passMs := (t1 - t0) / 1000000
+          totalPassMs := totalPassMs + passMs
+          IO.eprintln s!"profile unit {unit}: known={knownMs}ms plan={planMs}ms pass={passMs}ms"
+          emitVerdict unit assumes diagLines verdict
+      IO.eprintln s!"profile totals: known={totalKnownMs}ms plan={totalPlanMs}ms pass={totalPassMs}ms"
+    else
+      let tasks := plannedItems.map fun (unit, i, planned, assumes, _, _) =>
+        match planned with
+        | .error reason => (unit, assumes, Sum.inl reason)
+        | .ok f =>
+          let t := Task.spawn (prio := .default) fun _ => runCheck unit i f
+          (unit, assumes, Sum.inr t)
+      for (unit, assumes, work) in tasks do
+        match work with
+        | .inl reason => IO.println (Json.compress (Json.mkObj [("unit", unit), ("refusal", reason)]))
+        | .inr t =>
+          let (diagLines, verdict, _, _) := t.get
+          emitVerdict unit assumes diagLines verdict
     return 0
 
 /-- Prototype module-interface step mirroring `SourceClaimJson.establishStep`,
@@ -1092,7 +1147,7 @@ def establishStepPaper (budget : PositiveCertificates.SearchBudget) (force : Lis
     (prepare : String → SourceClaimJson.FilePlans → SourceClaimJson.FilePlans)
     (check : SourceClaimJson.FilePlans → List Nat → List String × Except String (List String))
     (established : SourceClaimJson.Established) (tables : List (String × SourceClaimJson.RowTable))
-    (m : SourceClaimJson.ModuleNeed) :
+    (m : SourceClaimJson.ModuleNeed) (parallel : Bool := true) :
     SourceClaimJson.Established × List SourceClaimJson.ModuleVerdict × List String × List (String × SourceClaimJson.RowTable) :=
   let location := m.module.location
   let foreign := m.reads.filter (·.location != location)
@@ -1112,11 +1167,16 @@ def establishStepPaper (budget : PositiveCertificates.SearchBudget) (force : Lis
         s!"{location}#{g.name}: checked at {(toJson c.footprint).compress} onThrow {c.onThrow}"
       | _ => none
     let wire := fun (d : String) => if d.startsWith "module:" then d else SourceClaimJson.moduleUnitId location d
-    let verdicts := toCheck.map fun l =>
+    let runGroup := fun (l : Nat) =>
       let group := fm.fr.group l
       let (lines, v) := SinglePass.timedKind "modules: pass" fun _ => check fm group
       (⟨SourceClaimJson.moduleUnitId location (fm.fr.unitId l), group.map (fun j => SourceClaimJson.moduleUnitId location (fm.fr.unitId j)),
         lines, v.map (·.map wire)⟩ : SourceClaimJson.ModuleVerdict)
+    let verdicts := if parallel then
+        let tasks := toCheck.map fun l => Task.spawn (prio := .default) fun _ => runGroup l
+        tasks.map Task.get
+      else
+        toCheck.map runGroup
     let accepted := verdicts.filterMap fun mv => match mv.verdict with
       | .ok deps => some (mv.unit, deps)
       | .error _ => none
@@ -1153,17 +1213,17 @@ def establishModulesPaper (needs : List SourceClaimJson.ModuleNeed) (budget : Po
     (knownFor : String → List (String × Option SourceClaimJson.StandIn))
     (prepare : String → SourceClaimJson.FilePlans → SourceClaimJson.FilePlans)
     (check : SourceClaimJson.FilePlans → List Nat → List String × Except String (List String))
-    (incomingTables : List (String × SourceClaimJson.RowTable) := []) :
+    (incomingTables : List (String × SourceClaimJson.RowTable) := []) (parallel : Bool := true) :
     Except String (SourceClaimJson.Established × List SourceClaimJson.ModuleVerdict × List String × List (String × SourceClaimJson.RowTable)) :=
   .ok (needs.foldl (fun (est, vs, ns, ts) m =>
-    let (es, vs', ns', ts') := establishStepPaper budget force knownFor prepare check est (incomingTables ++ ts) m
+    let (es, vs', ns', ts') := establishStepPaper budget force knownFor prepare check est (incomingTables ++ ts) m (parallel := parallel)
     (est ++ es, vs ++ vs', ns ++ ns', ts ++ ts')) (incoming, [], [], []))
 
 /-- A component interface established under the paper's rules, mirroring
 `RequestCli.interfaceFile` with `layerOf` per module location. Modules with
 unsafe `paperAssume`s are refused. -/
 def interfaceFile (sideMap : Std.HashMap String (Std.HashMap String HeapExpressionRules.PaperRules.Unit))
-    (path : String) (budget : PositiveCertificates.SearchBudget) : IO UInt32 := do
+    (path : String) (budget : PositiveCertificates.SearchBudget) (parallel : Bool := true) : IO UInt32 := do
   let request ← RequestCli.readJson path
   let parsed : Except String (Json × List SourceClaimJson.ModuleVerdict × List String) := do
     let j ← request
@@ -1230,7 +1290,7 @@ def interfaceFile (sideMap : Std.HashMap String (Std.HashMap String HeapExpressi
     let knownFor := fun (loc : String) =>
       ((sideMap.get? loc).getD {}).toList.filterMap fun (name, u) => if !u.bounds.isEmpty then some (name, none) else none
     let (est, verdicts, notes, tables) ← establishModulesPaper
-      (own.mergeSort (fun a b => a.module.location ≤ b.module.location)) budget force incoming knownFor prepare check incomingTables
+      (own.mergeSort (fun a b => a.module.location ≤ b.module.location)) budget force incoming knownFor prepare check incomingTables (parallel := parallel)
     let encoded ← SourceClaimJson.encodeInterfaces modules est tables
     return (encoded, verdicts, notes)
   match parsed with
@@ -1266,7 +1326,7 @@ def main (args : List String) : IO UInt32 := do
       let text ← IO.FS.readFile sideMapPath
       match Json.parse text >>= parseSideMap with
       | .error e => IO.eprintln s!"side map: {e}"; pure 2
-      | .ok sideMap => interfaceFile sideMap requestPath {}
+      | .ok sideMap => interfaceFile sideMap requestPath {} (parallel := !prof)
     | [side, ast, interfaces, key, depth] =>
       let some fuel := depth.toNat? | do IO.eprintln "usage: depth is a number"; pure 2
       let text ← IO.FS.readFile side
