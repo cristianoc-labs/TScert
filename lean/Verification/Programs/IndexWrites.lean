@@ -5081,10 +5081,12 @@ respects under the knowledge's query, the note's Frame. -/
 def grownRegions (G : NormalGraph ι) (Γ : List (Ty ι)) (k : Knowledge) : Tm → List IndexAtom
   | .invoke _ (.var r) args => match slotVars args with
     | some is => if is.all (· < Γ.length) then
+        let q := Footprints.knowledgeQuery k
+        let rExt := receiverExtendAt r
         k.indices.filter fun a => a.cond.isNone && match a.fact with
           | .apart x [] y [] => arraySlot G Γ x && arraySlot G Γ y &&
-              (Footprints.respects (Footprints.knowledgeQuery k) (apartGrowSupport x y) (receiverExtendAt r) ||
-                Footprints.respects (Footprints.knowledgeQuery k) (apartGrowSupport y x) (receiverExtendAt r))
+              (Footprints.respects q (apartGrowSupport x y) rExt ||
+                Footprints.respects q (apartGrowSupport y x) rExt)
           | _ => false
       else []
     | none => []
@@ -8186,8 +8188,9 @@ def guardFalseTags (k : Knowledge) (g : Nat) (tag : GuardTag) : Nat → List Str
 fact `releaseFact` leaves once every guard `(s, [], tag)` over a slot linked
 to `g` is released, at any depth of the fact's guards. -/
 def assumeGuardFalse (k : Knowledge) (g : Nat) (tag : GuardTag) : Knowledge :=
+  let gft := guardFalseTags k g tag
   let extra := k.indices.filterMap fun a => match a.cond with
-    | none => (releaseFact (guardFalseTags k g tag) (fun s p => (s, p)) a.fact).map
+    | none => (releaseFact gft (fun s p => (s, p)) a.fact).map
         fun F => ({ fact := F } : IndexAtom)
     | some _ => none
   if extra.isEmpty then k else { k with indices := k.indices ++ extra.filter (!k.indices.contains ·) }
@@ -8525,6 +8528,342 @@ single-element `push` (`a.push(v)`):
         else []
       | _ => []
   (elemAtom :: tagAtIndex ++ keptAtoms ++ everyAtoms).eraseDups
+
+private theorem assumeGuardFalse_eq_of_len {k : Knowledge} {g : Nat} {tag : GuardTag}
+    (h : (assumeGuardFalse k g tag).indices.length = k.indices.length) :
+    assumeGuardFalse k g tag = k := by
+  unfold assumeGuardFalse at h ⊢
+  dsimp only at h ⊢
+  split at h
+  · rename_i he; simp [he]
+  · rename_i he
+    simp only [he]
+    simp only [List.length_append] at h
+    have hnil : (List.filter (fun x => !k.indices.contains x)
+        (k.indices.filterMap fun a => match a.cond with
+          | none => (releaseFact (guardFalseTags k g tag) (fun s p => (s, p)) a.fact).map
+              fun F => ({ fact := F } : IndexAtom)
+          | some _ => none)) = [] := List.eq_nil_of_length_eq_zero (by omega)
+    rw [hnil, List.append_nil]
+    cases k; rfl
+
+@[nospecialize] def spineDisjointFromAQ [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
+    (q : Footprints.SepQuery) (a : Nat) (s : Nat) (p : List String) : Bool :=
+  q.disjoint (.field a arraySpineKey) (.path s p arraySpineKey) ||
+    (decide (p.length ≤ 2) && HeapExpressionRules.typesPathSpinesApart G Γ a [] s p)
+
+@[nospecialize] def termKeptByDenseAppendQ [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
+    (q : Footprints.SepQuery) (a : Nat) (t : Term) : Bool :=
+  t.atEntry || (t.path.all (· != "[]") && match t.kind with
+    | .value | .strLength | .view | .bitMask _ => true
+    | .length => spineDisjointFromAQ G Γ q a t.slot t.path)
+
+@[nospecialize] def bodyClauseKeptByDenseAppendQ [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
+    (q : Footprints.SepQuery) (aCls : List Nat) (a s : Nat) (allowParallelA : Bool) (B : BodyClause) : Bool :=
+  B.targets.all (fun
+    | .self ep => ep.all (· != "[]")
+    | .parallel s' p' sh ep => p'.all (· != "[]") && ep.all (· != "[]") &&
+        sh.terms.all (fun p => termKeptByDenseAppendQ G Γ q a p.1) &&
+        ((allowParallelA && p'.isEmpty && aCls.contains s' && sh.isZero) || spineDisjointFromAQ G Γ q a s' p')) &&
+  B.vars.all (fun
+    | .index | .elem | .offset _ => true
+    | .free t => termKeptByDenseAppendQ G Γ q a t
+    | .project k' ep => ep.all (· != "[]") && (k' != .length || (ep.isEmpty && elemSpinesDisjointFromA G Γ a s))
+    | .parallel s' p' sh k' ep => p'.all (· != "[]") && ep.all (· != "[]") &&
+        sh.terms.all (fun p => termKeptByDenseAppendQ G Γ q a p.1) &&
+        ((allowParallelA && p'.isEmpty && aCls.contains s' && sh.isZero) || spineDisjointFromAQ G Γ q a s' p') &&
+        (k' != .length || (p'.isEmpty && ep.isEmpty && elemSpinesDisjointFromA G Γ a s')))
+
+@[nospecialize] def factKeptByDenseAppendQ [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
+    (k : Knowledge) (q : Footprints.SepQuery) (aCls : List Nat) (a : Nat) : IndexFact → Bool
+  | .linear F => F.vars.all (termKeptByDenseAppendQ G Γ q a)
+  | .guarded g [] tag B =>
+    let k' := assumeGuardFalse k g tag
+    let q' := if k'.indices.length == k.indices.length then q else Footprints.knowledgeQuery k'
+    factKeptByDenseAppendQ G Γ k' q' aCls a B
+  | .guarded _ p _ B => p.all (· != "[]") && factKeptByDenseAppendQ G Γ k q aCls a B
+  | .either A B => factKeptByDenseAppendQ G Γ k q aCls a A && factKeptByDenseAppendQ G Γ k q aCls a B
+  | .element _ x idx =>
+    (aCls.contains x || spineDisjointFromAQ G Γ q a x []) &&
+    idx.terms.all (fun p => termKeptByDenseAppendQ G Γ q a p.1)
+  | .every s [] start stop body =>
+    spineDisjointFromAQ G Γ q a s [] &&
+      start.base.all (termKeptByDenseAppendQ G Γ q a) &&
+      stop.base.all (termKeptByDenseAppendQ G Γ q a) &&
+      body.all (bodyClauseKeptByDenseAppendQ G Γ q aCls a s false)
+  | .atIndex s [] idx _ body =>
+    spineDisjointFromAQ G Γ q a s [] && idx.terms.all (fun p => termKeptByDenseAppendQ G Γ q a p.1) &&
+      bodyClauseKeptByDenseAppendQ G Γ q aCls a s false (.clause body)
+  | _ => false
+
+@[nospecialize] def resolveParallelAppendQ [DecidableEq ι] (K : Linear.Known Term) (G : NormalGraph ι)
+    (Γ : List (Ty ι)) (k : Knowledge) (q : Footprints.SepQuery) (a : Nat) (aCls : List Nat) (i : Nat)
+    (parWritten : Option Nat) (s' : Nat) (p' : List String) : Option Nat :=
+  if p'.isEmpty then
+    match parWritten with
+    | some v =>
+      if aCls.contains s' then some v
+      else match parallelSlot K k.links k.indices s' [] i with
+        | some r' => if slotNotUndef G Γ k r' && spineDisjointFromAQ G Γ q a s' [] then some r' else none
+        | none => none
+    | none =>
+      match parallelSlot K k.links k.indices s' [] i with
+      | some r' => if slotNotUndef G Γ k r' && spineDisjointFromAQ G Γ q a s' [] then some r' else none
+      | none => none
+  else none
+
+@[nospecialize] def atIndexAppendValQ [DecidableEq ι] (K : Linear.Known Term) (G : NormalGraph ι)
+    (Γ : List (Ty ι)) (k : Knowledge) (q : Footprints.SepQuery) (a s' i : Nat) (kd : Term.Kind) : Option (Term ⊕ Int) :=
+  if spineDisjointFromAQ G Γ q a s' [] && (kd != .length || elemSpinesDisjointFromA G Γ a s') then
+    match atIndexTermOrConst K k.links k.indices s' [] i kd with
+    | some (.inl rhs) => if termKeptByDenseAppendQ G Γ q a rhs then some (.inl rhs) else none
+    | some (.inr c) => some (.inr c)
+    | none => none
+  else none
+
+@[nospecialize] def boundForAppendQ [DecidableEq ι] (K : Linear.Known Term) (G : NormalGraph ι)
+    (Γ : List (Ty ι)) (k : Knowledge) (q : Footprints.SepQuery) (a : Nat) (aCls : List Nat) (i selfS : Nat)
+    (selfSlot : Option Nat) (parWritten : Option Nat) : Bound → Option (Term ⊕ Int)
+  | .index => some (.inl (.value i))
+  | .elem =>
+    match selfSlot with
+    | some r => some (.inl (.value r))
+    | none => atIndexAppendValQ K G Γ k q a selfS i .value
+  | .offset _ => none
+  | .project kd ep =>
+    match selfSlot with
+    | some r => some (.inl (.now kd r ep))
+    | none => if ep.isEmpty then atIndexAppendValQ K G Γ k q a selfS i kd else none
+  | .parallel s' p' sh kd ep =>
+    if !sh.isZero then none else
+    match resolveParallelAppendQ K G Γ k q a aCls i parWritten s' p' with
+    | some r' => some (.inl (.now kd r' ep))
+    | none => if p'.isEmpty && ep.isEmpty then atIndexAppendValQ K G Γ k q a s' i kd else none
+  | .free t => some (.inl t)
+
+@[nospecialize] def bodyClauseForAppendQ [DecidableEq ι] (K : Linear.Known Term) (G : NormalGraph ι)
+    (Γ : List (Ty ι)) (k : Knowledge) (q : Footprints.SepQuery) (a : Nat) (aCls : List Nat) (i selfS : Nat)
+    (selfSlot : Option Nat) (parWritten : Option Nat) : BodyClause → Option IndexFact
+  | .clause c =>
+    (c.mapVarsOrConst (boundForAppendQ K G Γ k q a aCls i selfS selfSlot parWritten)).map LinearClause.toIndexFact
+  | .guarded (.self ep) tag b =>
+    if ep.isEmpty && spineDisjointFromAQ G Γ q a selfS [] && atIndexTag K k.links k.indices selfS [] i tag then
+      some (.linear (.le [] 0))
+    else match selfSlot with
+      | some r => (bodyClauseForAppendQ K G Γ k q a aCls i selfS selfSlot parWritten b).map (.guarded r ep tag)
+      | none => if ep.isEmpty then bodyClauseForAppendQ K G Γ k q a aCls i selfS selfSlot parWritten b else none
+  | .guarded (.parallel s' p' sh ep) tag b =>
+    if !sh.isZero then none
+    else if ep.isEmpty && p'.isEmpty && spineDisjointFromAQ G Γ q a s' [] && atIndexTag K k.links k.indices s' [] i tag then
+      some (.linear (.le [] 0))
+    else do
+      let r' ← resolveParallelAppendQ K G Γ k q a aCls i parWritten s' p'
+      let b' ← bodyClauseForAppendQ K G Γ k q a aCls i selfS selfSlot parWritten b
+      pure (.guarded r' ep tag b')
+  | .either A B =>
+    match bodyClauseForAppendQ K G Γ k q a aCls i selfS selfSlot parWritten A,
+          bodyClauseForAppendQ K G Γ k q a aCls i selfS selfSlot parWritten B with
+    | some A', some B' => some (.either A' B')
+    | some A', none => some A'
+    | none, some B' => some B'
+    | none, none => none
+
+@[nospecialize] def bodyClauseAsAtIndexQ [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
+    (k : Knowledge) (q : Footprints.SepQuery) (a i selfSlot : Nat) : BodyClause → Option IndexFact
+  | .guarded (.self ep) tag b =>
+    (bodyClauseAsAtIndexQ G Γ k q a i selfSlot b).map (.guarded selfSlot ep tag)
+  | .guarded (.parallel s' [] sh []) tag (.clause c) =>
+    if sh.isZero && !tag.holdsUndef && spineDisjointFromAQ G Γ q a s' [] then
+      let s'Cls := HeapLinks.aliases k.links s'
+      match c.mapVars (boundForAtIndex s'Cls i selfSlot) with
+      | some c' => if clauseReadsElem c' then some (.atIndex s' [] (.ofSlot i) (some tag) c') else none
+      | none => none
+    else none
+  | _ => none
+
+@[nospecialize] def bodyHoldsAtAppendQ [DecidableEq ι] (K : Linear.Known Term) (G : NormalGraph ι)
+    (Γ : List (Ty ι)) (k : Knowledge) (q : Footprints.SepQuery) (gs : List (Nat × GuardTag)) (a : Nat)
+    (aCls : List Nat) (i selfS : Nat) (selfSlot : Option Nat) (parWritten : Option Nat) (body : List BodyClause) : Bool :=
+  let tags := denseTags G Γ k gs
+  let M := HeapLinks.aliases k.links
+  body.all fun B =>
+    let direct := match bodyClauseForAppendQ K G Γ k q a aCls i selfS selfSlot parWritten B with
+      | some F =>
+        indicesCheckWith tags M k.links k.indices [{ fact := F }] none &&
+          factKeptByDenseAppendQ G Γ k q aCls a F
+      | none => false
+    direct || (parWritten.isNone && match selfSlot with
+      | some r => (match bodyClauseAsAtIndexQ G Γ k q a i r B with
+        | some F =>
+          indicesCheckWith tags M k.links k.indices [{ fact := F }] none &&
+            factKeptByDenseAppendQ G Γ k q aCls a F
+        | none => false)
+      | none => false)
+
+@[nospecialize] def denseAppendAtomsCoreFast [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
+    (k : Knowledge) (a i v : Nat) : List IndexAtom :=
+  let K := knownOf k.indices
+  let aCls := HeapLinks.aliases k.links a
+  let q := Footprints.knowledgeQuery k
+  let elemAtom : IndexAtom := { fact := .element v a (.ofSlot i) }
+  let tagAtIndex : List IndexAtom :=
+    match HeapExpressionRules.valuesAt G Γ k v with
+    | some V =>
+      ([GuardTag.null, .tru, .fls].filter (onlyTag V)).map fun tag =>
+        { fact := .atIndex a [] (.ofSlot i) (some tag) (.atom (.le [] (-1))) }
+    | none => []
+  let keptAtoms := k.indices.filter fun atom => factKeptByDenseAppendQ G Γ k q aCls a atom.fact
+  let iB := IndexBound.ofTerm (.value i)
+  let everyAtoms := k.indices.flatMap fun atom =>
+    if atom.cond.isSome then []
+    else
+      let (gs, core) := peelSlotGuards atom.fact
+      match core with
+      | .every s [] start stop body =>
+        let k' := gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k
+        let q' := if gs.isEmpty then q else Footprints.knowledgeQuery k'
+        let K' := knownAfterGuards K gs k'
+        if !(start.defined k'.indices && stop.defined k'.indices &&
+            start.base.all (termKeptByDenseAppendQ G Γ q' a) &&
+            K'.entails (iB.leFact stop)) then []
+        else if aCls.contains s then
+          if body.all (bodyClauseKeptByDenseAppendQ G Γ q' aCls a s true) then
+            { fact := wrapSlotGuards gs (.every s [] start iB body) } ::
+              (if bodyHoldsAtAppendQ K' G Γ k' q' gs a aCls i s (some v) none body then
+                [{ fact := wrapSlotGuards gs (.every s [] start (.ofTerm (.length s)) body) }] else [])
+          else []
+        else if spineDisjointFromAQ G Γ q' a s [] && bodyMentionsParallel aCls body &&
+            body.all (bodyClauseKeptByDenseAppendQ G Γ q' aCls a s true) then
+          if bodyHoldsAtAppendQ K' G Γ k' q' gs a aCls i s (appendSelfSlot K' G Γ k' s i) (some v) body then
+            { fact := wrapSlotGuards gs (.every s [] start (.ofTerm (.length a)) body) } ::
+              (if termDefined k'.indices (.length s) &&
+                  K'.entails (.le [(.length s, 1), (.value i, -1)] 1) then
+                [{ fact := wrapSlotGuards gs (.every s [] start (.ofTerm (.length s)) body) }] else [])
+          else []
+        else []
+      | _ => []
+  (elemAtom :: tagAtIndex ++ keptAtoms ++ everyAtoms).eraseDups
+
+private theorem assumeGuardFalse_links (k : Knowledge) (g : Nat) (tag : GuardTag) :
+    (assumeGuardFalse k g tag).links = k.links := by
+  unfold assumeGuardFalse; dsimp only; split <;> rfl
+
+private theorem factKeptByDenseAppendQ_eq [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
+    (k : Knowledge) (a : Nat) (F : IndexFact) :
+    factKeptByDenseAppendQ G Γ k (Footprints.knowledgeQuery k) (HeapLinks.aliases k.links a) a F =
+      factKeptByDenseAppend G Γ k a F := by
+  induction F generalizing k with
+  | linear _ => rfl
+  | guarded g p tag B ih =>
+    cases p with
+    | nil =>
+      unfold factKeptByDenseAppendQ factKeptByDenseAppend
+      dsimp only
+      have hlinks : (assumeGuardFalse k g tag).links = k.links := assumeGuardFalse_links k g tag
+      split
+      · rename_i hlen
+        have heq := assumeGuardFalse_eq_of_len (beq_iff_eq.mp hlen)
+        rw [heq]
+        exact ih k
+      · rw [← hlinks]
+        exact ih (assumeGuardFalse k g tag)
+    | cons _ _ =>
+      unfold factKeptByDenseAppendQ factKeptByDenseAppend
+      rw [ih k]
+  | either A B ihA ihB =>
+    unfold factKeptByDenseAppendQ factKeptByDenseAppend
+    rw [ihA k, ihB k]
+  | element _ _ _ => rfl
+  | every s p _ _ _ => cases p <;> rfl
+  | atIndex s p _ _ _ => cases p <;> rfl
+  | _ => rfl
+
+private theorem bodyClauseForAppendQ_eq [DecidableEq ι] (K : Linear.Known Term) (G : NormalGraph ι)
+    (Γ : List (Ty ι)) (k : Knowledge) (a : Nat) (aCls : List Nat) (i selfS : Nat)
+    (selfSlot parWritten : Option Nat) (B : BodyClause) :
+    bodyClauseForAppendQ K G Γ k (Footprints.knowledgeQuery k) a aCls i selfS selfSlot parWritten B =
+      bodyClauseForAppend K G Γ k a aCls i selfS selfSlot parWritten B := by
+  induction B with
+  | clause _ => rfl
+  | guarded tgt tag b ih =>
+    cases tgt with
+    | self ep =>
+      unfold bodyClauseForAppendQ bodyClauseForAppend
+      rw [ih]; rfl
+    | parallel s' p' sh ep =>
+      unfold bodyClauseForAppendQ bodyClauseForAppend
+      rw [ih]; rfl
+  | either A B ihA ihB =>
+    unfold bodyClauseForAppendQ bodyClauseForAppend
+    rw [ihA, ihB]
+
+private theorem bodyClauseAsAtIndexQ_eq [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
+    (k : Knowledge) (a i selfSlot : Nat) (B : BodyClause) :
+    bodyClauseAsAtIndexQ G Γ k (Footprints.knowledgeQuery k) a i selfSlot B =
+      bodyClauseAsAtIndex G Γ k a i selfSlot B := by
+  induction B with
+  | guarded tgt tag b ih =>
+    cases tgt with
+    | self _ =>
+      unfold bodyClauseAsAtIndexQ bodyClauseAsAtIndex
+      rw [ih]
+    | parallel s' p' sh ep =>
+      cases p' <;> cases ep <;> cases b <;> rfl
+  | _ => rfl
+
+private theorem bodyHoldsAtAppendQ_eq [DecidableEq ι] (K : Linear.Known Term) (G : NormalGraph ι)
+    (Γ : List (Ty ι)) (k : Knowledge) (gs : List (Nat × GuardTag)) (a : Nat)
+    (i selfS : Nat) (selfSlot parWritten : Option Nat) (body : List BodyClause) :
+    bodyHoldsAtAppendQ K G Γ k (Footprints.knowledgeQuery k) gs a (HeapLinks.aliases k.links a) i selfS selfSlot parWritten body =
+      bodyHoldsAtAppend K G Γ k gs a (HeapLinks.aliases k.links a) i selfS selfSlot parWritten body := by
+  unfold bodyHoldsAtAppendQ bodyHoldsAtAppend
+  refine congrArg (fun f => body.all f) (funext fun B => ?_)
+  simp only [bodyClauseForAppendQ_eq, bodyClauseAsAtIndexQ_eq, factKeptByDenseAppendQ_eq]
+
+@[csimp] theorem denseAppendAtomsCore_eq_fast : @denseAppendAtomsCore = @denseAppendAtomsCoreFast := by
+  funext ι _ G Γ k a i v
+  unfold denseAppendAtomsCore denseAppendAtomsCoreFast
+  dsimp only
+  congr 1; congr 1
+  · congr 1; congr 1
+    funext atom
+    exact (factKeptByDenseAppendQ_eq G Γ k a atom.fact).symm
+  · refine congrArg (fun f => k.indices.flatMap f) (funext fun atom => ?_)
+    split
+    · rfl
+    · cases peelSlotGuards atom.fact with
+      | mk gs core =>
+        cases core with
+        | every s p start stop body =>
+          cases p with
+          | cons _ _ => rfl
+          | nil =>
+            dsimp only
+            have hl' : (gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k).links = k.links := by
+              induction gs generalizing k with
+              | nil => rfl
+              | cons p rest ih => exact (ih _).trans (assumeGuardFalse_links k p.1 p.2)
+            have hq' : (if gs.isEmpty then Footprints.knowledgeQuery k
+                else Footprints.knowledgeQuery (gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k)) =
+                Footprints.knowledgeQuery (gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k) := by
+              cases gs <;> rfl
+            rw [hq']
+            have hbc : bodyClauseKeptByDenseAppendQ G Γ
+                (Footprints.knowledgeQuery (gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k))
+                (HeapLinks.aliases k.links a) a s true =
+                bodyClauseKeptByDenseAppend G Γ
+                (gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k) a s true :=
+              funext fun b => by unfold bodyClauseKeptByDenseAppendQ bodyClauseKeptByDenseAppend; rw [hl']; rfl
+            have hbh1 := bodyHoldsAtAppendQ_eq (knownAfterGuards (knownOf k.indices) gs (gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k))
+              G Γ (gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k) gs a i s (some v) none body
+            have hbh2 := bodyHoldsAtAppendQ_eq (knownAfterGuards (knownOf k.indices) gs (gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k))
+              G Γ (gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k) gs a i s
+              (appendSelfSlot (knownAfterGuards (knownOf k.indices) gs (gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k)) G Γ
+                (gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k) s i) (some v) body
+            rw [hl'] at hbh1 hbh2
+            simp only [hbc, hbh1, hbh2]
+            rfl
+        | _ => rfl
 /-- The index atoms a dense-append bounded write `a[i] = v` (with `a.length ≤ i`
 entailed by `k`) produces and preserves (`denseAppendAtomsCore`). -/
 @[nospecialize] def denseAppendAtoms [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))

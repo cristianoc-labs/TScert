@@ -2921,7 +2921,9 @@ each field of a slot that the one disjointness check of the call's entry
 location but the receiver's spine. -/
 def growFirst (k : HeapKnowledge.Knowledge) (t : Tm) : Nat → String → Bool :=
   match receiverSlot t with
-  | some i => fun s g => (Footprints.knowledgeQuery k).disjoint (.field s (.str g)) (.field i arraySpineKey)
+  | some i =>
+    let q := Footprints.knowledgeQuery k
+    fun s g => q.disjoint (.field s (.str g)) (.field i arraySpineKey)
   | none => fun _ _ => false
 
 theorem growFirst_kept {k : HeapKnowledge.Knowledge} {t : Tm} {ρ : Env} {h h' : Heap} {nw : Nat} {W : WorldT nw}
@@ -4344,6 +4346,108 @@ exit's growth and append postconditions (`spineExtends`, `push`). -/
   else []
 
 open HeapKnowledge in
+def growSpineKeptQ (q : Footprints.SepQuery) (t : Tm) (s : Nat) (p : List String) : Bool :=
+  match receiverSlot t with
+  | some i => q.disjoint (.path s p arraySpineKey) (.field i arraySpineKey)
+  | none => false
+
+open HeapKnowledge in
+def growElemSpinesKeptQ (q : Footprints.SepQuery) (t : Tm) (s : Nat) (p : List String) : Bool :=
+  match receiverSlot t with
+  | some i => q.disjoint (.elemSpines s p) (.field i arraySpineKey)
+  | none => false
+
+open HeapKnowledge in
+def growIndexBoundKeptQ (q : Footprints.SepQuery) (first : Nat → String → Bool)
+    (t : Tm) (b : IndexBound) : Bool :=
+  match b.base with
+  | none => true
+  | some st =>
+    st.keptBy growChanges first ||
+      (st.kind == .length && !st.atEntry && growSpineKeptQ q t st.slot st.path)
+
+open HeapKnowledge in
+def growBoundKeptQ (q : Footprints.SepQuery) (t : Tm) (s : Nat) (p : List String)
+    (first : Nat → String → Bool) (pushed : Option Nat := none) : Bound → Bool
+  | .index | .elem => true
+  | .project kd ep => (Term.now kd 0 ep).keptBy growChanges (fun _ _ => false) ||
+      (kd == .length && ep.isEmpty && growElemSpinesKeptQ q t s p &&
+        match pushed with | none => true | some x => growSpineKeptQ q t x [])
+  | .parallel s' p' sh kd ep => sh.keptBy growChanges first &&
+      ((Term.now kd 0 ep).keptBy growChanges (fun _ _ => false) ||
+        (kd == .length && ep.isEmpty && growElemSpinesKeptQ q t s' p'))
+  | .free tm => tm.keptBy growChanges first
+  | .offset _ => false
+
+open HeapKnowledge in
+def growBodyKeptQ (q : Footprints.SepQuery) (t : Tm) (s : Nat) (p : List String)
+    (first : Nat → String → Bool) (pushed : Option Nat := none) : BodyClause → Bool
+  | .clause F => LinearClause.monotone (growBoundKeptQ q t s p first pushed) (growBoundGrown first) F
+  | .guarded tgt _ b => growTargetKept first tgt && growBodyKeptQ q t s p first pushed b
+  | .either A B => growBodyKeptQ q t s p first pushed A && growBodyKeptQ q t s p first pushed B
+
+open HeapKnowledge in
+@[nospecialize] def everyGrownQ (G : NormalGraph ι) (Γ : List (Ty ι)) (k : Knowledge) (t : Tm)
+    (q : Footprints.SepQuery) (first : Nat → String → Bool) (a : IndexAtom) : Bool :=
+  match a.fact with
+  | .every s p st0 st1 body =>
+    growIndexBoundKeptQ q first t st0 &&
+    ((body.all (growBodyKeptQ q t s p first) && growIndexBoundKeptQ q first t st1) ||
+      match t with
+      | .invoke _ (.var i) [.var x] =>
+        decide (x < Γ.length) && (Footprints.slotsOf k.links s p).contains i &&
+        (st1 == IndexBound.ofTerm (Term.now .length s p) || st1 == IndexBound.ofTerm (Term.length i)) &&
+        body.all (growBodyKeptQ q t s p first (some x)) &&
+        body.all (appendedBody G Γ k i x)
+      | _ => false)
+  | _ => false
+
+@[nospecialize] def appendKeptFast (G : NormalGraph ι) (Γ : List (Ty ι)) (eff : Effect) (t : Tm)
+    (k : HeapKnowledge.Knowledge) : List HeapKnowledge.IndexAtom :=
+  if statesExtension eff && statesAppend eff then
+    let q := callQuery G Γ k
+    let first := growFirst k t
+    let dense := match t with
+      | .invoke _ (.var i) [.var x] =>
+        if decide (x < Γ.length) && HeapKnowledge.termDefined k.indices (.length i) then
+          match findOldLenSlot k i with
+          | some idx => IndexWrites.denseAppendAtomsCore G Γ k i idx x
+          | none => []
+        else []
+      | _ => []
+    HeapKnowledge.shiftIndices (k.indices.filter (everyGrownQ G Γ k t q first) ++ dense)
+  else []
+
+open HeapKnowledge in
+private theorem growBodyKeptQ_eq {G : NormalGraph ι} {Γ : List (Ty ι)} {k : Knowledge} {t : Tm}
+    {s : Nat} {p : List String} {first : Nat → String → Bool} {pushed : Option Nat} (B : BodyClause) :
+    growBodyKeptQ (callQuery G Γ k) t s p first pushed B = growBodyKept G Γ k t s p first pushed B := by
+  induction B with
+  | clause _ => rfl
+  | guarded _ _ b ih => unfold growBodyKeptQ growBodyKept; rw [ih]
+  | either A B ihA ihB => unfold growBodyKeptQ growBodyKept; rw [ihA, ihB]
+
+@[csimp] theorem appendKept_eq_fast : @appendKept = @appendKeptFast := by
+  funext ι _ G Γ eff t k
+  unfold appendKept appendKeptFast
+  split
+  · dsimp only
+    congr 1; congr 1; congr 1; funext a
+    unfold everyGrown everyGrownQ
+    cases a.fact with
+    | every s p st0 st1 body =>
+      have h1 : (body.all (growBodyKeptQ (callQuery G Γ k) t s p (growFirst k t))) =
+          (body.all (growBodyKept G Γ k t s p (growFirst k t))) := by
+        congr 1; funext b; exact growBodyKeptQ_eq b
+      have h2 : ∀ x, (body.all (growBodyKeptQ (callQuery G Γ k) t s p (growFirst k t) (some x))) =
+          (body.all (growBodyKept G Γ k t s p (growFirst k t) (some x))) := fun x => by
+        congr 1; funext b; exact growBodyKeptQ_eq b
+      simp only [h1, h2]
+      rfl
+    | _ => rfl
+  · rfl
+
+open HeapKnowledge in
 private theorem growIndexBoundKept_sound {G : NormalGraph ι} {Γ : List (Ty ι)} {t : Tm} {k : Knowledge}
     {ρ : Env} {h h' : Heap} {nw : Nat} {W : WorldT (nw + 4)} {b : IndexBound} {z : Int}
     (he : EnvOk G Γ ρ (nw + 4) W) (hk : Holds k ε ρ h) (hok : HeapOk (nw + 4) W h) (hρ : RootsOk W ρ)
@@ -4860,6 +4964,113 @@ postcondition. -/
           then writtenPrefix k b i x a next else none)
     else []
   | _ => []
+
+open HeapKnowledge in
+def writtenBodyK (K : Linear.Known Term) (as : List IndexAtom) (i x : Nat) : BodyClause → Bool
+  | .guarded _ _ _ => false
+  | .either A B => writtenBodyK K as i x A || writtenBodyK K as i x B
+  | .clause (.either _ _) => false
+  | .clause (.atom F) => (F.vars.all fun v => match v with | .offset _ | .parallel _ _ _ _ _ => false | _ => true) &&
+    match F.mapVars (some ∘ Bound.inst i x) with
+    | some G => G.vars.all (fun t => termDefined as t && t.keptBy writeChanges (fun _ _ => false)) && K.entails G
+    | none => false
+
+open HeapKnowledge in
+def everyWrittenK (K : Linear.Known Term) (bCls : List Nat) (iIsInt : Bool) (k : Knowledge) (b i x : Nat) (a : IndexAtom) : Bool :=
+  match a.fact with
+  | .every s [] st0 st1 body =>
+    let iB := IndexBound.ofTerm (.value i)
+    (s == b || bCls.contains s) &&
+      st0.keptBy writeChanges (fun _ _ => false) &&
+      st1.keptBy writeChanges (fun _ _ => false) &&
+      body.all (bodyClauseKeptBy writeChanges (fun _ _ => false)) &&
+      iIsInt &&
+      (K.entails (st1.leFact iB) || K.entails (iB.leFact st0 1) ||
+        body.all (writtenBodyK K k.indices i x))
+  | _ => false
+
+open HeapKnowledge in
+def writtenPrefixK (K : Linear.Known Term) (bCls : List Nat) (k : Knowledge) (b i x : Nat) (a : IndexAtom) (next : Term) : Option IndexAtom :=
+  match a.fact with
+  | .every s [] st0 st1 body =>
+    let iB := IndexBound.ofTerm (.value i)
+    if (s == b || bCls.contains s) &&
+        st0.keptBy writeChanges (fun _ _ => false) &&
+        termDefined k.indices next && next.keptBy writeChanges (fun _ _ => false) &&
+        body.all (bodyClauseKeptBy writeChanges (fun _ _ => false)) &&
+        K.entails (.le [(next, 1), (.value i, -1)] 1) &&
+        K.entails (iB.leFact st1) &&
+        body.all (writtenBodyK K k.indices i x)
+    then some { a with fact := .every s [] st0 (IndexBound.ofTerm next) body } else none
+  | _ => none
+
+@[nospecialize] def writeKeptFast (G : NormalGraph ι) (Γ : List (Ty ι)) (eff : Effect) (t : Tm)
+    (k : HeapKnowledge.Knowledge) : List HeapKnowledge.IndexAtom :=
+  match t with
+  | .invoke _ _ [.var b, .var i, .var x] =>
+    if statesViewGrowth eff && (exactWriteOf eff).isSome then
+    let i := HeapKnowledge.pick (HeapLinks.aliases k.links) (HeapKnowledge.intSlot k.indices) i
+    let x := HeapKnowledge.pick (HeapLinks.aliases k.links) (HeapKnowledge.intSlot k.indices) x
+    let K := HeapKnowledge.knownOf k.indices
+    let bCls := HeapLinks.aliases k.links b
+    let iIsInt := HeapKnowledge.intSlot k.indices i
+    let nexts := (HeapKnowledge.definedTerms k.indices).eraseDups.filter fun next =>
+      K.entails (.le [(.value i, 1), (next, -1)] (-1))
+    HeapKnowledge.shiftIndices (k.indices.filter (everyWrittenK K bCls iIsInt k b i x) ++
+      k.indices.filter (everyParallelViewWritten G Γ k b i x) ++
+      writeAtIndexAtoms k b i x ++
+      (k.indices.filter fun a => match a.fact with | .every _ [] _ _ _ => true | _ => false).flatMap fun a =>
+        nexts.filterMap fun next => writtenPrefixK K bCls k b i x a next)
+    else []
+  | _ => []
+
+open HeapKnowledge in
+private theorem writtenBodyK_eq (as : List IndexAtom) (i x : Nat) (B : BodyClause) :
+    writtenBodyK (knownOf as) as i x B = writtenBody as i x B := by
+  induction B with
+  | guarded _ _ _ => rfl
+  | either A B ihA ihB => unfold writtenBodyK writtenBody; rw [ihA, ihB]
+  | clause c => cases c <;> rfl
+
+@[csimp] theorem writeKept_eq_fast : @writeKept = @writeKeptFast := by
+  funext ι _ G Γ eff t k
+  unfold writeKept writeKeptFast
+  split
+  · split
+    · dsimp only
+      congr 1; congr 1
+      · congr 1; congr 1; congr 1; funext a
+        unfold everyWritten everyWrittenK
+        cases a.fact with
+        | every s p st0 st1 body =>
+          cases p with
+          | nil =>
+            have hw : ∀ i' x', (body.all (writtenBodyK (HeapKnowledge.knownOf k.indices) k.indices i' x')) =
+                (body.all (writtenBody k.indices i' x')) := fun i' x' =>
+              congrArg body.all (funext fun B => writtenBodyK_eq _ _ _ B)
+            simp only [hw]; rfl
+          | cons _ _ => rfl
+        | _ => rfl
+      · congr 1; funext a
+        rw [List.filterMap_filter]
+        congr 1; funext next
+        simp only [HeapKnowledge.entailsKnown]
+        split
+        · rename_i hent; simp only [hent, ↓reduceIte]
+          unfold writtenPrefix writtenPrefixK
+          cases a.fact with
+          | every s p st0 st1 body =>
+            cases p with
+            | nil =>
+              have hw : ∀ i' x', (body.all (writtenBodyK (HeapKnowledge.knownOf k.indices) k.indices i' x')) =
+                  (body.all (writtenBody k.indices i' x')) := fun i' x' =>
+                congrArg body.all (funext fun B => writtenBodyK_eq _ _ _ B)
+              simp only [hw]; rfl
+            | cons _ _ => rfl
+          | _ => rfl
+        · rename_i hent; simp [hent]
+    · rfl
+  · rfl
 
 open HeapKnowledge in
 private theorem writtenBody_sound {ρ : Env} {h h' : Heap} {i x i0 l : Nat} {ls' : List (Option Nat)}
@@ -6032,14 +6243,18 @@ def callKeeps (stable : Nat → String → Bool) (eff : Effect) (t : Tm) (k : Kn
 open HeapKnowledge in
 /-- A term of the caller the call keeps, read after the return one slot
 higher. -/
-def callKept (stable : Nat → String → Bool) (eff : Effect) (t : Tm) (k : Knowledge) (u : Term) : Option Term :=
-  if callKeeps stable eff t k u then some (u.mapM' (· + 1)) else none
+def callKept (stable : Nat → String → Bool) (eff : Effect) (t : Tm) (k : Knowledge) : Term → Option Term :=
+  let q := Footprints.knowledgeQuery k
+  let F := callerFrame eff t
+  fun u => if Footprints.respects q (u.support (.ofFirst stable) .keep) F then some (u.mapM' (· + 1)) else none
 
 open HeapKnowledge in
 /-- A term of the caller the call grows: its frame respects the term's
 support at `grow`; read after the return one slot higher. -/
-def callGrown (stable : Nat → String → Bool) (eff : Effect) (t : Tm) (k : Knowledge) (u : Term) : Option Term :=
-  if Footprints.respects (Footprints.knowledgeQuery k) (u.support (.ofFirst stable) .grow) (callerFrame eff t)
+def callGrown (stable : Nat → String → Bool) (eff : Effect) (t : Tm) (k : Knowledge) : Term → Option Term :=
+  let q := Footprints.knowledgeQuery k
+  let F := callerFrame eff t
+  fun u => if Footprints.respects q (u.support (.ofFirst stable) .grow) F
   then some (u.mapM' (· + 1)) else none
 
 open HeapKnowledge in
@@ -6054,7 +6269,6 @@ theorem callKept_sound {stable : Nat → String → Bool} {eff : Effect} {t : Tm
   · rename_i hc
     cases hu
     rw [termValue_mapM' fun _ => rfl]
-    unfold callKeeps at hc
     exact Footprints.frame_step (D := Footprints.heaps) (m := 0)
       (Footprints.Term.supports_keep (ε := ε) (.ofFirst stable) u n) hc
       (Footprints.knowledgeQuery_sound hk hok hρ) (callerFrame_post (CallEffects.Effect.callPost_within hq)) trivial
@@ -7934,7 +8148,9 @@ lists at most once. -/
                   freshCallSpineApart stable G j.context eff j.term k ++
                   freshCallApart stable G j.context eff j.term k ++
                   pElems ++ shallowCopyKept G j.context eff j.term k }
-            withGrown eff out' (IndexWrites.grownRegions G j.context k j.term)
+            if statesExtension eff && statesAppend eff then
+              withGrown eff out' (IndexWrites.grownRegions G j.context k j.term)
+            else out'
       else baseRes
     | none => baseRes
   let selectRes := ensRes.map (applyPostCallLayers G j k)
@@ -8101,10 +8317,91 @@ theorem ordinaryStepFused_eq {G : NormalGraph ι} {images : InstanceImageCheck G
       split
       · split
         · simp
-        · simp [withEnsures]
+        · by_cases hgr : (statesExtension eff && statesAppend eff) = true <;> simp [withEnsures, withGrown, hgr]
       · simp
   · cases checkTreeUsing G images p codes sums <;> cases requiresTree G images k codes sums p <;> rfl
   · cases checkTreeUsing G images p codes sums <;> cases requiresTree G images k codes sums p <;> rfl
+
+/-- Whether `elementsCall` triggers for `.ordinary p` (shared by `ordinaryNormalFused`
+and its equivalence proof). -/
+@[nospecialize] def ordinaryElemHit (G : NormalGraph ι) (j : Sequent ι)
+    (p : ProgramCertificates.Evidence ι) (treeOk : Thunk Bool) : Bool :=
+  match ExpressionEffects.selectedEffect p, receiverSlot j.term with
+  | some eff, some _ =>
+    if keepsHeap eff then
+      match eff.schema.normal.elementsWhenTrue.head? with
+      | some _ => decide (claim p = j) && ExpressionEffects.selectedOperands p && onlyBool G j.type && treeOk.get
+      | none => false
+    else false
+  | _, _ => false
+
+/-- Fused evaluation of `(Checker.ordinary G images).normal` on an `.ordinary p`
+step: evaluates `checkTreeUsing` and `requiresTree` at most once and skips all
+`ensures` frame computation. -/
+@[nospecialize] def ordinaryNormalFused (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (j : Sequent ι) (k : HeapKnowledge.Knowledge) (p : ProgramCertificates.Evidence ι)
+    (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) : Footprints.Closed :=
+  let claimEq := decide (claim p = j)
+  let selOps := ExpressionEffects.selectedOperands p
+  let selEff := ExpressionEffects.selectedEffect p
+  let treeOk : Thunk Bool := Thunk.mk fun _ => checkTreeUsing G images p codes sums
+  let reqOk : Thunk Bool := Thunk.mk fun _ => requiresTree G images k codes sums p
+  if ordinaryElemHit G j p treeOk then .empty
+  else if claimEq && reqOk.get then
+    if selEff.any keepsHeap then .empty else .top
+  else if claimEq && selOps &&
+      (match selEff with | some eff => keepsHeap eff && eff.schema.normal.freshObjectResult | none => false) &&
+      treeOk.get then
+    .empty
+  else
+    let ownHit := claimEq && selOps &&
+      (match selEff with | some eff => ownOnly eff.schema.normal.frame | none => false) &&
+      treeOk.get
+    match (if ownHit then receiverSlot j.term else none) with
+    | some _ => .top
+    | none =>
+      if claimEq && ExpressionEffects.selectedCallWithin .empty p &&
+          (match promiseOf G p with | some (effect, _, _) => keepsHeap effect | none => true) &&
+          treeOk.get then
+        .empty
+      else
+        (HeapExpressionRules.Checker.steps G images).normal j k (.ordinary p) codes sums
+
+theorem ordinaryNormalFused_eq {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {j : Sequent ι} {k : HeapKnowledge.Knowledge} {p : ProgramCertificates.Evidence ι}
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} :
+    ordinaryNormalFused G images j k p codes sums =
+      (HeapExpressionRules.Checker.ordinary G images).normal j k (.ordinary p) codes sums := by
+  have hel : ordinaryElemHit G j p (Thunk.mk fun _ => checkTreeUsing G images p codes sums) =
+      (elementsCall G images j (.ordinary p) codes sums).isSome := by
+    rw [elementsCall_eq_fast]
+    unfold ordinaryElemHit elementsCallFast
+    dsimp only [stepProof, Thunk.get]
+    cases ExpressionEffects.selectedEffect p <;> cases receiverSlot j.term <;> try rfl
+    rename_i eff x
+    dsimp only
+    split
+    · cases eff.schema.normal.elementsWhenTrue with
+      | nil => rfl
+      | cons R _ =>
+        dsimp only [List.head?_cons]
+        split <;> simp_all
+    · rfl
+  have htg : ∀ {α : Type} (f : Unit → α), (Thunk.mk f).get = f () := fun _ => rfl
+  unfold ordinaryNormalFused
+  simp only [htg, hel]
+  simp only [HeapExpressionRules.Checker.ordinary, HeapExpressionRules.Checker.keepingStable,
+    HeapExpressionRules.Checker.boundedWrites, HeapExpressionRules.Checker.indexing,
+    HeapExpressionRules.Checker.emptyArrays, HeapExpressionRules.Checker.negatingSlots,
+    HeapExpressionRules.Checker.ensuringCalls, HeapExpressionRules.Checker.elementCalls,
+    HeapExpressionRules.Checker.requiringCalls, HeapExpressionRules.Checker.allocatingCalls,
+    HeapExpressionRules.Checker.keepingOwnCalls, HeapExpressionRules.Checker.keepingCalls]
+  unfold requiresCall freshCall ownCall ownCallChecked keepsCall
+  dsimp only
+  cases elementsCall G images j (.ordinary p) codes sums with
+  | some _ => rfl
+  | none =>
+    simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
 
 end OrdinaryDirectFast
 
