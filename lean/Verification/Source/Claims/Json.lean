@@ -2,6 +2,7 @@
 module
 
 import all Init.Util
+import all Verification.Source.SourceRequests
 public import Verification.Source.Claims.Wire
 -- Claims/Diagnostics.lean writes located source and quantified-call diagnostics.
 public import Verification.Source.Claims.Diagnostics
@@ -763,6 +764,25 @@ def runWithConfinement {ι A : Type}
     | _ => res
   | none => runWith (framed ++ probe) none
 
+/-- The `"codes"` field of unit `u`'s given line, when present. Dropping
+main-graph implications or regional tables leaves this field unchanged. -/
+def codesOfLine (u : String) («given» : Option (Std.HashMap String Json)) : Option Json :=
+  (given.bind (·.get? u)).bind fun l => (l.getObjVal? "codes").toOption
+
+/-- Given heads for code `ci` of unit `u`, reading only `codesOfLine u given`. -/
+def codeGivenAt {ι : Type} [LabelStore.Labels ι]
+    (u : String) («given» : Option (Std.HashMap String Json)) (n ci : Nat) : GivenHeads ι :=
+  match codesOfLine u given with
+  | some cs => match cs.getArr?.bind fun arr => GivenHeads.fromJson n ((arr[ci]?).getD (Json.arr #[])) with
+    | Except.ok g => g
+    | Except.error _ => {}
+  | none => {}
+
+theorem codeGivenAt_eq {ι : Type} [LabelStore.Labels ι] {u : String} {g₁ g₂ : Option (Std.HashMap String Json)}
+    (h : codesOfLine u g₁ = codesOfLine u g₂) (n ci : Nat) :
+    codeGivenAt (ι := ι) u g₁ n ci = codeGivenAt (ι := ι) u g₂ n ci := by
+  simp only [codeGivenAt, h]
+
 /-- **One member's single pass** (`SinglePass.run`), no certificate built:
 its plan through the exhaustive conversion (`FunctionPlan.certify`), the
 request's own conditions, each code request's run against the codes
@@ -879,13 +899,7 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
     else
     let codeBound := ProgramTyping.codeBound q.entry
     let codePool := CertificateProducer.vocabularyFrom vocabBase rq.claims rq.inputs
-    let codeGiven : GivenHeads _ := match line with
-      | some l => match (l.getObjVal? "codes").bind fun cs => do
-          let arr ← cs.getArr?
-          GivenHeads.fromJson rq.program.length ((arr[ci]?).getD (Json.arr #[])) with
-        | Except.ok g => g
-        | Except.error _ => {}
-      | none => {}
+    let codeGiven : GivenHeads _ := codeGivenAt (f.fr.unitId i) given rq.program.length ci
     let codeImplies := codeGiven.implies
     let codeArgs := codeGiven.args
     let (o, _, a, _) := SinglePass.runRecorded "code" "direct"
@@ -1131,6 +1145,500 @@ def FilePlans.passMember (f : FilePlans) (fuel : Nat) (i : Nat) (compare : Bool 
     Except String (MemberRun (EquationStore.CheckedLabel f.F.equations f.F.primitive)
       (CertificateProducer.Answered (StoreView.graph f.F.store))) :=
   f.passMemberGraph fuel i compare debugNode repeats given observe counting grading (layer := layer)
+
+/-- Loop-invariant preparation of an unqualified member across settling rounds:
+its expression obligations, rendered node plans, vocabulary, proposed fresh
+heads, nested closure checks (`codesInOrder`), and confinement proposal.
+None of these depend on `r.candidates` or main-graph given lines (`graph`,
+`regional`, `footprintRegional`). -/
+structure MemberPrep (F : EquationStore.Frozen) where
+  e : List (ProgramCertificates.Evidence (EquationStore.CheckedLabel F.equations F.primitive))
+  rendered : List (ProgramCertificates.Evidence (EquationStore.CheckedLabel F.equations F.primitive))
+  pool : List (Ty (EquationStore.CheckedLabel F.equations F.primitive))
+  givenFresh : Array (List Nat)
+  codeRuns : List (CodeRun (EquationStore.CheckedLabel F.equations F.primitive)
+    (CertificateProducer.Answered (StoreView.graph F.store)))
+  table : List (CodeEntry (EquationStore.CheckedLabel F.equations F.primitive))
+  sumsAnswers : CertificateProducer.Answered (StoreView.graph F.store)
+  confinement : Option LocalConfinement.Table
+
+/-- Compute `MemberPrep` once for an unqualified member whose preliminary
+checks and expression obligations succeed. Returns `none` otherwise (so the
+caller falls back to `passMemberGraph`). -/
+def FilePlans.prepareMember (f : FilePlans) (fuel : Nat) (i : Nat)
+    («given» : Option (Std.HashMap String Json)) : Option (MemberPrep f.F) :=
+  let G : NormalGraph (EquationStore.CheckedLabel f.F.equations f.F.primitive) := StoreView.graph f.F.store
+  let I : PositiveCertificates.InstanceImageCheck G := StoreView.images f.F.store
+  let answers : CertificateProducer.Answered G := {}
+  match f.plans[i]? with
+  | some (.ok (.graph _ _ r)) =>
+    let bounded := !(r.footprint == .top && !r.onThrow && !r.fresh) &&
+      !(!r.fresh && r.program.all fun n => Purity.pureTerm n.expression)
+    if !(RequestJson.asyncEffects r.async r.footprint && (!r.async || !r.fresh) &&
+        RequestJson.statedWithin r.async r.footprint r.onThrow r.fresh r.stated) then none
+    else if bounded && !(r.footprint != .top || r.fresh) then none
+    else if !r.ensures.isEmpty && r.qualification.isSome then none
+    else if r.qualification.isSome then none
+    else
+    let labels := SinglePass.timedKind "outside: search labels" fun _ => r.searchLabels
+    match SinglePass.timedKind "outside: expression claims searched" fun _ =>
+        ExpressionClaims.produceUsing G I labels (StoreView.valid r.types)
+          (StoreView.projection r.types) fuel r.obligations { answers with summaries := #[], summaryAnswers := {} } with
+    | .error _ => none
+    | .ok (e, next) =>
+      let (rendered, next) := SinglePass.timedKind "outside: node plans rendered" fun _ =>
+        ExpressionClaims.renderKnownUsing G I labels (StoreView.valid r.types) r.nodePlans next
+      let vocabBase := SinglePass.timedKind "outside: vocabulary" fun _ => CertificateProducer.vocabularyBase G labels
+      let pool := SinglePass.timedKind "outside: vocabulary" fun _ => CertificateProducer.vocabularyFrom vocabBase r.claims r.inputs
+      let line := given.bind fun m => m.get? (f.fr.unitId i)
+      let givenFresh := proposeFreshHeads G r.program r.claims r.start
+      let codeStep := fun (table : List (CodeEntry _)) (sumsAnswers : CertificateProducer.Answered G)
+          ((q, ci) : CodeRequest _ × Nat) =>
+        let refuse := fun (o : SinglePass.Outcome _) => ({ index := ci, outcome := o, answers := sumsAnswers, line := "" } : CodeRun _ _)
+        let hints := (r.codeHints[ci]?).getD {}
+        let rq := q.asRequest r.toRequest
+        let eff := q.entry.row.effect
+        let conditions := ProgramTyping.codeConditions q.entry
+        if !conditions then refuse (.refused s!"code {ci}: its signature")
+        else if !RequestJson.asyncAdmits q.async eff then
+          refuse (.refused s!"code {ci}: an async definition's footprint")
+        else
+        let codeBound := ProgramTyping.codeBound q.entry
+        let codePool := CertificateProducer.vocabularyFrom vocabBase rq.claims rq.inputs
+        let codeGiven : GivenHeads _ := codeGivenAt (f.fr.unitId i) given rq.program.length ci
+        let (o, _, a, _) := SinglePass.runRecorded "code" "direct"
+            (runDigests r line s!"code {ci}" (boundText codeBound none)) (fun x => x.2.1.visited) fun _ =>
+          SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs q.entry.goal hints.requirements
+          hints.cuts hints.candidates rq.entryIndices [] (e ++ rendered) (GraphCode.admits table) r.aliases
+          .ordinary sumsAnswers #[] 1000000000 codeBound codeGiven.implies codeGiven.args
+        match o.asRefusal with
+        | .accepted => { index := ci, outcome := .accepted, answers := a, line := "" }
+        | .notHandled w => { index := ci, outcome := .notHandled s!"{w} (in code {ci})", answers := a, line := "" }
+        | .refused w lacks pre => { index := ci, outcome := .refused s!"code {ci}: {w}" lacks pre, answers := a, line := "" }
+        | o => { index := ci, outcome := .refused s!"code {ci}: {o}", answers := a, line := "" }
+      let (codeRuns, table, sumsAnswers) := codesInOrder (·.1.entry) codeStep [] next r.codes.zipIdx
+      let confinement := proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start []
+      some ⟨e, rendered, pool, givenFresh, codeRuns, table, sumsAnswers, confinement⟩
+  | _ => none
+
+/-- `passMemberGraph` at `compare := false, debugNode := 1000000000, repeats := 1,
+observe := none, framed := [], fallback := true, layer := none` reusing a
+precomputed `MemberPrep`. Proved equal to `passMemberGraph` by
+`passMemberGraphPrepared_eq`. -/
+def FilePlans.passMemberGraphPrepared (f : FilePlans) (fuel : Nat) (i : Nat)
+    («given» : Option (Std.HashMap String Json)) (counting grading : Bool)
+    (prep : MemberPrep f.F) :
+    Except String (MemberRun (EquationStore.CheckedLabel f.F.equations f.F.primitive)
+      (CertificateProducer.Answered (StoreView.graph f.F.store))) :=
+  let G : NormalGraph (EquationStore.CheckedLabel f.F.equations f.F.primitive) := StoreView.graph f.F.store
+  let I : PositiveCertificates.InstanceImageCheck G := StoreView.images f.F.store
+  match (f.plans[i]?).getD (.error s!"no unit {i}") with
+  | .error err => .error err
+  | .ok (.graph name _ r) =>
+    let bounded := !(r.footprint == .top && !r.onThrow && !r.fresh) &&
+      !(!r.fresh && r.program.all fun n => Purity.pureTerm n.expression)
+    if !(RequestJson.asyncEffects r.async r.footprint && (!r.async || !r.fresh) &&
+        RequestJson.statedWithin r.async r.footprint r.onThrow r.fresh r.stated) then
+      .ok (.before name (.refused "the declared effect"))
+    else if bounded && !(r.footprint != .top || r.fresh) then
+      .ok (.before name (.refused "the declared effect"))
+    else if !r.ensures.isEmpty && r.qualification.isSome then
+      .ok (.before name (.refused "a postcondition"))
+    else if r.qualification.isSome then
+      .ok (.before name (.refused "a qualified body"))
+    else
+    let bound := if bounded then some (RunBound.ofRequest r.footprint r.onThrow r.fresh) else none
+    let line := given.bind fun m => m.get? (f.fr.unitId i)
+    let main : GivenHeads _ := match line with
+      | some l => match (l.getObjVal? "graph").bind (GivenHeads.fromJson r.program.length) with
+        | Except.ok g => g
+        | Except.error _ => {}
+      | none => {}
+    match prep.codeRuns.find? fun c => !(c.outcome matches .accepted) with
+    | some c => .ok { name, codes := prep.codeRuns, outcome := c.outcome, line := c.line }
+    | none =>
+      let codes := GraphCode.admits prep.table
+      let regionalOf := fun (key : String) (Φ : Footprints.Closed) (regions : List Footprints.ArgumentSpineRegion) (exc : Bool) =>
+        let (names, heads) := match line.bind fun l => (l.getObjVal? key).toOption with
+          | some j => (regionalFromJson r.program.length j).toOption.getD ([], #[])
+          | none => ([], #[])
+        ({ Φ, regions, exc, names, heads } : SinglePass.Regional)
+      let regional := r.regional.map fun (Φ, regions) => regionalOf "regional" Φ regions (r.stated.any (·.onThrow))
+      match r.regional with
+      | some (_, regions) =>
+        if r.async || r.fresh || !GraphCode.ArgumentPathTracking.checkEntryFields (RequestJson.graph r.toRequest) r.inputs regions then
+          .ok { name, codes := prep.codeRuns, outcome := .refused "spine regions" }
+        else
+          let walk := fun (_ : WalkKind) (bound : Option RunBound) (regional : Option SinglePass.Regional) =>
+            SinglePass.work "check: main graph run" (f.fr.workItem i) fun _ =>
+            SinglePass.runRecorded "main" (match regional with
+                | none => "direct"
+                | some rg => if rg.regions.isEmpty then "fallback" else "regions")
+              (runDigests r line "main" (boundText bound regional)) (fun x => x.2.1.visited) fun _ =>
+            runWithConfinement
+              (fun fr conf =>
+                SinglePass.run G I prep.pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts r.candidates
+                  r.entryIndices [] (prep.e ++ prep.rendered) codes r.aliases .ordinary prep.sumsAnswers #[] 1000000000 bound
+                  main.implies main.args r.ensures main.inputs r.entrySeparation none false false regional grading
+                  fr conf prep.givenFresh)
+              [] [] prep.confinement
+          let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional
+          let mainRun : MainRun _ _ := match o with
+            | .outsideBound l => if !r.fresh then
+                let fallback := regionalOf "footprintRegional" r.footprint [] r.onThrow
+                match walk .fallback none (some fallback) with
+                | (.accepted, c, a, t) => match regional with
+                  | some rg => let (o', c', a', t') := walk .regions none (some rg)
+                    { route := .fallbackThenRegions, outcome := o'.asRefusal, counts := c', after := a', trace := t', fallbackAfter := some a }
+                  | none => { route := .fallback, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
+                | (.refused w' lacks pre, c, a, t) =>
+                  { route := .fallback, outcome := .refused s!"footprint by spine regions: {w'} (after footprint at node {l})" lacks pre,
+                    counts := c, after := a, trace := t, fallbackAfter := none }
+                | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
+              else { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
+            | _ => { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
+          let counts := mainRun.counts
+          let obligations := SinglePass.timedKind "outside: expression claims checked" fun _ => ExpressionClaims.checkAllResult (RequestJson.graph r.toRequest) (StoreView.images r.types)
+            (StoreView.valid r.types) r.obligations prep.e codes mainRun.after.summaries.toList
+          let sumsOk := summariesChecked r mainRun.after.summaries.toList &&
+            mainRun.fallbackAfter.all fun a => summariesChecked r a.summaries.toList
+          let o : SinglePass.Outcome _ := match mainRun.outcome with
+            | .accepted => if !sumsOk then .refused "a read summary" else if !obligations.accepted then .refused "an expression claim"
+              else .accepted
+            | o => o
+          let checked := fun (outcome : SinglePass.Outcome _) (line : String) =>
+            ({ name, codes := prep.codeRuns, main := some mainRun, summaries := some sumsOk,
+               obligations := some obligations.accepted, outcome, line } : MemberRun _ _)
+          match o with
+          | .observed ob =>
+            let claimAt := fun l => (r.claims[l]? : Option (CertificateProducer.PointClaim _))
+            let mentioned := ((claimAt ob.label).map RequestJson.PointClaim.mentions).getD [] ++
+              ob.implies.flatMap (·.type)
+            let p := StoreView.projection r.types mentioned.eraseDups
+            let place := fun l => [("label", toJson l), ("sourceMap", toJson ((r.sourceMap[l]?).bind id))]
+            let record := Json.mkObj ([("observed", Json.mkObj (place ob.label)),
+              ("node", toJson r.program[ob.label]?),
+              ("claim", toJson ((claimAt ob.label).map (RequestJson.PointClaim.shown p))),
+              ("before", toJson ob.before), ("after", toJson ob.after), ("slotNames", toJson ob.names),
+              ("implies", Json.arr (ob.implies.map fun x => Json.mkObj [("test", toJson x.test),
+                ("target", toJson x.target), ("type", toJson (p.shown x.type))]).toArray),
+              ("preds", Json.arr (ob.preds.map fun (pl, k) => Json.mkObj (place pl ++ [("knowledge", toJson k)])).toArray)] ++ p.fields)
+            .ok (checked (.notHandled "observed") (observationLine "observation: " record))
+          | _ => .ok (checked o (countsLine counting name counts))
+      | none =>
+        let walk := fun (_ : WalkKind) (bound : Option RunBound) (regional : Option SinglePass.Regional) =>
+          SinglePass.work "check: main graph run" (f.fr.workItem i) fun _ =>
+          SinglePass.runRecorded "main" (match regional with
+              | none => "direct"
+              | some rg => if rg.regions.isEmpty then "fallback" else "regions")
+            (runDigests r line "main" (boundText bound regional)) (fun x => x.2.1.visited) fun _ =>
+          runWithConfinement
+            (fun fr conf =>
+              SinglePass.run G I prep.pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts r.candidates
+                r.entryIndices [] (prep.e ++ prep.rendered) codes r.aliases .ordinary prep.sumsAnswers #[] 1000000000 bound
+                main.implies main.args r.ensures main.inputs r.entrySeparation none false false regional grading
+                fr conf prep.givenFresh)
+            [] [] prep.confinement
+        let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional
+        let mainRun : MainRun _ _ := match o with
+          | .outsideBound l => if !r.fresh then
+              let fallback := regionalOf "footprintRegional" r.footprint [] r.onThrow
+              match walk .fallback none (some fallback) with
+              | (.accepted, c, a, t) => match regional with
+                | some rg => let (o', c', a', t') := walk .regions none (some rg)
+                  { route := .fallbackThenRegions, outcome := o'.asRefusal, counts := c', after := a', trace := t', fallbackAfter := some a }
+                | none => { route := .fallback, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
+              | (.refused w' lacks pre, c, a, t) =>
+                { route := .fallback, outcome := .refused s!"footprint by spine regions: {w'} (after footprint at node {l})" lacks pre,
+                  counts := c, after := a, trace := t, fallbackAfter := none }
+              | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
+            else { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
+          | _ => { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
+        let counts := mainRun.counts
+        let obligations := SinglePass.timedKind "outside: expression claims checked" fun _ => ExpressionClaims.checkAllResult (RequestJson.graph r.toRequest) (StoreView.images r.types)
+          (StoreView.valid r.types) r.obligations prep.e codes mainRun.after.summaries.toList
+        let sumsOk := summariesChecked r mainRun.after.summaries.toList &&
+          mainRun.fallbackAfter.all fun a => summariesChecked r a.summaries.toList
+        let o : SinglePass.Outcome _ := match mainRun.outcome with
+          | .accepted => if !sumsOk then .refused "a read summary" else if !obligations.accepted then .refused "an expression claim"
+            else .accepted
+          | o => o
+        let checked := fun (outcome : SinglePass.Outcome _) (line : String) =>
+          ({ name, codes := prep.codeRuns, main := some mainRun, summaries := some sumsOk,
+             obligations := some obligations.accepted, outcome, line } : MemberRun _ _)
+        match o with
+        | .observed ob =>
+          let claimAt := fun l => (r.claims[l]? : Option (CertificateProducer.PointClaim _))
+          let mentioned := ((claimAt ob.label).map RequestJson.PointClaim.mentions).getD [] ++
+            ob.implies.flatMap (·.type)
+          let p := StoreView.projection r.types mentioned.eraseDups
+          let place := fun l => [("label", toJson l), ("sourceMap", toJson ((r.sourceMap[l]?).bind id))]
+          let record := Json.mkObj ([("observed", Json.mkObj (place ob.label)),
+            ("node", toJson r.program[ob.label]?),
+            ("claim", toJson ((claimAt ob.label).map (RequestJson.PointClaim.shown p))),
+            ("before", toJson ob.before), ("after", toJson ob.after), ("slotNames", toJson ob.names),
+            ("implies", Json.arr (ob.implies.map fun x => Json.mkObj [("test", toJson x.test),
+              ("target", toJson x.target), ("type", toJson (p.shown x.type))]).toArray),
+            ("preds", Json.arr (ob.preds.map fun (pl, k) => Json.mkObj (place pl ++ [("knowledge", toJson k)])).toArray)] ++ p.fields)
+          .ok (checked (.notHandled "observed") (observationLine "observation: " record))
+        | _ => .ok (checked o (countsLine counting name counts))
+
+/-- Member `i` of `g` differs from `f` at most in `r.candidates`, sharing `F` and `fr`. -/
+def SameMemberPrep (f g : FilePlans) (i : Nat) : Prop :=
+  ∃ (hF : g.F = f.F), g.fr = f.fr ∧
+    ∃ (n : String) (p : Span)
+      (r₁ r₂ : SourceRequest (EquationStore.Checked f.F.equations f.F.primitive)
+        (EquationStore.CheckedLabel f.F.equations f.F.primitive)),
+      f.plans[i]? = some (.ok (.graph n p r₁)) ∧
+      hF ▸ g.plans[i]? = some (.ok (.graph n p r₂)) ∧
+      r₂ = { r₁ with candidates := r₂.candidates }
+
+theorem SameMemberPrep.of_prepareMember {f : FilePlans} {fuel i : Nat}
+    {given : Option (Std.HashMap String Json)} {prep : MemberPrep f.F}
+    (h : f.prepareMember fuel i given = some prep) : SameMemberPrep f f i := by
+  unfold FilePlans.prepareMember at h
+  cases hp : f.plans[i]? with
+  | none => rw [hp] at h; cases h
+  | some p =>
+    cases p with
+    | error _ => rw [hp] at h; cases h
+    | ok p =>
+      cases p with
+      | graph n pos r => exact ⟨rfl, rfl, n, pos, r, r, hp, hp, rfl⟩
+
+theorem SameMemberPrep.dropCandidates {f g : FilePlans} {i l : Nat} {drop : List HeapKnowledge.Candidate}
+    (h : SameMemberPrep f g i) : SameMemberPrep f (g.dropCandidates i l drop) i := by
+  rcases f with ⟨pf, frf, Ff, plansf, slotsf, prf, pdf⟩
+  rcases g with ⟨pg, frg, Fg, plansg, slotsg, prg, pdg⟩
+  obtain ⟨hF, hfr, n, pos, r₁, r₂, hf, hg, hr⟩ := h
+  dsimp only at hF hfr hf hg
+  subst hF
+  dsimp only at hg
+  have hdrop : (FilePlans.dropCandidates ⟨pg, frg, Fg, plansg, slotsg, prg, pdg⟩ i l drop).plans[i]? =
+      some (.ok (.graph n pos { r₂ with candidates := r₂.candidates.map fun (l', as) =>
+        if l' == l then (l', as.filter (!drop.contains ·)) else (l', as) })) := by
+    unfold FilePlans.dropCandidates
+    dsimp only
+    rw [List.getElem?_map, List.getElem?_zipIdx]
+    simp only [Nat.zero_add, hg, Option.map_some, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
+      Except.map, FunctionPlan.mapRequest]
+  exact ⟨rfl, hfr, n, pos, r₁, _, hf, hdrop, by rw [hr]; rfl⟩
+
+theorem searchLabels_with_candidates {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (r : SourceRequest σ ι) (cs : List (Nat × List HeapKnowledge.Candidate)) :
+    ({ r with candidates := cs } : SourceRequest σ ι).searchLabels = r.searchLabels := by
+  rfl
+
+theorem codeHints_with_candidates {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (r : SourceRequest σ ι) (cs : List (Nat × List HeapKnowledge.Candidate)) :
+    ({ r with candidates := cs } : SourceRequest σ ι).codeHints = r.codeHints := by
+  rfl
+
+theorem aliases_with_candidates {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (r : SourceRequest σ ι) (cs : List (Nat × List HeapKnowledge.Candidate)) :
+    ({ r with candidates := cs } : SourceRequest σ ι).aliases = r.aliases := by
+  unfold SourceRequest.aliases
+  cases r.qualification <;> rfl
+
+private theorem except_bind_ok {ε α β : Type} (a : α) (f : α → Except ε β) :
+    Except.bind (Except.ok a) f = f a := rfl
+
+theorem passMemberGraphPrepared_eq {f g : FilePlans} {fuel i : Nat}
+    {given₀ gv : Option (Std.HashMap String Json)} {counting grading : Bool} {prep : MemberPrep f.F}
+    (hF : g.F = f.F)
+    (hprep : f.prepareMember fuel i given₀ = some prep)
+    (hsame : SameMemberPrep f g i)
+    (hcodes : codesOfLine (f.fr.unitId i) gv = codesOfLine (f.fr.unitId i) given₀) :
+    g.passMemberGraphPrepared fuel i gv counting grading (hF ▸ prep) =
+      g.passMemberGraph fuel i false 1000000000 1 gv none counting grading [] true none := by
+  rcases f with ⟨pf, frf, Ff, plansf, slotsf, prf, pdf⟩
+  rcases g with ⟨pg, frg, Fg, plansg, slotsg, prg, pdg⟩
+  dsimp only at hF
+  subst hF
+  obtain ⟨_, hfr, n₁, p₁, r₁, r₂, hf, hg, hr⟩ := hsame
+  dsimp only at hfr hf hg hprep hcodes ⊢
+  subst hfr
+  have hsl : r₂.searchLabels = r₁.searchLabels := by rw [hr]; exact searchLabels_with_candidates r₁ r₂.candidates
+  have hch : r₂.codeHints = r₁.codeHints := by rw [hr]; exact codeHints_with_candidates r₁ r₂.candidates
+  have hal : r₂.aliases = r₁.aliases := by rw [hr]; exact aliases_with_candidates r₁ r₂.candidates
+  generalize r₂.candidates = cs at hr
+  unfold FilePlans.prepareMember at hprep
+  dsimp only at hprep
+  rw [hf] at hprep
+  dsimp only [SinglePass.timedKind] at hprep
+  split at hprep; · cases hprep
+  split at hprep; · cases hprep
+  split at hprep; · cases hprep
+  split at hprep; · cases hprep
+  rename_i h1 h2 h3 h4
+  cases he : ExpressionClaims.produceUsing (StoreView.graph Fg.store) (StoreView.images Fg.store)
+      r₁.searchLabels (StoreView.valid r₁.types) (StoreView.projection r₁.types) fuel r₁.obligations
+      { summaries := #[], summaryAnswers := {} } with
+  | error _ => rw [he] at hprep; cases hprep
+  | ok en =>
+    rw [he] at hprep
+    simp only [SinglePass.runRecorded] at hprep
+    have hprepEq := Option.some.inj hprep
+    have hpe := congrArg MemberPrep.e hprepEq
+    have hpr := congrArg MemberPrep.rendered hprepEq
+    have hpp := congrArg MemberPrep.pool hprepEq
+    have hpf := congrArg MemberPrep.givenFresh hprepEq
+    have hpc := congrArg MemberPrep.confinement hprepEq
+    have hpcr := congrArg MemberPrep.codeRuns hprepEq
+    have hpt := congrArg MemberPrep.table hprepEq
+    have hps := congrArg MemberPrep.sumsAnswers hprepEq
+    dsimp only at hpe hpr hpp hpf hpc hpcr hpt hps
+    simp only [hpe, hpr] at hpcr hpt hps
+    have hq : r₁.qualification = none := Option.eq_none_iff_forall_ne_some.mpr fun _ hx => h4 (by simp [hx])
+    have hne : (none != some "refusal") = true := rfl
+    have hcg : ∀ n ci, codeGivenAt (ι := EquationStore.CheckedLabel Fg.equations Fg.primitive) (frg.unitId i) gv n ci =
+        codeGivenAt (frg.unitId i) given₀ n ci := codeGivenAt_eq hcodes
+    suffices ∀ res₁ res₂,
+        ({ p := pg, fr := frg, F := Fg, plans := plansg, slots := slotsg, proposalRefused := prg, proposalDropped := pdg } : FilePlans).passMemberGraph
+          fuel i false 1000000000 1 gv none counting grading [] true none = res₁ →
+        ({ p := pg, fr := frg, F := Fg, plans := plansg, slots := slotsg, proposalRefused := prg, proposalDropped := pdg } : FilePlans).passMemberGraphPrepared
+          fuel i gv counting grading prep = res₂ →
+        res₂ = res₁ from this _ _ rfl rfl
+    intro res₁ res₂ h hp
+    unfold FilePlans.passMemberGraph at h
+    extract_lets G I answers reference line tracing at h
+    have hplan : ({ p := pg, fr := frg, F := Fg, plans := plansg, slots := slotsg, proposalRefused := prg, proposalDropped := pdg } : FilePlans).plans[i]? =
+        some (.ok (.graph n₁ p₁ r₂)) := hg
+    rw [hplan] at h
+    simp (config := { zeta := false }) only [Option.getD_some, Bind.bind, except_bind_ok, FunctionPlan.certify,
+      Pure.pure, Except.pure] at h
+    dsimp (config := { zeta := false }) only at h
+    extract_lets bounded bound labels vocabBase pool main givenImplies givenArgs givenInputs givenFresh G' I' pool' observed regionalOf regional fallback claimAt place at h
+    have hbd1 : (!(RequestJson.asyncEffects r₂.async r₂.footprint && (!r₂.async || !r₂.fresh) &&
+        RequestJson.statedWithin r₂.async r₂.footprint r₂.onThrow r₂.fresh r₂.stated)) = false := by
+      rw [hr]; exact Bool.eq_false_iff.mpr h1
+    have hbd2 : (bounded && !(r₂.footprint != .top || r₂.fresh)) = false := by
+      unfold bounded; rw [hr]; exact Bool.eq_false_iff.mpr h2
+    have hq2 : r₂.qualification = none := by rw [hr]; exact hq
+    have hlabels : labels = r₁.searchLabels := by unfold labels; simp only [SinglePass.timedKind, hsl]
+    have he2 : ExpressionClaims.produceUsing G I labels (StoreView.valid r₂.types)
+        (StoreView.projection r₂.types) fuel r₂.obligations { answers with summaries := #[], summaryAnswers := {} } =
+        .ok en := by
+      rw [hlabels, hr]; exact he
+    simp (config := { zeta := false }) only [hbd1, hbd2, hq2, Option.isSome_none, Bool.and_false,
+      Bool.false_eq_true, ↓reduceIte, SinglePass.timedKind, he2, except_bind_ok] at h
+    extract_lets codeStep codes walk mainRun counts trace obligations sumsOk o₁ o₂ checked jp₂
+      _ _ _ _ _ _ _ _ _ _ _ jp₁ at h
+    have hrend : (ExpressionClaims.renderKnownUsing G I labels (StoreView.valid r₂.types) r₂.nodePlans en.2).1 = prep.rendered := by
+      rw [hlabels, hr]; exact hpr
+    have hrend2 : (ExpressionClaims.renderKnownUsing G I labels (StoreView.valid r₂.types) r₂.nodePlans en.2).2 =
+        (ExpressionClaims.renderKnownUsing (StoreView.graph Fg.store) (StoreView.images Fg.store) r₁.searchLabels
+          (StoreView.valid r₁.types) r₁.nodePlans en.2).2 := by
+      rw [hlabels, hr]
+    have hcio : codesInOrder (·.1.entry) codeStep []
+        (ExpressionClaims.renderKnownUsing G I labels (StoreView.valid r₂.types) r₂.nodePlans en.2).2 r₂.codes.zipIdx =
+        (prep.codeRuns, prep.table, prep.sumsAnswers) := by
+      rw [← hpcr, ← hpt, ← hps, hrend2]
+      have hcz : r₂.codes.zipIdx = r₁.codes.zipIdx := by rw [hr]
+      rw [hcz]
+      have hmk : ∀ {σ α β γ : Type} (f : σ → α × β × γ) (s₁ s₂ : σ), s₁ = s₂ →
+          f s₁ = ((f s₂).1, (f s₂).2.1, (f s₂).2.2) := by
+        intro _ _ _ _ _ _ _ hst; subst hst; rfl
+      apply hmk (fun s => codesInOrder (·.1.entry) s []
+        (ExpressionClaims.renderKnownUsing (StoreView.graph Fg.store) (StoreView.images Fg.store) r₁.searchLabels
+          (StoreView.valid r₁.types) r₁.nodePlans en.2).2 r₁.codes.zipIdx)
+      funext table sumsAnswers ⟨q, ci⟩
+      simp only [codeStep, vocabBase, SinglePass.timedKind, SinglePass.runRecorded, codeEntryWithLayer, Option.map_none, hne, ↓reduceIte, hcg,
+        hlabels, hch, hal, hpe, G, I]
+      rw [hr]
+      simp only [hpr]
+      split
+      · rfl
+      · split
+        · rfl
+        · cases (SinglePass.run (StoreView.graph Fg.store) (StoreView.images Fg.store) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _).1.asRefusal <;> rfl
+    have hcodes_eq : codes = GraphCode.admits prep.table := by
+      unfold codes; rw [hcio]
+    -- Unpack `passMemberGraphPrepared` cleanly (no `do` hoisting).
+    unfold FilePlans.passMemberGraphPrepared at hp
+    extract_lets codesp at hp
+    rw [hplan] at hp
+    simp (config := { zeta := false }) only [Option.getD_some] at hp
+    dsimp (config := { zeta := false }) only at hp
+    extract_lets mainp regionalOfp regionalp walkp fallbackp mainRunp countsp obligationsp sumsOkp op checkedp at hp
+    simp (config := { zeta := false }) only [hbd1, hbd2, hq2, Option.isSome_none, Bool.and_false,
+      Bool.false_eq_true, ↓reduceIte] at hp
+    rw [hcio] at h
+    dsimp (config := { zeta := false }) only at h
+    have hfind_eq : ∀ (p₁ p₂ : CodeRun (EquationStore.CheckedLabel Fg.equations Fg.primitive)
+        (CertificateProducer.Answered G) → Bool), (∀ c, p₁ c = p₂ c) →
+        prep.codeRuns.find? p₁ = prep.codeRuns.find? p₂ := by
+      intro p₁ p₂ hp'; have : p₁ = p₂ := funext hp'; rw [this]
+    split at h <;> split at hp
+    · rename_i c₁ h₁ _ c₂ h₂
+      have hc : some c₁ = some c₂ := h₁.symm.trans ((hfind_eq _ _ (fun c => by cases c.outcome <;> rfl)).trans h₂)
+      cases hc
+      rw [← h, ← hp]
+    · rename_i c₁ h₁ _ h₂
+      have hc : some c₁ = none := h₁.symm.trans ((hfind_eq _ _ (fun c => by cases c.outcome <;> rfl)).trans h₂)
+      cases hc
+    · rename_i _ h₁ _ c₂ h₂
+      have h1n := Option.eq_none_iff_forall_ne_some.mpr h₁
+      have hc : none = some c₂ := h1n.symm.trans ((hfind_eq _ _ (fun c => by cases c.outcome <;> rfl)).trans h₂)
+      cases hc
+    · have hobs : observed = none := rfl
+      have htr : tracing = false := rfl
+      have hr0 : List.range (1 - 1) = [] := rfl
+      simp (config := { zeta := false }) only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, hr0] at h
+      simp (config := { zeta := false }) only [ForIn.forIn, ForIn'.forIn', List.forIn', List.forIn'.loop,
+        Pure.pure, Except.pure, except_bind_ok] at h
+      have hjp12 : jp₁ () = jp₂ () := by
+        unfold jp₁; rw [htr]
+        cases o₂ <;> simp only [Bool.false_eq_true, ↓reduceIte]
+      have ho21 : o₂ = o₁ := by unfold o₂; rw [hobs]; cases o₁ <;> rfl
+      have hpool : pool = prep.pool := by unfold pool vocabBase; simp only [SinglePass.timedKind, hlabels]; rw [hr]; exact hpp
+      have hfresh : givenFresh = prep.givenFresh := by unfold givenFresh; rw [hr]; exact hpf
+      have hconf : proposeConfinement (frg.isInitialization i) G r₂.program r₂.claims r₂.start [] = prep.confinement := by
+        rw [hr]; exact hpc
+      have hmain_eq : main = mainp := by
+        unfold main mainp; cases line <;> rfl
+      have hregOf_eq : regionalOf = regionalOfp := by
+        funext key Φ regs exc
+        unfold regionalOf regionalOfp
+        cases (line.bind fun l => (l.getObjVal? key).toOption) <;> rfl
+      have hreg_eq : regional = regionalp := by
+        unfold regional regionalp; rw [hregOf_eq]
+      have hfb_eq : fallback = fallbackp := by
+        unfold fallback fallbackp; rw [hregOf_eq]
+      have hwalk_eq : ∀ k bnd rg', walk k bnd rg' = walkp k bnd rg' := by
+        intro k bnd rg'
+        simp only [walk, walkp, SinglePass.work, SinglePass.runRecorded, SinglePass.PassChecker.ofLayer,
+          probeTrace, framedProbeOf, observedIn, hobs, htr, Option.bind_none, Bool.not_false, ↓reduceIte,
+          hpool, hpe, hrend, hcodes_eq, hcio, reference, givenImplies, givenArgs, givenInputs, hfresh, hconf,
+          codesp, hmain_eq]
+      have hmr_eq : mainRun = mainRunp := by
+        unfold mainRun mainRunp
+        simp only [CertificateProducer.timed, Bool.and_true, hwalk_eq, hfb_eq, hreg_eq]
+      have hcts_eq : counts = countsp := by unfold counts countsp; rw [hmr_eq]
+      have hobl_eq : obligations = obligationsp := by
+        unfold obligations obligationsp
+        simp only [SinglePass.timedKind, hpe, hcodes_eq, hmr_eq, codesp]
+      have hsok_eq : sumsOk = sumsOkp := by unfold sumsOk sumsOkp; rw [hmr_eq]
+      have ho1_eq : o₁ = op := by unfold o₁ op; rw [hmr_eq, hsok_eq, hobl_eq]
+      have hchk_eq : checked = checkedp := by
+        funext outcome ln; unfold checked checkedp; rw [hcio, hmr_eq, hsok_eq, hobl_eq]
+      cases hreg : r₂.regional with
+      | some rg =>
+        rw [hreg] at h hp
+        dsimp (config := { zeta := false }) only at h hp
+        cases hchk : (r₂.async || r₂.fresh || !GraphCode.ArgumentPathTracking.checkEntryFields (RequestJson.graph r₂.toRequest) r₂.inputs rg.2)
+        · rw [hchk] at h hp
+          simp (config := { zeta := false }) only [Bool.false_eq_true, ↓reduceIte] at h hp
+          rw [hjp12] at h; unfold jp₂ at h; rw [ho21, ho1_eq, hchk_eq, hcts_eq] at h
+          rw [← h, ← hp]
+        · rw [hchk] at h hp
+          simp (config := { zeta := false }) only [↓reduceIte] at h hp
+          rw [← h, ← hp]
+      | none =>
+        rw [hreg] at h hp
+        dsimp (config := { zeta := false }) only at h hp
+        rw [hjp12] at h; unfold jp₂ at h; rw [ho21, ho1_eq, hchk_eq, hcts_eq] at h
+        rw [← h, ← hp]
 
 /-- The node label a pass refusal's text names after `key` (`expression at
 node 8: …` names `8`). -/

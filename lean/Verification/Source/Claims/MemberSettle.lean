@@ -1,6 +1,7 @@
 module
 
 public import Verification.Source.Claims.Json
+import all Verification.Source.Claims.Json
 public import Verification.Source.Claims.TypeComparison
 public import Verification.Source.Claims.HeadInference
 public import Verification.Source.Claims.RegionInference
@@ -365,6 +366,32 @@ def FilePlans.inferredNext (f : FilePlans) (fixed : Bool) (protect : List (Nat �
 def FilePlans.dropAll (f : FilePlans) (i : Nat) (ds : List (Nat × List HeapKnowledge.Candidate)) : FilePlans :=
   ds.foldl (fun (g : FilePlans) (x : Nat × List HeapKnowledge.Candidate) => g.dropCandidates i x.1 x.2) f
 
+private def FilePlans.inferredNextAllFrom (f₁ : FilePlans) (g₁ : Option (Std.HashMap String Json))
+    (ls : List String) (d : Nat) (protect : List (Nat × List HeapKnowledge.Candidate)) (i : Nat)
+    (all : List (Nat × SinglePass.LeftOut)) :
+    FilePlans × Option (Std.HashMap String Json) × List String × Nat :=
+  let lacking := all.filterMap fun
+    | (l, .facts fs) => some (l, fs)
+    | (_, .implication _) => none
+  let implied := (all.filterMap fun
+    | (l, .implication which) => some (l, which)
+    | (_, .facts _) => none).eraseDups
+  let g₂ := implied.foldl (fun (g : Option (Std.HashMap String Json)) (l, which) =>
+    match g.bind (withoutImplications · (f₁.fr.unitId i) l which) with
+    | some g' => some g'
+    | none => g) g₁
+  let heads := (lacking.map (·.1)).eraseDups
+  let found := heads.map fun l => (l, ((lacking.filter (·.1 == l)).flatMap (·.2)).eraseDups)
+  let later := found.flatMap fun (l, drop) => (f₁.laterDrops i l drop).filterMap fun (l', ds) =>
+    let kept := (protect.filter (·.1 == l')).flatMap (·.2)
+    let ds := ds.filter (!kept.contains ·)
+    if ds.isEmpty then none else some (l', ds)
+  let lines := implied.map (fun (l, which) => s!"inferred heads: dropped at {l} (lacking): {implicationShown which}") ++
+    found.flatMap (fun (l, ds) => ds.map fun a => s!"inferred heads: dropped at {l} (lacking): {candidateShown a}") ++
+    later.flatMap fun (l', ds) => ds.map fun a => s!"inferred heads: dropped at {l'} (later): {candidateShown a}"
+  (f₁.dropAll i (found ++ later), g₂, ls ++ lines,
+    d + implied.length + (found.map (·.2.length)).sum + (later.map (·.2.length)).sum)
+
 /-- **A refusal's next state, every lacking proposal left out at once**:
 `inferredNext`'s, then the proposals the diagnosing walk over it finds
 lacking on some edge into their head (`lackingAt`, the given file's
@@ -464,6 +491,397 @@ def FilePlans.inferredSettle (f : FilePlans) (fuel : Nat) (keep : Nat → List (
     (fun runs (g : FilePlans) gv w =>
       g.inferredNextAll fuel fixed (keep i) gv i w (diagnose := runs % 2 == 0) (layer := layer))
     (4 * heads + 3) f given [] 0 0
+
+private def sameCodeLineCheck (u : String) (g₁ g₂ : Option (Std.HashMap String Json)) : Bool :=
+  match codesOfLine u g₁, codesOfLine u g₂ with
+  | none, none => true
+  | some (.arr a), some (.arr b) => a.isEmpty && b.isEmpty
+  | _, _ => false
+
+private theorem codesOfLine_of_sameCodeLineCheck {u : String} {g₁ g₂ : Option (Std.HashMap String Json)}
+    (h : sameCodeLineCheck u g₁ g₂ = true) : codesOfLine u g₁ = codesOfLine u g₂ := by
+  unfold sameCodeLineCheck at h
+  cases h1 : codesOfLine u g₁ with
+  | none =>
+    cases h2 : codesOfLine u g₂ with
+    | none => rfl
+    | some _ => simp [h1, h2] at h
+  | some j1 =>
+    cases j1 <;> cases h2 : codesOfLine u g₂ <;> simp [h1, h2] at h
+    rename_i a j2
+    cases j2 <;> simp [Array.isEmpty_iff] at h
+    rename_i b
+    rw [h.1, h.2]
+
+private theorem dropCandidates_F (f : FilePlans) (i l : Nat) (drop : List HeapKnowledge.Candidate) :
+    (f.dropCandidates i l drop).F = f.F := rfl
+
+private theorem foldl_dropCandidates_F (f : FilePlans) (i : Nat) (ds : List (Nat × List HeapKnowledge.Candidate)) :
+    (ds.foldl (fun (g : FilePlans) (x : Nat × List HeapKnowledge.Candidate) => g.dropCandidates i x.1 x.2) f).F = f.F := by
+  induction ds generalizing f with
+  | nil => rfl
+  | cons x rest ih => exact (ih _).trans (dropCandidates_F f i x.1 x.2)
+
+private theorem dropAll_F (f : FilePlans) (i : Nat) (ds : List (Nat × List HeapKnowledge.Candidate)) :
+    (f.dropAll i ds).F = f.F := foldl_dropCandidates_F f i ds
+
+private theorem SameMemberPrep.foldl_dropCandidates {f₀ g : FilePlans} {i : Nat}
+    {ds : List (Nat × List HeapKnowledge.Candidate)} (h : SameMemberPrep f₀ g i) :
+    SameMemberPrep f₀ (ds.foldl (fun (g : FilePlans) (x : Nat × List HeapKnowledge.Candidate) => g.dropCandidates i x.1 x.2) g) i := by
+  induction ds generalizing g with
+  | nil => exact h
+  | cons x rest ih => exact ih h.dropCandidates
+
+private theorem SameMemberPrep.dropAll {f₀ g : FilePlans} {i : Nat}
+    {ds : List (Nat × List HeapKnowledge.Candidate)} (h : SameMemberPrep f₀ g i) :
+    SameMemberPrep f₀ (g.dropAll i ds) i :=
+  h.foldl_dropCandidates
+
+private theorem inferredNext_F {f f' : FilePlans} {fixed : Bool}
+    {protect : List (Nat × List HeapKnowledge.Candidate)}
+    {gv gv' : Option (Std.HashMap String Json)} {i : Nat}
+    {w : String × Option (Nat × List HeapKnowledge.Candidate)} {ls : List String} {d : Nat}
+    (hn : f.inferredNext fixed protect gv i w = some (f', gv', ls, d)) : f'.F = f.F := by
+  unfold FilePlans.inferredNext at hn
+  split at hn
+  · split at hn
+    · cases hn
+    · simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hn
+      rcases hn with ⟨_, _, hf, _, _, _⟩
+      exact congrArg FilePlans.F hf.symm
+  · split at hn
+    · split at hn
+      · cases hn
+      · simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hn
+        rcases hn with ⟨_, _, hf, _, _, _⟩
+        exact congrArg FilePlans.F hf.symm
+    · cases hw : w.2 with
+      | none => simp [hw] at hn
+      | some p =>
+        rcases p with ⟨l, missing⟩
+        simp only [hw, Option.pure_def, Option.bind_eq_bind, Option.bind_some, guard,
+          Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hn
+        rcases hn with ⟨_, _, _, _, hf, _, _, _⟩
+        rw [← hf]
+        exact (foldl_dropCandidates_F _ _ _).trans (dropCandidates_F f i l _)
+
+private theorem inferredNext_props {f₀ f f' : FilePlans} {fixed : Bool}
+    {protect : List (Nat × List HeapKnowledge.Candidate)}
+    {gv gv' : Option (Std.HashMap String Json)} {i : Nat}
+    {w : String × Option (Nat × List HeapKnowledge.Candidate)} {ls : List String} {d : Nat}
+    (hs : SameMemberPrep f₀ f i)
+    (hn : f.inferredNext fixed protect gv i w = some (f', gv', ls, d)) :
+    SameMemberPrep f₀ f' i ∧
+    (((implicationAt w.1).isSome || regionalTableRefused w) = false → gv' = gv) := by
+  unfold FilePlans.inferredNext at hn
+  split at hn
+  · rename_i l which himp
+    split at hn
+    · cases hn
+    · simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hn
+      rcases hn with ⟨_, _, hf, _, _, _⟩
+      exact ⟨hf ▸ hs, fun h => by simp [himp] at h⟩
+  · split at hn
+    · rename_i hreg
+      split at hn
+      · cases hn
+      · simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hn
+        rcases hn with ⟨_, _, hf, _, _, _⟩
+        exact ⟨hf ▸ hs, fun h => by simp [hreg] at h⟩
+    · cases hw : w.2 with
+      | none => simp [hw] at hn
+      | some p =>
+        rcases p with ⟨l, missing⟩
+        simp only [hw, Option.pure_def, Option.bind_eq_bind, Option.bind_some, guard,
+          Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hn
+        rcases hn with ⟨_, _, _, _, hf, hgv, _, _⟩
+        refine ⟨?_, fun _ => hgv.symm⟩
+        rw [← hf]
+        exact hs.dropCandidates.foldl_dropCandidates
+
+private theorem filterMap_implication_nil (all : List (Nat × SinglePass.LeftOut))
+    (h : (all.any fun | (_, .implication _) => true | _ => false) = false) :
+    (all.filterMap fun | (l, .implication which) => some (l, which) | (_, .facts _) => none) = [] := by
+  induction all with
+  | nil => rfl
+  | cons x rest ih =>
+    rcases x with ⟨l, lo⟩
+    cases lo with
+    | facts fs =>
+      simp only [List.any_cons, Bool.false_or] at h
+      simp only [List.filterMap_cons, ih h]
+    | implication which =>
+      simp only [List.any_cons, Bool.true_or] at h
+      cases h
+
+private def FilePlans.inferredRunPrepared (g : FilePlans) (fuel : Nat) (counting located : Bool)
+    («given» : Option (Std.HashMap String Json)) (i : Nat) (prep : MemberPrep g.F) :
+    String × Option (String × Option (Nat × List HeapKnowledge.Candidate)) × Option (Thunk PassDiagnostic) :=
+  match g.passMemberGraphPrepared fuel i given counting false prep with
+  | .ok m =>
+    let failure : Option (Thunk PassDiagnostic) := match m.outcome with
+      | .accepted => none
+      | .refused w _ pre => some (Thunk.mk fun _ =>
+        g.refusalData fuel located i w s!"single pass: {m.outcome} ({w.length})" pre)
+      | .notHandled w => some (Thunk.pure (.text s!"single pass: {m.outcome} ({w.length})"))
+      | o => some (Thunk.pure (.text s!"single pass: {o} ({(toString o).length})"))
+    let why := match m.outcome with
+      | .refused w lacks _ => some (w, lacks)
+      | _ => none
+    (s!"{m.name}: {m.outcome}; {m.line}", why, failure)
+  | .error reason =>
+    let rendered := g.beforePass i located reason
+    let failure := Thunk.mk fun _ => match g.plans[i]?, g.fr.unitReferences[i]? with
+      | some (.error _), some unit => PassDiagnostic.before unit rendered
+      | some (.ok _), some unit =>
+        match expressionObligation? reason with
+        | some (index, exhausted) => .expression unit index exhausted rendered
+        | none => .text rendered
+      | _, _ => .text rendered
+    (s!"refused before the pass: {rendered.take 200}", none, some failure)
+
+private theorem FilePlans.inferredRunPrepared_eq {f₀ g : FilePlans} {fuel i : Nat}
+    {counting located : Bool} {given₀ gv : Option (Std.HashMap String Json)} {prep : MemberPrep f₀.F}
+    (hF : g.F = f₀.F) (hprep : f₀.prepareMember fuel i given₀ = some prep)
+    (hsame : SameMemberPrep f₀ g i)
+    (hcodes : codesOfLine (f₀.fr.unitId i) gv = codesOfLine (f₀.fr.unitId i) given₀) :
+    g.inferredRunPrepared fuel counting located gv i (hF ▸ prep) =
+      g.inferredRun fuel false 1000000000 1 none counting located gv i none := by
+  unfold FilePlans.inferredRunPrepared FilePlans.inferredRun FilePlans.passMember
+  rw [passMemberGraphPrepared_eq hF hprep hsame hcodes]
+
+private def FilePlans.inferredNextAllPreparedAux (f : FilePlans) (f₀ : FilePlans)
+    (given₀ : Option (Std.HashMap String Json)) (prep : MemberPrep f₀.F) (hF : f.F = f₀.F)
+    (fuel : Nat) (fixed : Bool) (protect : List (Nat × List HeapKnowledge.Candidate))
+    («given» : Option (Std.HashMap String Json)) (i : Nat)
+    (w : String × Option (Nat × List HeapKnowledge.Candidate)) (diagnose : Bool) :
+    (opt : Option (FilePlans × Option (Std.HashMap String Json) × List String × Nat)) →
+    (f.inferredNext fixed protect given i w = opt) →
+    Option ({ r : FilePlans × Option (Std.HashMap String Json) × List String × Nat × Bool // r.1.F = f₀.F })
+  | none, _ => none
+  | some (f₁, g₁, ls, d), hn =>
+    have hF₁ : f₁.F = f₀.F := (inferredNext_F hn).trans hF
+    let g₁Mod := (implicationAt w.1).isSome || regionalTableRefused w
+    if fixed || !diagnose || regionalTableRefused w then some ⟨(f₁, g₁, ls, d, g₁Mod), hF₁⟩ else
+    let candidates := match f₁.plans[i]? with
+      | some (.ok (.graph _ _ r)) => r.candidates
+      | _ => []
+    let droppable := fun (l : Nat) =>
+      let kept := (protect.filter (·.1 == l)).flatMap (·.2)
+      ((candidates.filter (·.1 == l)).flatMap (·.2)).filter (!kept.contains ·)
+    let all := SinglePass.timedKind "inferred heads: diagnosing walk" fun _ =>
+      SinglePass.work "check: diagnosing walk" (f₁.fr.workItem i) fun _ =>
+        if !g₁Mod || sameCodeLineCheck (f₀.fr.unitId i) g₁ given₀ then
+          f₁.lackingAtPrepared fuel i g₁ droppable (hF₁ ▸ prep)
+        else
+          f₁.lackingAt fuel i g₁ droppable none
+    let res := f₁.inferredNextAllFrom g₁ ls d protect i all
+    have hF₂ : res.1.F = f₀.F := (dropAll_F f₁ i _).trans hF₁
+    let hasImplied := all.any fun | (_, .implication _) => true | _ => false
+    some ⟨(res.1, res.2.1, res.2.2.1, res.2.2.2, g₁Mod || hasImplied), hF₂⟩
+
+def FilePlans.inferredNextAllPrepared (f : FilePlans) (f₀ : FilePlans)
+    (given₀ : Option (Std.HashMap String Json)) (prep : MemberPrep f₀.F) (hF : f.F = f₀.F)
+    (fuel : Nat) (fixed : Bool) (protect : List (Nat × List HeapKnowledge.Candidate))
+    («given» : Option (Std.HashMap String Json)) (i : Nat)
+    (w : String × Option (Nat × List HeapKnowledge.Candidate)) (diagnose : Bool) :
+    Option ({ r : FilePlans × Option (Std.HashMap String Json) × List String × Nat × Bool // r.1.F = f₀.F }) :=
+  f.inferredNextAllPreparedAux f₀ given₀ prep hF fuel fixed protect given i w diagnose
+    (f.inferredNext fixed protect given i w) rfl
+
+private theorem FilePlans.inferredNextAllPreparedAux_eq {f₀ f : FilePlans} {fuel i : Nat}
+    {fixed diagnose : Bool} {protect : List (Nat × List HeapKnowledge.Candidate)}
+    {given₀ gv : Option (Std.HashMap String Json)} {prep : MemberPrep f₀.F}
+    {w : String × Option (Nat × List HeapKnowledge.Candidate)}
+    (hF : f.F = f₀.F) (hprep : f₀.prepareMember fuel i given₀ = some prep)
+    (hsame : SameMemberPrep f₀ f i)
+    (hcodes : codesOfLine (f₀.fr.unitId i) gv = codesOfLine (f₀.fr.unitId i) given₀)
+    (opt : Option (FilePlans × Option (Std.HashMap String Json) × List String × Nat))
+    (hn : f.inferredNext fixed protect gv i w = opt) :
+    match f.inferredNextAllPreparedAux f₀ given₀ prep hF fuel fixed protect gv i w diagnose opt hn,
+          f.inferredNextAll fuel fixed protect gv i w diagnose none with
+    | none, none => True
+    | some ⟨(f', gv', ls', d', gvMod), _⟩, some (f'', gv'', ls'', d'') =>
+        f' = f'' ∧ gv' = gv'' ∧ ls' = ls'' ∧ d' = d'' ∧
+        SameMemberPrep f₀ f' i ∧ (gvMod = false → gv' = gv)
+    | _, _ => False := by
+  cases opt with
+  | none =>
+    simp only [FilePlans.inferredNextAllPreparedAux, FilePlans.inferredNextAll, hn]
+  | some p =>
+    rcases p with ⟨f₁, g₁, ls, d⟩
+    have ⟨hs₁, hgv₁⟩ := inferredNext_props hsame hn
+    simp only [FilePlans.inferredNextAllPreparedAux, FilePlans.inferredNextAll, hn]
+    by_cases hskip : (fixed || !diagnose || regionalTableRefused w) = true
+    · simp only [hskip, ↓reduceIte]
+      exact ⟨trivial, trivial, trivial, trivial, hs₁, hgv₁⟩
+    · simp only [hskip, SinglePass.timedKind, SinglePass.work]
+      let candidates : List (Nat × List HeapKnowledge.Candidate) := match f₁.plans[i]? with
+        | some (.ok (.graph _ _ r)) => r.candidates
+        | _ => []
+      let droppable := fun (l : Nat) =>
+        let kept := (protect.filter (·.1 == l)).flatMap (·.2)
+        ((candidates.filter (·.1 == l)).flatMap (·.2)).filter (!kept.contains ·)
+      have hall : (if (!((implicationAt w.1).isSome || regionalTableRefused w) ||
+          sameCodeLineCheck (f₀.fr.unitId i) g₁ given₀) = true then
+          f₁.lackingAtPrepared fuel i g₁ droppable (((inferredNext_F hn).trans hF) ▸ prep)
+        else
+          f₁.lackingAt fuel i g₁ droppable none) =
+        f₁.lackingAt fuel i g₁ droppable none := by
+        split
+        · rename_i hcond
+          have hcodes₁ : codesOfLine (f₀.fr.unitId i) g₁ = codesOfLine (f₀.fr.unitId i) given₀ := by
+            simp only [Bool.or_eq_true, Bool.not_eq_true'] at hcond
+            rcases hcond with hno | hchk
+            · rw [hgv₁ hno]; exact hcodes
+            · exact codesOfLine_of_sameCodeLineCheck hchk
+          exact lackingAtPrepared_eq ((inferredNext_F hn).trans hF) hprep hs₁ hcodes₁
+        · rfl
+      change _ = _ ∧ _ = _ ∧ _ = _ ∧ _ = _ ∧ _ ∧ _
+      rw [hall]
+      unfold FilePlans.inferredNextAllFrom
+      refine ⟨rfl, rfl, rfl, rfl, hs₁.dropAll, fun hmod => ?_⟩
+      simp only [Bool.or_eq_false_iff] at hmod
+      dsimp only
+      have hnil := filterMap_implication_nil _ hmod.2
+      simp only [hnil, List.eraseDups_nil, List.foldl_nil]
+      exact hgv₁ (by simp [hmod.1.1, hmod.1.2])
+
+private theorem FilePlans.inferredNextAllPrepared_eq {f₀ f : FilePlans} {fuel i : Nat}
+    {fixed diagnose : Bool} {protect : List (Nat × List HeapKnowledge.Candidate)}
+    {given₀ gv : Option (Std.HashMap String Json)} {prep : MemberPrep f₀.F}
+    {w : String × Option (Nat × List HeapKnowledge.Candidate)}
+    (hF : f.F = f₀.F) (hprep : f₀.prepareMember fuel i given₀ = some prep)
+    (hsame : SameMemberPrep f₀ f i)
+    (hcodes : codesOfLine (f₀.fr.unitId i) gv = codesOfLine (f₀.fr.unitId i) given₀) :
+    match f.inferredNextAllPrepared f₀ given₀ prep hF fuel fixed protect gv i w diagnose,
+          f.inferredNextAll fuel fixed protect gv i w diagnose none with
+    | none, none => True
+    | some ⟨(f', gv', ls', d', gvMod), _⟩, some (f'', gv'', ls'', d'') =>
+        f' = f'' ∧ gv' = gv'' ∧ ls' = ls'' ∧ d' = d'' ∧
+        SameMemberPrep f₀ f' i ∧ (gvMod = false → gv' = gv)
+    | _, _ => False :=
+  FilePlans.inferredNextAllPreparedAux_eq hF hprep hsame hcodes _ rfl
+
+private def settleInferredPrepared (f₀ : FilePlans) (given₀ : Option (Std.HashMap String Json))
+    (prep : MemberPrep f₀.F) (fuel : Nat) (keep : Nat → List (Nat × List HeapKnowledge.Candidate))
+    (fixed counting located : Bool) (i : Nat) :
+    Nat → (g : FilePlans) → g.F = f₀.F → Option (Std.HashMap String Json) → List String → Nat → Nat →
+      Settled FilePlans (Option (Std.HashMap String Json))
+        (String × Option (String × Option (Nat × List HeapKnowledge.Candidate)) × Option (Thunk PassDiagnostic))
+  | 0, g, hF, gv, ls, d, runs =>
+    ⟨g, gv, ls, d, runs + 1,
+      SinglePass.work "check: member run" (f₀.fr.workItem i) fun _ =>
+        g.inferredRunPrepared fuel counting located gv i (hF ▸ prep)⟩
+  | n + 1, g, hF, gv, ls, d, runs =>
+    let r := SinglePass.work "check: member run" (f₀.fr.workItem i) fun _ =>
+      g.inferredRunPrepared fuel counting located gv i (hF ▸ prep)
+    match r.2.1 with
+    | none => ⟨g, gv, ls, d, runs + 1, r⟩
+    | some w => match g.inferredNextAllPrepared f₀ given₀ prep hF fuel fixed (keep i) gv i w (runs % 2 == 0) with
+      | none => ⟨g, gv, ls, d, runs + 1, r⟩
+      | some ⟨(g', gv', ls', d', gvMod), hF'⟩ =>
+        if !gvMod || sameCodeLineCheck (f₀.fr.unitId i) gv' given₀ then
+          settleInferredPrepared f₀ given₀ prep fuel keep fixed counting located i n g' hF' gv' (ls ++ ls') (d + d') (runs + 1)
+        else
+          settleInferred
+            (fun (g : FilePlans) gv => SinglePass.work "check: member run" (f₀.fr.workItem i) fun _ =>
+              g.inferredRun fuel false 1000000000 1 none counting located gv i (layer := none))
+            (fun res => res.2.1)
+            (fun runs (g : FilePlans) gv w =>
+              g.inferredNextAll fuel fixed (keep i) gv i w (diagnose := runs % 2 == 0) (layer := none))
+            n g' gv' (ls ++ ls') (d + d') (runs + 1)
+
+private theorem settleInferredPrepared_eq (f₀ : FilePlans) (given₀ : Option (Std.HashMap String Json))
+    (prep : MemberPrep f₀.F) (fuel : Nat) (keep : Nat → List (Nat × List HeapKnowledge.Candidate))
+    (fixed counting located : Bool) (i : Nat)
+    (hprep : f₀.prepareMember fuel i given₀ = some prep) :
+    ∀ n (g : FilePlans) (hF : g.F = f₀.F) (gv : Option (Std.HashMap String Json))
+      (ls : List String) (d runs : Nat),
+      SameMemberPrep f₀ g i →
+      codesOfLine (f₀.fr.unitId i) gv = codesOfLine (f₀.fr.unitId i) given₀ →
+      settleInferredPrepared f₀ given₀ prep fuel keep fixed counting located i n g hF gv ls d runs =
+      settleInferred
+        (fun (g : FilePlans) gv => SinglePass.work "check: member run" (f₀.fr.workItem i) fun _ =>
+          g.inferredRun fuel false 1000000000 1 none counting located gv i (layer := none))
+        (fun res => res.2.1)
+        (fun runs (g : FilePlans) gv w =>
+          g.inferredNextAll fuel fixed (keep i) gv i w (diagnose := runs % 2 == 0) (layer := none))
+        n g gv ls d runs
+  | 0, g, hF, gv, ls, d, runs, hsame, hcodes => by
+    simp only [settleInferredPrepared, settleInferred, SinglePass.work,
+      FilePlans.inferredRunPrepared_eq hF hprep hsame hcodes]
+  | n + 1, g, hF, gv, ls, d, runs, hsame, hcodes => by
+    simp only [settleInferredPrepared, settleInferred, SinglePass.work,
+      FilePlans.inferredRunPrepared_eq hF hprep hsame hcodes]
+    cases hr : (g.inferredRun fuel false 1000000000 1 none counting located gv i none).2.1 with
+    | none => rfl
+    | some w =>
+      dsimp only
+      have hnext := FilePlans.inferredNextAllPrepared_eq (f₀ := f₀) (f := g) (fuel := fuel) (i := i)
+        (fixed := fixed) (diagnose := (runs % 2 == 0)) (protect := keep i) (given₀ := given₀) (gv := gv)
+        (prep := prep) (w := w) hF hprep hsame hcodes
+      cases h1 : g.inferredNextAllPrepared f₀ given₀ prep hF fuel fixed (keep i) gv i w (runs % 2 == 0) with
+      | none =>
+        cases h2 : g.inferredNextAll fuel fixed (keep i) gv i w (runs % 2 == 0) none with
+        | none => rfl
+        | some _ => simp only [h1, h2] at hnext
+      | some r₁ =>
+        cases h2 : g.inferredNextAll fuel fixed (keep i) gv i w (runs % 2 == 0) none with
+        | none => simp only [h1, h2] at hnext
+        | some r₂ =>
+          simp only [h1, h2] at hnext ⊢
+          rcases r₁ with ⟨⟨g', gv', ls', d', gvMod⟩, hF'⟩
+          rcases r₂ with ⟨g'', gv'', ls'', d''⟩
+          rcases hnext with ⟨rfl, rfl, rfl, rfl, hs', hgv'⟩
+          dsimp only at hs' hgv' ⊢
+          split
+          · rename_i hcond
+            have hcodes' : codesOfLine (f₀.fr.unitId i) gv' = codesOfLine (f₀.fr.unitId i) given₀ := by
+              simp only [Bool.or_eq_true, Bool.not_eq_true'] at hcond
+              rcases hcond with hno | hchk
+              · rw [hgv' hno]; exact hcodes
+              · exact codesOfLine_of_sameCodeLineCheck hchk
+            exact settleInferredPrepared_eq f₀ given₀ prep fuel keep fixed counting located i hprep
+              n g' hF' gv' (ls ++ ls') (d + d') (runs + 1) hs' hcodes'
+          · rfl
+
+/-- Fast `@[csimp]` implementation of `FilePlans.inferredSettle`: precomputes
+the loop-invariant `MemberPrep` once for standard runs and reuses it across
+every settling round and diagnosing walk. -/
+def FilePlans.inferredSettleFast (f : FilePlans) (fuel : Nat) (keep : Nat → List (Nat × List HeapKnowledge.Candidate))
+    (fixed compare : Bool) (debugNode repeats : Nat) (observe : Option String) (counting located : Bool)
+    («given» : Option (Std.HashMap String Json)) (i : Nat) (layer : Option SinglePass.PassLayer := none) :
+    Settled FilePlans (Option (Std.HashMap String Json))
+      (String × Option (String × Option (Nat × List HeapKnowledge.Candidate)) × Option (Thunk PassDiagnostic)) :=
+  if !compare && debugNode == 1000000000 && repeats == 1 && observe.isNone && layer.isNone then
+    match f.prepareMember fuel i given with
+    | some prep =>
+      let candidates : List (Nat × List HeapKnowledge.Candidate) := match f.plans[i]? with
+        | some (.ok (.graph _ _ r)) => r.candidates
+        | _ => []
+      let heads := (candidates.filter fun (c : Nat × List HeapKnowledge.Candidate) => !c.2.isEmpty).length
+      settleInferredPrepared f given prep fuel keep fixed counting located i (4 * heads + 3) f rfl given [] 0 0
+    | none =>
+      f.inferredSettle fuel keep fixed compare debugNode repeats observe counting located given i (layer := layer)
+  else
+    f.inferredSettle fuel keep fixed compare debugNode repeats observe counting located given i (layer := layer)
+
+@[csimp] theorem FilePlans.inferredSettle_eq_fast :
+    @FilePlans.inferredSettle = @FilePlans.inferredSettleFast := by
+  funext f fuel keep fixed compare debugNode repeats observe counting located given i layer
+  unfold FilePlans.inferredSettleFast
+  split
+  · rename_i hcond
+    simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, Option.isNone_iff_eq_none] at hcond
+    rcases hcond with ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩
+    cases hprep : f.prepareMember fuel i given with
+    | none => rfl
+    | some prep =>
+      unfold FilePlans.inferredSettle
+      exact (settleInferredPrepared_eq f given prep fuel keep fixed counting located i hprep
+        _ f rfl given [] 0 0 (SameMemberPrep.of_prepareMember hprep) rfl).symm
+  · rfl
 
 /-- The state `passGroupInferred` carries across a group's members: the
 plans, the given lines, the lines printed, the first failure, the facts
@@ -603,6 +1021,153 @@ theorem FilePlans.passGroupMode8_print (f : FilePlans) (force : List String)
       (located := true)).2.1.toOption := by
   simp only [passGroupMode8, ite_true, passGroupInferred]
   split <;> rfl
+
+/-- Fold `inferredStep` over `group`, stopping once an earlier member fails.
+Its verdict (`.2.1`) equals `passGroupInferred`'s (`passGroupInferredShort_verdict_eq`). -/
+private def inferredFoldShort (fuel : Nat) (keep : Nat → List (Nat × List HeapKnowledge.Candidate))
+    (fixed compare : Bool) (debugNode repeats : Nat) (observe : Option String)
+    (counting located : Bool) (layer : Option SinglePass.PassLayer) :
+    List Nat → InferredAcc → InferredAcc
+  | [], acc => acc
+  | i :: rest, acc =>
+    if acc.failed.isSome then acc
+    else inferredFoldShort fuel keep fixed compare debugNode repeats observe counting located layer rest
+      (FilePlans.inferredStep fuel keep fixed compare debugNode repeats observe counting located acc i (layer := layer))
+
+private theorem inferredStep_failed_some (fuel : Nat) (keep : Nat → List (Nat × List HeapKnowledge.Candidate))
+    (fixed compare : Bool) (debugNode repeats : Nat) (observe : Option String)
+    (counting located : Bool) (layer : Option SinglePass.PassLayer)
+    (acc : InferredAcc) (i : Nat) {d : PassDiagnostic} (h : acc.failed = some d) :
+    (FilePlans.inferredStep fuel keep fixed compare debugNode repeats observe counting located acc i (layer := layer)).failed = some d := by
+  simp [FilePlans.inferredStep, h, Option.orElse]
+
+private theorem foldl_inferredStep_failed_some (fuel : Nat) (keep : Nat → List (Nat × List HeapKnowledge.Candidate))
+    (fixed compare : Bool) (debugNode repeats : Nat) (observe : Option String)
+    (counting located : Bool) (layer : Option SinglePass.PassLayer)
+    (group : List Nat) (acc : InferredAcc) {d : PassDiagnostic} (h : acc.failed = some d) :
+    (group.foldl (fun acc i => FilePlans.inferredStep fuel keep fixed compare debugNode repeats observe counting located acc i (layer := layer)) acc).failed = some d := by
+  induction group generalizing acc with
+  | nil => exact h
+  | cons i rest ih => exact ih _ (inferredStep_failed_some _ _ _ _ _ _ _ _ _ _ _ _ h)
+
+private theorem inferredFoldShort_eq (fuel : Nat) (keep : Nat → List (Nat × List HeapKnowledge.Candidate))
+    (fixed compare : Bool) (debugNode repeats : Nat) (observe : Option String)
+    (counting located : Bool) (layer : Option SinglePass.PassLayer)
+    (group : List Nat) (acc : InferredAcc) :
+    let full := group.foldl (fun acc i => FilePlans.inferredStep fuel keep fixed compare debugNode repeats observe counting located acc i (layer := layer)) acc
+    let short := inferredFoldShort fuel keep fixed compare debugNode repeats observe counting located layer group acc
+    short.failed = full.failed ∧ (short.failed = none → short.plans = full.plans) := by
+  induction group generalizing acc with
+  | nil => exact ⟨rfl, fun _ => rfl⟩
+  | cons i rest ih =>
+    dsimp only [inferredFoldShort, List.foldl_cons]
+    cases hf : acc.failed with
+    | none =>
+      simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
+      exact ih _
+    | some d =>
+      simp only [Option.isSome_some, ↓reduceIte]
+      have hstep := inferredStep_failed_some fuel keep fixed compare debugNode repeats observe counting located layer acc i hf
+      have hfull := foldl_inferredStep_failed_some fuel keep fixed compare debugNode repeats observe counting located layer rest _ hstep
+      exact ⟨hf.trans hfull.symm, fun h => by rw [hf] at h; cases h⟩
+
+/-- Short-circuiting variant of `passGroupInferred` for callers that discard
+diagnostic lines after a refusal: skips remaining members once one fails. -/
+def FilePlans.passGroupInferredShort (f : FilePlans) (fuel : Nat) (group : List Nat)
+    (keep : Nat → List (Nat × List HeapKnowledge.Candidate)) (fixed : Bool := false) (compare : Bool := false)
+    (debugNode : Nat := 1000000000) (repeats : Nat := 1) («given» : Option (Std.HashMap String Json) := none)
+    (observe : Option String := none) (counting : Bool := false) (located : Bool := false)
+    (layer : Option SinglePass.PassLayer := none) (print : PassDiagnostic → String := PassDiagnostic.render) :
+    List String × Except String (List String) × Nat × Nat :=
+  let acc := inferredFoldShort fuel keep fixed compare debugNode repeats observe counting located layer group
+    ⟨f, given, [], none, 0, 0⟩
+  (acc.lines, (match acc.failed with
+    | some reason => .error (print reason)
+    | none => .ok (acc.plans.dependencies group)), acc.dropped, acc.runs)
+
+theorem FilePlans.passGroupInferredShort_verdict_eq (f : FilePlans) (fuel : Nat) (group : List Nat)
+    (keep : Nat → List (Nat × List HeapKnowledge.Candidate)) (fixed compare : Bool)
+    (debugNode repeats : Nat) («given» : Option (Std.HashMap String Json))
+    (observe : Option String) (counting located : Bool)
+    (layer : Option SinglePass.PassLayer) (print : PassDiagnostic → String) :
+    (f.passGroupInferredShort fuel group keep fixed compare debugNode repeats given observe counting located layer print).2.1 =
+    (f.passGroupInferred fuel group keep fixed compare debugNode repeats given observe counting located layer print).2.1 := by
+  unfold FilePlans.passGroupInferredShort FilePlans.passGroupInferred
+  have ⟨hf, hp⟩ := inferredFoldShort_eq fuel keep fixed compare debugNode repeats observe counting located layer group
+    ⟨f, given, [], none, 0, 0⟩
+  dsimp only at hf hp ⊢
+  cases hs : (inferredFoldShort fuel keep fixed compare debugNode repeats observe counting located layer group
+      ⟨f, given, [], none, 0, 0⟩).failed with
+  | some d =>
+    have hfull : (group.foldl (fun acc i => FilePlans.inferredStep fuel keep fixed compare debugNode repeats observe counting located acc i (layer := layer))
+        ⟨f, given, [], none, 0, 0⟩).failed = some d := hf.symm.trans hs
+    rw [hfull]
+  | none =>
+    have hfull : (group.foldl (fun acc i => FilePlans.inferredStep fuel keep fixed compare debugNode repeats observe counting located acc i (layer := layer))
+        ⟨f, given, [], none, 0, 0⟩).failed = none := hf.symm.trans hs
+    rw [hfull, hp hs]
+
+/-- Short-circuiting variant of `passGroupMode8`: identical verdict to
+`passGroupMode8` (`passGroupMode8Short_verdict_eq`). -/
+def FilePlans.passGroupMode8Short (f : FilePlans) (infer : Bool) (force : List String)
+    (keep : Nat → List (Nat × List HeapKnowledge.Candidate)) (fuel : Nat) (group : List Nat)
+    (compare : Bool := false) (debugNode : Nat := 1000000000) (repeats : Nat := 1)
+    («given» : Option (Std.HashMap String Json) := none) (observe : Option String := none)
+    (counting : Bool := false) (located : Bool := false) (layer : Option SinglePass.PassLayer := none)
+    (print : PassDiagnostic → String := PassDiagnostic.render) :
+    List String × Except String (List String) × Nat × Nat :=
+  if infer then
+    let usePreSettled := !force.any (·.startsWith "head-") && layer.isNone
+    let gv0 := f.computedGiven (given.getD {}) (force.contains "head-inputs")
+      (force.contains "head-implications") (force.find? (·.startsWith "head-region-")) group
+    let given := some (if usePreSettled then f.withoutProposalImplications gv0 group else gv0)
+    let f₁ := f.withFreshApart (force.contains "head-apart") group
+    let f₂ := if usePreSettled then f₁.applyProposalDropped keep group else f₁
+    f₂.passGroupInferredShort fuel group keep
+      (force.any (·.startsWith "head-")) compare debugNode repeats given observe counting located (layer := layer) (print := print)
+  else
+    let r := f.passGroup fuel group compare debugNode repeats given observe counting located
+    (r.1, r.2, 0, 0)
+
+theorem FilePlans.passGroupMode8Short_verdict_eq (f : FilePlans) (infer : Bool) (force : List String)
+    (keep : Nat → List (Nat × List HeapKnowledge.Candidate)) (fuel : Nat) (group : List Nat)
+    (compare : Bool := false) (debugNode : Nat := 1000000000) (repeats : Nat := 1)
+    («given» : Option (Std.HashMap String Json) := none) (observe : Option String := none)
+    (counting : Bool := false) (located : Bool := false) (layer : Option SinglePass.PassLayer := none)
+    (print : PassDiagnostic → String := PassDiagnostic.render) :
+    (f.passGroupMode8Short infer force keep fuel group compare debugNode repeats given observe counting located layer print).2.1 =
+    (f.passGroupMode8 infer force keep fuel group compare debugNode repeats given observe counting located layer print).2.1 := by
+  unfold FilePlans.passGroupMode8Short FilePlans.passGroupMode8
+  split
+  · exact FilePlans.passGroupInferredShort_verdict_eq ..
+  · rfl
+
+/-- Short-circuiting variant of `passGroupMode8` for module-interface checks
+that check members of a multi-member SCC in a caller-chosen order (`checkOrder`,
+a permutation of `group`, e.g. smallest-first) so a failing small member aborts
+the SCC immediately. Returns `dependencies group` on success. -/
+def FilePlans.passGroupMode8ShortOrdered (f : FilePlans) (infer : Bool) (force : List String)
+    (keep : Nat → List (Nat × List HeapKnowledge.Candidate)) (fuel : Nat) (group checkOrder : List Nat)
+    (compare : Bool := false) (debugNode : Nat := 1000000000) (repeats : Nat := 1)
+    («given» : Option (Std.HashMap String Json) := none) (observe : Option String := none)
+    (counting : Bool := false) (located : Bool := false) (layer : Option SinglePass.PassLayer := none)
+    (print : PassDiagnostic → String := PassDiagnostic.render) :
+    List String × Except String (List String) × Nat × Nat :=
+  if infer then
+    let usePreSettled := !force.any (·.startsWith "head-") && layer.isNone
+    let gv0 := f.computedGiven (given.getD {}) (force.contains "head-inputs")
+      (force.contains "head-implications") (force.find? (·.startsWith "head-region-")) group
+    let given := some (if usePreSettled then f.withoutProposalImplications gv0 group else gv0)
+    let f₁ := f.withFreshApart (force.contains "head-apart") group
+    let f₂ := if usePreSettled then f₁.applyProposalDropped keep group else f₁
+    let acc := inferredFoldShort fuel keep (force.any (·.startsWith "head-")) compare debugNode repeats observe
+      counting located layer checkOrder ⟨f₂, given, [], none, 0, 0⟩
+    (acc.lines, (match acc.failed with
+      | some reason => .error (print reason)
+      | none => .ok (acc.plans.dependencies group)), acc.dropped, acc.runs)
+  else
+    let r := f.passGroup fuel group compare debugNode repeats given observe counting located
+    (r.1, r.2, 0, 0)
 
 /-- The contracts the checks of a group's members read
 (`SourceRequest.contractReads`), on the wire: reported with the group's

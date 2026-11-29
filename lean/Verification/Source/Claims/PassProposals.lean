@@ -323,7 +323,8 @@ checked type's footprint at every return. None where a run stops: the pass
 establishes nothing of the member. A qualified or async body is `top` by
 the language (`passMember`, `RequestJson.asyncEffects`). -/
 def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.HashMap String Json))
-    (grades : Option (Array SinglePass.VisitRecord)) (visitsA : Nat) : Option Established := Id.run do
+    (grades : Option (Array SinglePass.VisitRecord)) (visitsA : Nat)
+    (prep : Option (MemberPrep f.F) := none) : Option Established := Id.run do
   let G : NormalGraph (Label f) := StoreView.graph f.F.store
   let I : PositiveCertificates.InstanceImageCheck G := StoreView.images f.F.store
   let answers : CertificateProducer.Answered G := {}
@@ -340,61 +341,63 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
   let n := nodes.size
   -- The walk the regional route (and, with no grades, the direct route,
   -- its visits recording their steps' local effects) runs: the code
-  -- requests run first, as `passMember` checks them.
+  -- requests run first, as `passMember` checks them. When `prep` is supplied
+  -- from the member's settling preparation, reuse its expression obligations,
+  -- vocabulary, accepted nested code runs, and confinement table directly.
   let prepared : Unit → Option ((Option SinglePass.Regional →
       Except (SinglePass.WalkStop (Label f) G) (SinglePass.WalkState (Label f) G × Nat)) × (CodeEntry (Label f) → Bool)) :=
       fun _ => SinglePass.work "propose: preparation" (f.fr.workItem i) fun _ => do
-    let labels := r.searchLabels
-    let .ok (e, next) := ExpressionClaims.produceUsing G I labels (StoreView.valid r.types)
-      (StoreView.projection r.types) fuel r.obligations { answers with summaries := #[], summaryAnswers := {} }
-      | none
-    let (rendered, next) := ExpressionClaims.renderKnownUsing G I labels (StoreView.valid r.types) r.nodePlans next
-    let vocabBase := CertificateProducer.vocabularyBase G labels
-    let pool := CertificateProducer.vocabularyFrom vocabBase r.claims r.inputs
     let line := given.bind fun m => m.get? (f.fr.unitId i)
     let main : GivenHeads _ := match line with
       | some l => match (l.getObjVal? "graph").bind (GivenHeads.fromJson r.program.length) with
         | Except.ok g => g
         | Except.error _ => {}
       | none => {}
-    let codeStep := fun (table : List (CodeEntry _)) (sumsAnswers : CertificateProducer.Answered G)
-        ((q, ci) : CodeRequest _ × Nat) =>
-      let hints := (r.codeHints[ci]?).getD {}
-      let rq := q.asRequest r.toRequest
-      let eff := q.entry.row.effect
-      -- (the code's conditions and bound are the check's own,
-      -- `ProgramTyping.codeConditions` and `ProgramTyping.codeBound`: a
-      -- proposal's run is the run the check makes)
-      let conditions := ProgramTyping.codeConditions q.entry
-      if !conditions || !RequestJson.asyncAdmits q.async eff then
-        ({ index := ci, outcome := .refused s!"code {ci}", answers := sumsAnswers, line := "" } : CodeRun _ _)
-      else
-      let codeBound := ProgramTyping.codeBound q.entry
-      let codePool := CertificateProducer.vocabularyFrom vocabBase rq.claims rq.inputs
-      let codeGiven : GivenHeads _ := match line with
-        | some l => match (l.getObjVal? "codes").bind fun cs => do
-            let arr ← cs.getArr?
-            GivenHeads.fromJson rq.program.length ((arr[ci]?).getD (Json.arr #[])) with
-          | Except.ok g => g
-          | Except.error _ => {}
-        | none => {}
-      let (o, _, a, _) := SinglePass.runRecorded "code" "direct"
-          (runDigests r line s!"code {ci}" (boundText codeBound none)) (fun x => x.2.1.visited) fun _ =>
-        SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs q.entry.goal
-        hints.requirements hints.cuts hints.candidates rq.entryIndices [] (e ++ rendered) (GraphCode.admits table)
-        r.aliases .ordinary sumsAnswers #[] 1000000000 codeBound codeGiven.implies codeGiven.args
-      { index := ci, outcome := o.asRefusal, answers := a, line := "" }
-    let (codeRuns, table, sumsAnswers) := codesInOrder (·.1.entry) codeStep [] next r.codes.zipIdx
-    if codeRuns.any fun c => !(c.outcome matches .accepted) then none
+    let (known, pool, table, sumsAnswers, framed) ← match prep with
+      | some p =>
+        if anyCodeFailed p.codeRuns then none
+        else pure (p.e ++ p.rendered, p.pool, p.table, p.sumsAnswers, (p.confinement.map (·.framed)).getD [])
+      | none =>
+        let labels := r.searchLabels
+        let .ok (e, next) := ExpressionClaims.produceUsing G I labels (StoreView.valid r.types)
+          (StoreView.projection r.types) fuel r.obligations { answers with summaries := #[], summaryAnswers := {} }
+          | none
+        let (rendered, next) := ExpressionClaims.renderKnownUsing G I labels (StoreView.valid r.types) r.nodePlans next
+        let vocabBase := CertificateProducer.vocabularyBase G labels
+        let pool := CertificateProducer.vocabularyFrom vocabBase r.claims r.inputs
+        let codeStep := fun (table : List (CodeEntry _)) (sumsAnswers : CertificateProducer.Answered G)
+            ((q, ci) : CodeRequest _ × Nat) =>
+          let hints := (r.codeHints[ci]?).getD {}
+          let rq := q.asRequest r.toRequest
+          let eff := q.entry.row.effect
+          -- (the code's conditions and bound are the check's own,
+          -- `ProgramTyping.codeConditions` and `ProgramTyping.codeBound`: a
+          -- proposal's run is the run the check makes)
+          let conditions := ProgramTyping.codeConditions q.entry
+          if !conditions || !RequestJson.asyncAdmits q.async eff then
+            ({ index := ci, outcome := .refused s!"code {ci}", answers := sumsAnswers, line := "" } : CodeRun _ _)
+          else
+          let codeBound := ProgramTyping.codeBound q.entry
+          let codePool := CertificateProducer.vocabularyFrom vocabBase rq.claims rq.inputs
+          let codeGiven : GivenHeads _ := codeGivenAt (f.fr.unitId i) given rq.program.length ci
+          let (o, _, a, _) := SinglePass.runRecorded "code" "direct"
+              (runDigests r line s!"code {ci}" (boundText codeBound none)) (fun x => x.2.1.visited) fun _ =>
+            SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs q.entry.goal
+            hints.requirements hints.cuts hints.candidates rq.entryIndices [] (e ++ rendered) (GraphCode.admits table)
+            r.aliases .ordinary sumsAnswers #[] 1000000000 codeBound codeGiven.implies codeGiven.args
+          { index := ci, outcome := o.asRefusal, answers := a, line := "" }
+        let (codeRuns, table, sumsAnswers) := codesInOrder (·.1.entry) codeStep [] next r.codes.zipIdx
+        if codeRuns.any fun c => !(c.outcome matches .accepted) then none
+        else pure (e ++ rendered, pool, table, sumsAnswers,
+          (((proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start []).map (·.framed)).getD []))
     let codes := GraphCode.admits table
     pure (fun (rg : Option SinglePass.Regional) =>
       SinglePass.work "propose: member run" (f.fr.workItem i) fun _ =>
       SinglePass.runRecorded "propose-walk" (if rg.isSome then "regional-top" else "direct")
         (runDigests r line "main" (boundText none rg)) (fun x => match x with | .ok (σ, _) => σ.walk.visited | .error _ => 0) fun _ =>
       SinglePass.runWalk G I pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts r.candidates
-        r.entryIndices [] (e ++ rendered) codes r.aliases .ordinary sumsAnswers #[] 1000000000 none
-        main.implies main.args r.ensures main.inputs r.entrySeparation none false false rg rg.isNone
-        (((proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start []).map (·.framed)).getD []), codes)
+        r.entryIndices [] known codes r.aliases .ordinary sumsAnswers #[] 1000000000 none
+        main.implies main.args r.ensures main.inputs r.entrySeparation none false false rg rg.isNone framed, codes)
   -- (prepared once, where a walk needs it)
   let prepared := Thunk.mk prepared
   -- The direct route: the settling run's steps, else a walk with no bound.
@@ -529,41 +532,62 @@ def settledInterface (f : FilePlans) (fuel : Nat) (i : Nat) : Option Established
     | some (.ok (.graph _ _ r)) => r.candidates
     | _ => []
   let heads := (candidates.filter fun (c : Nat × List HeapKnowledge.Candidate) => !c.2.isEmpty).length
-  let s := settleInferred
-    (fun (g : FilePlans) gv => SinglePass.work "propose: settling run" (f.fr.workItem i) fun _ =>
-      match g.passMember fuel i false 1000000000 1 gv none false true with
-      | .ok m =>
-        let why : Option (String × Option (Nat × List HeapKnowledge.Candidate)) := match m.outcome with
-          | .refused w lacks _ => some (w, lacks)
-          | _ => none
-        -- The main graph's walk with no bound, where the run made it
-        -- (`openUnbounded`, the direct route): its visits' records
-        -- where it was accepted, its refusal kept (`none`) where not.
-        let walked : Option (Option (Array SinglePass.VisitRecord × Nat)) :=
-          if openUnbounded g i then match m.main with
-            | some mr => if mr.route matches FootprintRoute.direct then
-                (if mr.outcome matches .accepted then
-                  (if (MainRun.counts mr).grades.isEmpty then none
-                    else some (some ((MainRun.counts mr).grades, (MainRun.counts mr).visited)))
-                  else some none) else none
-            | none => none
-          else none
-        ((why, walked) : Option (String × Option (Nat × List HeapKnowledge.Candidate)) ×
-          Option (Option (Array SinglePass.VisitRecord × Nat)))
-      | .error _ => (none, none))
-    (fun (res : Option (String × Option (Nat × List HeapKnowledge.Candidate)) ×
-          Option (Option (Array SinglePass.VisitRecord × Nat))) => res.1)
-    (fun runs (g : FilePlans) gv w => g.inferredNextAll fuel false [] gv i w (diagnose := runs % 2 == 0))
-    (4 * heads + 3) f given [] 0 0
-  let drops := settledDropsOf f s.state given s.given i
-  let est := SinglePass.work "propose: member interface" (f.fr.workItem i) fun _ =>
-    match s.last.2 with
-    -- (the last run's walk with no bound refused: the walk `interface`
-    -- would make is that walk, so the pass establishes nothing)
-    | some none => none
-    | some (some (gs, v)) => interface s.state fuel i s.given (some gs) v
-    | none => interface s.state fuel i s.given none 0
-  (est, drops)
+  let readRun := fun (g : FilePlans)
+      (res : Except String (MemberRun (EquationStore.CheckedLabel g.F.equations g.F.primitive)
+        (CertificateProducer.Answered (StoreView.graph g.F.store)))) =>
+    match res with
+    | .ok m =>
+      let why : Option (String × Option (Nat × List HeapKnowledge.Candidate)) := match m.outcome with
+        | .refused w lacks _ => some (w, lacks)
+        | _ => none
+      -- The main graph's walk with no bound, where the run made it
+      -- (`openUnbounded`, the direct route): its visits' records
+      -- where it was accepted, its refusal kept (`none`) where not.
+      let walked : Option (Option (Array SinglePass.VisitRecord × Nat)) :=
+        if openUnbounded g i then match m.main with
+          | some mr => if mr.route matches FootprintRoute.direct then
+              (if mr.outcome matches .accepted then
+                (if (MainRun.counts mr).grades.isEmpty then none
+                  else some (some ((MainRun.counts mr).grades, (MainRun.counts mr).visited)))
+                else some none) else none
+          | none => none
+        else none
+      (why, walked)
+    | .error _ => (none, none)
+  match f.prepareMember fuel i given with
+  | some prep =>
+    let s := settleInferred
+      (fun (g : { h : FilePlans // h.F = f.F }) gv => SinglePass.work "propose: settling run" (f.fr.workItem i) fun _ =>
+        readRun g.1 (g.1.passMemberGraphPrepared fuel i gv false true (g.2.symm ▸ prep)))
+      (fun res => res.1)
+      (fun runs (g : { h : FilePlans // h.F = f.F }) gv w =>
+        (g.1.inferredNextAllPrepared f given prep g.2 fuel false [] gv i w (runs % 2 == 0)).map fun
+          | ⟨(g', gv', ls', d', _), hF'⟩ => (⟨g', hF'⟩, gv', ls', d'))
+      (4 * heads + 3) ⟨f, rfl⟩ given [] 0 0
+    let drops := settledDropsOf f s.state.1 given s.given i
+    let prepLast : MemberPrep s.state.1.F := s.state.2.symm ▸ prep
+    let est := SinglePass.work "propose: member interface" (f.fr.workItem i) fun _ =>
+      match s.last.2 with
+      | some none => none
+      | some (some (gs, v)) => interface s.state.1 fuel i s.given (some gs) v (some prepLast)
+      | none => interface s.state.1 fuel i s.given none 0 (some prepLast)
+    (est, drops)
+  | none =>
+    let s := settleInferred
+      (fun (g : FilePlans) gv => SinglePass.work "propose: settling run" (f.fr.workItem i) fun _ =>
+        readRun g (g.passMember fuel i false 1000000000 1 gv none false true))
+      (fun res => res.1)
+      (fun runs (g : FilePlans) gv w => g.inferredNextAll fuel false [] gv i w (diagnose := runs % 2 == 0))
+      (4 * heads + 3) f given [] 0 0
+    let drops := settledDropsOf f s.state given s.given i
+    let est := SinglePass.work "propose: member interface" (f.fr.workItem i) fun _ =>
+      match s.last.2 with
+      -- (the last run's walk with no bound refused: the walk `interface`
+      -- would make is that walk, so the pass establishes nothing)
+      | some none => none
+      | some (some (gs, v)) => interface s.state fuel i s.given (some gs) v none
+      | none => interface s.state fuel i s.given none 0 none
+    (est, drops)
 
 /-- The search depth of a proposal's runs: the pipeline's
 (`pipeline/verify-source.mts`, `searchDepth`), which every check is given. -/

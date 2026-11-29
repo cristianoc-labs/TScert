@@ -23,8 +23,8 @@ import { join, resolve } from "node:path";
 import { readMeasurement, Store, type Cpu, type Measurement, type StoredResult } from "./stage-store.mts";
 import { inputRead, isOperation, observationsHold, type Observation } from "../tools/files.mts";
 import { liveCompilers, observeCompilers, type LiveCompiler } from "../tools/compiler-processes.mts";
-import { bindProcess, canonical, codeFailure, deliver, executeProcess, executionDirectory, processCode, isStageName, profileDirectory, readOrAbsent, resourcePolicy, runnerBuild, sha256, stageNames, startProcess, text, workRole,
-  type Canonical, type ProcessCall, type StageName } from "./stage-execution.mts";
+import { bindProcess, canonical, codeFailure, deliver, executeProcess, executionDirectory, finishedExit, processCode, isStageName, profileDirectory, readOrAbsent, resourcePolicy, runnerBuild, sha256, stageNames, startProcess, text, workRole,
+  type BoundProcess, type Canonical, type ProcessCall, type StageName, type Started } from "./stage-execution.mts";
 import { bindInProcess, observedInput, runInProcess, type InProcessCall } from "./in-process-execution.mts";
 
 export type { Cpu, Measurement } from "./stage-store.mts";
@@ -289,6 +289,233 @@ export function invokeProcess(call: ProcessCall, options: InvokeOptions): Invoke
   } finally {
     release?.();
     if (directory !== null) rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+/** Run a batch of independent process stages concurrently (bounded by
+ * `maxConcurrency`), preserving each stage's store replay, claim locking,
+ * publication, timeout observation, and deterministic result order. */
+export function invokeProcesses(calls: readonly ProcessCall[], options: InvokeOptions,
+    maxConcurrency: number): Invoked[] {
+  if (!Number.isSafeInteger(options.limitMs) || options.limitMs <= 0)
+    throw Error("a process stage limit must be a positive integer number of milliseconds");
+  if (calls.length <= 1 || maxConcurrency <= 1) return calls.map((call) => invokeProcess(call, options));
+  const store = currentStore();
+  const forced = options.force || store === null;
+  type Slot = {
+    call: ProcessCall;
+    attempt: string;
+    started: number;
+    startedAt: number;
+    bound: BoundProcess;
+    input: string;
+    ineligible: string | null;
+    key: string | null;
+    replaying: { key: string; store: Store } | null;
+    deadline: number;
+    directory: string | null;
+    release: (() => void) | null;
+    running: Started | null;
+    runStarted: number;
+    stdoutChunks: Buffer[];
+    state: "waiting" | "ready" | "running" | "done";
+    result: Invoked | null;
+    produced: readonly (readonly [string, Buffer])[];
+    lastClaimCheck: number;
+  };
+  const makeRecord = (slot: Slot, execution: Execution, exitStatus: number | null,
+      replay: Replay | null, cpu: Cpu): AttemptRecord => ({
+    attempt: slot.attempt, stage: slot.call.stage, key: slot.key, ineligible: slot.ineligible,
+    manifest: slot.bound.manifest,
+    context: slot.directory === null ? null : { program: slot.bound.program, directory: slot.directory },
+    forced, limitMs: options.limitMs, execution, exitStatus, elapsedMs: performance.now() - slot.started,
+    cpu: replay ? replay.stored.cpu : cpu, replay,
+  });
+  const tryReplay = (slot: Slot): boolean => {
+    if (slot.replaying === null || forced) return false;
+    const found = slot.replaying.store.finished(slot.call.stage, slot.replaying.key, slot.input);
+    if (found) {
+      const materializing = performance.now();
+      deliver(slot.bound, found.result.outputs);
+      const done = makeRecord(slot, "replayed", found.result.exitStatus, { lookupMs: found.lookupMs,
+        validationMs: found.validationMs, materializationMs: performance.now() - materializing,
+        stored: found.result.measurement }, found.result.measurement.cpu);
+      slot.release?.();
+      slot.release = null;
+      slot.produced = found.result.outputs;
+      slot.result = { status: found.result.exitStatus, signal: null, error: undefined,
+        stdoutBytes: found.result.stdout, stderrBytes: found.result.stderr,
+        stdout: text(found.result.stdout), stderr: text(found.result.stderr), record: done };
+      slot.state = "done";
+      return true;
+    }
+    const observed = retryingTimeouts() ? null
+      : slot.replaying.store.timeout(slot.call.stage, slot.replaying.key, slot.input, options.limitMs, resourcePolicy);
+    if (observed) {
+      const { observation } = observed;
+      const done = makeRecord(slot, "timeout-replayed", null, { lookupMs: observed.lookupMs, validationMs: 0,
+        materializationMs: 0, stored: { attempt: observation.attempt, elapsedMs: observation.elapsedMs,
+          limitMs: observation.limitMs, cpu: observation.cpu } }, observation.cpu);
+      slot.release?.();
+      slot.release = null;
+      slot.produced = [];
+      slot.result = { status: null, signal: null, error: undefined,
+        stdoutBytes: Buffer.alloc(0), stderrBytes: Buffer.alloc(0), stdout: "", stderr: "", record: done };
+      slot.state = "done";
+      return true;
+    }
+    return false;
+  };
+  const slots: Slot[] = [];
+  const backstopMs = options.limitMs + 35_000;
+  try {
+    for (const call of calls) {
+      const started = performance.now();
+      const startedAt = Date.now();
+      const bound = bindProcess(call);
+      const { input } = bound;
+      const ineligible = bound.ineligible;
+      const key = ineligible === null ? sha256(input) : null;
+      const replaying = key !== null && store !== null && replayedStages.has(call.stage) ? { key, store } : null;
+      const slot: Slot = {
+        call, attempt: randomUUID(), started, startedAt, bound, input, ineligible, key, replaying,
+        deadline: started + claimWaitMs(options.limitMs), directory: null, release: null, running: null,
+        runStarted: 0, stdoutChunks: [], state: "waiting", result: null, produced: [], lastClaimCheck: 0,
+      };
+      slots.push(slot);
+      if (tryReplay(slot)) continue;
+      if (slot.replaying !== null && !forced) {
+        const claimed = slot.replaying.store.claim(slot.call.stage, slot.replaying.key);
+        if (claimed === "held") {
+          slot.lastClaimCheck = performance.now();
+          continue;
+        }
+        slot.release = claimed;
+        if (tryReplay(slot)) continue;
+      }
+      slot.state = "ready";
+    }
+    let active = 0;
+    const launchReady = (): void => {
+      for (const slot of slots) {
+        if (active >= maxConcurrency) break;
+        if (slot.state !== "ready") continue;
+        slot.directory = executionDirectory(slot.call.stage);
+        slot.runStarted = performance.now();
+        slot.running = startProcess(slot.bound, slot.directory, options.limitMs, Buffer.alloc(0));
+        slot.state = "running";
+        active++;
+      }
+    };
+    const settleRunning = (slot: Slot, timedOutBackstop: boolean): void => {
+      const proc = slot.running;
+      if (proc === null) return;
+      const tail = proc.readOutput();
+      if (tail.length > 0) slot.stdoutChunks.push(tail);
+      const ended = proc.finish();
+      slot.running = null;
+      active--;
+      const stdoutBytes = Buffer.concat(slot.stdoutChunks);
+      const stdout = text(stdoutBytes);
+      const stderr = text(ended.stderrBytes);
+      const elapsedMs = performance.now() - slot.started;
+      const timedOut = ended.expired || timedOutBackstop;
+      const finished = !ended.error && !ended.signal && ended.status !== null && !timedOut &&
+        finishedExit(slot.bound.protocol, ended.status, stdout, stderr);
+      const ran: Execution = timedOut ? "timed-out" : finished ? "executed" : "failed";
+      slot.ineligible ??= codeFailure(processCode);
+      if (slot.ineligible !== null) slot.key = null;
+      const done = makeRecord(slot, ran, ended.status, null, ended.cpu);
+      deliver(slot.bound, ended.produced);
+      const publishing = slot.replaying !== null && slot.key !== null ? slot.replaying : null;
+      if (publishing && ran === "executed")
+        publishing.store.publishFinished(slot.call.stage, publishing.key, {
+          input: slot.input, exitStatus: ended.status, stdout: stdoutBytes, stderr: ended.stderrBytes,
+          outputs: ended.produced, measurement: { attempt: slot.attempt, elapsedMs, limitMs: options.limitMs,
+            cpu: done.cpu },
+        });
+      if (publishing && ran === "timed-out")
+        publishing.store.publishTimeout(slot.call.stage, publishing.key, {
+          input: slot.input, attempt: slot.attempt, elapsedMs, limitMs: options.limitMs,
+          policy: resourcePolicy, cpu: done.cpu,
+        });
+      slot.release?.();
+      slot.release = null;
+      if (slot.directory !== null) {
+        rmSync(slot.directory, { recursive: true, force: true });
+        slot.directory = null;
+      }
+      slot.produced = ended.produced;
+      slot.result = { status: ended.status, signal: ended.signal, error: ended.error, stdoutBytes,
+        stderrBytes: ended.stderrBytes, stdout, stderr, record: done };
+      slot.state = "done";
+    };
+    launchReady();
+    while (slots.some((s) => s.state !== "done")) {
+      const now = performance.now();
+      let progressed = false;
+      for (const slot of slots) {
+        if (slot.state === "running" && slot.running !== null) {
+          const chunk = slot.running.readOutput();
+          if (chunk.length > 0) slot.stdoutChunks.push(chunk);
+          if (slot.running.ended()) {
+            settleRunning(slot, false);
+            progressed = true;
+          } else if (now - slot.runStarted > backstopMs) {
+            slot.running.signal("SIGKILL");
+            Atomics.wait(pause, 0, 0, 50);
+            settleRunning(slot, true);
+            progressed = true;
+          }
+        } else if (slot.state === "waiting" && now - slot.lastClaimCheck >= claimPollMs) {
+          slot.lastClaimCheck = now;
+          if (tryReplay(slot)) {
+            progressed = true;
+          } else if (now > slot.deadline) {
+            const error = new Error(`stage claim deadline exceeded for ${slot.call.stage}`);
+            const done = makeRecord(slot, "failed", null, null, { unavailable: "waiting for an execution claim" });
+            slot.produced = [];
+            slot.result = { status: null, signal: null, error, stdoutBytes: Buffer.alloc(0),
+              stderrBytes: Buffer.alloc(0), stdout: "", stderr: "", record: done };
+            slot.state = "done";
+            progressed = true;
+          } else if (slot.replaying !== null && !forced) {
+            const claimed = slot.replaying.store.claim(slot.call.stage, slot.replaying.key);
+            if (claimed !== "held") {
+              slot.release = claimed;
+              if (!tryReplay(slot)) slot.state = "ready";
+              progressed = true;
+            }
+          }
+        }
+      }
+      launchReady();
+      if (!progressed && slots.some((s) => s.state !== "done")) Atomics.wait(pause, 0, 0, 10);
+    }
+    const results: Invoked[] = [];
+    for (const slot of slots) {
+      if (slot.result === null) throw Error(`stage ${slot.call.stage}: completed without a result`);
+      options.recorder?.start(makeRecord(slot, "interrupted", null, null,
+        { unavailable: "the attempt was interrupted" }), slot.startedAt, false);
+      options.recorder?.finish(slot.result.record);
+      profileAttempt(slot.result.record, slot.produced);
+      results.push(slot.result);
+    }
+    return results;
+  } finally {
+    for (const slot of slots) {
+      if (slot.running !== null) {
+        slot.running.signal("SIGKILL");
+        slot.running.finish();
+        slot.running = null;
+      }
+      slot.release?.();
+      slot.release = null;
+      if (slot.directory !== null) {
+        rmSync(slot.directory, { recursive: true, force: true });
+        slot.directory = null;
+      }
+    }
   }
 }
 

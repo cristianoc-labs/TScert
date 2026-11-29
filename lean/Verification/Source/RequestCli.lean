@@ -365,13 +365,22 @@ def interfaceFile (path : String) (budget : PositiveCertificates.SearchBudget) :
     let prepare := fun location (f : SourceClaimJson.FilePlans) =>
       SinglePass.work "prepare: head facts" (SourceClaimJson.fileItem f.fr.ast) fun _ =>
       f.withHeadFacts (forModule location given) false (inferred := infer)
+    let memberSize := fun (f : SourceClaimJson.FilePlans) (j : Nat) =>
+      match f.plans[j]? with
+      | some (.ok (.graph _ _ r)) => r.program.length + r.codes.length * 4
+      | _ => 0
     let check := fun (f : SourceClaimJson.FilePlans) group =>
       SinglePass.work "check: group" (f.fr.workItem (group.headD 0)) fun _ =>
       -- The given lines inference computes and the region separations, as
-      -- for the file's own units (`passGroupMode8`).
-      let r := f.passGroupMode8 infer force (fun _ => []) fuel group (given := some (moduleGiven f.fr.ast given))
+      -- for the file's own units; multi-member SCCs check smaller members
+      -- first so a failing member aborts the SCC early.
+      let checkOrder := if group.length > 1 then
+          group.mergeSort fun a b => memberSize f a ≤ memberSize f b
+        else group
+      let r := f.passGroupMode8ShortOrdered infer force (fun _ => []) fuel group checkOrder
+        (given := some (moduleGiven f.fr.ast given))
       (r.1, r.2.1)
-    let (est, _, _, tables) ← SourceClaimJson.establishModules
+    let (est, tables) ← SourceClaimJson.establishModulesFast
       (own.mergeSort (fun a b => a.module.location ≤ b.module.location)) budget force incoming prepare check incomingTables
     SourceClaimJson.encodeInterfaces modules est tables
   match parsed with
@@ -427,7 +436,10 @@ def GroupContext.groupVerdict (p : GroupContext) (i : Nat) (planned : Except Str
   | .error reason => ⟨WorkerWire.verdictLine unit members (.error reason) (some reason) [], some reason, []⟩
   | .ok f =>
     let (lines, verdict, dropped, runs) := SinglePass.work "check: group" (f.fr.workItem i) fun _ =>
-      f.passGroupMode8 true p.force (f.givenAt p.givenLines) p.fuel (f.fr.group i) (counting := counting) (located := true) (print := p.printFailure)
+      if counting then
+        f.passGroupMode8 true p.force (f.givenAt p.givenLines) p.fuel (f.fr.group i) (counting := true) (located := true) (print := p.printFailure)
+      else
+        f.passGroupMode8Short true p.force (f.givenAt p.givenLines) p.fuel (f.fr.group i) (counting := false) (located := true) (print := p.printFailure)
     let diagnostics := lines ++ (if dropped > 0 then [s!"inferred heads: {dropped} proposals dropped, {runs} runs"] else [])
     let line := WorkerWire.verdictLine unit members verdict (f.elaborationRefusal (some [SourceClaimJson.memberName unit]))
       (f.contractReads (p.fr.group i))
@@ -497,12 +509,19 @@ private theorem groupVerdict_checked (p : GroupContext) (i : Nat) (f : SourceCla
       (counting := counting) (located := true)).2.1 = .ok deps := by
   let printed := (f.passGroupMode8 true p.force (f.givenAt p.givenLines) p.fuel (f.fr.group i)
       (counting := counting) (located := true) (print := p.printFailure)).2.1
-  change (match printed with | .ok _ => none | .error why => some why) = none at h
+  have hmatch : (match printed with | .ok _ => none | .error why => some why) = none := by
+    unfold GroupContext.groupVerdict at h
+    dsimp only [SinglePass.work] at h
+    cases counting with
+    | true => exact h
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      rwa [SourceClaimJson.FilePlans.passGroupMode8Short_verdict_eq (located := true) (print := p.printFailure)] at h
   have same := f.passGroupMode8_print p.force (f.givenAt p.givenLines) p.fuel (f.fr.group i)
     none counting p.printFailure
   change printed.toOption = _ at same
   cases he : printed with
-  | error _ => simp [he] at h
+  | error _ => simp [he] at hmatch
   | ok ds =>
     refine ⟨ds, ?_⟩
     cases he' : (f.passGroupMode8 true p.force (f.givenAt p.givenLines) p.fuel (f.fr.group i)

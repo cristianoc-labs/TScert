@@ -1,10 +1,11 @@
 // Component interface orchestration. Only invokeProcess results supply
 // interfaces: every replay validates its exact manifest and payload digest.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { canonical, decodeVerdictLine, decodeWorkerPrepared, verifier, verifierCall } from "./stage-execution.mts";
 import type { Canonical, WorkerRequest } from "./stage-execution.mts";
-import { invokeProcess, invokeWorker } from "./stages.mts";
+import { invokeProcess, invokeProcesses, invokeWorker } from "./stages.mts";
 import type { Invoked, InvokeOptions, WorkerProtocol, WorkerRun } from "./stages.mts";
 
 /** JSON data carried between audited processes. */
@@ -60,6 +61,18 @@ export type InterfaceOptions = {
 };
 export type PreparedInterfaces = { path: string; records: Invoked[] };
 
+/** Bounded concurrency for independent DAG component checks in one
+ * `prepareInterfaces` invocation (`TSCERT_INTERFACE_JOBS`, default
+ * `min(4, cpus)`). */
+function interfaceConcurrency(): number {
+  const given = process.env["TSCERT_INTERFACE_JOBS"];
+  if (given !== undefined && given !== "") {
+    const n = Number(given);
+    if (Number.isSafeInteger(n) && n >= 1) return n;
+  }
+  return Math.min(4, Math.max(1, availableParallelism()));
+}
+
 /** Resolve the DAG before any parent's claim. Failures propagate, so no
  * fallback result can be published under the successful component key. */
 export function prepareInterfaces(fragmentPath: string, options: InterfaceOptions): PreparedInterfaces {
@@ -94,27 +107,55 @@ export function prepareInterfaces(fragmentPath: string, options: InterfaceOption
   }));
   const plan = exact(json(invoke(["--module-interface-plan", source, selection]).stdout), ["components"]);
   const byModule = new Map<string, { key: string; interface: Canonical }>();
-  const projections: Canonical[] = [];
-  for (const [index, raw] of array(plan.components).entries()) {
+  const components = array(plan.components).map((raw, index) => {
     const component = exact(raw, ["modules", "names", "dependencies"]);
-    const members = array(component.modules).map((m) => string(object(m).location));
-    const dependencies: { key: string; interface: Canonical }[] = [];
-    for (const location of array(component.dependencies).map(string)) {
-      const dependency = byModule.get(location);
-      if (dependency === undefined) throw Error(`dependency not established before parent: ${location}`);
-      if (!dependencies.includes(dependency)) dependencies.push(dependency);
+    const modules = array(component.modules);
+    const members = modules.map((m) => string(object(m).location));
+    const dependencyLocations = array(component.dependencies).map(string);
+    return { index, modules, names: array(component.names), members, dependencyLocations };
+  });
+  const projectionsByIndex = new Map<number, readonly Canonical[]>();
+  const done = new Set<number>();
+  const concurrency = interfaceConcurrency();
+  while (done.size < components.length) {
+    const ready = components.filter((c) => !done.has(c.index) && c.dependencyLocations.every((loc) => byModule.has(loc)));
+    if (ready.length === 0) {
+      const blocked = components.find((c) => !done.has(c.index));
+      const missing = blocked?.dependencyLocations.find((loc) => !byModule.has(loc)) ?? "unknown";
+      throw Error(`dependency not established before parent: ${missing}`);
     }
-    const request = { modules: array(component.modules), names: array(component.names), dependencies,
-      force: options.force, fuel: options.fuel, mode: options.mode };
-    const path = join(options.work, `component-${index}.json`);
-    writeFileSync(path, canonical(request));
-    const run = invoke(["--module-interface", path]);
-    const result = exact(json(run.stdout), ["modules"]);
-    // An ineligible execution can be consumed in this invocation; its
-    // complete result bytes still bind every parent invocation's input.
-    const dependency = { key: run.record.key ?? "executed-without-replay", interface: result };
-    for (const location of members) byModule.set(location, dependency);
-    projections.push(...array(result.modules));
+    const calls = ready.map((c) => {
+      const dependencies: { key: string; interface: Canonical }[] = [];
+      for (const location of c.dependencyLocations) {
+        const dependency = byModule.get(location);
+        if (dependency === undefined) throw Error(`dependency not established before parent: ${location}`);
+        if (!dependencies.includes(dependency)) dependencies.push(dependency);
+      }
+      const request = { modules: c.modules, names: c.names, dependencies,
+        force: options.force, fuel: options.fuel, mode: options.mode };
+      const path = join(options.work, `component-${c.index}.json`);
+      writeFileSync(path, canonical(request));
+      return verifierCall(verifier, ["--subtype-rounds", String(options.rounds), "--module-interface", path]);
+    });
+    const runs = invokeProcesses(calls, options.invocation, concurrency);
+    for (let k = 0; k < ready.length; k++) {
+      const c = ready[k];
+      const run = runs[k];
+      if (c === undefined || run === undefined) throw Error("missing component interface result");
+      records.push(run);
+      if (run.status !== 0) throw Error(`interface stage ${run.record.execution}: ${run.stderr}`);
+      const result = exact(json(run.stdout), ["modules"]);
+      // An ineligible execution can be consumed in this invocation; its
+      // complete result bytes still bind every parent invocation's input.
+      const dependency = { key: run.record.key ?? "executed-without-replay", interface: result };
+      for (const location of c.members) byModule.set(location, dependency);
+      projectionsByIndex.set(c.index, array(result.modules));
+      done.add(c.index);
+    }
+  }
+  const projections: Canonical[] = [];
+  for (let index = 0; index < components.length; index++) {
+    projections.push(...(projectionsByIndex.get(index) ?? []));
   }
   const path = join(options.work, "interfaces.json");
   writeFileSync(path, canonical({ modules: projections }));
