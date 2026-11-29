@@ -145,13 +145,28 @@ def meetClausesFast? (s : State) (t : Tree) : Option (List (Clause (List Tree)))
   unfold meetClauses?
   cases rowOf s t <;> rfl
 
-/-- A label's row, a nullary head's read from the state's (`State.nullary`). -/
+/-- A label's row, a nullary head's read from `State.nullary` and a closed
+non-nullary application or meet's read from `State.named`. -/
 def cachedRow (s : State) (t : Tree) : GraphRow Tree :=
   match t with
   | .app h .nil => match s.nullary[h]? with
     | some r => r.get
     | none => rowOf s t
-  | t => rowOf s t
+  | t => match s.named.get? t with
+    | some r => r.get
+    | none => rowOf s t
+
+/-- Shallow O(1) hash of a closed tree label (head and first argument head),
+avoiding deep recursive traversal in bucketed lookups (`labelHash`). -/
+def treeShallowHash : Tree → UInt64
+  | .app h .nil => hash h
+  | .app h (.cons ts _) => mixHash (hash h) (match ts with | .cons (.app h' _) _ => hash h' | _ => 17)
+  | .bound h _ j => mixHash (hash h) (mixHash 29 (hash j))
+  | .var o i _ => mixHash (hash o) (mixHash 43 (hash i))
+  | .meet (.cons (.app h _) _) => mixHash 59 (hash h)
+  | .meet _ => 61
+  | .argument i => mixHash 71 (hash i)
+  | .local j => mixHash 83 (hash j)
 
 /-- The rows' graph, read through two shortcuts: a field at a label of
 another form is answered from the label's form alone, so a test of a row's
@@ -159,8 +174,9 @@ form (`NormalGraph.plain`) instantiates no template, and a nullary head's
 row is instantiated at most once while its head is unchanged, which a search
 reads at every step. Equal to `rowGraph` (`graph_eq`). -/
 @[expose] def graph (s : State) : NormalGraph Tree :=
-  NormalGraph.ofRowMapForms (cachedRow s) (rowForm s) (builtins s) .ordinary
-    fun | .num b => lookup s [.numLit b] | .str v => lookup s [.strLit v]
+  { NormalGraph.ofRowMapForms (cachedRow s) (rowForm s) (builtins s) .ordinary
+      (fun k => (s.literals.get? k).map (mkApp · [])) with
+    labelHash := treeShallowHash }
 
 /-- A value parameter within clauses and further parameters, `p ⊓ cs ⊓ also`:
 the meet label of its parts (§3.3), the clauses a head of their own. -/
@@ -170,7 +186,11 @@ def bounded (s : State) (p : Tree) (cs : List (Clause (List Tree))) (also : List
     (s, some l)
   match also ++ part.toList with
   | [] => (s, p)
-  | rest => (s, canonMeet (p :: rest))
+  | rest =>
+    let t := canonMeet (p :: rest)
+    let s := if !s.jobs.isEmpty || s.named.contains t || !isGroundTree t then s
+      else { s with named := s.named.insert t (Thunk.mk fun _ => rowOfHeads s.heads t) }
+    (s, t)
 
 /-- A name placeholder's name, if it is one. -/
 def placeholderName (s : State) : Tree → Option String
@@ -316,7 +336,8 @@ instance : FromJson State where
     let (heads, keys) := if arrays && !keys.contains unknownKey then
         (heads.push unknown, keys.insert unknownKey heads.size)
       else (heads, keys)
-    return { doc := #[], heads, keys, arrays, proto, excluded }
+    return { doc := #[], heads, literals := literalsOfHeads heads, named := namedOfHeads heads,
+             keys, arrays, proto, excluded }
 
 /-- Fresh value parameters, one per name, for a scheme's binders. They stand
 for the scheme's binders until `scheme` binds them: the scheme's own binders

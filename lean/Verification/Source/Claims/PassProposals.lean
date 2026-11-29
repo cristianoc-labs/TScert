@@ -349,7 +349,8 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
       (StoreView.projection r.types) fuel r.obligations { answers with summaries := #[], summaryAnswers := {} }
       | none
     let (rendered, next) := ExpressionClaims.renderKnownUsing G I labels (StoreView.valid r.types) r.nodePlans next
-    let pool := CertificateProducer.vocabulary G labels r.claims r.inputs
+    let vocabBase := CertificateProducer.vocabularyBase G labels
+    let pool := CertificateProducer.vocabularyFrom vocabBase r.claims r.inputs
     let line := given.bind fun m => m.get? (f.fr.unitId i)
     let main : GivenHeads _ := match line with
       | some l => match (l.getObjVal? "graph").bind (GivenHeads.fromJson r.program.length) with
@@ -369,7 +370,7 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
         ({ index := ci, outcome := .refused s!"code {ci}", answers := sumsAnswers, line := "" } : CodeRun _ _)
       else
       let codeBound := ProgramTyping.codeBound q.entry
-      let codePool := CertificateProducer.vocabulary G labels rq.claims rq.inputs
+      let codePool := CertificateProducer.vocabularyFrom vocabBase rq.claims rq.inputs
       let codeGiven : GivenHeads _ := match line with
         | some l => match (l.getObjVal? "codes").bind fun cs => do
             let arr ← cs.getArr?

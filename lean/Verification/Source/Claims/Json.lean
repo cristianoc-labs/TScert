@@ -807,7 +807,8 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
     (StoreView.projection r.types) fuel r.obligations { answers with summaries := #[], summaryAnswers := {} }
   let (rendered, next) := SinglePass.timedKind "outside: node plans rendered" fun _ =>
     ExpressionClaims.renderKnownUsing G I labels (StoreView.valid r.types) r.nodePlans next
-  let pool := SinglePass.timedKind "outside: vocabulary" fun _ => CertificateProducer.vocabulary G labels r.claims r.inputs
+  let vocabBase := SinglePass.timedKind "outside: vocabulary" fun _ => CertificateProducer.vocabularyBase G labels
+  let pool := SinglePass.timedKind "outside: vocabulary" fun _ => CertificateProducer.vocabularyFrom vocabBase r.claims r.inputs
   let reference : Array HeapKnowledge.Knowledge := if !compare then #[] else
     match f.searchGroup fuel [i] true with
     | .ok b => match b.functions.head? with
@@ -877,7 +878,7 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
       refuse (.refused s!"code {ci}: an async definition's footprint")
     else
     let codeBound := ProgramTyping.codeBound q.entry
-    let codePool := CertificateProducer.vocabulary G labels rq.claims rq.inputs
+    let codePool := CertificateProducer.vocabularyFrom vocabBase rq.claims rq.inputs
     let codeGiven : GivenHeads _ := match line with
       | some l => match (l.getObjVal? "codes").bind fun cs => do
           let arr ← cs.getArr?

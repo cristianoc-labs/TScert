@@ -146,10 +146,15 @@ def Built.store (b : Built) : State :=
   let owned (d : Draft) : Draft := match d.kind with
     | .method o key => { d with kind := .method (f o) key }
     | _ => d
-  { s with heads := drafts.map owned, nullary := nullaryOf (drafts.map owned), nullary_eq := rfl,
+  let ownedHeads := drafts.map owned
+  let scopes := s.scopes.map (fun (p, bs) => (p, bs.map fun (n, x) => (n, rnB x)))
+  let scopeTrees := scopes.flatMap fun (_, bs) => bs.flatMap (·.2.value)
+  { s with heads := ownedHeads, nullary := nullaryOf ownedHeads, nullary_eq := rfl,
+           literals := literalsOfHeads ownedHeads,
+           named := namedOfHeads ownedHeads scopeTrees,
            keys := keys, jobs := [], processing := [], obligations := [],
            meetChecks := [], unitBinders := [],
-           scopes := s.scopes.map (fun (p, bs) => (p, bs.map fun (n, x) => (n, rnB x))),
+           scopes := scopes,
            proto := s.proto.map f, nativeStable := s.nativeStable.map b.rn }
 
 /-- Source lowering either refuses a form or reports the compared types

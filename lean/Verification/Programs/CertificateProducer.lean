@@ -608,12 +608,36 @@ its exhaustion. -/
 
 end SearchM
 
-/-- As `List.findCheck?`, the answers threaded through the candidates. -/
+/-- As `List.findCheck?`, the answers threaded through the candidates.
+Tail-recursive over the candidate list so long pools run in constant stack space. -/
 @[nospecialize] def _root_.List.findSearch? {ι : Type} [BEq ι] [Hashable ι] {G : NormalGraph ι} (xs : List β)
     (f : β → SearchM G α) : SearchM G α :=
-  match xs with
-  | [] => failure
-  | x :: xs => (f x).orElse fun _ => xs.findSearch? f
+  go none xs
+where
+  go (exh : Option (Exhaustion ι)) : List β → SearchM G α
+    | [] => fun s => (⟨none, exh⟩, s)
+    | x :: xs => fun s =>
+      let (r, s) := f x s
+      match r.value with
+      | some a => (⟨some a, none⟩, s)
+      | none => go (exh <|> r.exhaustion) xs s
+
+/-- Fast check for `Represents G B c` (`G.plainTy B ∧ expand G B = [c]`),
+short-circuiting multi-label unions as soon as two non-empty clauses appear. -/
+@[nospecialize] def representsClause [DecidableEq ι] (G : NormalGraph ι) (B : Ty ι) (c : Clause (Ty ι)) : Bool :=
+  match B with
+  | [] => false
+  | [l] => G.plain l && G l == [c]
+  | _ => go false B
+where
+  go (found : Bool) : List ι → Bool
+    | [] => found
+    | l :: ls =>
+      if !G.plain l then false
+      else match G l with
+        | [] => go found ls
+        | [c'] => if found || c' != c then false else go true ls
+        | _ => false
 
 /-- Subtype search as the producer asks it: an answered request is answered
 again from its first answer, `subtypeSearch`'s for the same graph, image
@@ -866,34 +890,45 @@ came from a different context. No execution budget is inspected. -/
     let stringOperands := fun (a : Tm) =>
       ((match a with | .var i => (Γ[i]?).toList | _ => []) ++ pool).filter fun S =>
         decide (Answers G S .isStr true)
+    let tryLitOrFam := fun (litC : Clause (Ty ι)) (litR : Rule ι) (famC : Clause (Ty ι)) (famR : Rule ι)
+        (direct? : Option ι) =>
+      if representsClause G A litC then pure (leaf A litR)
+      else if representsClause G A famC then pure (leaf A famR)
+      else
+        let litB? : Option (Ty ι) :=
+          (direct?.bind fun l => if representsClause G [l] litC then some [l] else none).orElse fun _ =>
+            pool.find? (representsClause G · litC)
+        let tryLit : SearchM G (ProgramCertificates.Evidence ι) := match litB? with
+          | some B => coerce G images aliases (leaf B litR) A
+          | none => failure
+        tryLit.orElse fun _ => match pool.find? (representsClause G · famC) with
+          | some B => coerce G images aliases (leaf B famR) A
+          | none => failure
     match t with
     | .var i => return (SearchM.lift (CheckResult.fromOption Γ[i]?)).bind fun B => coerce G images aliases (leaf B .var) A
-    | .nul | .undef | .tru | .fls =>
-      let r := match t with | .nul => Rule.nul | .undef => .undef | .tru => .tru | _ => .fls
-      return (A :: pool).findSearch? fun B =>
-        let r := if expand G B = [.boolLit true] && t == .tru then Rule.truLit
-          else if expand G B = [.boolLit false] && t == .fls then Rule.flsLit else r
-        (checkTreeS G images (leaf B r)).bind fun _ => coerce G images aliases (leaf B r) A
+    | .nul =>
+      if representsClause G A .nul then return pure (leaf A .nul)
+      return match pool.find? (representsClause G · .nul) with
+        | some B => coerce G images aliases (leaf B .nul) A
+        | none => failure
+    | .undef =>
+      if representsClause G A .undef then return pure (leaf A .undef)
+      return match pool.find? (representsClause G · .undef) with
+        | some B => coerce G images aliases (leaf B .undef) A
+        | none => failure
+    | .tru => return tryLitOrFam (.boolLit true) .truLit .bool .tru none
+    | .fls => return tryLitOrFam (.boolLit false) .flsLit .bool .fls none
     -- A number has one rule: its own singleton. Reaching `number`, or any
     -- union above it, is the coercion's job, exactly as for a boolean literal.
-    | .num _ =>
+    | .num b =>
       -- Its own singleton where the claim names one, the family where it does
       -- not: a literal claimed at `number` has no singleton label to coerce
       -- from, exactly as a Boolean claimed at `boolean` has none.
-      return (A :: pool).findSearch? fun B =>
-        if checkTreeUsing G images (leaf B .numLit) then coerce G images aliases (leaf B .numLit) A
-        else if checkTreeUsing G images (leaf B .num) then coerce G images aliases (leaf B .num) A
-        else none
-    | .str _ =>
-      return (A :: pool).findSearch? fun B =>
-        if checkTreeUsing G images (leaf B .strLit) then coerce G images aliases (leaf B .strLit) A
-        else if checkTreeUsing G images (leaf B .str) then coerce G images aliases (leaf B .str) A
-        else none
-    | .bigint _ =>
-      return (A :: pool).findSearch? fun B =>
-        if checkTreeUsing G images (leaf B .bigintLit) then coerce G images aliases (leaf B .bigintLit) A
-        else if checkTreeUsing G images (leaf B .bigint) then coerce G images aliases (leaf B .bigint) A
-        else none
+      return tryLitOrFam (.numLit b) .numLit .num .num (G.literal (.num b))
+    | .str s =>
+      return tryLitOrFam (.strLit s) .strLit .str .str (G.literal (.str s))
+    | .bigint i =>
+      return tryLitOrFam (.bigintLit i) .bigintLit .bigint .bigint none
     -- Graph code: its captures at their slots' types, the code the unit's
     -- table checked; the claim or a pool type. A function's (`Rule.funGraph`)
     -- has a fresh bag; with a rest, each variadic signature's spine is at a
@@ -935,7 +970,7 @@ came from a different context. No execution budget is inspected. -/
     -- knowledge at the step establishing it (`call-requires`), in its order.
     | .construct f args =>
       let own := match f with | .var i => (Γ[i]?).toList | _ => []
-      return (keepFirst {} (own ++ pool)).2.toList.findSearch? fun F => do
+      let tryCtor (F : Ty ι) : SearchM G (ProgramCertificates.Evidence ι) := do
         let [.ctors L S _ _ _] := expand G F | none
         let flags := args.map fun a => match a with | .spread _ => true | _ => false
         let candidates : List (CallEffects.MethodArrow (Ty ι) ⊕ CallEffects.MethodRestArrow (Ty ι)) :=
@@ -970,13 +1005,19 @@ came from a different context. No execution budget is inspected. -/
           let sub ← subtypeUsing G images B A
           let e := ProgramCertificates.Evidence.node ⟨Γ,t,B⟩ (.constructRest k partFlags P) (ef :: eas ++ eps)
           (checkTreeS G images e).map fun _ => coerceBy sub e A
+      let (seenOwn, ownArr) := keepFirst {} own
+      return (ownArr.toList.findSearch? tryCtor).orElse fun _ =>
+        (keepFirst seenOwn pool).2.toList.findSearch? tryCtor
     -- `.bind`'s forwarding descriptor: a leaf whose checker reads the saved
     -- slots from the context; the claimed type, or a pool type, is its result.
     | .makeAt (.bound (.var _) (.var _) _) [] [] =>
       return (A :: pool).findSearch? fun F =>
-        if checkTreeUsing G images (leaf F .bindE) then coerce G images aliases (leaf F .bindE) A
-        else if checkTreeUsing G images (leaf F .bindRestE) then coerce G images aliases (leaf F .bindRestE) A
-        else none
+        match expand G F with
+        | [.arrs ..] =>
+          if checkTreeUsing G images (leaf F .bindE) then coerce G images aliases (leaf F .bindE) A
+          else if checkTreeUsing G images (leaf F .bindRestE) then coerce G images aliases (leaf F .bindRestE) A
+          else none
+        | _ => none
     -- A member bound to its host: a leaf whose checker reads the object's type
     -- from the context; the claimed type, or a pool type, is its result.
     | .letE (.readAt k (.var i)) (.makeAt (.bound (.var 0) (.var _) []) [] []) =>
@@ -996,10 +1037,13 @@ came from a different context. No execution budget is inspected. -/
         if j.term == a then some j.type else none
       let variableType := match a with | .var i => (Γ[i]?).toList | _ => []
       let preferred := variableType ++ exactTypes ++ termTypes
-      return (keepFirst {} (preferred ++ pool)).2.toList.findSearch? (fun B => do
+      let tryLet (B : Ty ι) : SearchM G (ProgramCertificates.Evidence ι) := do
         let ea ← recur Γ a B
         let eb ← recur (B :: Γ) b A
-        return ProgramCertificates.Evidence.node ⟨Γ,t,A⟩ .letE [ea,eb])
+        return ProgramCertificates.Evidence.node ⟨Γ,t,A⟩ .letE [ea,eb]
+      let (seenPref, prefArr) := keepFirst {} preferred
+      return (prefArr.toList.findSearch? tryLet).orElse fun _ =>
+        (keepFirst seenPref pool).2.toList.findSearch? tryLet
     | .invoke f recv args =>
       -- A callee read from a slot is tried first at the slot's own type, a
       -- fixed signature of it before its variadic ones (a call of a guard at
@@ -1175,6 +1219,7 @@ came from a different context. No execution budget is inspected. -/
         let ea ← recur Γ a R
         let eb ← recur Γ b B
         (A :: pool).findSearch? fun N =>
+          if !representsClause G N .nul then none else
           let e := ProgramCertificates.Evidence.node ⟨Γ,t,N⟩ r [ea,eb]
           (checkTreeS G images e).bind fun _ => coerce G images aliases e A
       return direct.orElse fun _ => splitReceiver a
@@ -1187,18 +1232,46 @@ came from a different context. No execution budget is inspected. -/
       -- equality; the rule then checks every pair and the result, at the
       -- requested type when it holds the result's kind, else coerced.
       let equality := op == .eq || op == .looseEq
-      let operands := pool.filter fun R => equality || G.plainTy R && !(expand G R).isEmpty &&
+      let okOperand (R : Ty ι) : Bool := equality || G.plainTy R && !(expand G R).isEmpty &&
         (expand G R).all fun c => numberClause c || bigintClause c
           || (op.relational && (ObjectMerge.stringClause c || numericClause c))
           || (op == .add && printableClause c)
-      return operands.findSearch? fun R => do
+      let okPair (R S : Ty ι) : Bool := (operandsResult G op R S).isSome ||
+        decide (EqualityDecided G op R) || decide (EqualityDecided G op S)
+      let operandHints (x : Tm) : List (Ty ι) := match x with
+        | .var i => (Γ[i]?).toList
+        | .readAt .. => (synthesized G Γ x).toList
+        | .num n =>
+          ((G.literal (.num n)).bind fun l => if representsClause G [l] (.numLit n) then some [l] else none).toList ++
+            (pool.find? (representsClause G · .num)).toList
+        | .str s =>
+          ((G.literal (.str s)).bind fun l => if representsClause G [l] (.strLit s) then some [l] else none).toList ++
+            (pool.find? (representsClause G · .str)).toList
+        | .nul => (pool.find? (representsClause G · .nul)).toList
+        | .undef => (pool.find? (representsClause G · .undef)).toList
+        | .tru => (pool.find? (representsClause G · (.boolLit true))).toList ++
+            (pool.find? (representsClause G · .bool)).toList
+        | .fls => (pool.find? (representsClause G · (.boolLit false))).toList ++
+            (pool.find? (representsClause G · .bool)).toList
+        | .bigint n => (pool.find? (representsClause G · (.bigintLit n))).toList ++
+            (pool.find? (representsClause G · .bigint)).toList
+        | _ => []
+      let tryPair (R : Ty ι) (ea : ProgramCertificates.Evidence ι) (S : Ty ι) : SearchM G (ProgramCertificates.Evidence ι) := do
+        let eb ← recur Γ b S
+        (A :: pool).findSearch? fun N =>
+          if !decide (OperatorTypes G op R S N) then none else
+          let e := ProgramCertificates.Evidence.node ⟨Γ,t,N⟩ .arith [ea,eb]
+          (checkTreeS G images e).bind fun _ => coerce G images aliases e A
+      let hintsA := (operandHints a).filter okOperand
+      let hintsB := (operandHints b).filter okOperand
+      let fast := hintsA.findSearch? fun R => do
         let ea ← recur Γ a R
-        (operands.filter fun S => (operandsResult G op R S).isSome ||
-            decide (EqualityDecided G op R) || decide (EqualityDecided G op S)).findSearch? fun S => do
-          let eb ← recur Γ b S
-          (A :: pool).findSearch? fun N =>
-            let e := ProgramCertificates.Evidence.node ⟨Γ,t,N⟩ .arith [ea,eb]
-            (checkTreeS G images e).bind fun _ => coerce G images aliases e A
+        (hintsB.filter (okPair R)).findSearch? (tryPair R ea)
+      return fast.orElse fun _ =>
+        let operands := pool.filter okOperand
+        (hintsA ++ operands).findSearch? fun R => do
+          let ea ← recur Γ a R
+          ((hintsB ++ operands).filter (okPair R)).findSearch? (tryPair R ea)
     -- A literal with spreads: a spine type of any length at some element
     -- type, each plain part at it, and for each spread a pool spine type
     -- whose elements it admits.
@@ -1243,12 +1316,14 @@ came from a different context. No execution budget is inspected. -/
             | none => do
               let B ← positionTy T k
               (A :: pool).findSearch? fun U =>
+                if !representsClause G U .undef then none else
                 let e := ProgramCertificates.Evidence.node ⟨Γ,t,B ++ U⟩ (.elemOpt U) [ea,ei]
                 (checkTreeS G images e).bind fun _ => coerce G images aliases e A
           | _ =>
             match T with
             | ⟨[], [], some E, _, _⟩ =>
               (A :: pool).findSearch? fun U =>
+                if !representsClause G U .undef then none else
                 let e := ProgramCertificates.Evidence.node ⟨Γ,t,E ++ U⟩ (.elemAny U) [ea,ei]
                 (checkTreeS G images e).bind fun _ => coerce G images aliases e A
             | _ => none
@@ -1283,12 +1358,14 @@ came from a different context. No execution budget is inspected. -/
         let [.list _ []] := expand G L | none
         let ea ← recur Γ a L
         (A :: pool).findSearch? fun N =>
+          if !representsClause G N .num then none else
           let e := ProgramCertificates.Evidence.node ⟨Γ,t,N⟩ .len [ea]
           (checkTreeS G images e).bind fun _ => coerce G images aliases e A
       -- A string's own `length`.
       return spine <|> (stringOperands a).findSearch? fun S => do
         let ea ← recur Γ a S
         (A :: pool).findSearch? fun N =>
+          if !representsClause G N .num then none else
           let e := ProgramCertificates.Evidence.node ⟨Γ,t,N⟩ .lenStr [ea]
           (checkTreeS G images e).bind fun _ => coerce G images aliases e A
     | .merge d a b =>
@@ -1378,14 +1455,35 @@ came from a different context. No execution budget is inspected. -/
           pure (.node ⟨Γ,.ite c t e,A⟩ .ifBool [pc,pt,pe])
     | _ => return none
 
+/-- Precomputed graph-level part of `vocabulary G labels`: the deduplicated
+singleton labels and clause operands, reusable across a unit's main graph and
+nested code requests without rescanning `G`. -/
+structure VocabularyBase (ι : Type) [BEq ι] [Hashable ι] where
+  headSeen : Std.HashSet (Ty ι)
+  head : Array (Ty ι)
+  ops : Array (Ty ι)
+  baseList : List (Ty ι)
+
+@[nospecialize] def vocabularyBase [DecidableEq ι] [Hashable ι] [Instantiates ι] (G : NormalGraph ι)
+    (labels : List ι) : VocabularyBase ι :=
+  let (headSeen, head) := keepFirst {} ([] :: labels.map fun i => [i])
+  let (_, ops) := keepFirst headSeen (labels.flatMap (fun i => (G i).flatMap Clause.operands))
+  { headSeen, head, ops, baseList := (head ++ ops).toList }
+
+@[nospecialize] def vocabularyFrom [DecidableEq ι] [Hashable ι] [Instantiates ι]
+    (base : VocabularyBase ι) (claims : List (PointClaim ι)) (hints : List (Ty ι)) : List (Ty ι) :=
+  let (_, mid) := keepFirst base.headSeen (hints ++ claims.flatMap (fun c => c.type :: c.context))
+  if mid.isEmpty then base.baseList
+  else
+    let midSet : Std.HashSet (Ty ι) := mid.foldl (·.insert ·) {}
+    (base.head ++ mid ++ base.ops.filter (!midSet.contains ·)).toList
+
 /-- Gather graph labels, every operand of their clauses and supplied union
 types. Hints may add intermediate types; they cannot change claims or bypass
 evidence checking. -/
 @[nospecialize] def vocabulary [DecidableEq ι] [Hashable ι] [Instantiates ι] (G : NormalGraph ι) (labels : List ι)
     (claims : List (PointClaim ι)) (hints : List (Ty ι)) : List (Ty ι) :=
-  (keepFirst {} ([] :: (labels.map fun i => [i]) ++ hints ++
-    claims.flatMap (fun c => c.type :: c.context) ++
-    labels.flatMap (fun i => (G i).flatMap Clause.operands))).2.toList
+  vocabularyFrom (vocabularyBase G labels) claims hints
 
 inductive Failure (ι : Type) where
   | claimCount

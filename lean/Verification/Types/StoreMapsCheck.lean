@@ -105,96 +105,108 @@ def clausePrint : Clause Nat → UInt64
 @[nospecialize] def shapePrint (d : Shape) : UInt64 :=
   hash (d.2.1, d.2.2.1, d.2.2.2.map clausePrint)
 
+/-- Interner mapping each distinct `Shape` across both graphs to a compact `Nat`
+ID, so depth-two equality (`sameDeepKey`) compares integers instead of full
+clause skeletons with method signatures. Untrusted: only `checkMap` decides
+acceptance. -/
+structure ShapeInterner where
+  byPrint : Std.HashMap UInt64 (List (Shape × Nat)) := {}
+  nextId : Nat := 0
+
+def ShapeInterner.intern (interner : ShapeInterner) (s : Shape) : Nat × ShapeInterner :=
+  let p := shapePrint s
+  let bucket := interner.byPrint.getD p []
+  match bucket.find? (fun (s', _) => decide (s' = s)) with
+  | some (_, id) => (id, interner)
+  | none =>
+    let id := interner.nextId
+    (id, { byPrint := interner.byPrint.insert p ((s, id) :: bucket), nextId := id + 1 })
+
 /-- A depth-two signature of a row, for untrusted union pairing:
-its fingerprint, its exact shape, and its distinct operand members' exact
-shapes bucketed by `shapePrint`. Equivalent to `sameDeepShape` while running
-in O(k) per comparison. -/
+its fingerprint, its interned shape ID, and its distinct operand members'
+sorted interned shape IDs. Equivalent to `sameDeepShape` while running
+in O(k) integer comparisons per pair. -/
 structure DeepKey where
   fp : UInt64
-  shape : Shape
-  prints : List UInt64
-  members : Std.HashMap UInt64 (List Shape)
+  shapeId : Nat
+  memberIds : Array Nat
 
-/-- Cache of `(shapeKey, shapePrint)` and `DeepKey` per label, threaded across
-one graph's proposal worklist so each label's shape, fingerprint and depth-two
-signature are computed at most once. Untrusted: only `checkMap` decides
-acceptance. -/
+/-- Cache of interned shape IDs and `DeepKey` per label, threaded across
+one graph's proposal worklist so each label's shape and depth-two signature
+are computed at most once. Untrusted: only `checkMap` decides acceptance. -/
 structure ShapeCache (α : Type) [BEq α] [Hashable α] where
-  shapes : Std.HashMap α (Shape × UInt64) := {}
+  shapes : Std.HashMap α Nat := {}
   deeps : Std.HashMap α DeepKey := {}
 
-@[nospecialize] def getShape {α : Type} [BEq α] [Hashable α] (G : NormalGraph α)
-    (c : ShapeCache α) (i : α) : (Shape × UInt64) × ShapeCache α :=
+@[nospecialize] def getShapeId {α : Type} [BEq α] [Hashable α] (G : NormalGraph α)
+    (c : ShapeCache α) (interner : ShapeInterner) (i : α) : Nat × ShapeCache α × ShapeInterner :=
   match c.shapes.get? i with
-  | some s => (s, c)
+  | some id => (id, c, interner)
   | none =>
-    let s := shapeKey G i
-    let sp := (s, shapePrint s)
-    (sp, { c with shapes := c.shapes.insert i sp })
+    let (id, interner') := interner.intern (shapeKey G i)
+    (id, { c with shapes := c.shapes.insert i id }, interner')
 
 @[nospecialize] def getDeep {α : Type} [BEq α] [Hashable α] (G : NormalGraph α)
-    (c : ShapeCache α) (i : α) : DeepKey × ShapeCache α :=
+    (c : ShapeCache α) (interner : ShapeInterner) (i : α) : DeepKey × ShapeCache α × ShapeInterner :=
   match c.deeps.get? i with
-  | some d => (d, c)
+  | some d => (d, c, interner)
   | none =>
-    let ((sh, shp), c) := getShape G c i
+    let (sid, c, interner) := getShapeId G c interner i
     let distinct : Std.HashSet α := (G.rows i).foldl (fun acc cl =>
       cl.operands.foldl (fun acc S => S.foldl (fun s l => s.insert l) acc) acc) {}
-    let (members, c) := distinct.fold (fun (acc : Std.HashMap UInt64 (List Shape) × ShapeCache α) l =>
-      let ((ls, p), c') := getShape G acc.2 l
-      let bucket := acc.1.getD p []
-      if bucket.contains ls then (acc.1, c')
-      else (acc.1.insert p (ls :: bucket), c')) ({}, c)
-    let prints := members.keys.mergeSort (· ≤ ·)
-    let key : DeepKey := { fp := hash (shp, prints), shape := sh, prints, members }
-    (key, { c with deeps := c.deeps.insert i key })
+    let (idSet, c, interner) := distinct.fold (fun (acc : Std.HashSet Nat × ShapeCache α × ShapeInterner) l =>
+      let (lid, c', interner') := getShapeId G acc.2.1 acc.2.2 l
+      (acc.1.insert lid, c', interner')) ({}, c, interner)
+    let memberIds := idSet.toArray.qsort (· < ·)
+    let key : DeepKey := { fp := hash (sid, memberIds), shapeId := sid, memberIds }
+    (key, { c with deeps := c.deeps.insert i key }, interner)
 
 @[nospecialize] def sameDeepKey (d d' : DeepKey) : Bool :=
-  d.fp == d'.fp && d.prints == d'.prints && decide (d.shape = d'.shape) &&
-    d.prints.all fun p =>
-      let b := d.members.getD p []
-      let b' := d'.members.getD p []
-      b.length == b'.length && b.all (fun s => b'.contains s) && b'.all (fun s => b.contains s)
+  d.fp == d'.fp && d.shapeId == d'.shapeId && d.memberIds == d'.memberIds
 
 /-- Pairs of a union's unmapped members with an image union's, using cached
 depth-two keys: skips any member already mapped in `mp` so large shared unions
 (such as AST node unions) are paired once instead of on every field reference. -/
 @[nospecialize] def pairUnionCached (G : NormalGraph ι) (H : NormalGraph κ)
-    (mp : Std.HashMap ι κ) (cG : ShapeCache ι) (cH : ShapeCache κ) (S : List ι) (S' : List κ) :
-    List (ι × κ) × ShapeCache ι × ShapeCache κ :=
+    (mp : Std.HashMap ι κ) (cG : ShapeCache ι) (cH : ShapeCache κ) (interner : ShapeInterner)
+    (S : List ι) (S' : List κ) :
+    List (ι × κ) × ShapeCache ι × ShapeCache κ × ShapeInterner :=
   match S, S' with
-  | [j], [j'] => if mp.contains j then ([], cG, cH) else ([(j, j')], cG, cH)
+  | [j], [j'] => if mp.contains j then ([], cG, cH, interner) else ([(j, j')], cG, cH, interner)
   | _, _ =>
     let unmapped := S.filter fun j => !mp.contains j
-    if unmapped.isEmpty then ([], cG, cH)
+    if unmapped.isEmpty then ([], cG, cH, interner)
     else
       let used : Std.HashSet κ := S.foldl (fun acc j =>
         match mp.get? j with | some j' => acc.insert j' | none => acc) {}
       let avail := S'.filter fun j' => !used.contains j'
       let target := if avail.isEmpty then S' else avail
-      let (buckets, cH) := target.reverse.foldl (fun (acc : Std.HashMap UInt64 (List (κ × DeepKey)) × ShapeCache κ) j' =>
-        let (d, cH') := getDeep H acc.2 j'
-        (acc.1.insert d.fp ((j', d) :: acc.1.getD d.fp []), cH')) ({}, cH)
-      let (pairs, _, cG) := unmapped.foldl (fun (acc : List (ι × κ) × Std.HashMap UInt64 (List (κ × DeepKey)) × ShapeCache ι) j =>
-        let (d, cG') := getDeep G acc.2.2 j
-        let bucket := acc.2.1.getD d.fp []
-        match bucket.find? (fun (_, d') => sameDeepKey d d') with
-        | some (j', _) => ((j, j') :: acc.1, acc.2.1.insert d.fp (bucket.eraseP (·.1 == j')), cG')
-        | none => (acc.1, acc.2.1, cG')) ([], buckets, cG)
-      (pairs, cG, cH)
+      let (buckets, cH, interner) := target.reverse.foldl
+        (fun (acc : Std.HashMap UInt64 (List (κ × DeepKey)) × ShapeCache κ × ShapeInterner) j' =>
+          let (d, cH', interner') := getDeep H acc.2.1 acc.2.2 j'
+          (acc.1.insert d.fp ((j', d) :: acc.1.getD d.fp []), cH', interner')) ({}, cH, interner)
+      let (pairs, _, cG, interner) := unmapped.foldl
+        (fun (acc : List (ι × κ) × Std.HashMap UInt64 (List (κ × DeepKey)) × ShapeCache ι × ShapeInterner) j =>
+          let (d, cG', interner') := getDeep G acc.2.2.1 acc.2.2.2 j
+          let bucket := acc.2.1.getD d.fp []
+          match bucket.find? (fun (_, d') => sameDeepKey d d') with
+          | some (j', _) => ((j, j') :: acc.1, acc.2.1.insert d.fp (bucket.eraseP (·.1 == j')), cG', interner')
+          | none => (acc.1, acc.2.1, cG', interner')) ([], buckets, cG, interner)
+      (pairs, cG, cH, interner)
 
 /-- Pairs of a union's members with an image union's (stateless entry point). -/
 @[nospecialize] def pairUnion (G : NormalGraph ι) (H : NormalGraph κ) (S : List ι) (S' : List κ) :
     List (ι × κ) :=
-  (pairUnionCached G H {} {} {} S S').1
+  (pairUnionCached G H {} {} {} {} S S').1
 
 /-- Pairs of related operand lists, position by position, threading shape caches. -/
 @[nospecialize] def pairOpsCached (G : NormalGraph ι) (H : NormalGraph κ)
-    (mp : Std.HashMap ι κ) (cG : ShapeCache ι) (cH : ShapeCache κ) (ops : List (List ι)) (ops' : List (List κ)) :
-    List (ι × κ) × ShapeCache ι × ShapeCache κ :=
-  (ops.zip ops').foldl (fun (acc : List (ι × κ) × ShapeCache ι × ShapeCache κ) (S, S') =>
-    let (ps, cG', cH') := pairUnionCached G H mp acc.2.1 acc.2.2 S S'
-    (ps ++ acc.1, cG', cH')) ([], cG, cH)
+    (mp : Std.HashMap ι κ) (cG : ShapeCache ι) (cH : ShapeCache κ) (interner : ShapeInterner)
+    (ops : List (List ι)) (ops' : List (List κ)) :
+    List (ι × κ) × ShapeCache ι × ShapeCache κ × ShapeInterner :=
+  (ops.zip ops').foldl (fun (acc : List (ι × κ) × ShapeCache ι × ShapeCache κ × ShapeInterner) (S, S') =>
+    let (ps, cG', cH', interner') := pairUnionCached G H mp acc.2.1 acc.2.2.1 acc.2.2.2 S S'
+    (ps ++ acc.1, cG', cH', interner')) ([], cG, cH, interner)
 
 /-- A clause with its keyed conjunctions in key order (its fields, views,
 optional fields and methods, a dictionary's index views and cells), so two
@@ -216,44 +228,47 @@ where
 clause of its skeleton, or else of its skeleton in key order, their
 operands then paired in key order. -/
 @[nospecialize] def pairClausesCached (G : NormalGraph ι) (H : NormalGraph κ)
-    (mp : Std.HashMap ι κ) (cG : ShapeCache ι) (cH : ShapeCache κ) (L : List (Clause (List ι))) (L' : List (Clause (List κ))) :
-    List (ι × κ) × ShapeCache ι × ShapeCache κ :=
-  L.foldl (fun (acc : List (ι × κ) × ShapeCache ι × ShapeCache κ) c =>
+    (mp : Std.HashMap ι κ) (cG : ShapeCache ι) (cH : ShapeCache κ) (interner : ShapeInterner)
+    (L : List (Clause (List ι))) (L' : List (Clause (List κ))) :
+    List (ι × κ) × ShapeCache ι × ShapeCache κ × ShapeInterner :=
+  L.foldl (fun (acc : List (ι × κ) × ShapeCache ι × ShapeCache κ × ShapeInterner) c =>
     let sk := skeleton c
     match L'.find? (fun c' => decide (skeleton c' = sk)) with
     | some c' =>
-      let (ps, cG', cH') := pairOpsCached G H mp acc.2.1 acc.2.2 c.operands c'.operands
-      (ps ++ acc.1, cG', cH')
+      let (ps, cG', cH', interner') := pairOpsCached G H mp acc.2.1 acc.2.2.1 acc.2.2.2 c.operands c'.operands
+      (ps ++ acc.1, cG', cH', interner')
     | none =>
       let ck := keyOrder c
       let skk := skeleton ck
       match L'.find? (fun c' => decide (skeleton (keyOrder c') = skk)) with
       | some c' =>
-        let (ps, cG', cH') := pairOpsCached G H mp acc.2.1 acc.2.2 ck.operands (keyOrder c').operands
-        (ps ++ acc.1, cG', cH')
-      | none => acc) ([], cG, cH)
+        let (ps, cG', cH', interner') :=
+          pairOpsCached G H mp acc.2.1 acc.2.2.1 acc.2.2.2 ck.operands (keyOrder c').operands
+        (ps ++ acc.1, cG', cH', interner')
+      | none => acc) ([], cG, cH, interner)
 
 /-- The pairs a label pair's rows give, threading shape caches and skipping
 already-mapped labels. -/
 @[nospecialize] def childPairsCached (G : NormalGraph ι) (H : NormalGraph κ)
-    (mp : Std.HashMap ι κ) (cG : ShapeCache ι) (cH : ShapeCache κ) (i : ι) (i' : κ) :
-    List (ι × κ) × ShapeCache ι × ShapeCache κ :=
-  let (rows, cG, cH) := pairClausesCached G H mp cG cH (G.rows i) (H.rows i')
-  let (meets, cG, cH) := match G.meets i, H.meets i' with
+    (mp : Std.HashMap ι κ) (cG : ShapeCache ι) (cH : ShapeCache κ) (interner : ShapeInterner)
+    (i : ι) (i' : κ) :
+    List (ι × κ) × ShapeCache ι × ShapeCache κ × ShapeInterner :=
+  let (rows, cG, cH, interner) := pairClausesCached G H mp cG cH interner (G.rows i) (H.rows i')
+  let (meets, cG, cH, interner) := match G.meets i, H.meets i' with
     | some (p, cs), some (p', cs') =>
-      let (pcs, cG, cH) := pairClausesCached G H mp cG cH cs cs'
-      let (pm, cG, cH) := pairUnionCached G H mp cG cH (G.meetParams i) (H.meetParams i')
+      let (pcs, cG, cH, interner) := pairClausesCached G H mp cG cH interner cs cs'
+      let (pm, cG, cH, interner) := pairUnionCached G H mp cG cH interner (G.meetParams i) (H.meetParams i')
       let head := if mp.contains p then [] else [(p, p')]
-      (head ++ pcs ++ pm, cG, cH)
-    | _, _ => ([], cG, cH)
-  let (schemes, cG, cH) := match G.schemes i, H.schemes i' with
+      (head ++ pcs ++ pm, cG, cH, interner)
+    | _, _ => ([], cG, cH, interner)
+  let (schemes, cG, cH, interner) := match G.schemes i, H.schemes i' with
     | some s, some s' =>
-      let (po, cG, cH) := pairOpsCached G H mp cG cH (schemeOps s) (schemeOps s')
+      let (po, cG, cH, interner) := pairOpsCached G H mp cG cH interner (schemeOps s) (schemeOps s')
       let raw := s.binders.zip s'.binders ++ (s.bounds.zip s'.bounds).map (fun (b, b') => (b.1, b'.1))
       let bs := raw.filter fun p => !mp.contains p.1
-      (bs ++ po, cG, cH)
-    | _, _ => ([], cG, cH)
-  (rows ++ meets ++ schemes, cG, cH)
+      (bs ++ po, cG, cH, interner)
+    | _, _ => ([], cG, cH, interner)
+  (rows ++ meets ++ schemes, cG, cH, interner)
 
 /-- Commit each unmapped pair in `pairs` into `mp` immediately and return the
 newly committed pairs to expand, so shared unions referenced by many rows are
@@ -265,20 +280,20 @@ paired once instead of once per reference. -/
     else (acc.1.insert p.1 p.2, p :: acc.2)) (mp, [])
 
 @[nospecialize] def proposeGo (G : NormalGraph ι) (H : NormalGraph κ) :
-    Nat → List (ι × κ) → Std.HashMap ι κ → ShapeCache ι → ShapeCache κ → Std.HashMap ι κ
-  | _, [], mp, _, _ => mp
-  | 0, _, mp, _, _ => mp
-  | fuel + 1, (i, i') :: rest, mp, cG, cH =>
-    let (kids, cG', cH') := childPairsCached G H mp cG cH i i'
+    Nat → List (ι × κ) → Std.HashMap ι κ → ShapeCache ι → ShapeCache κ → ShapeInterner → Std.HashMap ι κ
+  | _, [], mp, _, _, _ => mp
+  | 0, _, mp, _, _, _ => mp
+  | fuel + 1, (i, i') :: rest, mp, cG, cH, interner =>
+    let (kids, cG', cH', interner') := childPairsCached G H mp cG cH interner i i'
     let (mp', added) := enqueuePairs mp kids
-    proposeGo G H fuel (added ++ rest) mp' cG' cH'
+    proposeGo G H fuel (added ++ rest) mp' cG' cH' interner'
 
 /-- The proposal's worklist: commits each unmapped pair into `mp` on enqueue
-and expands its rows' pairs, caching row shapes per label. -/
+and expands its rows' pairs, caching interned row shapes per label. -/
 @[nospecialize] def propose (G : NormalGraph ι) (H : NormalGraph κ)
     (fuel : Nat) (pairs : List (ι × κ)) (mp : Std.HashMap ι κ) : Std.HashMap ι κ :=
   let (mp₀, init) := enqueuePairs mp pairs
-  proposeGo G H fuel init.reverse mp₀ {} {}
+  proposeGo G H fuel init.reverse mp₀ {} {} {}
 
 /-! ## The check -/
 

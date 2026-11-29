@@ -40,7 +40,8 @@ def FilePlans.lackingAt (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Opti
     | .error _ => []
     | .ok (e, next) =>
     let (rendered, next) := ExpressionClaims.renderKnownUsing G I labels (StoreView.valid r.types) r.nodePlans next
-    let pool := CertificateProducer.vocabulary G labels r.claims r.inputs
+    let vocabBase := CertificateProducer.vocabularyBase G labels
+    let pool := CertificateProducer.vocabularyFrom vocabBase r.claims r.inputs
     let line := given.bind fun m => m.get? (f.fr.unitId i)
     let main : GivenHeads _ := match line with
       | some l => match (l.getObjVal? "graph").bind (GivenHeads.fromJson r.program.length) with
@@ -60,7 +61,7 @@ def FilePlans.lackingAt (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Opti
       else if !RequestJson.asyncAdmits q.async eff then refuse (.refused "an async footprint")
       else
       let codeBound := ProgramTyping.codeBound q.entry
-      let codePool := CertificateProducer.vocabulary G labels rq.claims rq.inputs
+      let codePool := CertificateProducer.vocabularyFrom vocabBase rq.claims rq.inputs
       let codeGiven : GivenHeads _ := match line with
         | some l => match (l.getObjVal? "codes").bind fun cs => do
             let arr ← cs.getArr?

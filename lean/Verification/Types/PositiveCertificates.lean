@@ -555,8 +555,16 @@ serves; lookups compare by equality within the bucket (`ClauseIndex.has_of`). -/
   let operands (a : List (Stored (List ι))) (r : List (List (Stored (List ι)))) (v : List (PropKey × List ι)) :=
     r.foldl (fun h x => mixHash h (fields (Stored.views x))) (mixHash (fields (Stored.views a)) (fields v))
   mixHash (hash c.ctorIdx) (match c with
-    | .refs a r v _ _ _ _ | .dict a r v _ _ _ _ _ _ => operands a r v
-    | .callable a r _ _ _ => operands a r []
+    | .refs a r v opt m bnd st =>
+      mixHash (operands a r v)
+        (mixHash (hash opt.length) (mixHash (hash m.length) (mixHash (hash bnd.length) (hash st.length))))
+    | .dict a r v ix opt m bnd cs st =>
+      mixHash (operands a r v)
+        (mixHash (hash ix.length) (mixHash (hash opt.length)
+          (mixHash (hash m.length) (mixHash (hash bnd.length) (mixHash (hash cs.length) (hash st.length))))))
+    | .callable a r L S m =>
+      mixHash (operands a r []) (mixHash (hash L.length) (mixHash (hash S.length) (hash m.length)))
+    | .arrs L S => mixHash (hash L.length) (hash S.length)
     | .numLit b => hash b
     | .strLit v => hash v
     | .boolLit b => hash b

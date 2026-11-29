@@ -327,6 +327,9 @@ structure Walk where
 
 abbrev W := StateT Walk Compiler
 
+/-- `withinM` lifted to the walk monad `W`. -/
+def withinW (C A : Ty Tree) : W Bool := StateT.lift (withinM C A)
+
 /-- The walk records what ends narrowed paths. -/
 def ends (x : PathEnd) : W Unit := modify fun w => { w with pathEnds := x :: w.pathEnds }
 
@@ -367,16 +370,20 @@ def surviving (env : Env) (xs : List PathEnd) : List ((String × List PropKey) �
     | .frame Φ => frameKeeps Φ path
 
 /-- Sorted labels, retaining each label once in the sorted traversal. -/
-def norm (A : Ty Tree) : Ty Tree := Id.run do
-  let mut seen : Std.HashSet Tree := {}
-  let mut out : Array Tree := #[]
-  for a in A.mergeSort Labels.le do
-    if !seen.contains a then
-      seen := seen.insert a
-      out := out.push a
-  return out.toList
+def norm (A : Ty Tree) : Ty Tree :=
+  match A with
+  | [] => []
+  | [a] => [a]
+  | _ => Id.run do
+    let mut seen : Std.HashSet Tree := {}
+    let mut out : Array Tree := #[]
+    for a in A.mergeSort Labels.le do
+      if !seen.contains a then
+        seen := seen.insert a
+        out := out.push a
+    return out.toList
 
-def graphNow : Compiler (PositiveGraphs.NormalGraph Tree) := return SourceTypes.graph (← table)
+def graphNow : Compiler (PositiveGraphs.NormalGraph Tree) := currentGraph
 
 def prim (c : PositiveNormalization.Clause (Ty Tree)) : Compiler (Ty Tree) :=
   return [← lower (SourceTypes.use c)]
@@ -557,9 +564,11 @@ def excludeNumbers (tags : List Tag) (A : Ty Tree) : Compiler (Ty Tree) := do
 /-- The union of two types, a member of `B` within `A` already stated by
 `A`: one label for one meaning where the two state it twice. -/
 def joinTy (A B : Ty Tree) : Compiler (Ty Tree) := do
-  let T ← table
   -- (a label `A` holds is within `A`, by reflexivity, without the comparison)
-  return norm (A ++ B.filter fun b => !(A.contains b || within T [b] A))
+  let extra ← B.filterM fun b => do
+    if A.contains b then return false
+    return !(← withinM [b] A)
+  return norm (A ++ extra)
 
 def nonNullish (A : Ty Tree) : Compiler (Ty Tree) := slice A .isNullish false
 
@@ -567,9 +576,8 @@ def nonNullish (A : Ty Tree) : Compiler (Ty Tree) := slice A .isNullish false
 of type `A`: `A` where it is within `D`; else the members of `D` some member
 of `A` is within, `D` where none is (an assignment's narrowing). -/
 def assigned (D A : Ty Tree) : Compiler (Ty Tree) := do
-  let T ← table
-  if !A.isEmpty && within T A D then return A
-  let kept := D.filter fun d => A.any fun a => within T [a] [d]
+  if !A.isEmpty && (← withinM A D) then return A
+  let kept ← D.filterM fun d => A.anyM fun a => withinM [a] [d]
   return if kept.isEmpty then D else kept
 
 /-- The type an annotated declaration at `D` holds from an initializer of
@@ -579,14 +587,15 @@ where it is made: it is never held at the exact type of the spine it was
 initialized from, which another alias may grow or write). -/
 def declaredAt (D A : Ty Tree) : Compiler (Ty Tree) := do
   let G ← graphNow
-  let T ← table
   let (prims, objs) := A.partition fun a =>
     (shapeOf G a).isSome || !(BranchRefinement.tagSlice G [a] .isNullish true).isEmpty ||
       !(ProgramTyping.callSigs G [a]).isEmpty ||
       (match PositiveRules.expand G [a] with | [.ctors ..] => true | _ => false)
   if objs.isEmpty then return ← assigned D A
   -- (a member of `D` the actual holds itself is kept, by reflexivity)
-  let kept := D.filter fun d => objs.contains d || objs.any fun a => within T [a] [d]
+  let kept ← D.filterM fun d => do
+    if objs.contains d then return true
+    objs.anyM fun a => withinM [a] [d]
   if kept.isEmpty then return ← assigned D A
   let ps ← if prims.isEmpty then pure [] else assigned D prims
   return norm (ps ++ kept)
@@ -621,6 +630,17 @@ def readRefusal (m : String) : String :=
 def callRefusal (m : String) : String :=
   if m.startsWith refusalMark then m else refusalMark ++ "call: " ++ m
 
+/-- Whether a record's stored field list has no repeated key. -/
+private def noDupFieldKeys (fs : List (Stored (Ty Tree))) : Bool :=
+  match fs with
+  | [] | [_] => true
+  | _ => Id.run do
+    let mut seen : Std.HashSet PropKey := {}
+    for (k, _, _) in fs do
+      if seen.contains k then return false
+      seen := seen.insert k
+    return true
+
 /-- Union members for a read, as `ProgramTyping.members`. A record with
 no repeated invariant key has no pair for `litClash` to exclude; checking
 its keys first avoids expanding a large tag set merely to compare it with
@@ -630,8 +650,7 @@ def readMembers (G : PositiveGraphs.NormalGraph Tree) (A : Ty Tree) : Ty Tree :=
     match G l with
     | [c] => match ProgramTyping.recordFields c with
       | some fs =>
-        let keys := fs.map (·.1)
-        if keys.eraseDups.length == keys.length then [l] else ProgramTyping.labelMembers G l
+        if noDupFieldKeys fs then [l] else ProgramTyping.labelMembers G l
       | none => ProgramTyping.labelMembers G l
     | _ => ProgramTyping.labelMembers G l
 
@@ -670,6 +689,23 @@ the read rule finds no contract stating is the unit's refusal there
 def readField (vars : List (String × Ty Tree)) (A : Ty Tree) (fld : PropKey) : Compiler (Ty Tree) := do
   if A.isEmpty then return []
   let G ← graphNow
+  -- Fast path for a single plain record label with distinct stored keys:
+  -- one row lookup avoids repeated `present`/`shapeArms`/`boundOf`/`readCell` expansions.
+  if let [l] := A then
+    if fld != lengthKey && G.plain l then
+      if let [.refs fs [] vs os _ _ _] := G l then
+        if noDupFieldKeys fs then
+          match (Stored.views fs).lookup fld, vs.lookup fld, (os.find? (·.key == fld)).map (·.type) with
+          | some B, _, _ =>
+            recordMember [l] fld
+            return norm B
+          | none, some B, _ =>
+            recordMember [l] fld
+            return norm B
+          | none, none, some E =>
+            recordMember [l] fld
+            return norm (E ++ [Labels.undef])
+          | none, none, none => pure ()
   -- A nullish receiver throws before its member is read: the read is of the
   -- others (`nullishSplit`, the lowering's read, Atoms.lean:599-618).
   -- Union elimination drops contradictory duplicate discriminants
@@ -878,26 +914,26 @@ def narrowTargetWith (env : Env) (target : Expr) (slice : Ty Tree → Compiler (
     if let some f := path.getLast? then
       if path.length > 1 then
         env ← narrowPath env root path.dropLast fun P => do
-          let mut kept : Ty Tree := []
+          let mut kept : Array Tree := #[]
           for l in P do
             let keep ← tryCatch (do
                 let B ← readField env.vars [l] f
                 let B ← slice B
                 return !B.isEmpty && !(← disjoint B)) fun _ => pure true
-            if keep then kept := kept ++ [l]
-          return kept
+            if keep then kept := kept.push l
+          return kept.toList
     -- Successive tests share the path's accumulated contents: an arm
     -- disjoint from them is impossible (`contents_meet`).
     if let [f] := path then
-      let mut kept : Ty Tree := []
+      let mut kept : Array Tree := #[]
       for l in A do
         let keep ← tryCatch (do
             let B ← readField env.vars [l] f
             let B ← slice B
             return !B.isEmpty && !(← disjoint B)) fun _ => pure true
-        if keep then kept := kept ++ [l]
+        if keep then kept := kept.push l
       -- (none of them: the binding holds no value there)
-      env := { env with vars := upd env.vars root kept }
+      env := { env with vars := upd env.vars root kept.toList }
     return env
   | none => return env
 
@@ -924,17 +960,18 @@ partial def narrowTarget (env : Env) (target : Expr) (tag : Tag) (q : Bool) (lit
 /-- A binding narrowed to a promised type `R`: its members within
 `R`, else `R` (a type guard's true arm, an assertion's normal return). -/
 def narrowTo (env : Env) (target : Expr) (R : Ty Tree) : Compiler Env := do
-  let T ← table
-  let at_ (A : Ty Tree) : Ty Tree :=
+  let at_ (A : Ty Tree) : Compiler (Ty Tree) := do
     -- (a member `R` holds itself is within `R`, by reflexivity)
-    let kept := A.filter fun a => R.contains a || within T [a] R
-    if kept.isEmpty then R else kept
+    let kept ← A.filterM fun a => do
+      if R.contains a then return true
+      withinM [a] R
+    return if kept.isEmpty then R else kept
   match memberPath target with
   | some (root, []) =>
     let some A := env.vars.lookup root | return env
-    return { env with vars := upd env.vars root (at_ A) }
+    return { env with vars := upd env.vars root (← at_ A) }
   -- A guard's actual a member path (`isX(a.b)`): the path so narrowed.
-  | some (root, path) => narrowPath env root path fun A => pure (at_ A)
+  | some (root, path) => narrowPath env root path at_
   | _ => return env
 
 /-- The one role a list of declared roles states, `field` for none, and
@@ -2444,9 +2481,8 @@ to the literal: whether it is (the producer's `closure_offer`,
 closure_offers.ml:51-59). -/
 def offerSig (n : String) (s : CallEffects.Arrow (Ty Tree)) : W Bool := do
   let some (_, sp, own) := (← get).closureConsts.find? (·.1 == n) | return false
-  let T ← StateT.lift table
   if s.arguments.length ≤ own.length then return false
-  if !(← get).force.contains "offers" && !((s.arguments.take own.length).zip own).all fun (D, Q) => within T D Q then return false
+  if !(← get).force.contains "offers" && !(← ((s.arguments.take own.length).zip own).allM fun (D, Q) => withinW D Q) then return false
   modify fun w => { w with offered := if w.offered.contains (sp, s) then w.offered else w.offered ++ [(sp, s)] }
   return true
 
@@ -2458,15 +2494,14 @@ closure_offers.ml:51-59, from expression_values.ml:58-62 and
 expression_calls.ml:309-313). -/
 def offerUse (n : String) (P : Ty Tree) : W Unit := do
   let some (_, sp, own) := (← get).closureConsts.find? (·.1 == n) | return
-  let T ← StateT.lift table
-  let G := SourceTypes.graph T
+  let G ← StateT.lift graphNow
   match ProgramTyping.callSigs G P, ProgramTyping.restSigs G P with
   | [s], [] => let _ ← offerSig n s
   | [], [r] =>
     -- One variadic signature of an element rest binding at least as many
     -- fixed parameters.
     if (PositiveRules.restElem G r.arguments.2).isNone || r.arguments.1.length < own.length then return
-    if !(← get).force.contains "offers" && !((r.arguments.1.take own.length).zip own).all fun (D, Q) => within T D Q then return
+    if !(← get).force.contains "offers" && !(← ((r.arguments.1.take own.length).zip own).allM fun (D, Q) => withinW D Q) then return
     modify fun w => { w with restOffered := if w.restOffered.contains (sp, r) then w.restOffered else w.restOffered ++ [(sp, r)] }
   | _, _ => return
 
@@ -2751,7 +2786,7 @@ partial def fit (P : Ty Tree) (x : Expr) (A : Option (Ty Tree)) : W (Option (Ty 
       let [.list t []] := PositiveRules.expand G S | continue
       if !t.required.isEmpty then continue
       let O ← StateT.lift (arrayObject S)
-      if within (← StateT.lift table) O [l] then return ← record x (.ok [l])
+      if ← withinW O [l] then return ← record x (.ok [l])
     return A
   | .lambda _ _ [] _ _ false _ none _ _ _ _ =>
     -- A function literal walked with no expected type (a field of an
@@ -2789,11 +2824,11 @@ partial def fit (P : Ty Tree) (x : Expr) (A : Option (Ty Tree)) : W (Option (Ty 
           for (k, y) in names.zip es do
             let D := ((Stored.views first).lookup k).getD index
             let some B ← fit D y ((w.exprs.get? y.span).bind (·.2.toOption)) | ok := false; break
-            if !within (← StateT.lift table) B D then ok := false; break
+            if !(← withinW B D) then ok := false; break
             fields := fields ++ [(k, .field, D)]
           if ok then
             let R ← StateT.lift (prim (.dict fields [] vs ix (os.filter fun o => !names.contains o.key) [] bs cells st))
-            if within (← StateT.lift table) R [l] then return ← record x (.ok R)
+            if ← withinW R [l] then return ← record x (.ok R)
           continue
       -- An instance's prototype key (`[[proto]]`), which the declared
       -- instance type does not name, at its walked type.
@@ -2819,7 +2854,9 @@ partial def fit (P : Ty Tree) (x : Expr) (A : Option (Ty Tree)) : W (Option (Ty 
         let scheme := match y, D with
           | .lambda _ _ (_ :: _) .., [d] => (G.schemes d).isSome
           | _, _ => false
-        fields := fields ++ [(k, if scheme || within (← StateT.lift table) B D then D else B)]
+        let fieldTy ← if scheme then pure D else do
+          if ← withinW B D then pure D else pure B
+        fields := fields ++ [(k, fieldTy)]
         own := own ++ [(k, B)]
       if !ok then continue
       -- Each field at the expected one, else at the value's own type (a
@@ -2839,9 +2876,9 @@ partial def fit (P : Ty Tree) (x : Expr) (A : Option (Ty Tree)) : W (Option (Ty 
                   est.filter names.contains)
               | _ => (withRole .field byField, [], [])
             let R ← prim (.refs fs [] vs [] [] [] st)
-            if !exact && within (← table) R [l] then return some (R, false)
+            if !exact && (← withinM R [l]) then return some (R, false)
             let R ← prim (.refs fs [] vs [] [] [⟨true, names⟩] st)
-            return if within (← table) R [l] then some (R, true) else none) fun _ => pure none)
+            return if ← withinM R [l] then some (R, true) else none) fun _ => pure none)
         if let some (R, _) := R? then return ← record x (.ok R)
     return some A
   | .arrayLit _ es [] =>
@@ -3781,8 +3818,7 @@ def calleeAtCall (c : Callee) (σ : List (Tree × Ty Tree)) (inst : CallEffects.
       -- dense and a sparse array's, is read at the walked receiver's, as the
       -- producer claims the member at the signature the call selects)
       let all := sigs.map rows
-      let T ← table
-      let mine := all.filter fun a => within T c.receiver a.receiver
+      let mine ← all.filterM fun a => withinM c.receiver a.receiver
       return [← lower (SourceTypes.use (.arrs (if mine.isEmpty then all else mine) []))]
 
 /-- The rows a function literal at `span` of no rest binder, guard or
@@ -5606,7 +5642,7 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
     let mut mine := []
     for (a, r) in candidates do
       let σr ← if c.binders.isEmpty then pure c.seed else bindFrom c.seed [(a.receiver, c.receiver)]
-      if within (← StateT.lift table) c.receiver (substitute σr a.receiver) then mine := mine ++ [(a, r)]
+      if ← withinW c.receiver (substitute σr a.receiver) then mine := mine ++ [(a, r)]
     if !mine.isEmpty then candidates := mine
   -- As for a written guard literal, a guard passed by name prefers the
   -- signature whose callback states that promise. Each instance must still
@@ -5665,10 +5701,15 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
     let σa' ← if c.binders.isEmpty || walked.isEmpty then pure σa else
       bindFrom σa (walked.filterMap fun (i, L) => (a.arguments[i]?).map (·, L)) (receiverFirst := false)
         (uppers := uppersOf a)
-    let actualsOk (σ : List (Tree × Ty Tree)) : Bool :=
-      c.bounds.all (fun (b, B) => (σ.lookup b).all fun A => within Tw A (substitute σ B)) &&
-      (As.zip a.arguments).all (fun (A, D) => A.all fun A => within Tw A (substitute σ D))
-    if actualsOk σa then
+    let actualsOk (σ : List (Tree × Ty Tree)) : W Bool := do
+      let ok1 ← c.bounds.allM fun (b, B) => match σ.lookup b with
+        | some A => withinW A (substitute σ B)
+        | none => pure true
+      if !ok1 then return false
+      (As.zip a.arguments).allM fun (A, D) => match A with
+        | some A => withinW A (substitute σ D)
+        | none => pure true
+    if ← actualsOk σa then
       if fallback.isNone then fallback := some (a, r)
       -- (where none admits a callback, the first stating each callback's
       -- promise: the rows stating a guard's written promise first, the
@@ -5679,14 +5720,16 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
             let ps (X : Ty Tree) := (ProgramTyping.callSigs Gw X).map (·.effect.promise)
             (ps L).any (·.isSome) == (ps D).any (·.isSome) && (ps D).all ((ps L).contains ·)
           | none => false) then promised := some (a, r)
-    if actualsOk σa' then
+    if ← actualsOk σa' then
       if fallback.isNone then fallback := some (a, r)
       -- With every binder it mentions the actuals and callbacks give bound.
       let bound := walked.isEmpty || c.binders.all fun b =>
         hidden.contains b || !mentioned a b || (σa'.lookup b).isSome
-      if bound && walked.all fun (i, L) => match a.arguments[i]? with
-          | some D => within Tw L (substitute σa' D)
-          | none => false then chosen := some (a, r)
+      if bound then
+        let cbOk ← walked.allM fun (i, L) => match a.arguments[i]? with
+          | some D => withinW L (substitute σa' D)
+          | none => pure false
+        if cbOk then chosen := some (a, r)
   chosen := chosen <|> promised <|> fallback
   let some (a, rest) := chosen <|> candidates.head?
     | do
@@ -5716,8 +5759,10 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
   -- Each binder from the receiver and the walked actuals first; then those
   -- still unbound from the type expected of the call's value, where the
   -- instance admits every walked actual (a callback is then walked at it).
-  let admitsAt (σ : List (Tree × Ty Tree)) : Bool :=
-    (As.zip a.arguments).all (fun (A, P) => A.all fun A => within T A (substitute σ P))
+  let admitsAt (σ : List (Tree × Ty Tree)) : W Bool :=
+    (As.zip a.arguments).allM fun (A, P) => match A with
+      | some A => withinW A (substitute σ P)
+      | none => pure true
   σ ← bindFrom σ ((a.receiver, c.receiver) :: (a.arguments.zip As).filterMap fun (P, A) => A.map (P, ·))
   let mut hinted : List (Tree × Ty Tree) := []
   if let some H := hint then
@@ -5728,7 +5773,7 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
       | _ => H
     let σh ← bindFrom σ [(a.result, H')]
     hinted := σh
-    if admitsAt σh then σ := σh
+    if ← admitsAt σh then σ := σh
     -- Where the two conflict (the instance the actuals give has a result
     -- the expected type does not admit), the expected type's instance, where
     -- it binds every binder and admits the actuals (TypeScript's widening of
@@ -5737,11 +5782,11 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
     -- then stated at a type that does not admit it.)
     if !(← get).force.contains "instances" &&
         c.binders.all (fun b => hidden.contains b || (σ.lookup b).isSome) &&
-        !within T (substitute σ a.result) H then
+        !(← withinW (substitute σ a.result) H) then
       -- (the receiver an input like the actuals, inference.ml:518-520: its
       -- binders stay the receiver's)
       let σe ← bindFrom c.seed [(a.receiver, c.receiver), (a.result, H')]
-      if c.binders.all (fun b => hidden.contains b || (σe.lookup b).isSome) && admitsAt σe then σ := σe
+      if c.binders.all (fun b => hidden.contains b || (σe.lookup b).isSome) && (← admitsAt σe) then σ := σe
   -- A binder that is a callback literal's parameter, which an earlier
   -- actual's parameter takes at a position of one of its methods: the
   -- literal is walked at the callable the actual's method of that key takes
@@ -5789,8 +5834,10 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
       -- the call's binders, does not admit: a misfit, which the call's walk
       -- walks again with that parameter expected (`exprCall`).
       let P' := sub P
-      let Tc ← StateT.lift table
-      if !c.binders.any (fun b => P'.any (occurs b)) && !A.any (within Tc · P') then
+      let okActual ← match A with
+        | some A => withinW A P'
+        | none => pure false
+      if !c.binders.any (fun b => P'.any (occurs b)) && !okActual then
         misfits := misfits ++ [(i, P')]
       As := As.set i (← fit P' x A)
   -- A finite record supplies no index candidate to a dictionary parameter. With no other candidate or declared bound,
@@ -5883,8 +5930,7 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
   let mut exactMisfits : List Span := []
   if misfits.isEmpty && !c.binders.isEmpty then
     if let some H := hint then
-      let Tc ← StateT.lift table
-      if !within Tc result H then
+      if !(← withinW result H) then
         let mut fromHint : List (Tree × Ty Tree × Bool) := []
         for group in c.resolution do
           let (some ib, some rb) := (c.binders[group.input]?, group.result.bind (c.binders[·]?)) | continue
@@ -5897,7 +5943,10 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
         for ((x, P), i) in (args.zip a.arguments).zipIdx do
           if let [b] := P then
             if let some (_, U, isRes) := fromHint.find? (·.1 == b) then
-              if !As[i]?.join.any (within Tc · U) then
+              let okArg ← match As[i]?.join with
+                | some A => withinW A U
+                | none => pure false
+              if !okArg then
                 misfits := misfits ++ [(i, U)]
                 if isRes then exactMisfits := exactMisfits ++ tailAllocs x
   let altMisfits := if !misfits.isEmpty && !retrying && c.binders.isEmpty && candidates.length > 1 then
@@ -6611,7 +6660,7 @@ partial def recursiveConstant (env : Env) (b : Fragment.Binding) (written : Bool
     set w0
     let (A, e1) ← expr { env with vars := upd env.vars b.name S, decl := upd env.decl b.name S } b.init (if b.annot.isSome then some S else none)
     let some L := A | return (A, e1)
-    if (written && b.annot.isNone && !offered) || b.early || sameMeaning (← StateT.lift table) L S then return (A, e1)
+    if (written && b.annot.isNone && !offered) || b.early || ((← withinW L S) && (← withinW S L)) then return (A, e1)
     S := L
   set w0
   return (← record b.init (.error "not handled: a recursive closure's effect undetermined"), env)

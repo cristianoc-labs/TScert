@@ -1399,9 +1399,23 @@ structure PlanImports where
   scope : ImportScope
   code : Thunk (Except String ImporterCode)
   unbound : List (String × List (String × String))
+  reads : Option (Bool × Except String (List (String × FragmentRead))) := none
 
 def planImportsIn (ast : Json) (sc : ImportScope) : PlanImports :=
-  ⟨sc, Thunk.mk fun _ => decodeImporter ast, unboundImports sc ast⟩
+  ⟨sc, Thunk.mk fun _ => decodeImporter ast, unboundImports sc ast, none⟩
+
+/-- `planImportsIn` with module reads precomputed and `ast`'s `"modules"`
+array dropped, so the worker does not retain transitive module documents. -/
+def planImportsSlim (ast : Json) (sc : ImportScope) : PlanImports :=
+  let ast' := ast.setObjVal! "modules" (Json.arr #[])
+  let hasModules := !sc.modules.isEmpty
+  let entries : Except String (List (String × FragmentRead)) :=
+    if !hasModules then .ok []
+    else (jField ast' "declarations").map (documentReadsEntries sc.modules sc.code)
+  { scope := ⟨[], {}⟩
+    code := Thunk.mk fun _ => decodeImporter ast'
+    unbound := unboundImports sc ast'
+    reads := some (hasModules, entries) }
 
 def planImports (ast : Json) : Except String PlanImports :=
   (ImportScope.of ast).map (planImportsIn ast)
@@ -1418,7 +1432,12 @@ def groupImports (imports : Except String PlanImports) (ast : Json) (names : Opt
     (standIns : StandIns) (established : Established) : Except String GroupImports := do
   let ctx ← imports
   let reads ← if established.isEmpty then pure [] else
-    importerReads ctx.scope ast names (standIns.imports.map StandIn.name) (standIns.functions.map StandIn.name) ctx.code
+    match ctx.reads with
+    | some (hasModules, entries) =>
+      importerReadsFromEntries hasModules entries names
+        (standIns.imports.map StandIn.name) (standIns.functions.map StandIn.name) ctx.code
+    | none =>
+      importerReads ctx.scope ast names (standIns.imports.map StandIn.name) (standIns.functions.map StandIn.name) ctx.code
   let rs := readsOf reads established
   return ⟨reads, rs.map (·.1), rs.map (·.2), ctx.unbound⟩
 

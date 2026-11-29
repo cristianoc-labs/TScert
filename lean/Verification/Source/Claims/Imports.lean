@@ -131,6 +131,31 @@ private def documentReads (fragmentModules : List Fragment.ModuleAst) (code : Mo
   let names := out.map (·.localName)
   return out.filter fun r => names.count r.localName == 1
 
+/-- Every resolved read of `declarations`, paired with its input `binding.local`,
+so per-group filtering (`filterDocumentReads`) needs no retained module ASTs. -/
+def documentReadsEntries (fragmentModules : List Fragment.ModuleAst) (code : ModuleCode) (declarations : Json) :
+    List (String × FragmentRead) := Id.run do
+  let locations := fragmentModules.map (·.location)
+  let some values := (jArr declarations "values").toOption | return []
+  let mut out : List (String × FragmentRead) := []
+  for v in values do
+    let some localName := (do (← v.getObjVal? "binding").getObjValAs? String "local").toOption | continue
+    let some q := (v.getObjVal? "declaration").toOption | continue
+    let some location := (q.getObjValAs? String "module").toOption | continue
+    if !locations.contains location then continue
+    let some name := (q.getObjValAs? String "name").toOption | continue
+    let some span := (fromJson? (q.getObjValD "span") : Except String Span).toOption | continue
+    match resolveRead values fragmentModules code q location name span with
+    | .ok (some resolvedLocal) => out := out ++ [(localName, ⟨resolvedLocal, location, name⟩)]
+    | .ok none | .error _ => continue
+  return out
+
+/-- Filter precomputed read entries by `wanted`, matching `documentReads`. -/
+def filterDocumentReads (entries : List (String × FragmentRead)) (wanted : String → Bool) : List FragmentRead :=
+  let out := (entries.filter fun (ln, _) => wanted ln).map (·.2)
+  let names := out.map (·.localName)
+  out.filter fun r => names.count r.localName == 1
+
 /-- The modules a fragment lists, and their code decoded where first asked
 (`ModuleCode`): what an importer's reads resolve against (`importerReads`,
 `moduleReads`). -/
@@ -201,6 +226,18 @@ def importerReads (sc : ImportScope) (ast : Json) (start : Option (List String))
   let kept := Std.HashSet.ofList (fixed ++ (importer.functions.filter (·.2.1)).map (·.1))
   let own := importer.mentions start kept
   return documentReads sc.modules sc.code (← jField ast "declarations") fun n => own.contains n && !given.contains n
+
+/-- `importerReads` from precomputed `documentReadsEntries`. -/
+def importerReadsFromEntries (hasModules : Bool) (entries : Except String (List (String × FragmentRead)))
+    (start : Option (List String)) («given» : List String := [])
+    (fixed : List String := []) (code : Thunk (Except String ImporterCode)) :
+    Except String (List FragmentRead) := do
+  if !hasModules then return []
+  let importer ← code.get
+  let kept := Std.HashSet.ofList (fixed ++ (importer.functions.filter (·.2.1)).map (·.1))
+  let own := importer.mentions start kept
+  let es ← entries
+  return filterDocumentReads es fun n => own.contains n && !given.contains n
 
 /-- **A module's own reads** for the functions `names` of it an importer
 reads: its imports the code those functions reach mentions, its top-level

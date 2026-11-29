@@ -125,6 +125,72 @@ theorem nullaryOf_modify (heads : Array Draft) (h : Nat) (f : Draft → Draft) :
     · next hi =>
       simp only [nullaryOf, Array.getElem_ofFn, nullaryRow, Array.getElem?_modify, hi, ite_false]
 
+/-- The literal key a nullary literal draft represents, if any. -/
+def literalOfDraft (d : Draft) : Option LitKey :=
+  if d.kinds.isEmpty then
+    match d.body with
+    | some (.clauses [.numLit b]) => some (.num b)
+    | some (.clauses [.strLit v]) => some (.str v)
+    | _ => none
+  else none
+
+/-- All nullary literal heads of `heads`, indexed by their literal key (first occurrence). -/
+def literalsOfHeads (heads : Array Draft) : Std.HashMap LitKey Nat :=
+  (List.range heads.size).foldl (fun m h =>
+    match literalOfDraft heads[h]! with
+    | some k => if m.contains k then m else m.insert k h
+    | none => m) {}
+
+/-- A label's base row over an array of drafts (`EquationStore.baseRow`). -/
+def baseRowOfHeads (heads : Array Draft) (t : Tree) : GraphRow Tree :=
+  match t with
+  | .app h args => match heads[h]?.bind (·.body) with
+    | some body => instantiateRow h args body
+    | none => .clauses []
+  | .bound h _ j => match heads[h]?.bind (·.binders[j]?) with
+    | some b => .param t b.name b.kind
+    | none => .clauses []
+  | .var _ _ k => .param t "var" k
+  | _ => .clauses []
+
+/-- A label's row over an array of drafts (`EquationStore.rowOf`). -/
+def rowOfHeads (heads : Array Draft) (t : Tree) : GraphRow Tree :=
+  match t with
+  | .meet ps => meetRowOf (ps.toList.map fun q => (q, baseRowOfHeads heads q))
+  | t => baseRowOfHeads heads t
+
+/-- Whether a tree contains no open `.argument` or `.local` placeholder. -/
+partial def isGroundTree : Tree → Bool
+  | .app _ args => args.toList.all fun ts => ts.toList.all isGroundTree
+  | .bound _ args _ => args.toList.all fun ts => ts.toList.all isGroundTree
+  | .meet ps => ps.toList.all isGroundTree
+  | .var .. => true
+  | .argument _ | .local _ => false
+
+/-- Collect every closed non-nullary application and meet inside `t` into `m`,
+each mapped to a lazy thunk instantiating its row once. -/
+partial def collectNamed (heads : Array Draft) (m : Std.HashMap Tree (Thunk (GraphRow Tree))) (t : Tree) :
+    Std.HashMap Tree (Thunk (GraphRow Tree)) :=
+  match t with
+  | .app _ .nil => m
+  | .app _ args =>
+    let m := if isGroundTree t && !m.contains t then m.insert t (Thunk.mk fun _ => rowOfHeads heads t) else m
+    args.toList.foldl (fun m ts => ts.toList.foldl (collectNamed heads) m) m
+  | .meet ps =>
+    let m := if isGroundTree t && !m.contains t then m.insert t (Thunk.mk fun _ => rowOfHeads heads t) else m
+    ps.toList.foldl (collectNamed heads) m
+  | _ => m
+
+/-- Lazy row cache for every closed non-nullary application and meet appearing in
+`heads`'s completed nullary rows and any extra trees. -/
+def namedOfHeads (heads : Array Draft) (extra : List Tree := []) : Std.HashMap Tree (Thunk (GraphRow Tree)) :=
+  let m := heads.foldl (fun m d =>
+    if !d.kinds.isEmpty || !d.binders.isEmpty then m else
+    match d.body with
+    | some body => body.operands.foldl (fun m ts => ts.foldl (collectNamed heads) m) m
+    | none => m) {}
+  extra.foldl (collectNamed heads) m
+
 structure State where
   /-- Execution policy; the equation document records only the types. -/
   subtypeBudget : PositiveCertificates.SearchBudget := {}
@@ -141,6 +207,11 @@ structure State where
   kept while its head is unchanged (`EquationStore.graph`). -/
   nullary : Array (Thunk (GraphRow Tree)) := nullaryOf heads
   nullary_eq : nullary = nullaryOf heads := by rfl
+  /-- Nullary literal heads by `LitKey`, for O(1) `NormalGraph.literal` lookup. -/
+  literals : Std.HashMap LitKey Nat := literalsOfHeads heads
+  /-- Non-nullary applications and meets, each instantiated at most once while
+  its heads are unchanged (`EquationStore.cachedRow`). -/
+  named : Std.HashMap Tree (Thunk (GraphRow Tree)) := {}
   keys : Std.HashMap String Nat := {}
   jobs : List Job := []
   processing : List Nat := []

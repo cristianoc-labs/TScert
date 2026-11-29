@@ -734,6 +734,7 @@ theorem rowIndex_getD (G : NormalGraph ι) (f : PropKey) (rows : List (ι × Cla
 /-- `restrictionIn` reading only the candidates of the source's key. -/
 @[nospecialize] def restrictionAt [DecidableEq ι] (G : NormalGraph ι) (a : ι) (f : PropKey) (ts : List Tag)
     (idx : Std.HashMap UInt64 (List (ι × Clause (Ty ι)))) : Option ι :=
+  if idx.isEmpty then none else
   match expand G [a] with
   | [c] => ((idx.getD (restrictKey G f c) []).find? fun r => r.1 != a && restricts G c r.2 f ts).map (·.1)
   | _ => none
@@ -742,16 +743,25 @@ theorem restrictionAt_eq [DecidableEq ι] (G : NormalGraph ι) (a : ι) (f : Pro
     (rows : List (ι × Clause (Ty ι))) :
     restrictionAt G a f ts (rowIndex G f rows) = restrictionIn G a f ts rows := by
   unfold restrictionAt restrictionIn
-  split
-  · rename_i c _
-    rw [rowIndex_getD, List.find?_filter]
-    congr 2
-    funext r
-    cases hr : (r.1 != a && restricts G c r.2 f ts)
-    · simp
-    · simp only [Bool.and_eq_true] at hr
-      simp [restricts_key hr.2]
-  · rfl
+  cases rows with
+  | nil =>
+    simp [rowIndex]
+    split <;> rfl
+  | cons r rs =>
+    have hne : (rowIndex G f (r :: rs)).isEmpty = false := by
+      simp [rowIndex, Std.HashMap.isEmpty_insert]
+    rw [hne]
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    split
+    · rename_i c _
+      rw [rowIndex_getD, List.find?_filter]
+      congr 2
+      funext x
+      cases hr : (x.1 != a && restricts G c x.2 f ts)
+      · simp
+      · simp only [Bool.and_eq_true] at hr
+        simp [restricts_key hr.2]
+    · rfl
 
 /-- The labels of `A` an object may still have once every tag of `ts`
 answered `false` of the value of its field `f`: a label each of whose clauses

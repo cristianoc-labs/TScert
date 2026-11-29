@@ -668,30 +668,37 @@ def prepareUnitsFile (astPath : String) (fileKey : String) (fuel : Nat) (names :
   let selected : Option (List String) := match ast, selection names with
     | .ok a, some roots => some (selectionClosure a roots)
     | _, s => s
-  let scope := Thunk.mk fun _ => ast >>= SourceClaimJson.ImportScope.of
   let tj ← IO.monoNanosNow
-  -- The interfaces decoded, and the file's claims and front.
+  -- Decode interfaces and precompute slim import metadata while `modules` is
+  -- live, then drop the `modules` array from `ast` before lowering so the
+  -- worker does not retain transitive module documents across unit checks.
   let counting := (← IO.getEnv "TSCERT_COUNTS").isSome
   let shadow ← IO.getEnv "TSCERT_GROUP_SHADOW"
   let fileAnswers ← IO.mkRef {}
-  let prepared : Except String (SourceClaimJson.Established × List (String × SourceClaimJson.RowTable) ×
-      (Json × SourceClaimJson.Front) × Json) ← IO.lazyPure fun _ => do
+  let stage1 : Except String (SourceClaimJson.Established × List (String × SourceClaimJson.RowTable) ×
+      Json × Except String SourceClaimJson.PlanImports) ← IO.lazyPure fun _ => do
     let cached ← interfaces
+    let a ← ast
+    let scope := SourceClaimJson.ImportScope.of a
     let sc ← if (← jArr cached "modules").isEmpty then
         pure (⟨[], {}⟩ : SourceClaimJson.ImportScope)
-      else scope.get
-    let a ← ast
+      else scope
     let item := SourceClaimJson.fileItem a
     let (est, tables) ← SinglePass.work "rows: decode interfaces" item fun _ => SourceClaimJson.decodeInterfaces sc cached
-    -- (as `fragmentPlansCore` lowers a file: its module documents apart)
     let a' := a.setObjVal! "modules" (Json.arr #[])
+    let slimImports := scope.map (SourceClaimJson.planImportsSlim a)
+    return (est, tables, a', slimImports)
+  let prepared : Except String (SourceClaimJson.Established × List (String × SourceClaimJson.RowTable) ×
+      (Json × SourceClaimJson.Front) × Json × Except String SourceClaimJson.PlanImports) ← IO.lazyPure fun _ => do
+    let (est, tables, a', slimImports) ← stage1
+    let item := SourceClaimJson.fileItem a'
     let claims ← SinglePass.work "prepare: claims" item fun _ => SourceClaimJson.fragmentClaims a' fileKey {} force
-    let definitions := EquationLowering.DefinitionCache.ofDocument (a.getObjValD "declarations")
+    let definitions := EquationLowering.DefinitionCache.ofDocument (a'.getObjValD "declarations")
     let fr ← SinglePass.work "prepare: file lowering" item fun _ => do
       let source ← SourceClaimJson.lowerEquationFront a' claims budget definitions
       SourceClaimJson.fileFrontFrom a'
         (Thunk.mk fun _ => SourceClaimJson.prepareEquationFront a' fileKey source) [] (lenient := true)
-    return (est, tables, (claims, fr), a)
+    return (est, tables, (claims, fr), a', slimImports)
   let t1 ← IO.monoNanosNow
   let ms := fun (a b : Nat) => s!"{(b - a) / 1000000}"
   emit s!"stamp: read+lower {ms t0 t1} ms: read JSON {ms t0 tj} ms"
@@ -705,14 +712,14 @@ def prepareUnitsFile (astPath : String) (fileKey : String) (fuel : Nat) (names :
   let proposals ← IO.mkRef {}
   let plans ← IO.mkRef {}
   let fronts ← IO.mkRef []
-  return prepared.map fun (est, tables, front, a) =>
+  return prepared.map fun (est, tables, front, a', slimImports) =>
     let index := SliceIndex.ofFront front.2
-    { ast := a, index, layouts := (List.range index.units.size).toArray.map (fun i => Thunk.mk fun _ => index.layout front.2 i),
+    { ast := a', index, layouts := (List.range index.units.size).toArray.map (fun i => Thunk.mk fun _ => index.layout front.2 i),
       reportGroups := ["1", "replay"].contains (shadow.getD ""),
       replayDetails := shadow == some "replay", fileAnswers, counting,
-      declarations := Thunk.mk fun _ => GroupProjection.DeclarationIndex.of (a.getObjValD "declarations")
-      declarationSites := Thunk.mk fun _ => GroupProjection.DeclarationSites.of a
-      imports := Thunk.mk fun _ => scope.get.map (SourceClaimJson.planImportsIn a), fileKey, budget, est, tables, front, fronts, modules := (est.map (·.2.2)).eraseDups, selected,
+      declarations := Thunk.mk fun _ => GroupProjection.DeclarationIndex.of (a'.getObjValD "declarations")
+      declarationSites := Thunk.mk fun _ => GroupProjection.DeclarationSites.of a'
+      imports := Thunk.pure slimImports, fileKey, budget, est, tables, front, fronts, modules := (est.map (·.2.2)).eraseDups, selected,
       interfaceDemand := demandedInterfaces front.2 (front.2.selected selected), force,
       givenLines, fuel, quiet, t0, returned, proposals, plans }
 

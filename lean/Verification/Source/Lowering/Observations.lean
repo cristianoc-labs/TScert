@@ -113,42 +113,68 @@ Module cells are two apart by the unit's entry assumption
     (scope : List (ScopeBinding ι)) (Γ : List (Ty ι)) : HeapSeparation.Separation :=
   let depth := Γ.length
   let slots := scope.toArray
+  let tyArr := Γ.toArray
+  let hasSep := separating scope
   -- Each slot type's common fields, computed once, where some slot may
   -- state a fact.
-  let commons : Array (List PropKey) := if separating scope then (Γ.map commonFields).toArray else #[]
+  let commons : Array (List PropKey) := if hasSep then (Γ.map commonFields).toArray else #[]
   let common (j : Nat) : List PropKey := commons[j]?.getD []
+  let reboundArr : Array Bool := if hasSep then slots.map rebound else #[]
+  let assignedArr : Array Bool := if hasSep then
+      slots.map fun o => match o.storage with | .slot _ => true | .value | .cell .. | .early .. => false
+    else #[]
   -- The context's slot indices, from the innermost.
   let indices := List.range depth
   HeapSeparation.norm depth <| moduleCellFacts depth (scope.zipIdx.filterMap fun (b,i) =>
-    b.moduleCell.map (i, ·)) ++ scope.zipIdx.flatMap fun (b,i) =>
+    b.moduleCell.map (i, ·)) ++ (if !hasSep then [] else scope.zipIdx.flatMap fun (b,i) =>
     if !b.allocated || b.captured || depth ≤ i then [] else
-    let olders := b.apart.map fun older => (older.map commonFields).toArray
+    let olderArr : Option (Array (Ty ι)) := b.apart.map List.toArray
     -- Each slot bound before the allocation (an older slot, or, for an
     -- assigned parameter's cell, another parameter), with the fields its
     -- record named then, and whether it still holds its value of then.
     let partners := indices.filterMap fun j =>
       slots[j]?.bind fun other =>
       if !(j > i || (b.param && other.param && i != j)) then none else
-      let assigned := match other.storage with | .slot _ => true | .value | .cell .. | .early .. => false
+      let assigned := assignedArr[j]?.getD false
       if assigned && b.reachable then none else
+      let cj := common j
+      if cj.isEmpty then none else
       let fields := if j > i then
-          match olders.bind (·[j - i - 1]?) with
-          | some fieldsB => (common j).filter fieldsB.contains
-          | none => common j
-        else common j
-      if fields.isEmpty then none else some (!assigned && !rebound other, (depth - 1 - j, fields))
+          match olderArr.bind (·[j - i - 1]?) with
+          | some olderTy =>
+            if olderTy == tyArr[j]?.getD [] then cj
+            else
+              let fieldsB := commonFields olderTy
+              if fieldsB == cj then cj else cj.filter fieldsB.contains
+          | none => cj
+        else cj
+      if fields.isEmpty then none else some (!assigned && !(reboundArr[j]?.getD false), (depth - 1 - j, fields))
     ⟨depth - 1 - i, none, partners.filterMap fun (kept, p) => if kept then some p else none⟩ ::
       if (common i).isEmpty then [] else
-      [⟨depth - 1 - i, some (common i), partners.filterMap fun (kept, p) => if kept then none else some p⟩]
+      [⟨depth - 1 - i, some (common i), partners.filterMap fun (kept, p) => if kept then none else some p⟩])
 
 /-- `separationFacts` at the store, each type's common fields computed once
 while the store is unchanged (`commonFieldsOf`), a slot rebound where it
 holds the object of a key-adding write (`growSites`). -/
 @[nospecialize] def separationAt (scope : List (ScopeBinding Tree)) (Γ : List (Ty Tree)) :
     Compiler HeapSeparation.Separation := do
-  let types := if separating scope then Γ ++ scope.flatMap (·.apart.getD []) else []
+  let hasSep := separating scope
+  let types := if hasSep then
+      let tyArr := Γ.toArray
+      Γ ++ scope.zipIdx.flatMap fun (b, i) =>
+        if !b.allocated || b.captured then [] else
+        match b.apart with
+        | none => []
+        | some older => older.zipIdx.filterMap fun (t, k) =>
+            if t == tyArr[i + 1 + k]?.getD [] then none else some t
+    else []
   let holders ← rebindingHolders
-  let rebound := fun (b : ScopeBinding Tree) => holders.any fun (n, p) => b.source == ⟨n, some p⟩
+  let holderSet : Std.HashSet (String × Span) := holders.foldl (·.insert ·) {}
+  let rebound := fun (b : ScopeBinding Tree) =>
+    let ⟨n, p?⟩ := b.source
+    match p? with
+    | some p => holderSet.contains (n, p)
+    | none => false
   return separationFacts (← commonFieldsOf types) rebound scope Γ
 
 /-- A checkpoint is an actual no-op graph node. Every incoming edge must

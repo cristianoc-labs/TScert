@@ -246,6 +246,8 @@ retaining the execution outcome. -/
 private structure Built extends GraphFrame where
   /-- The graph under construction: the claims' table, grown by annotations. -/
   types : EquationStore.State
+  /-- Cached `SourceTypes.graph types`, updated when `lower` mutates `types`. -/
+  cachedGraph : PositiveGraphs.NormalGraph Tree := SourceTypes.graph types
   /-- How many steps have changed `types`: `lower` is the one that does. -/
   generation : Nat := 0
   /-- `within`'s answers at `types`, each pair's computed once: `lower`
@@ -353,6 +355,8 @@ def withFreshGraph (action : Compiler α) : Compiler α :=
 
 @[nospecialize] def table : Compiler EquationStore.State := readBuilt (·.types)
 
+@[nospecialize] def currentGraph : Compiler (PositiveGraphs.NormalGraph Tree) := readBuilt (·.cachedGraph)
+
 /-- Lower a body with its annotations and claims read at its own binders. -/
 def withSourceBinderRows (rows : List (Tree × Ty Tree)) (action : Compiler α) : Compiler α :=
   scopeState (·.types.sourceBinderRows)
@@ -361,11 +365,42 @@ def withSourceBinderRows (rows : List (Tree × Ty Tree)) (action : Compiler α) 
 
 @[nospecialize] def lower (m : SourceTypes.Lowering α) : Compiler α := ⟨fun s => do
   let (a,T) ← m.run s.types
-  return (a,{ s with types := T, generation := s.generation + 1, withinAnswers := {}, fieldAnswers := {} })⟩
+  -- `EquationStore` only appends completed heads; when no existing head's row
+  -- or builtin configuration changed, previously cached `withinAnswers` and
+  -- `fieldAnswers` remain valid for all labels in `s.types`.
+  let sameGraph :=
+    s.types.jobs.isEmpty && T.jobs.isEmpty &&
+    T.heads.size ≥ s.types.heads.size &&
+    T.arrays == s.types.arrays &&
+    T.proto == s.types.proto &&
+    T.excluded == s.types.excluded &&
+    T.subtypeBudget.rounds == s.types.subtypeBudget.rounds &&
+    T.subtypeBudget.select == s.types.subtypeBudget.select &&
+    T.subtypeBudget.rerun == s.types.subtypeBudget.rerun &&
+    (T.keys.get? EquationLowering.unknownKey == s.types.keys.get? EquationLowering.unknownKey)
+  let unchanged :=
+    sameGraph &&
+    T.heads.size == s.types.heads.size &&
+    T.named.size == s.types.named.size &&
+    T.literals.size == s.types.literals.size
+  let cachedGraph := if unchanged then s.cachedGraph else SourceTypes.graph T
+  if sameGraph then
+    return (a,{ s with types := T, cachedGraph })
+  else
+    return (a,{ s with types := T, cachedGraph, generation := s.generation + 1, withinAnswers := {}, fieldAnswers := {} })⟩
 
 /-- The store with its generation: `withinAt` reads `within`'s answers at
 it while no step has changed it since. -/
 @[nospecialize] def tableAt : Compiler (EquationStore.State × Nat) := readBuilt fun s => (s.types, s.generation)
+
+/-- `within` at the current store, cached in `withinAnswers` across monotonic
+store growth. -/
+@[nospecialize] def withinM (C A : List Tree) : Compiler Bool := ⟨fun s =>
+  match s.withinAnswers[(C, A)]? with
+  | some b => .ok (b, s)
+  | none =>
+    let b := within s.types C A
+    .ok (b, { s with withinAnswers := s.withinAnswers.insert (C, A) b })⟩
 
 /-- `within T`, for the store `T` of generation `gen` (`tableAt`): read from
 the answers at the store while it is still that generation's. -/
@@ -391,7 +426,7 @@ record naming them, the locations of an object of the type. -/
 /-- `commonFields` of each of `As` at the store, each type's computed once
 while no step changes the store: a function answering each of them. -/
 @[nospecialize] def commonFieldsOf (As : List (Ty Tree)) : Compiler (Ty Tree → List PropKey) := ⟨fun s =>
-  let G := SourceTypes.graph s.types
+  let G := s.cachedGraph
   let answers := As.foldl (init := s.fieldAnswers) fun m A =>
     if m.contains A then m else m.insert A (commonFields G A)
   .ok ((fun A => answers[A]?.getD (commonFields G A)), { s with fieldAnswers := answers })⟩
