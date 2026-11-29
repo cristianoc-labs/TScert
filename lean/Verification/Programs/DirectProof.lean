@@ -92,6 +92,13 @@ def renderAt (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (
       modify fun c => { c with answers, active := c.active <|> searched.exhaustion }
       let some (ps, rs, vs) := searched.value | failure
       pure (.node ⟨Γ,j.term,j.type⟩ (.bindMember ps rs vs) [])
+    | .merge _, .merge d _ _, [a, b] =>
+      let ea ← renderAt G images pool depth Γ a
+      let eb ← renderAt G images pool depth Γ b
+      let (searched, answers) := mergeSubsUsing G images d (claim ea).type (claim eb).type j.type (← get).answers
+      modify fun c => { c with answers, active := c.active <|> searched.exhaustion }
+      let some subs := searched.value | failure
+      pure (.node ⟨Γ, j.term, j.type⟩ (.merge subs) [ea, eb])
     | .ifBoolVar T F, .ite (.var i) _ _, [t,e] =>
       let pt ← renderAt G images pool depth (Γ.set i T) t
       let pe ← renderAt G images pool depth (Γ.set i F) e

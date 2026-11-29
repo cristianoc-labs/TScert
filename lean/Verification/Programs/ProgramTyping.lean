@@ -492,12 +492,15 @@ inductive HasTyWith (G : NormalGraph ι) (images : PositiveCertificates.Instance
   JavaScript value. -/
   | throw : SourceValues G A → HasTyWith G images subtyping Γ a A → HasTyWith G images subtyping Γ (.throw a) B
   /-- **An allocation from parts.** The accumulator, then the source; the
-  result is what `MergeOk` states each pair of their clauses gives: a fresh
-  plain object holding the accumulator's own fields and, over them, the own
-  enumerable data properties the source has when it is copied, less the
-  dropped keys (`ObjectMerge.merge_values_safe`). -/
-  | merge {d : List PropKey} {a b : Tm} {A B R : Ty ι} :
-      HasTyWith G images subtyping Γ a A → HasTyWith G images subtyping Γ b B → ObjectMerge.MergeOk G d A B R = true →
+  result is what `MergeOkWith` states each pair of their clauses gives under
+  certified covariant field subtyping: a fresh plain object holding the
+  accumulator's own fields and, over them, the own enumerable data properties
+  the source has when it is copied, less the dropped keys
+  (`ObjectMerge.merge_values_safe_with`). -/
+  | merge {d : List PropKey} {a b : Tm} {A B R : Ty ι} {subs : List (Ty ι × Ty ι × PositiveCertificates.SubtypeChoices ι)} :
+      HasTyWith G images subtyping Γ a A → HasTyWith G images subtyping Γ b B →
+      (∀ e ∈ subs, subtyping.check e.1 e.2.1 e.2.2 = true) →
+      ObjectMerge.MergeOkWith (ObjectMerge.subIn (subs.map fun e => (e.1, e.2.1))) G d A B R = true →
       HasTyWith G images subtyping Γ (.merge d a b) R
   /-- **An allocation at a computed key.** The key, then the initializer; the
   result is the one-key object `KeyedOk` states each clause of the key's type
@@ -1976,7 +1979,7 @@ theorem HasTyUsing.sound {G : NormalGraph ι} {images : PositiveCertificates.Ins
       rcases hv with rfl | rfl
       · exact expand_sem_mpr ⟨_, expand_sub ht, rfl, builtinInvariant_of_withoutInvariant rfl _ _ _⟩
       · exact expand_sem_mpr ⟨_, expand_sub hf, rfl, builtinInvariant_of_withoutInvariant rfl _ _ _⟩
-  | @merge Γ d a b A B R ha hb hm iha ihb =>
+  | @merge Γ d a b A B R subs ha hb hsubs hm iha ihb =>
     intro n W h ρ he hw hh href
     have hC : CtxRefs (fun a => .merge d a (instantiate 0 ρ b)) := by ctx_refs
     apply Safe_bind (fun a => .merge d a (instantiate 0 ρ b)) Step.mergeC1 Raises.mergeC1 hC n W h _ hw hh (hC.frame href)
@@ -1988,7 +1991,14 @@ theorem HasTyUsing.sound {G : NormalGraph ι} {images : PositiveCertificates.Ins
       (hC2.frame hCU) (ihb j U heap ρ (he.transfer j hj U hx) hu hok (hC2.hole hCU))
     intro k hk V hy hv heap' bv hok' hbval hb' hvr2
     have ha'' := (meaning_adm G A).mono k _ V hy av ((meaning_adm G A).down_le j k hk U av ha')
-    exact ObjectMerge.merge_values_safe hm hv hok' ha'' hb' (RefsOk_mono hy (RefsOk_trunc _ hvr)) hvr2
+    have hsub : ∀ {X Y : List ι}, ObjectMerge.subIn (subs.map fun e => (e.1, e.2.1)) X Y = true →
+        ∀ {m : Nat} {U' : WorldT m} {u : Val}, meaning G X m U' u → meaning G Y m U' u := by
+      intro X Y hxy m U' u hu'
+      exact ObjectMerge.subIn_sound (fun p hp => by
+        obtain ⟨e, he, rfl⟩ := List.mem_map.mp hp
+        intro m' U'' u'' hu''
+        exact subtyping.sound (hsubs e he) m' U'' u'' hu'') hxy hu'
+    exact ObjectMerge.merge_values_safe_with hsub hm hv hok' ha'' hb' (RefsOk_mono hy (RefsOk_trunc _ hvr)) hvr2
   | @makeKey Γ k a K A R hk ha hm hpay ihk iha =>
     intro n W h ρ he hw hh href
     have hC : CtxRefs (fun k => .makeKey k (instantiate 0 ρ a)) := by ctx_refs

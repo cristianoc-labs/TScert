@@ -50,7 +50,12 @@ may be replaced by the recovered Boolean witness. -/
     return ← emitAt cond.span (.var (i+1))
       (.tagBind tag (adapt (if equal then yes else no)) (adapt (if equal then no else yes)))
       (A::Γ) C "tag-dispatch" (scope := held ⟨"",some cond.span⟩ :: scope)
-  let tested := testedSlot scope Γ cond
+  let tested := (testedSlot scope Γ cond).orElse fun _ =>
+    match cond with
+    | .read _ f (.var _ name) => do
+      let j ← (valueSlot scope name).bind (longerWitness scope · f)
+      if Γ[j]? == some [Labels.tru] || Γ[j]? == some [Labels.fls] then none else some j
+    | _ => none
   -- Branch on the saved value; the edge maps discard its older copy and
   -- retain the new refinement slot supplied by branchBind.
   let adapt := fun t =>
@@ -188,22 +193,24 @@ the other's type from `Γ` or `typed`), as the comparison's yields state it
         | none => PromiseCalls.memberSlotSlice G A tags answer
         | some f => PromiseCalls.memberFieldSlice G A f tags answer [])
   | _ =>
+    let refineSlot := fun (A : Ty ι) (tag : Tag) (holds : Bool) =>
+      match tag, holds, arrays with
+      | .isArray, true, some R => arrayRefine G A R
+      | _, _, _ =>
+        let sliced := BranchRefinement.sourceRefine G kinds A tag holds
+        match (if holds && !sliced.isEmpty then single tag else none) with
+        | some l => [l]
+        | none => sliced
     if let (true, some (j, T)) := (answer, promiseNarrowing G scope Γ false cond original) then Γ.set j T
     else if let some (i, tag, equal) := conditionTag G scope Γ cond then
-      match tag, answer == equal, arrays with
-      | .isArray, true, some R => Γ.set i (arrayRefine G (Γ[i]?.getD []) R)
-      | _, holds, _ =>
-        let sliced := BranchRefinement.sourceRefine G kinds (Γ[i]?.getD []) tag holds
-        match (if holds && !sliced.isEmpty then single tag else none) with
-        | some l => Γ.set i [l]
-        | none => Γ.set i sliced
+      Γ.set i (refineSlot (Γ[i]?.getD []) tag (answer == equal))
     else if let some (i, f, tag, equal) := fieldConditionTag scope cond then
       -- The test's dispatch re-reads the field and records its link, which
       -- justifies the object's arms on the edge (`fieldSlice`).
       -- The longer path's witness, where the scope holds one, is the
       -- re-read (`compileConditionAtom`), which the test refines.
       let Γ := match longerWitness scope i f with
-        | some j => Γ.set j (BranchRefinement.sourceRefine G kinds (Γ[j]?.getD []) tag (answer == equal))
+        | some j => Γ.set j (refineSlot (Γ[j]?.getD []) tag (answer == equal))
         | none => Γ
       Γ.set i (BranchRefinement.fieldSlice G (Γ[i]?.getD []) f tag (answer == equal))
     else if let some i := testedSlot scope Γ cond then
@@ -264,9 +271,11 @@ or a number other than a zero. -/
     (scope : List (ScopeBinding Tree)) (Γ : List (Ty Tree)) : Fragment.Expr → Compiler (List (Tag × Tree))
   | .not _ e => conditionSingletons G scope Γ e
   | .logical _ _ l r => return (← conditionSingletons G scope Γ l) ++ (← conditionSingletons G scope Γ r)
-  | e => match conditionTag G scope Γ e with
-    | some (_, .strEq s, _) => return [(.strEq s, ← lower (SourceTypes.use (.strLit s)))]
-    | some (_, .numEq b, _) =>
+  | e =>
+    let tag? := (conditionTag G scope Γ e).map (·.2.1) <|> (fieldConditionTag scope e).map (·.2.2.1)
+    match tag? with
+    | some (.strEq s) => return [(.strEq s, ← lower (SourceTypes.use (.strLit s)))]
+    | some (.numEq b) =>
       if b &&& 0x7fffffffffffffff != 0 then return [(.numEq b, ← lower (SourceTypes.use (.numLit b)))]
       else return []
     | _ => return []

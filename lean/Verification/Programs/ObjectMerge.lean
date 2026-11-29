@@ -363,31 +363,46 @@ theorem inLabels_sound {G : NormalGraph ι} {A T : List ι} (h : inLabels A T = 
   obtain ⟨i, hi, hv⟩ := hv
   exact ⟨i, List.all_eq_true.mp h i hi |> of_decide_eq_true, hv⟩
 
-/-- A spine type whose elements are within `T`: each clause a spine's, the
-positions of its first tuple contract within `T`. -/
-@[nospecialize] def spineIn (G : NormalGraph ι) (S T : List ι) : Bool :=
+/-- A field-subtyping relation extending label inclusion with certified pairs. -/
+@[nospecialize] def subIn (pairs : List (List ι × List ι)) (A T : List ι) : Bool :=
+  inLabels A T || pairs.any fun p => p.1 == A && p.2 == T
+
+theorem subIn_sound {G : NormalGraph ι} {pairs : List (List ι × List ι)}
+    (hp : ∀ p ∈ pairs, ∀ {n : Nat} {W : WorldT n} {v : Val}, meaning G p.1 n W v → meaning G p.2 n W v)
+    {A T : List ι} (h : subIn pairs A T = true)
+    {n : Nat} {W : WorldT n} {v : Val} (hv : meaning G A n W v) : meaning G T n W v := by
+  simp only [subIn, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at h
+  rcases h with hin | ⟨p, hpm, rfl, rfl⟩
+  · exact inLabels_sound hin hv
+  · exact hp p hpm hv
+
+/-- A spine type whose elements are within `T` under `sub`: each clause a spine's,
+the positions of its first tuple contract within `T`. -/
+@[nospecialize] def spineIn (G : NormalGraph ι) (S T : List ι) (sub : List ι → List ι → Bool := inLabels) : Bool :=
   G.plainTy S && (expand G S).all fun c => match c with
-    | .list a _ => a.operands.all (inLabels · T)
+    | .list a _ => a.operands.all (sub · T)
     | _ => false
 
 /-- A spine of such a type is a possibly sparse spine of `T`. -/
-theorem spineIn_sound {G : NormalGraph ι} {S T : List ι} (h : spineIn G S T = true)
+theorem spineIn_sound {G : NormalGraph ι} {sub : List ι → List ι → Bool}
+    (hsub : ∀ {A T : List ι}, sub A T = true → ∀ {n : Nat} {W : WorldT n} {v : Val}, meaning G A n W v → meaning G T n W v)
+    {S T : List ι} (h : spineIn G S T sub = true)
     {m : Nat} {U : WorldT m} {s : Val} (hs : meaning G S m U s) : builtinSpineT (meaning G T) m U s := by
   simp only [spineIn, Bool.and_eq_true, List.all_eq_true] at h
   obtain ⟨c, hc, hv, -⟩ := (expand_sem G S h.1 m U s).mp hs
   have hl := h.2 c hc
   cases c with
   | list a bs =>
-    have hin : ∀ B ∈ a.operands, inLabels B T = true := by simpa only [List.all_eq_true] using hl
+    have hin : ∀ B ∈ a.operands, sub B T = true := by simpa only [List.all_eq_true] using hl
     refine listT_builtinSpine (fun A hA j W' u hu => ?_) hv.1
     simp only [tupleFams] at hA
     rcases hA with hA | hA | hA
     · obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hA
-      exact inLabels_sound (hin B (by simp [Tuple.operands, hB])) hu
+      exact hsub (hin B (by simp [Tuple.operands, hB])) hu
     · obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hA
-      exact inLabels_sound (hin B (by simp [Tuple.operands, hB])) hu
+      exact hsub (hin B (by simp [Tuple.operands, hB])) hu
     · obtain ⟨B, hB, he⟩ := Option.map_eq_some_iff.mp hA; subst he
-      exact inLabels_sound (hin B (by simp [Tuple.operands, hB])) hu
+      exact hsub (hin B (by simp [Tuple.operands, hB])) hu
   | _ => simp at hl
 
 omit [DecidableEq ι] in
@@ -449,7 +464,9 @@ structure ObjFacts (G : NormalGraph ι) (o : Obj ι) (n : Nat) (W : WorldT n)
   plain : o.plain = true → fs.lookup CallArguments.protoField = none
   /-- An array's own fields at canonical numeric keys hold what its spine's
   elements do (the built-in `numericOwn`). -/
-  numeric : ∀ S T, (CallArguments.arraySpineField, S) ∈ o.named → spineIn G S T = true →
+  numeric : ∀ (sub : List ι → List ι → Bool),
+    (∀ {A T : List ι}, sub A T = true → ∀ {k : Nat} {U : WorldT k} {u : Val}, meaning G A k U u → meaning G T k U u) →
+    ∀ S T, (CallArguments.arraySpineField, S) ∈ o.named → spineIn G S T sub = true →
     G.builtins.isSome = true → ∀ key l, IndexKeys.numeric.Admits key → fs.lookup key = some l →
     ∃ c : Ctr n, lookup W l = some c ∧
       ∀ (j : Nat) (hj : j + 1 < n) (U : WorldT j) (u : Val), c j (by omega) U u → meaning G T j U u
@@ -458,10 +475,13 @@ structure ObjFacts (G : NormalGraph ι) (o : Obj ι) (n : Nat) (W : WorldT n)
 keys, what its spine's elements hold. -/
 theorem numeric_of_inv {G : NormalGraph ι} {c : Clause (List ι)} (hc : c.carriesInvariant = true)
     {n : Nat} {W : WorldT n} {fs : List (PropKey × Nat)} {oid : Nat}
-    (hinv : builtinInvariant G (builtinValues G) c n W (.objAt fs .absent oid)) {S T : List ι}
+    (hinv : builtinInvariant G (builtinValues G) c n W (.objAt fs .absent oid))
+    {sub : List ι → List ι → Bool}
+    (hsub : ∀ {A T : List ι}, sub A T = true → ∀ {k : Nat} {U : WorldT k} {u : Val}, meaning G A k U u → meaning G T k U u)
+    {S T : List ι}
     (hσ : ∃ (l : Nat) (c' : Ctr n), fs.lookup CallArguments.arraySpineField = some l ∧ lookup W l = some c' ∧
       ∀ (j : Nat) (hj : j < n) (U : WorldT j) (u : Val), c' j hj U u → meaning G S j U u)
-    (hst : spineIn G S T = true) (hr : G.builtins.isSome = true) :
+    (hst : spineIn G S T sub = true) (hr : G.builtins.isSome = true) :
     ∀ key l, IndexKeys.numeric.Admits key → fs.lookup key = some l →
       ∃ c : Ctr n, lookup W l = some c ∧
         ∀ (j : Nat) (hj : j + 1 < n) (U : WorldT j) (u : Val), c j (by omega) U u → meaning G T j U u := by
@@ -476,7 +496,7 @@ theorem numeric_of_inv {G : NormalGraph ι} {c : Clause (List ι)} (hc : c.carri
   rw [hcs] at hcσ; cases hcσ
   obtain ⟨c, hcw, hag⟩ := hk key l hkey hl
   exact ⟨c, hcw, fun j hj U u hu => hag j hj U u hu (meaning G T)
-    fun U' s hs => spineIn_sound hst (hagσ (j + 1) hj U' s hs)⟩
+    fun U' s hs => spineIn_sound hsub hst (hagσ (j + 1) hj U' s hs)⟩
 
 theorem objFacts_of_sem {G : NormalGraph ι} {c : Clause (List ι)} {o : Obj ι} (ho : objOf c = some o)
     {n : Nat} {W : WorldT n} {v : Val} (hv : clauseSem G c n W v) :
@@ -490,7 +510,7 @@ theorem objFacts_of_sem {G : NormalGraph ι} {c : Clause (List ι)} {o : Obj ι}
     obtain ⟨fs, oid, rfl, -⟩ := hr.1
     refine ⟨fs, oid, rfl, ⟨fun p hp => ?_, fun q hq l hl => ?_, fun x hx => by simp at hx,
       fun K hK => ownKeysT_reid (hb K hK),
-      fun hp => by simp at hp, fun S T hS hst hrl => numeric_of_inv rfl hinv (by
+      fun hp => by simp at hp, fun _ hsub S T hS hst hrl => numeric_of_inv rfl hinv hsub (by
         obtain ⟨fs', l, c, oid', he, hl, hc, hag⟩ := fields_at (η := G.env) hr hw _ hS
         cases he; exact ⟨l, c, hl, hc, hag⟩) hst hrl⟩⟩
     · obtain ⟨fs', l, c, oid', he, hl, hc, hag⟩ := fields_at (η := G.env) hr hw p hp
@@ -512,7 +532,7 @@ theorem objFacts_of_sem {G : NormalGraph ι} {c : Clause (List ι)} {o : Obj ι}
         exact dictCellT_view (hcs y hy)
     refine ⟨fs, oid, rfl, ⟨fun p hp => ?_, fun q hq l hl => ?_, fun x hx f l hk hl => ?_,
       fun K hK => ownKeysT_reid (hb K hK),
-      fun hp => ?_, fun S T hS hst hrl => numeric_of_inv rfl hinv (by
+      fun hp => ?_, fun _ hsub S T hS hst hrl => numeric_of_inv rfl hinv hsub (by
         obtain ⟨fs', l, c, oid', he, hl, hc, hag⟩ := fields_at (η := G.env) hr hw _ hS
         cases he; exact ⟨l, c, hl, hc, hag⟩) hst hrl⟩⟩
     · obtain ⟨fs', l, c, oid', he, hl, hc, hag⟩ := fields_at (η := G.env) hr hw p hp
@@ -567,7 +587,7 @@ theorem bagFacts_of_sem {G : NormalGraph ι} {c : Clause (List ι)} {a : List (S
   obtain ⟨⟨fs, code, oid, rfl, -, ha⟩, hbs⟩ := bag_sem hc hv
   refine ⟨fs, code, oid, rfl, ⟨fun p hp => ?_, fun q hq => by simp at hq,
     fun x hx => by simp at hx, fun K hK => by simp at hK, fun hp => by simp at hp,
-    fun S T hS => absurd (List.mem_filter.mp hS).2 (by simp)⟩⟩
+    fun _ _ S T hS => absurd (List.mem_filter.mp hS).2 (by simp)⟩⟩
   replace hp := (List.mem_filter.mp hp).1
   -- A view's field is the object's own, within the view's contract.
   by_cases hpv : p ∈ vs
@@ -610,7 +630,7 @@ theorem codeFacts_of_sem {G : NormalGraph ι} {c : Clause (List ι)} {o : Obj ι
   · obtain ⟨⟨⟨fs, code, oid, rfl, -, -⟩, -⟩, -⟩ := hv
     exact ⟨fs, code, oid, rfl, ⟨fun p hp => by simp at hp, fun q hq => by simp at hq,
       fun x hx => by simp at hx, fun K hK => by simp at hK, fun hp => by simp at hp,
-      fun S T hS => by simp at hS⟩⟩
+      fun _ _ S T hS => by simp at hS⟩⟩
   · obtain ⟨⟨fs, code, oid, rfl, -, -⟩, -⟩ := bag_sem (P := argMeaning G) (c := .callable _ _ _ _ _) rfl hv
     simpa using bagFacts_of_sem (vs := []) rfl hv CallableConjunctions.views_nil
   · exact bagFacts_of_sem rfl hv hv.2.2
@@ -708,18 +728,18 @@ the source owns it enumerable: only a bound says it never does. -/
       (excludes o.bounds k && (!indexKey k || excludes o.bounds arraySpineKey))
 
 /-- The source surely gives the key, at a value within `T`: its type names it. -/
-@[nospecialize] def Src.sure : Src ι → List PropKey → PropKey → List ι → Bool
+@[nospecialize] def Src.sure (sub : List ι → List ι → Bool) : Src ι → List PropKey → PropKey → List ι → Bool
   | .prim, _, _, _ => false
   | .str, _, _, _ => false
-  | .obj o, d, k, T => !d.contains k && copiedKey k && o.named.any fun p => p.1 == k && inLabels p.2 T
+  | .obj o, d, k, T => !d.contains k && copiedKey k && o.named.any fun p => p.1 == k && sub p.2 T
 
 /-- Whatever the source gives under the key is within `T`. -/
-@[nospecialize] def Src.within : Src ι → List PropKey → PropKey → List ι → Bool
+@[nospecialize] def Src.within (sub : List ι → List ι → Bool) : Src ι → List PropKey → PropKey → List ι → Bool
   | .prim, _, _, _ => true
   | .str, d, k, _ => (Src.str : Src ι).never d k
-  | .obj o, d, k, T => (Src.obj o).never d k || (Src.obj o).sure d k T ||
-      ((o.optional.any fun q => q.key == k && inLabels q.type T) ||
-        (o.indexes.any fun x => x.1.surely k && inLabels x.2 T)) &&
+  | .obj o, d, k, T => (Src.obj o).never d k || (Src.obj o).sure sub d k T ||
+      ((o.optional.any fun q => q.key == k && sub q.type T) ||
+        (o.indexes.any fun x => x.1.surely k && sub x.2 T)) &&
         (!indexKey k || excludes o.bounds arraySpineKey)
 
 /-- The accumulator never gives the key: it is the spine's, or excluded, or
@@ -727,13 +747,13 @@ the prototype of an object its index says has none. -/
 @[nospecialize] def Obj.neverA (o : Obj ι) (k : PropKey) : Bool :=
   k == arraySpineKey || excludes o.bounds k || (o.plain && k == CallArguments.protoField)
 
-@[nospecialize] def Obj.sureA (o : Obj ι) (k : PropKey) (T : List ι) : Bool :=
-  k != arraySpineKey && o.named.any fun p => p.1 == k && inLabels p.2 T
+@[nospecialize] def Obj.sureA (sub : List ι → List ι → Bool) (o : Obj ι) (k : PropKey) (T : List ι) : Bool :=
+  k != arraySpineKey && o.named.any fun p => p.1 == k && sub p.2 T
 
-@[nospecialize] def Obj.withinA (o : Obj ι) (k : PropKey) (T : List ι) : Bool :=
-  o.neverA k || o.sureA k T ||
-    (k != arraySpineKey && ((o.optional.any fun q => q.key == k && inLabels q.type T) ||
-      (o.indexes.any fun x => x.1.surely k && inLabels x.2 T)))
+@[nospecialize] def Obj.withinA (sub : List ι → List ι → Bool) (o : Obj ι) (k : PropKey) (T : List ι) : Bool :=
+  o.neverA k || o.sureA sub k T ||
+    (k != arraySpineKey && ((o.optional.any fun q => q.key == k && sub q.type T) ||
+      (o.indexes.any fun x => x.1.surely k && sub x.2 T)))
 
 /-! ### What a side gives under the keys of an index class
 
@@ -744,10 +764,10 @@ typing each the class may admit. -/
 
 /-- Whatever the accumulator gives under a key the class `K` admits is within
 `T`. -/
-@[nospecialize] def Obj.classWithinA (o : Obj ι) (K : IndexKeys) (T : List ι) : Bool :=
-  o.named.all (fun p => !K.may p.1 || inLabels p.2 T) &&
-  o.optional.all (fun q => !K.may q.key || inLabels q.type T) &&
-  (o.indexes.any (fun x => K.within x.1 && inLabels x.2 T) ||
+@[nospecialize] def Obj.classWithinA (sub : List ι → List ι → Bool) (o : Obj ι) (K : IndexKeys) (T : List ι) : Bool :=
+  o.named.all (fun p => !K.may p.1 || sub p.2 T) &&
+  o.optional.all (fun q => !K.may q.key || sub q.type T) &&
+  (o.indexes.any (fun x => K.within x.1 && sub x.2 T) ||
    o.bounds.any fun B => B.among && B.keys.all fun x =>
      !K.may x || x == arraySpineKey || o.named.any (·.1 == x) || o.optional.any (·.key == x))
 
@@ -789,33 +809,33 @@ properties, so the source's type says what it holds there, by a symbol index
 within `T` or by listing its keys, none a symbol. Otherwise the source owns no
 spine whose elements it would give under index keys, and each key it copies
 is typed. -/
-@[nospecialize] def Src.classWithinPlain (G : NormalGraph ι) : Src ι → List PropKey → IndexKeys → List ι → Bool
+@[nospecialize] def Src.classWithinPlain (sub : List ι → List ι → Bool) (G : NormalGraph ι) : Src ι → List PropKey → IndexKeys → List ι → Bool
   | .prim, _, _, _ => true
   | .str, _, K, T => K == .symbols || strIn G T
   | .obj o, d, K, T => if K == .symbols then
-    o.indexes.any (fun x => x.1 == .symbols && inLabels x.2 T) ||
+    o.indexes.any (fun x => x.1 == .symbols && sub x.2 T) ||
       o.bounds.any (fun B => B.among && B.keys.all fun x => strKey x)
     else
     (excludes o.bounds arraySpineKey || o.indexes.any (fun x => x.1 == .strings && noSpine G x.2)) &&
-    o.named.all (fun p => !K.may p.1 || d.contains p.1 || !copiedKey p.1 || inLabels p.2 T) &&
-    o.optional.all (fun q => !K.may q.key || d.contains q.key || !copiedKey q.key || inLabels q.type T) &&
-    (o.indexes.any (fun x => K.within x.1 && inLabels x.2 T) ||
+    o.named.all (fun p => !K.may p.1 || d.contains p.1 || !copiedKey p.1 || sub p.2 T) &&
+    o.optional.all (fun q => !K.may q.key || d.contains q.key || !copiedKey q.key || sub q.type T) &&
+    (o.indexes.any (fun x => K.within x.1 && sub x.2 T) ||
      o.bounds.any fun B => B.among && B.keys.all fun x =>
        !K.may x || d.contains x || !copiedKey x || o.named.any (·.1 == x) || o.optional.any (·.key == x))
 
 /-- An array source under the canonical numeric keys: its spine's elements
 are within `T`, and so, by the built-ins' invariant (`numericOwn`), are its own
 fields there. -/
-@[nospecialize] def Src.arrayRoute (G : NormalGraph ι) : Src ι → IndexKeys → List ι → Bool
+@[nospecialize] def Src.arrayRoute (sub : List ι → List ι → Bool) (G : NormalGraph ι) : Src ι → IndexKeys → List ι → Bool
   | .obj o, K, T => K == .numeric && G.builtins.isSome &&
-      o.named.any fun p => p.1 == CallArguments.arraySpineField && spineIn G p.2 T
+      o.named.any fun p => p.1 == CallArguments.arraySpineField && spineIn G p.2 T sub
   | _, _, _ => false
 
 /-- Whatever the source gives under a key the class `K` admits is within `T`:
 by its type's statements (`classWithinPlain`), or, under the canonical
 numeric keys, as an array (`arrayRoute`). -/
-@[nospecialize] def Src.classWithin (G : NormalGraph ι) (sb : Src ι) (d : List PropKey) (K : IndexKeys) (T : List ι) : Bool :=
-  sb.arrayRoute G K T || sb.classWithinPlain G d K T
+@[nospecialize] def Src.classWithin (sub : List ι → List ι → Bool) (G : NormalGraph ι) (sb : Src ι) (d : List PropKey) (K : IndexKeys) (T : List ι) : Bool :=
+  sb.arrayRoute sub G K T || sb.classWithinPlain sub G d K T
 
 /-! ### The copied values are the types say -/
 
@@ -830,12 +850,15 @@ theorem heap_contract {G : NormalGraph ι} {p : Nat} {W : WorldT (p + 1)} {h : H
   have : heapVal h l = v := by simp [heapVal, hv, meaning_isVal hA]
   rw [this]; exact hA
 
-theorem heap_contract_within {G : NormalGraph ι} {p : Nat} {W : WorldT (p + 1)} {h : Heap}
+omit [DecidableEq ι] in
+theorem heap_contract_within {G : NormalGraph ι} {sub : List ι → List ι → Bool}
+    (hsub : ∀ {A T : List ι}, sub A T = true → ∀ {k : Nat} {U : WorldT k} {u : Val}, meaning G A k U u → meaning G T k U u)
+    {p : Nat} {W : WorldT (p + 1)} {h : Heap}
     (hok : HeapOk (p + 1) W h) {l : Nat} {c : Ctr (p + 1)} {A T : List ι} (hc : lookup W l = some c)
     (hag : ∀ (j : Nat) (hj : j < p + 1) (U : WorldT j) (u : Val), c j hj U u → meaning G A j U u)
-    (hw : inLabels A T = true) :
+    (hw : sub A T = true) :
     meaning G T p (trunc p (Nat.le_succ p) W) (heapVal h l) :=
-  inLabels_sound hw (heap_contract hok hc hag)
+  hsub hw (heap_contract hok hc hag)
 
 /-- The world a merge's values are read at: one level down. -/
 abbrev below {p : Nat} (W : WorldT (p + 1)) : WorldT p := trunc p (Nat.le_succ p) W
@@ -843,15 +866,17 @@ abbrev below {p : Nat} (W : WorldT (p + 1)) : WorldT p := trunc p (Nat.le_succ p
 /-- An array's element a copy reads is within what its spine type's elements
 are, at every level below the one after the read: the element sits one
 location further than the spine. -/
-theorem spineData_typed {G : NormalGraph ι} {p : Nat} {W : WorldT (p + 1)} {h : Heap}
+theorem spineData_typed {G : NormalGraph ι} {sub : List ι → List ι → Bool}
+    (hsub : ∀ {A T : List ι}, sub A T = true → ∀ {k : Nat} {U : WorldT k} {u : Val}, meaning G A k U u → meaning G T k U u)
+    {p : Nat} {W : WorldT (p + 1)} {h : Heap}
     (hok : HeapOk (p + 1) W h) {fs : List (PropKey × Nat)} {S T : List ι} {lσ : Nat} {cσ : Ctr (p + 1)}
     (hl : fs.lookup arraySpineKey = some lσ) (hc : lookup W lσ = some cσ)
     (hag : ∀ (j : Nat) (hj : j < p + 1) (U : WorldT j) (u : Val), cσ j hj U u → meaning G S j U u)
-    (hst : spineIn G S T = true) {k : PropKey} {v : Tm} (hv : (spineData h fs).lookup k = some v) :
+    (hst : spineIn G S T sub = true) {k : PropKey} {v : Tm} (hv : (spineData h fs).lookup k = some v) :
     ∀ (j : Nat) (hj : j + 1 < p), meaning G T j (trunc j (by omega) (below W)) v := by
   intro j hj
   obtain ⟨u, hu, hmem⟩ := hok.1.2 lσ cσ hc
-  have hs := spineIn_sound hst (hag p (Nat.lt_succ_self p) _ u (hmem p (Nat.lt_succ_self p)))
+  have hs := spineIn_sound hsub hst (hag p (Nat.lt_succ_self p) _ u (hmem p (Nat.lt_succ_self p)))
   unfold spineData at hv
   simp only [hl] at hv
   rw [hu] at hv
@@ -889,9 +914,10 @@ theorem srcData_lookup {h : List Tm} {fs : List (PropKey × Nat)} {qs : List (Pr
   rw [lookup_filter_key (fun k => !d.contains k), ownData_lookup hq]
   by_cases hd : d.contains k <;> simp []
 
-theorem any_named {o : List (PropKey × List ι)} {k : PropKey} {T : List ι}
-    (h : (o.any fun p => p.1 == k && inLabels p.2 T) = true) :
-    ∃ A, (k, A) ∈ o ∧ inLabels A T = true := by
+omit [DecidableEq ι] in
+theorem any_named {sub : List ι → List ι → Bool} {o : List (PropKey × List ι)} {k : PropKey} {T : List ι}
+    (h : (o.any fun p => p.1 == k && sub p.2 T) = true) :
+    ∃ A, (k, A) ∈ o ∧ sub A T = true := by
   obtain ⟨⟨g, A⟩, hm, he⟩ := List.any_eq_true.mp h
   simp only [Bool.and_eq_true, beq_iff_eq] at he
   obtain ⟨rfl, hw⟩ := he
@@ -924,28 +950,32 @@ theorem src_never {G : NormalGraph ι} {o : Obj ι} {n : Nat} {W : WorldT n} {fs
       · exact spineData_lookup_none (.inl hi)
       · exact spineData_lookup_none (.inr (excludes_lookup (oid := 0) hs (fun K hK => hf.bounds K hK 0)))
 
-theorem src_sure {G : NormalGraph ι} {o : Obj ι} {p : Nat} {W : WorldT (p + 1)}
+theorem src_sure {G : NormalGraph ι} {sub : List ι → List ι → Bool}
+    (hsub : ∀ {A T : List ι}, sub A T = true → ∀ {k : Nat} {U : WorldT k} {u : Val}, meaning G A k U u → meaning G T k U u)
+    {o : Obj ι} {p : Nat} {W : WorldT (p + 1)}
     {fs : List (PropKey × Nat)} (hf : ObjFacts G o (p + 1) W fs) {h : Heap} (hok : HeapOk (p + 1) W h)
     {qs : List (PropKey × Tm)} {cb : CallCode} (hq : ownData h (.objAt fs cb oid) = some qs) {d : List PropKey}
-    {k : PropKey} {T : List ι} (hs : (Src.obj o).sure d k T = true) :
+    {k : PropKey} {T : List ι} (hs : (Src.obj o).sure sub d k T = true) :
     ∃ v, (qs.filter fun e => !d.contains e.1).lookup k = some v ∧ meaning G T p (below W) v := by
   simp only [Src.sure, Bool.and_eq_true, Bool.not_eq_true'] at hs
   obtain ⟨⟨hd, hc⟩, hn⟩ := hs
   obtain ⟨A, hA, hw⟩ := any_named hn
   obtain ⟨l, c, hl, hcw, hag⟩ := hf.named (k, A) hA
-  refine ⟨heapVal h l, ?_, heap_contract_within hok hcw hag hw⟩
+  refine ⟨heapVal h l, ?_, heap_contract_within hsub hok hcw hag hw⟩
   rw [srcData_lookup hq, ite_eq_right (by simpa using hd), ite_eq_left hc, hl]
   rfl
 
-theorem src_within {G : NormalGraph ι} {o : Obj ι} {p : Nat} {W : WorldT (p + 1)}
+theorem src_within {G : NormalGraph ι} {sub : List ι → List ι → Bool}
+    (hsub : ∀ {A T : List ι}, sub A T = true → ∀ {k : Nat} {U : WorldT k} {u : Val}, meaning G A k U u → meaning G T k U u)
+    {o : Obj ι} {p : Nat} {W : WorldT (p + 1)}
     {fs : List (PropKey × Nat)} (hf : ObjFacts G o (p + 1) W fs) {h : Heap} (hok : HeapOk (p + 1) W h)
     {qs : List (PropKey × Tm)} {cb : CallCode} (hq : ownData h (.objAt fs cb oid) = some qs) {d : List PropKey}
-    {k : PropKey} {T : List ι} (hs : (Src.obj o).within d k T = true) {v : Tm}
+    {k : PropKey} {T : List ι} (hs : (Src.obj o).within sub d k T = true) {v : Tm}
     (hv : (qs.filter fun e => !d.contains e.1).lookup k = some v) : meaning G T p (below W) v := by
   simp only [Src.within, Bool.or_eq_true, Bool.and_eq_true] at hs
   rcases hs with (hn | hsure) | ⟨hopt, hidx⟩
   · rw [src_never hf hq hn] at hv; cases hv
-  · obtain ⟨v', hv', hm⟩ := src_sure hf hok hq hsure
+  · obtain ⟨v', hv', hm⟩ := src_sure hsub hf hok hq hsure
     rw [hv] at hv'; cases hv'; exact hm
   · rw [srcData_lookup hq] at hv
     by_cases hd : d.contains k = true
@@ -969,11 +999,11 @@ theorem src_within {G : NormalGraph ι} {o : Obj ι} {p : Nat} {W : WorldT (p + 
           simp only [Bool.and_eq_true, beq_iff_eq] at hqe
           obtain ⟨hk, hw⟩ := hqe
           obtain ⟨c, hcw, hag⟩ := hf.optional q hqm l (hk ▸ hl)
-          exact heap_contract_within hok hcw hag hw
+          exact heap_contract_within hsub hok hcw hag hw
         · obtain ⟨x, hxm, hxe⟩ := List.any_eq_true.mp hix
           simp only [Bool.and_eq_true] at hxe
           obtain ⟨c, hcw, hag⟩ := hf.indexes x hxm k l (IndexKeys.surely_admits hxe.1) hl
-          exact heap_contract_within hok hcw hag hxe.2
+          exact heap_contract_within hsub hok hcw hag hxe.2
     · rw [ite_eq_right hc] at hv; cases hv
 
 /-- What the accumulator's copy gives under a key. -/
@@ -988,28 +1018,32 @@ theorem acc_never {G : NormalGraph ι} {o : Obj ι} {n : Nat} {W : WorldT n} {fs
   · simp [excludes_lookup (oid := 0) hx (fun K hK => hf.bounds K hK 0)]
   · simp [hf.plain hpl]
 
-theorem acc_sure {G : NormalGraph ι} {o : Obj ι} {p : Nat} {W : WorldT (p + 1)}
+theorem acc_sure {G : NormalGraph ι} {sub : List ι → List ι → Bool}
+    (hsub : ∀ {A T : List ι}, sub A T = true → ∀ {k : Nat} {U : WorldT k} {u : Val}, meaning G A k U u → meaning G T k U u)
+    {o : Obj ι} {p : Nat} {W : WorldT (p + 1)}
     {fs : List (PropKey × Nat)} (hf : ObjFacts G o (p + 1) W fs) {h : Heap} (hok : HeapOk (p + 1) W h)
     {ps : List (PropKey × Tm)} (hp : ownAll h (.objAt fs .absent oid) = some ps)
-    {k : PropKey} {T : List ι} (hs : o.sureA k T = true) :
+    {k : PropKey} {T : List ι} (hs : o.sureA sub k T = true) :
     ∃ v, ps.lookup k = some v ∧ meaning G T p (below W) v := by
   simp only [Obj.sureA, Bool.and_eq_true] at hs
   obtain ⟨hk, hn⟩ := hs
   obtain ⟨A, hA, hw⟩ := any_named hn
   obtain ⟨l, c, hl, hcw, hag⟩ := hf.named (k, A) hA
-  refine ⟨heapVal h l, ?_, heap_contract_within hok hcw hag hw⟩
+  refine ⟨heapVal h l, ?_, heap_contract_within hsub hok hcw hag hw⟩
   rw [ownAll_lookup hp, ite_eq_left hk, hl]
   rfl
 
-theorem acc_within {G : NormalGraph ι} {o : Obj ι} {p : Nat} {W : WorldT (p + 1)}
+theorem acc_within {G : NormalGraph ι} {sub : List ι → List ι → Bool}
+    (hsub : ∀ {A T : List ι}, sub A T = true → ∀ {k : Nat} {U : WorldT k} {u : Val}, meaning G A k U u → meaning G T k U u)
+    {o : Obj ι} {p : Nat} {W : WorldT (p + 1)}
     {fs : List (PropKey × Nat)} (hf : ObjFacts G o (p + 1) W fs) {h : Heap} (hok : HeapOk (p + 1) W h)
     {ps : List (PropKey × Tm)} (hp : ownAll h (.objAt fs .absent oid) = some ps)
-    {k : PropKey} {T : List ι} (hs : o.withinA k T = true) {v : Tm}
+    {k : PropKey} {T : List ι} (hs : o.withinA sub k T = true) {v : Tm}
     (hv : ps.lookup k = some v) : meaning G T p (below W) v := by
   simp only [Obj.withinA, Bool.or_eq_true, Bool.and_eq_true] at hs
   rcases hs with (hn | hsure) | ⟨hk, hopt⟩
   · rw [acc_never hf hp hn] at hv; cases hv
-  · obtain ⟨v', hv', hm⟩ := acc_sure hf hok hp hsure
+  · obtain ⟨v', hv', hm⟩ := acc_sure hsub hf hok hp hsure
     rw [hv] at hv'; cases hv'; exact hm
   · rw [ownAll_lookup hp, ite_eq_left hk] at hv
     cases hl : fs.lookup k with
@@ -1022,18 +1056,20 @@ theorem acc_within {G : NormalGraph ι} {o : Obj ι} {p : Nat} {W : WorldT (p + 
         simp only [Bool.and_eq_true, beq_iff_eq] at hqe
         obtain ⟨hk', hw⟩ := hqe
         obtain ⟨c, hcw, hag⟩ := hf.optional q hqm l (hk' ▸ hl)
-        exact heap_contract_within hok hcw hag hw
+        exact heap_contract_within hsub hok hcw hag hw
       · obtain ⟨x, hxm, hxe⟩ := List.any_eq_true.mp hix
         simp only [Bool.and_eq_true] at hxe
         obtain ⟨c, hcw, hag⟩ := hf.indexes x hxm k l (IndexKeys.surely_admits hxe.1) hl
-        exact heap_contract_within hok hcw hag hxe.2
+        exact heap_contract_within hsub hok hcw hag hxe.2
 
 /-- What the accumulator gives under a key its class admits, read through
 `classWithinA`. -/
-theorem acc_class {G : NormalGraph ι} {o : Obj ι} {p : Nat} {W : WorldT (p + 1)}
+theorem acc_class {G : NormalGraph ι} {sub : List ι → List ι → Bool}
+    (hsub : ∀ {A T : List ι}, sub A T = true → ∀ {k : Nat} {U : WorldT k} {u : Val}, meaning G A k U u → meaning G T k U u)
+    {o : Obj ι} {p : Nat} {W : WorldT (p + 1)}
     {fs : List (PropKey × Nat)} (hf : ObjFacts G o (p + 1) W fs) {h : Heap} (hok : HeapOk (p + 1) W h)
     {ps : List (PropKey × Tm)} (hp : ownAll h (.objAt fs .absent oid) = some ps)
-    {K : IndexKeys} {T : List ι} (hc : o.classWithinA K T = true) {k : PropKey} (hk : K.Admits k)
+    {K : IndexKeys} {T : List ι} (hc : o.classWithinA sub K T = true) {k : PropKey} (hk : K.Admits k)
     {v : Tm} (hv : ps.lookup k = some v) : meaning G T p (below W) v := by
   have hmay := IndexKeys.may_of_admits hk
   rw [ownAll_lookup hp] at hv
@@ -1051,20 +1087,20 @@ theorem acc_class {G : NormalGraph ι} {o : Obj ι} {p : Nat} {W : WorldT (p + 1
         rintro (⟨q, hq, rfl⟩ | ⟨q, hq, rfl⟩)
         · obtain ⟨l', c, hl', hcw, hag⟩ := hf.named q hq
           rw [hl] at hl'; cases hl'
-          have hin : inLabels q.2 T = true := by
+          have hin : sub q.2 T = true := by
             rcases hnamed q hq with h1 | h1
             · rw [hmay] at h1; cases h1
             · exact h1
-          exact heap_contract_within hok hcw hag hin
+          exact heap_contract_within hsub hok hcw hag hin
         · obtain ⟨c, hcw, hag⟩ := hf.optional q hq l hl
-          have hin : inLabels q.type T = true := by
+          have hin : sub q.type T = true := by
             rcases hopt q hq with h1 | h1
             · rw [hmay] at h1; cases h1
             · exact h1
-          exact heap_contract_within hok hcw hag hin
+          exact heap_contract_within hsub hok hcw hag hin
       rcases hroute with ⟨x, hx, hwithin, hlab⟩ | ⟨B, hB, hamong, hkeys⟩
       · obtain ⟨c, hcw, hag⟩ := hf.indexes x hx k l (IndexKeys.within_admits hwithin hk) hl
-        exact heap_contract_within hok hcw hag hlab
+        exact heap_contract_within hsub hok hcw hag hlab
       · have hadm := ownKeysT_admits (hf.bounds B hB 0) hl
         have hkB : k ∈ B.keys := by simpa [KeyBound.admits, hamong] using hadm
         rcases hkeys k hkB with ((h1 | h1) | h1) | h1
@@ -1079,10 +1115,12 @@ theorem strings_admit_spine : IndexKeys.strings.Admits arraySpineKey := trivial
 
 /-- What the source gives under a key its class admits, read through
 `classWithin`. -/
-theorem src_class_plain {G : NormalGraph ι} {o : Obj ι} {p : Nat} {W : WorldT (p + 1)}
+theorem src_class_plain {G : NormalGraph ι} {sub : List ι → List ι → Bool}
+    (hsub : ∀ {A T : List ι}, sub A T = true → ∀ {k : Nat} {U : WorldT k} {u : Val}, meaning G A k U u → meaning G T k U u)
+    {o : Obj ι} {p : Nat} {W : WorldT (p + 1)}
     {fs : List (PropKey × Nat)} (hf : ObjFacts G o (p + 1) W fs) {h : Heap} (hok : HeapOk (p + 1) W h)
     {qs : List (PropKey × Tm)} {cb : CallCode} (hq : ownData h (.objAt fs cb oid) = some qs) {d : List PropKey}
-    {K : IndexKeys} {T : List ι} (hc : (Src.obj o).classWithinPlain G d K T = true) {k : PropKey}
+    {K : IndexKeys} {T : List ι} (hc : (Src.obj o).classWithinPlain sub G d K T = true) {k : PropKey}
     (hk : K.Admits k) {v : Tm} (hv : (qs.filter fun e => !d.contains e.1).lookup k = some v) :
     meaning G T p (below W) v := by
   have hmay := IndexKeys.may_of_admits hk
@@ -1130,24 +1168,24 @@ theorem src_class_plain {G : NormalGraph ι} {o : Obj ι} {p : Nat} {W : WorldT 
           rintro (⟨q, hq, rfl⟩ | ⟨q, hq, rfl⟩)
           · obtain ⟨l', c, hl', hcw, hag⟩ := hf.named q hq
             rw [hl] at hl'; cases hl'
-            have hin : inLabels q.2 T = true := by
+            have hin : sub q.2 T = true := by
               rcases hnamed q hq with ((h1 | h1) | h1) | h1
               · rw [hmay] at h1; cases h1
               · rw [hd'] at h1; cases h1
               · rw [hcp] at h1; cases h1
               · exact h1
-            exact heap_contract_within hok hcw hag hin
+            exact heap_contract_within hsub hok hcw hag hin
           · obtain ⟨c, hcw, hag⟩ := hf.optional q hq l hl
-            have hin : inLabels q.type T = true := by
+            have hin : sub q.type T = true := by
               rcases hopt q hq with ((h1 | h1) | h1) | h1
               · rw [hmay] at h1; cases h1
               · rw [hd'] at h1; cases h1
               · rw [hcp] at h1; cases h1
               · exact h1
-            exact heap_contract_within hok hcw hag hin
+            exact heap_contract_within hsub hok hcw hag hin
         rcases hroute with ⟨x, hx, hwithin, hlab⟩ | ⟨B, hB, hamong, hkeys⟩
         · obtain ⟨c, hcw, hag⟩ := hf.indexes x hx k l (IndexKeys.within_admits hwithin hk) hl
-          exact heap_contract_within hok hcw hag hlab
+          exact heap_contract_within hsub hok hcw hag hlab
         · have hadm := ownKeysT_admits (hf.bounds B hB 0) hl
           have hkB : k ∈ B.keys := by simpa [KeyBound.admits, hamong] using hadm
           rcases hkeys k hkB with ((((h1 | h1) | h1) | h1) | h1)
@@ -1162,10 +1200,12 @@ theorem src_class_plain {G : NormalGraph ι} {o : Obj ι} {p : Nat} {W : WorldT 
 allocation it is copied into is judged at: by `classWithinPlain`, or, for an
 array under the canonical numeric keys, by its spine's elements and its own
 fields there (`arrayRoute`, `spineData_typed`, `ObjFacts.numeric`). -/
-theorem src_class {G : NormalGraph ι} {o : Obj ι} {p : Nat} {W : WorldT (p + 1)}
+theorem src_class {G : NormalGraph ι} {sub : List ι → List ι → Bool}
+    (hsub : ∀ {A T : List ι}, sub A T = true → ∀ {k : Nat} {U : WorldT k} {u : Val}, meaning G A k U u → meaning G T k U u)
+    {o : Obj ι} {p : Nat} {W : WorldT (p + 1)}
     {fs : List (PropKey × Nat)} (hf : ObjFacts G o (p + 1) W fs) {h : Heap} (hok : HeapOk (p + 1) W h)
     {qs : List (PropKey × Tm)} {cb : CallCode} (hq : ownData h (.objAt fs cb oid) = some qs) {d : List PropKey}
-    {K : IndexKeys} {T : List ι} (hc : (Src.obj o).classWithin G d K T = true) {k : PropKey}
+    {K : IndexKeys} {T : List ι} (hc : (Src.obj o).classWithin sub G d K T = true) {k : PropKey}
     (hk : K.Admits k) {v : Tm} (hv : (qs.filter fun e => !d.contains e.1).lookup k = some v) :
     ∀ (j : Nat) (hj : j + 1 < p), meaning G T j (trunc j (by omega) (below W)) v := by
   rcases Bool.or_eq_true_iff.mp hc with hr | hc
@@ -1186,7 +1226,7 @@ theorem src_class {G : NormalGraph ι} {o : Obj ι} {p : Nat} {W : WorldT (p + 1
         split at hown
         · exact hown
         · cases hown
-      obtain ⟨c, hcw, hag⟩ := hf.numeric S T hS hst hbuiltins k l hk hl
+      obtain ⟨c, hcw, hag⟩ := hf.numeric sub hsub S T hS hst hbuiltins k l hk hl
       obtain ⟨u, hu, hmem⟩ := hok.1.2 l c hcw
       intro j hj
       have hT := hag j (by omega) _ u (hmem j (by omega))
@@ -1195,9 +1235,9 @@ theorem src_class {G : NormalGraph ι} {o : Obj ι} {p : Nat} {W : WorldT (p + 1
       exact hT
     | none =>
       rw [hown, Option.map_none, Option.none_or] at hv
-      exact spineData_typed hok hlσ hcσ hagσ hst hv
+      exact spineData_typed hsub hok hlσ hcσ hagσ hst hv
   · intro j hj
-    exact (meaning_valueFam G T).1.down_le p j (by omega) (below W) _ (src_class_plain hf hok hq hc hk hv)
+    exact (meaning_valueFam G T).1.down_le p j (by omega) (below W) _ (src_class_plain hsub hf hok hq hc hk hv)
 
 /-! ### The rule -/
 
@@ -1221,11 +1261,11 @@ surely given within its type: by the source, or by the accumulator where
 whatever the source gives is within it too. Each optional field is within its
 type on both sides, and then the accumulator gives no prototype, so the
 result has none. Each bound admits every key either side may give. -/
-@[nospecialize] def FieldsOk (d : List PropKey) (oa : Obj ι) (sb : Src ι) (fs : List (PropKey × List ι))
+@[nospecialize] def FieldsOk (sub : List ι → List ι → Bool) (d : List PropKey) (oa : Obj ι) (sb : Src ι) (fs : List (PropKey × List ι))
     (os : List (OptionalField (List ι))) (ks : List KeyBound) : Bool :=
   decide ((fs.map Prod.fst ++ os.map (·.key)).Nodup) &&
-  fs.all (fun p => sb.sure d p.1 p.2 || (oa.sureA p.1 p.2 && sb.within d p.1 p.2)) &&
-  os.all (fun q => oa.withinA q.key q.type && sb.within d q.key q.type) &&
+  fs.all (fun p => sb.sure sub d p.1 p.2 || (oa.sureA sub p.1 p.2 && sb.within sub d p.1 p.2)) &&
+  os.all (fun q => oa.withinA sub q.key q.type && sb.within sub d q.key q.type) &&
   (os.isEmpty || oa.neverA CallArguments.protoField) &&
   ks.all (boundOk oa sb d)
 
@@ -1235,17 +1275,17 @@ a key a class admits is within its type, and the accumulator gives no
 prototype. A field or optional field whose key a class may admit is at a
 type within that class's, and exactly it where a writable index may admit
 it, whose locations hold exactly that type. -/
-@[nospecialize] def DictOk (G : NormalGraph ι) (d : List PropKey) (oa : Obj ι) (sb : Src ι)
+@[nospecialize] def DictOk (sub : List ι → List ι → Bool) (G : NormalGraph ι) (d : List PropKey) (oa : Obj ι) (sb : Src ι)
     (fs : List (PropKey × List ι)) (os : List (OptionalField (List ι)))
     (ds cs : List (IndexKeys × List ι)) : Bool :=
   !(ds ++ cs).isEmpty &&
   oa.neverA CallArguments.protoField &&
-  (ds ++ cs).all (fun x => oa.classWithinA x.1 x.2 && sb.classWithin G d x.1 x.2) &&
+  (ds ++ cs).all (fun x => oa.classWithinA sub x.1 x.2 && sb.classWithin sub G d x.1 x.2) &&
   (ds ++ cs).all (fun x => (ds ++ cs).all fun y => !x.1.overlaps y.1 || x.2 == y.2) &&
   fs.all (fun p => cs.all (fun y => !y.1.may p.1 || p.2 == y.2) &&
-    ds.all (fun y => !y.1.may p.1 || inLabels p.2 y.2)) &&
+    ds.all (fun y => !y.1.may p.1 || sub p.2 y.2)) &&
   os.all (fun q => cs.all (fun y => !y.1.may q.key || q.type == y.2) &&
-    ds.all (fun y => !y.1.may q.key || inLabels q.type y.2))
+    ds.all (fun y => !y.1.may q.key || sub q.type y.2))
 
 /-- **A merge's result, clause by clause.** The accumulator is a plain object
 and the source a plain object or a value owning no enumerable property; the
@@ -1256,24 +1296,32 @@ dictionary (`DictOk`) whose writable indexes are of the role `field` too. A writ
 which an own-key bound listing keys, or excluding a key of the index's class,
 would deny: each bound of a result with one keeps its writable classes
 (`KeyBound.keeps`). -/
-@[nospecialize] def MergeClause (G : NormalGraph ι) (d : List PropKey) (ca cb cr : Clause (List ι)) : Bool :=
+@[nospecialize] def MergeClauseWith (sub : List ι → List ι → Bool) (G : NormalGraph ι) (d : List PropKey)
+    (ca cb cr : Clause (List ι)) : Bool :=
   match objOf ca, srcOf cb, cr with
   | some oa, some sb, .refs fs [] [] os [] ks =>
     fs.all (·.2.1 == .field) && os.all (fun o => o.readonly || o.role == .field) &&
-      FieldsOk d oa sb (Stored.views fs) os ks
+      FieldsOk sub d oa sb (Stored.views fs) os ks
   | some oa, some sb, .dict fs [] [] ds os [] ks cs =>
     fs.all (·.2.1 == .field) && os.all (fun o => o.readonly || o.role == .field) &&
-      cs.all (·.2.1 == .field) && FieldsOk d oa sb (Stored.views fs) os ks &&
-      DictOk G d oa sb (Stored.views fs) os ds (cellViews cs) &&
+      cs.all (·.2.1 == .field) && FieldsOk sub d oa sb (Stored.views fs) os ks &&
+      DictOk sub G d oa sb (Stored.views fs) os ds (cellViews cs) &&
       ks.all (fun K => cs.all fun y => K.keeps y.1)
   | _, _, _ => false
 
-/-- Every pair of the operands' clauses merges into a clause of the result,
-and every operand clause excludes host values (`hostFree`). -/
-@[nospecialize] def MergeOk (G : NormalGraph ι) (d : List PropKey) (A B R : List ι) : Bool :=
+/-- Every pair of the operands' clauses merges into a clause of the result
+under the field-subtyping relation `sub`, and every operand clause excludes
+host values (`hostFree`). -/
+@[nospecialize] def MergeOkWith (sub : List ι → List ι → Bool) (G : NormalGraph ι) (d : List PropKey)
+    (A B R : List ι) : Bool :=
   G.plainTy A && G.plainTy B &&
     (expand G A).all fun ca => hostFree ca && (expand G B).all fun cb => hostFree cb &&
-      (expand G R).any fun cr => MergeClause G d ca cb cr
+      (expand G R).any fun cr => MergeClauseWith sub G d ca cb cr
+
+/-- Every pair of the operands' clauses merges into a clause of the result
+by label inclusion, and every operand clause excludes host values (`hostFree`). -/
+@[nospecialize] def MergeOk (G : NormalGraph ι) (d : List PropKey) (A B R : List ι) : Bool :=
+  MergeOkWith inLabels G d A B R
 
 theorem lookup_slots_none {ns : List PropKey} {k : PropKey} (h : k ∉ ns) (base : Nat) :
     (slots base ns).lookup k = none := by
@@ -1330,14 +1378,14 @@ theorem entryFam_valOnly (G : NormalGraph ι) (fs os ix) (e : PropKey × Tm) (hv
       · intro _ _ _ h; rw [h]; exact hv
 
 /-- The entries a merge allocates, read through its two sides. -/
-structure Sides (G : NormalGraph ι) (d : List PropKey) (oa : Obj ι) (sb : Src ι)
+structure Sides (sub : List ι → List ι → Bool) (G : NormalGraph ι) (d : List PropKey) (oa : Obj ι) (sb : Src ι)
     (p : Nat) (W : WorldT (p + 1)) (pa qs : List (PropKey × Tm)) : Prop where
   neverA : ∀ k, oa.neverA k = true → pa.lookup k = none
-  sureA : ∀ k T, oa.sureA k T = true → ∃ v, pa.lookup k = some v ∧ meaning G T p (below W) v
-  withinA : ∀ k T, oa.withinA k T = true → ∀ v, pa.lookup k = some v → meaning G T p (below W) v
+  sureA : ∀ k T, oa.sureA sub k T = true → ∃ v, pa.lookup k = some v ∧ meaning G T p (below W) v
+  withinA : ∀ k T, oa.withinA sub k T = true → ∀ v, pa.lookup k = some v → meaning G T p (below W) v
   never : ∀ k, sb.never d k = true → qs.lookup k = none
-  sure : ∀ k T, sb.sure d k T = true → ∃ v, qs.lookup k = some v ∧ meaning G T p (below W) v
-  within : ∀ k T, sb.within d k T = true → ∀ v, qs.lookup k = some v → meaning G T p (below W) v
+  sure : ∀ k T, sb.sure sub d k T = true → ∃ v, qs.lookup k = some v ∧ meaning G T p (below W) v
+  within : ∀ k T, sb.within sub d k T = true → ∀ v, qs.lookup k = some v → meaning G T p (below W) v
   /-- A key the source gives is one it copied, not dropped, or an index. -/
   bound : ∀ K ∈ (match sb with | .prim | .str => [] | .obj ob => ob.bounds),
     ∀ k v, qs.lookup k = some v → K.among = true → K.admits arraySpineKey = false →
@@ -1346,27 +1394,29 @@ structure Sides (G : NormalGraph ι) (d : List PropKey) (oa : Obj ι) (sb : Src 
   boundA : ∀ K ∈ oa.bounds, ∀ k v, pa.lookup k = some v → k ≠ arraySpineKey ∧ K.admits k = true
   proto : qs.lookup CallArguments.protoField = none
   /-- What either side gives under a key an index class admits. -/
-  classA : ∀ K T, oa.classWithinA K T = true → ∀ k v, K.Admits k → pa.lookup k = some v →
+  classA : ∀ K T, oa.classWithinA sub K T = true → ∀ k v, K.Admits k → pa.lookup k = some v →
     meaning G T p (below W) v
-  classB : ∀ K T, sb.classWithin G d K T = true → ∀ k v, K.Admits k → qs.lookup k = some v →
+  classB : ∀ K T, sb.classWithin sub G d K T = true → ∀ k v, K.Admits k → qs.lookup k = some v →
     ∀ (j : Nat) (hj : j + 1 < p), meaning G T j (trunc j (by omega) (below W)) v
 
 theorem proto_not_copied : copiedKey CallArguments.protoField = false := by decide
 theorem proto_not_index : indexKey CallArguments.protoField = false := by decide
 
 /-- A plain-object source's copy, read through its clause. -/
-theorem sides_obj {G : NormalGraph ι} {d : List PropKey} {oa ob : Obj ι} {p : Nat} {W : WorldT (p + 1)}
+theorem sides_obj {G : NormalGraph ι} {sub : List ι → List ι → Bool}
+    (hsub : ∀ {A T : List ι}, sub A T = true → ∀ {k : Nat} {U : WorldT k} {u : Val}, meaning G A k U u → meaning G T k U u)
+    {d : List PropKey} {oa ob : Obj ι} {p : Nat} {W : WorldT (p + 1)}
     {fa fb : List (PropKey × Nat)} (hfa : ObjFacts G oa (p + 1) W fa) (hfb : ObjFacts G ob (p + 1) W fb)
     {h : Heap} (hok : HeapOk (p + 1) W h) {pa qs : List (PropKey × Tm)}
     (hp : ownAll h (.objAt fa .absent oid) = some pa) {cb : CallCode} {oidb : Nat}
     (hq : ownData h (.objAt fb cb oidb) = some qs) :
-    Sides G d oa (.obj ob) p W pa (qs.filter fun e => !d.contains e.1) where
+    Sides sub G d oa (.obj ob) p W pa (qs.filter fun e => !d.contains e.1) where
   neverA _ hn := acc_never hfa hp hn
-  sureA _ _ hs := acc_sure hfa hok hp hs
-  withinA _ _ hs _ hv := acc_within hfa hok hp hs hv
+  sureA _ _ hs := acc_sure hsub hfa hok hp hs
+  withinA _ _ hs _ hv := acc_within hsub hfa hok hp hs hv
   never _ hn := src_never hfb hq hn
-  sure _ _ hs := src_sure hfb hok hq hs
-  within _ _ hs _ hv := src_within hfb hok hq hs hv
+  sure _ _ hs := src_sure hsub hfb hok hq hs
+  within _ _ hs _ hv := src_within hsub hfb hok hq hs hv
   bound K hK k v hv hamong hspine := by
     rw [srcData_lookup hq] at hv
     by_cases hd : d.contains k = true
@@ -1394,18 +1444,20 @@ theorem sides_obj {G : NormalGraph ι} {d : List PropKey} {oa ob : Obj ι} {p : 
     · rfl
     · rw [ite_eq_right (by simp [proto_not_copied]), Option.map_none, Option.none_or]
       exact spineData_lookup_none (.inl proto_not_index)
-  classA _ _ hc _ _ hk hv := acc_class hfa hok hp hc hk hv
-  classB _ _ hc _ _ hk hv := src_class hfb hok hq hc hk hv
+  classA _ _ hc _ _ hk hv := acc_class hsub hfa hok hp hc hk hv
+  classB _ _ hc _ _ hk hv := src_class hsub hfb hok hq hc hk hv
 
 /-- A source owning no enumerable property gives nothing. -/
-theorem sides_prim {G : NormalGraph ι} {d : List PropKey} {oa : Obj ι} {p : Nat} {W : WorldT (p + 1)}
+theorem sides_prim {G : NormalGraph ι} {sub : List ι → List ι → Bool}
+    (hsub : ∀ {A T : List ι}, sub A T = true → ∀ {k : Nat} {U : WorldT k} {u : Val}, meaning G A k U u → meaning G T k U u)
+    {d : List PropKey} {oa : Obj ι} {p : Nat} {W : WorldT (p + 1)}
     {fa : List (PropKey × Nat)} (hfa : ObjFacts G oa (p + 1) W fa)
     {h : Heap} (hok : HeapOk (p + 1) W h) {pa : List (PropKey × Tm)}
     (hp : ownAll h (.objAt fa .absent oid) = some pa) :
-    Sides G d oa .prim p W pa [] where
+    Sides sub G d oa .prim p W pa [] where
   neverA _ hn := acc_never hfa hp hn
-  sureA _ _ hs := acc_sure hfa hok hp hs
-  withinA _ _ hs _ hv := acc_within hfa hok hp hs hv
+  sureA _ _ hs := acc_sure hsub hfa hok hp hs
+  withinA _ _ hs _ hv := acc_within hsub hfa hok hp hs hv
   never _ _ := rfl
   sure _ _ hs := by simp [Src.sure] at hs
   within _ _ _ _ hv := by simp [List.lookup] at hv
@@ -1419,7 +1471,7 @@ theorem sides_prim {G : NormalGraph ι} {d : List PropKey} {oa : Obj ι} {p : Na
       | some l => exact ⟨by simpa using hk, ownKeysT_admits (hfa.bounds K hK 0) hl⟩
     · rw [ite_eq_right hk] at hv; cases hv
   proto := rfl
-  classA _ _ hc _ _ hk hv := acc_class hfa hok hp hc hk hv
+  classA _ _ hc _ _ hk hv := acc_class hsub hfa hok hp hc hk hv
   classB _ _ _ _ _ _ hv := by simp [List.lookup] at hv
 
 /-- What a string's copy gives under a key: a code unit, a string, at an
@@ -1434,14 +1486,16 @@ theorem stringData_lookup {s : String} {d : List PropKey} {k : PropKey} {v : Tm}
   exact ⟨indexKey_toString _, by simpa using hm.2, _, rfl⟩
 
 /-- A string source gives its code units, each a string, at its index keys. -/
-theorem sides_str {G : NormalGraph ι} {d : List PropKey} {oa : Obj ι} {p : Nat} {W : WorldT (p + 1)}
+theorem sides_str {G : NormalGraph ι} {sub : List ι → List ι → Bool}
+    (hsub : ∀ {A T : List ι}, sub A T = true → ∀ {k : Nat} {U : WorldT k} {u : Val}, meaning G A k U u → meaning G T k U u)
+    {d : List PropKey} {oa : Obj ι} {p : Nat} {W : WorldT (p + 1)}
     {fa : List (PropKey × Nat)} (hfa : ObjFacts G oa (p + 1) W fa)
     {h : Heap} (hok : HeapOk (p + 1) W h) {pa : List (PropKey × Tm)}
     (hp : ownAll h (.objAt fa .absent oid) = some pa) (s : String) :
-    Sides G d oa .str p W pa ((firstKeys (stringData s)).filter fun e => !d.contains e.1) where
+    Sides sub G d oa .str p W pa ((firstKeys (stringData s)).filter fun e => !d.contains e.1) where
   neverA _ hn := acc_never hfa hp hn
-  sureA _ _ hs := acc_sure hfa hok hp hs
-  withinA _ _ hs _ hv := acc_within hfa hok hp hs hv
+  sureA _ _ hs := acc_sure hsub hfa hok hp hs
+  withinA _ _ hs _ hv := acc_within hsub hfa hok hp hs hv
   never k hn := by
     cases hv : ((firstKeys (stringData s)).filter fun e => !d.contains e.1).lookup k with
     | none => rfl
@@ -1467,7 +1521,7 @@ theorem sides_str {G : NormalGraph ι} {d : List PropKey} {oa : Obj ι} {p : Nat
     cases hv : ((firstKeys (stringData s)).filter fun e => !d.contains e.1).lookup CallArguments.protoField with
     | none => rfl
     | some v => exact absurd (stringData_lookup hv).1 (by rw [proto_not_index]; decide)
-  classA _ _ hc _ _ hk hv := acc_class hfa hok hp hc hk hv
+  classA _ _ hc _ _ hk hv := acc_class hsub hfa hok hp hc hk hv
   classB K T hc k v hk hv := by
     obtain ⟨hi, -, u, rfl⟩ := stringData_lookup hv
     simp only [Src.classWithin, Src.arrayRoute, Src.classWithinPlain, Bool.false_or, Bool.or_eq_true, beq_iff_eq] at hc
@@ -1487,11 +1541,11 @@ theorem admits_outside {K : KeyBound} (ha : K.among = false) {k : PropKey} :
   simp [KeyBound.admits, ha]
 
 /-- What the merged entries hold, from the two sides and the clause. -/
-theorem result_facts {G : NormalGraph ι} {d : List PropKey} {oa : Obj ι} {sb : Src ι} {p : Nat}
-    {W : WorldT (p + 1)} {pa qs : List (PropKey × Tm)} (hs : Sides G d oa sb p W pa qs)
+theorem result_facts {sub : List ι → List ι → Bool} {G : NormalGraph ι} {d : List PropKey} {oa : Obj ι} {sb : Src ι} {p : Nat}
+    {W : WorldT (p + 1)} {pa qs : List (PropKey × Tm)} (hs : Sides sub G d oa sb p W pa qs)
     {fs : List (PropKey × List ι)} {os : List (OptionalField (List ι))} {ks : List KeyBound}
-    (hfs : ∀ q ∈ fs, (sb.sure d q.1 q.2 || (oa.sureA q.1 q.2 && sb.within d q.1 q.2)) = true)
-    (hos : ∀ q ∈ os, (oa.withinA q.key q.type && sb.within d q.key q.type) = true)
+    (hfs : ∀ q ∈ fs, (sb.sure sub d q.1 q.2 || (oa.sureA sub q.1 q.2 && sb.within sub d q.1 q.2)) = true)
+    (hos : ∀ q ∈ os, (oa.withinA sub q.key q.type && sb.within sub d q.key q.type) = true)
     (hpr : (os.isEmpty || oa.neverA CallArguments.protoField) = true)
     (hks : ∀ K ∈ ks, boundOk oa sb d K = true) :
     (∀ q ∈ fs, ∃ v, (mergeData pa qs).lookup q.1 = some v ∧ meaning G q.2 p (below W) v) ∧
@@ -1605,9 +1659,11 @@ states at their types, the keys its index admits at the index's type, and
 every other at exactly the value copied. The result is a record (`cr` a
 `refs` clause) or a dictionary over the index `ds`, `cs`, each at its type,
 two that admit one key at one type. -/
-theorem merge_finish {G : NormalGraph ι} {d : List PropKey} {oa : Obj ι} {sb : Src ι} {p : Nat}
+theorem merge_finish {sub : List ι → List ι → Bool} {G : NormalGraph ι}
+    (hsub : ∀ {A T : List ι}, sub A T = true → ∀ {k : Nat} {U : WorldT k} {u : Val}, meaning G A k U u → meaning G T k U u)
+    {d : List PropKey} {oa : Obj ι} {sb : Src ι} {p : Nat}
     {W : WorldT (p + 1)} {h : Heap} {va vb : Val} {pa qs : List (PropKey × Tm)}
-    (hadm : WorldAdm W) (hok : HeapOk (p + 1) W h) (hs : Sides G d oa sb p W pa qs)
+    (hadm : WorldAdm W) (hok : HeapOk (p + 1) W h) (hs : Sides sub G d oa sb p W pa qs)
     (hpn : (pa.map Prod.fst).Nodup) (hqn : (qs.map Prod.fst).Nodup)
     (hva : isVal va = true) (hvb : isVal vb = true)
     (hparts : mergeParts h d va vb = some (mergeData pa qs))
@@ -1617,8 +1673,8 @@ theorem merge_finish {G : NormalGraph ι} {d : List PropKey} {oa : Obj ι} {sb :
     (hcr : cr ∈ expand G R)
     (hshape : cr = .refs fs [] [] os [] ks ∨ (cr = .dict fs [] [] ds os [] ks cs ∧ ds ++ cellViews cs ≠ []))
     (hnd : ((Stored.views fs).map Prod.fst ++ os.map (·.key)).Nodup)
-    (hfs : ∀ q ∈ Stored.views fs, (sb.sure d q.1 q.2 || (oa.sureA q.1 q.2 && sb.within d q.1 q.2)) = true)
-    (hos : ∀ q ∈ os, (oa.withinA q.key q.type && sb.within d q.key q.type) = true)
+    (hfs : ∀ q ∈ Stored.views fs, (sb.sure sub d q.1 q.2 || (oa.sureA sub q.1 q.2 && sb.within sub d q.1 q.2)) = true)
+    (hos : ∀ q ∈ os, (oa.withinA sub q.key q.type && sb.within sub d q.key q.type) = true)
     (hpr : (os.isEmpty || oa.neverA CallArguments.protoField) = true)
     (hks : ∀ K ∈ ks, boundOk oa sb d K = true)
     (hov : ∀ x ∈ ds ++ cellViews cs, ∀ y ∈ ds ++ cellViews cs, ∀ k, x.1.Admits k → y.1.Admits k → x.2 = y.2)
@@ -1626,9 +1682,9 @@ theorem merge_finish {G : NormalGraph ι} {d : List PropKey} {oa : Obj ι} {sb :
       ∀ (j : Nat) (hj : j + 1 < p), meaning G x.2 j (trunc j (by omega) (below W)) v)
     (hnp : ds ++ cellViews cs ≠ [] → (mergeData pa qs).lookup CallArguments.protoField = none)
     (hfd : ∀ q ∈ Stored.views fs, (∀ x ∈ cellViews cs, x.1.Admits q.1 → q.2 = x.2) ∧
-      (∀ x ∈ ds, x.1.Admits q.1 → inLabels q.2 x.2 = true))
+      (∀ x ∈ ds, x.1.Admits q.1 → sub q.2 x.2 = true))
     (hod : ∀ q ∈ os, (∀ x ∈ cellViews cs, x.1.Admits q.key → q.type = x.2) ∧
-      (∀ x ∈ ds, x.1.Admits q.key → inLabels q.type x.2 = true))
+      (∀ x ∈ ds, x.1.Admits q.key → sub q.type x.2 = true))
     (hfsr : ∀ q ∈ fs, q.2.1 = .field) (hosr : ∀ q ∈ os, q.readonly = false → q.role = .field)
     (hcsr : ∀ y ∈ cs, y.2.1 = .field) (hra : RefsOk W va) (hrb : RefsOk W vb) :
     Safe (excOf G) (meaning G R) (p + 1) W h (.merge d va vb) := by
@@ -1834,7 +1890,7 @@ theorem merge_finish {G : NormalGraph ι} {d : List PropKey} {oa : Obj ι} {sb :
           · rw [hag i hi U' u, hfam, hq.1 y hy hyf]
           · rw [hag i hi U' u, hfam] at hc
             rcases List.mem_append.mp hx with hx | hx
-            · exact inLabels_sound (hq.2 x hx hxf) hc
+            · exact hsub (hq.2 x hx hxf) hc
             · rw [hq.1 x hx hxf] at hc; exact hc
         | none =>
           cases hf : os.find? (·.key == f) with
@@ -1848,7 +1904,7 @@ theorem merge_finish {G : NormalGraph ι} {d : List PropKey} {oa : Obj ι} {sb :
             · rw [hag i hi U' u, hfam, hq.1 y hy hyf]
             · rw [hag i hi U' u, hfam] at hc
               rcases List.mem_append.mp hx with hx | hx
-              · exact inLabels_sound (hq.2 x hx hxf) hc
+              · exact hsub (hq.2 x hx hxf) hc
               · rw [hq.1 x hx hxf] at hc; exact hc
           | none =>
             have hex : ∃ z ∈ ix, z.1.Admits f := ⟨x, hx, hxf⟩
@@ -1872,12 +1928,13 @@ theorem merge_finish {G : NormalGraph ι} {d : List PropKey} {oa : Obj ι} {sb :
       · obtain ⟨c, hU, hiff, -⟩ := hkey (x.1, x.2.2) (List.mem_append_right _ (List.mem_map_of_mem hx)) f l hl hxf
         exact ⟨c, hU, hcsr x hx ▸ hfr f l hl, hiff (x.1, x.2.2) (List.mem_map_of_mem hx) hxf⟩
 
+omit [DecidableEq ι] in
 /-- The conditions `FieldsOk` states, as `merge_finish` takes them. -/
-theorem fieldsOk_facts {d : List PropKey} {oa : Obj ι} {sb : Src ι} {fs : List (PropKey × List ι)}
-    {os : List (OptionalField (List ι))} {ks : List KeyBound} (h : FieldsOk d oa sb fs os ks = true) :
+theorem fieldsOk_facts {sub : List ι → List ι → Bool} {d : List PropKey} {oa : Obj ι} {sb : Src ι} {fs : List (PropKey × List ι)}
+    {os : List (OptionalField (List ι))} {ks : List KeyBound} (h : FieldsOk sub d oa sb fs os ks = true) :
     (fs.map Prod.fst ++ os.map (·.key)).Nodup ∧
-    (∀ q ∈ fs, (sb.sure d q.1 q.2 || (oa.sureA q.1 q.2 && sb.within d q.1 q.2)) = true) ∧
-    (∀ q ∈ os, (oa.withinA q.key q.type && sb.within d q.key q.type) = true) ∧
+    (∀ q ∈ fs, (sb.sure sub d q.1 q.2 || (oa.sureA sub q.1 q.2 && sb.within sub d q.1 q.2)) = true) ∧
+    (∀ q ∈ os, (oa.withinA sub q.key q.type && sb.within sub d q.key q.type) = true) ∧
     (os.isEmpty || oa.neverA CallArguments.protoField) = true ∧
     (∀ K ∈ ks, boundOk oa sb d K = true) := by
   simp only [FieldsOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
@@ -1885,16 +1942,16 @@ theorem fieldsOk_facts {d : List PropKey} {oa : Obj ι} {sb : Src ι} {fs : List
   exact ⟨hnd, hfs, fun q hq => by simpa using hos q hq, hpr, hks⟩
 
 /-- The conditions `DictOk` states, as `merge_finish` takes them. -/
-theorem dictOk_facts {G : NormalGraph ι} {d : List PropKey} {oa : Obj ι} {sb : Src ι}
+theorem dictOk_facts {sub : List ι → List ι → Bool} {G : NormalGraph ι} {d : List PropKey} {oa : Obj ι} {sb : Src ι}
     {fs : List (PropKey × List ι)} {os : List (OptionalField (List ι))}
-    {ds cs : List (IndexKeys × List ι)} (h : DictOk G d oa sb fs os ds cs = true) :
+    {ds cs : List (IndexKeys × List ι)} (h : DictOk sub G d oa sb fs os ds cs = true) :
     ds ++ cs ≠ [] ∧ oa.neverA CallArguments.protoField = true ∧
-      (∀ x ∈ ds ++ cs, oa.classWithinA x.1 x.2 = true ∧ sb.classWithin G d x.1 x.2 = true) ∧
+      (∀ x ∈ ds ++ cs, oa.classWithinA sub x.1 x.2 = true ∧ sb.classWithin sub G d x.1 x.2 = true) ∧
       (∀ x ∈ ds ++ cs, ∀ y ∈ ds ++ cs, ∀ k, x.1.Admits k → y.1.Admits k → x.2 = y.2) ∧
       (∀ q ∈ fs, (∀ x ∈ cs, x.1.Admits q.1 → q.2 = x.2) ∧
-        (∀ x ∈ ds, x.1.Admits q.1 → inLabels q.2 x.2 = true)) ∧
+        (∀ x ∈ ds, x.1.Admits q.1 → sub q.2 x.2 = true)) ∧
       (∀ q ∈ os, (∀ x ∈ cs, x.1.Admits q.key → q.type = x.2) ∧
-        (∀ x ∈ ds, x.1.Admits q.key → inLabels q.type x.2 = true)) := by
+        (∀ x ∈ ds, x.1.Admits q.key → sub q.type x.2 = true)) := by
   simp only [DictOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true,
     beq_iff_eq, Bool.not_eq_eq_eq_not, Bool.not_true, List.isEmpty_eq_false_iff] at h
   obtain ⟨⟨⟨⟨⟨hne, hnp⟩, hix⟩, hov⟩, hfs⟩, hos⟩ := h
@@ -1918,14 +1975,16 @@ theorem dictOk_facts {G : NormalGraph ι} {d : List PropKey} {oa : Obj ι} {sb :
     · exact h1
 
 /-- The two sides of a merge, read through their clauses. -/
-theorem merge_sides {G : NormalGraph ι} {d : List PropKey} {ca cb : Clause (List ι)}
+theorem merge_sides {G : NormalGraph ι} {sub : List ι → List ι → Bool}
+    (hsub : ∀ {A T : List ι}, sub A T = true → ∀ {k : Nat} {U : WorldT k} {u : Val}, meaning G A k U u → meaning G T k U u)
+    {d : List PropKey} {ca cb : Clause (List ι)}
     {oa : Obj ι} {sb : Src ι} (hoa : objOf ca = some oa) (hsrc : srcOf cb = some sb)
     {p : Nat} {W : WorldT (p + 1)} {h : Heap} {va vb : Val} (hok : HeapOk (p + 1) W h)
     (hsa : clauseSem G ca (p + 1) W va) (hsb : clauseSem G cb (p + 1) W vb)
     (hna : NoHost va) (hnb : NoHost vb) :
     ∃ pa qs, (pa.map Prod.fst).Nodup ∧ (qs.map Prod.fst).Nodup ∧ isVal va = true ∧
       isVal vb = true ∧ mergeParts h d va vb = some (mergeData pa qs) ∧
-      Sides G d oa sb p W pa qs := by
+      Sides sub G d oa sb p W pa qs := by
   obtain ⟨fa, oid, rfl, hfa⟩ := objFacts_of_sem hoa hsa
   have hp : ownAll h (.objAt fa .absent oid) = some (firstKeys
       ((fa.filter (·.1 != arraySpineKey)).map (fun p => (p.1, heapVal h p.2)))) := by
@@ -1936,7 +1995,7 @@ theorem merge_sides {G : NormalGraph ι} {d : List PropKey} {ca cb : Clause (Lis
     cases hsrc
     obtain ⟨hq, hvb⟩ := emptyClause_ownData hempty hsb h
     exact ⟨_, [], ownAll_nodup hp, by simp, rfl, hvb, by simp [mergeParts, hp, hq],
-      sides_prim hfa hok hp⟩
+      sides_prim hsub hfa hok hp⟩
   split at hsrc
   · rename_i hne hstr
     cases hsrc
@@ -1948,7 +2007,7 @@ theorem merge_sides {G : NormalGraph ι} {d : List PropKey} {ca cb : Clause (Lis
     have hq : ownData h (.str s) = some (firstKeys (stringData s)) := rfl
     exact ⟨_, _, ownAll_nodup hp,
       (ownData_nodup hq).sublist (List.Sublist.map _ List.filter_sublist), rfl, rfl,
-      by simp [mergeParts, hp, hq], sides_str hfa hok hp s⟩
+      by simp [mergeParts, hp, hq], sides_str hsub hfa hok hp s⟩
   · -- A plain object, a function or a class: an object whose own fields the copy reads.
     have hfacts : ∃ ob fb code oidb, sb = .obj ob ∧ vb = .objAt fb code oidb ∧ ObjFacts G ob (p + 1) W fb := by
       split at hsrc
@@ -1976,11 +2035,14 @@ theorem merge_sides {G : NormalGraph ι} {d : List PropKey} {ca cb : Clause (Lis
       simp [ownData, hno]
     exact ⟨_, _, ownAll_nodup hp,
       (ownData_nodup hq).sublist (List.Sublist.map _ List.filter_sublist), rfl, rfl,
-      by simp [mergeParts, hp, hq], sides_obj hfa hfb hok hp hq⟩
+      by simp [mergeParts, hp, hq], sides_obj hsub hfa hfb hok hp hq⟩
 
-/-- **A merge of two values is safe at a result the rule states.** -/
-theorem merge_values_safe {G : NormalGraph ι} {d : List PropKey} {A B R : List ι}
-    (hm : MergeOk G d A B R = true) {n : Nat} {W : WorldT n} {h : Heap} {va vb : Val}
+/-- **A merge of two values is safe at a result the rule states, under any sound
+field-subtyping relation `sub`.** -/
+theorem merge_values_safe_with {G : NormalGraph ι} {sub : List ι → List ι → Bool}
+    (hsub : ∀ {A T : List ι}, sub A T = true → ∀ {k : Nat} {U : WorldT k} {u : Val}, meaning G A k U u → meaning G T k U u)
+    {d : List PropKey} {A B R : List ι}
+    (hm : MergeOkWith sub G d A B R = true) {n : Nat} {W : WorldT n} {h : Heap} {va vb : Val}
     (hadm : WorldAdm W) (hok : HeapOk n W h) (ha : meaning G A n W va) (hb : meaning G B n W vb)
     (hra : RefsOk W va) (hrb : RefsOk W vb) :
     Safe (excOf G) (meaning G R) n W h (.merge d va vb) := by
@@ -1996,7 +2058,7 @@ theorem merge_values_safe {G : NormalGraph ι} {d : List PropKey} {A B R : List 
   cases n with
   | zero => intro r hr; simp only [refs, List.mem_append] at hr; exact hr.elim (hra r) (hrb r)
   | succ p =>
-  simp only [MergeOk, Bool.and_eq_true, List.all_eq_true, List.any_eq_true] at hm
+  simp only [MergeOkWith, Bool.and_eq_true, List.all_eq_true, List.any_eq_true] at hm
   obtain ⟨⟨hpA, hpB⟩, hall⟩ := hm
   obtain ⟨ca, hca, hsa⟩ := (expand_sem G A hpA _ _ _).mp ha
   obtain ⟨cb, hcb, hsb⟩ := (expand_sem G B hpB _ _ _).mp hb
@@ -2004,24 +2066,24 @@ theorem merge_values_safe {G : NormalGraph ι} {d : List PropKey} {A B R : List 
   obtain ⟨hfb, cr, hcr, hmc⟩ := hrest cb hcb
   have hna := hostFree_sound hfa hsa
   have hnb := hostFree_sound hfb hsb
-  unfold MergeClause at hmc
+  unfold MergeClauseWith at hmc
   split at hmc
   · rename_i oa sb fs os ks hoa hsrc
-    obtain ⟨pa, qs, hpn, hqn, hva, hvb, hparts, hs⟩ := merge_sides (d := d) hoa hsrc hok hsa hsb hna hnb
+    obtain ⟨pa, qs, hpn, hqn, hva, hvb, hparts, hs⟩ := merge_sides hsub (d := d) hoa hsrc hok hsa hsb hna hnb
     simp only [Bool.and_eq_true] at hmc
     obtain ⟨⟨hfr, hor⟩, hmc⟩ := hmc
     obtain ⟨hnd, hfs, hos, hpr, hks⟩ := fieldsOk_facts hmc
-    exact merge_finish (ds := []) (cs := []) hadm hok hs hpn hqn hva hvb hparts hcr
+    exact merge_finish hsub (ds := []) (cs := []) hadm hok hs hpn hqn hva hvb hparts hcr
       (.inl rfl) hnd hfs hos hpr hks (by simp [cellViews]) (by simp [cellViews]) (by simp [cellViews])
       (fun _ _ => ⟨by simp [cellViews], by simp⟩) (fun _ _ => ⟨by simp [cellViews], by simp⟩)
       (hfields hfr) (hroles hor) (by simp) hra hrb
   · rename_i oa sb fs ds os ks cs hoa hsrc
-    obtain ⟨pa, qs, hpn, hqn, hva, hvb, hparts, hs⟩ := merge_sides (d := d) hoa hsrc hok hsa hsb hna hnb
+    obtain ⟨pa, qs, hpn, hqn, hva, hvb, hparts, hs⟩ := merge_sides hsub (d := d) hoa hsrc hok hsa hsb hna hnb
     simp only [Bool.and_eq_true] at hmc
     obtain ⟨⟨⟨⟨⟨hfr, hor⟩, hcr'⟩, hmf⟩, hmd⟩, -⟩ := hmc
     obtain ⟨hnd, hfs, hos, hpr, hks⟩ := fieldsOk_facts hmf
     obtain ⟨hne, hnp, hix, hov, hfd, hod⟩ := dictOk_facts hmd
-    refine merge_finish hadm hok hs hpn hqn hva hvb hparts hcr (.inr ⟨rfl, hne⟩) hnd hfs
+    refine merge_finish hsub hadm hok hs hpn hqn hva hvb hparts hcr (.inr ⟨rfl, hne⟩) hnd hfs
       hos hpr hks hov ?_ ?_ hfd hod (hfields hfr) (hroles hor)
       (fun y hy => by simpa using List.all_eq_true.mp hcr' y hy) hra hrb
     · intro x hx k v hk hv
@@ -2039,6 +2101,49 @@ theorem merge_values_safe {G : NormalGraph ι} {d : List PropKey} {A B R : List 
       rw [lookup_mergeData, hs.proto, Option.none_or]
       exact hs.neverA _ hnp
   · cases hmc
+
+/-- **A merge of two values is safe at a result the rule states.** -/
+theorem merge_values_safe {G : NormalGraph ι} {d : List PropKey} {A B R : List ι}
+    (hm : MergeOk G d A B R = true) {n : Nat} {W : WorldT n} {h : Heap} {va vb : Val}
+    (hadm : WorldAdm W) (hok : HeapOk n W h) (ha : meaning G A n W va) (hb : meaning G B n W vb)
+    (hra : RefsOk W va) (hrb : RefsOk W vb) :
+    Safe (excOf G) (meaning G R) n W h (.merge d va vb) :=
+  merge_values_safe_with inLabels_sound hm hadm hok ha hb hra hrb
+
+/-- Untrusted: the field-type pairs `(X, Y)` that `MergeClauseWith sub G d ca cb cr`
+may query `sub X Y` on, excluding pairs already covered by `inLabels`. -/
+@[nospecialize] def mergeClauseSubPairs (G : NormalGraph ι) (ca cb cr : Clause (List ι)) : List (List ι × List ι) :=
+  let objKeyPairs (o : Obj ι) (k : PropKey) (T : List ι) : List (List ι × List ι) :=
+    o.named.filterMap (fun p => if p.1 == k then some (p.2, T) else none) ++
+    o.optional.filterMap (fun q => if q.key == k then some (q.type, T) else none) ++
+    o.indexes.filterMap (fun x => if x.1.surely k then some (x.2, T) else none)
+  let objClassPairs (o : Obj ι) (K : IndexKeys) (T : List ι) : List (List ι × List ι) :=
+    o.named.filterMap (fun p => if K.may p.1 then some (p.2, T) else none) ++
+    o.optional.filterMap (fun q => if K.may q.key then some (q.type, T) else none) ++
+    o.indexes.filterMap (fun x => if K.within x.1 then some (x.2, T) else none)
+  let spinePairs (o : Obj ι) (K : IndexKeys) (T : List ι) : List (List ι × List ι) :=
+    if K == .numeric && G.builtins.isSome then
+      o.named.flatMap fun p =>
+        if p.1 == CallArguments.arraySpineField && G.plainTy p.2 then
+          (expand G p.2).flatMap fun c => match c with
+            | .list a _ => a.operands.map (·, T)
+            | _ => []
+        else []
+    else []
+  let collect (oa : Obj ι) (sb : Src ι) (fs : List (PropKey × List ι)) (os : List (OptionalField (List ι)))
+      (ds cs : List (IndexKeys × List ι)) : List (List ι × List ι) :=
+    let keyTargets := fs ++ os.map fun q => (q.key, q.type)
+    let fromKeys := keyTargets.flatMap fun (k, T) =>
+      objKeyPairs oa k T ++ (match sb with | .obj ob => objKeyPairs ob k T | _ => [])
+    let fromClasses := (ds ++ cs).flatMap fun (K, T) =>
+      objClassPairs oa K T ++ (match sb with | .obj ob => objClassPairs ob K T ++ spinePairs ob K T | _ => [])
+    let fromViews := keyTargets.flatMap fun (k, X) =>
+      ds.filterMap fun (K, T) => if K.may k then some (X, T) else none
+    ((fromKeys ++ fromClasses ++ fromViews).filter fun p => !inLabels p.1 p.2).eraseDups
+  match objOf ca, srcOf cb, cr with
+  | some oa, some sb, .refs fs [] [] os [] _ => collect oa sb (Stored.views fs) os [] []
+  | some oa, some sb, .dict fs [] [] ds os [] _ cs => collect oa sb (Stored.views fs) os ds (cellViews cs)
+  | _, _, _ => []
 
 /-! ### The result a merge is typed at
 
@@ -2078,13 +2183,13 @@ may hold, optional; and, when both sides list their keys, the keys listed. -/
     | none => match oa.namedType k with
       | some Ta =>
         let T := (Ta ++ bMaybe k).eraseDups
-        if sb.within d k T then some (k, StorageRole.field, T) else none
+        if sb.within inLabels d k T then some (k, StorageRole.field, T) else none
       | none => none
   let optional : List (OptionalField (List ι)) :=
     if oa.neverA CallArguments.protoField then keys.filterMap fun k =>
       if fields.any (·.1 == k) then none else
       let T := (oa.maybeTypes k ++ bMaybe k).eraseDups
-      if oa.withinA k T && sb.within d k T then some ⟨k, false, .field, T⟩ else none
+      if oa.withinA inLabels k T && sb.within inLabels d k T then some ⟨k, false, .field, T⟩ else none
     else []
   let bound : List KeyBound := match oa.bounds.find? (·.among), sb with
     | some Ka, .prim => [⟨true, Ka.keys.filter (· != arraySpineKey)⟩]
@@ -2121,7 +2226,7 @@ may hold, optional; and, when both sides list their keys, the keys listed. -/
         | some V => { q with type := V }
         | none => q) []
       (bound.filter fun K => ix.all fun y => K.keeps y.1) (ix.map fun (K, T) => (K, .field, T))
-  pure (if MergeClause G d ca cb dict then dict else record)
+  pure (if MergeClauseWith inLabels G d ca cb dict then dict else record)
 
 /-! ### Field preservation across `Tm.merge` -/
 

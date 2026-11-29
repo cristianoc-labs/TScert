@@ -2886,6 +2886,14 @@ partial def fit (P : Ty Tree) (x : Expr) (A : Option (Ty Tree)) : W (Option (Ty 
             parts := parts ++ [(some (.str k), D)]
           | none => parts := parts ++ [(none, B)]
         let alts ← copyParts [{}] parts forced
+        let T ← table
+        let alts ← alts.mapM fun alt => do
+          if alt.index.isSome || alt.numeric.isSome || alt.symbols.isSome then return alt
+          let fields ← alt.fields.mapM fun (k, opt, B) => do
+            match ← fieldExpected [l] k with
+            | some D => return (k, opt, if within T B D then D else B)
+            | none => return (k, opt, B)
+          return { alt with fields }
         return some (← alts.mapM copyType)) fun _ => pure none
       return (l, copies))
     let some n := (byArm.findSome? (·.2)).map (·.length) | return some A

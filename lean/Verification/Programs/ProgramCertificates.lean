@@ -449,8 +449,9 @@ inductive Rule (ι : Type) where
   | sub (proof : PositiveCertificates.SubtypeChoices ι)
   /-- `throw`: its operand at a type of its own. -/
   | throw
-  /-- An allocation from parts: the accumulator, then the source. -/
-  | merge
+  /-- An allocation from parts: the accumulator, then the source, with optional
+  certified covariant field-subtyping pairs. -/
+  | merge (subs : List (Ty ι × Ty ι × PositiveCertificates.SubtypeChoices ι) := [])
   /-- An allocation at a computed key: the key, then the initializer. -/
   | makeKey
   /-- `length` through a view of the object in a slot (`lengthRead`). -/
@@ -1384,11 +1385,12 @@ declared bounds. -/
     match j.term, ps with
     | .throw a, [ja] => ja.context = j.context ∧ ja.term = a ∧ SourceValues G ja.type
     | _, _ => False
-  | .merge =>
+  | .merge subs =>
     match j.term, ps with
     | .merge d a b, [ja, jb] =>
       ja.context = j.context ∧ ja.term = a ∧ jb.context = j.context ∧ jb.term = b ∧
-      ObjectMerge.MergeOk G d ja.type jb.type j.type = true
+      subs.all (fun e => subtype e.1 e.2.1 e.2.2) = true ∧
+      ObjectMerge.MergeOkWith (ObjectMerge.subIn (subs.map fun e => (e.1, e.2.1))) G d ja.type jb.type j.type = true
     | _, _ => False
   | .makeKey =>
     match j.term, ps with
@@ -2563,13 +2565,13 @@ theorem local_sound [DecidableEq ι] {G : NormalGraph ι}
     have ha := hp ja (by simp)
     rw [hΓ, hta] at ha
     exact .throw hA ha
-  · rename_i d a b ja jb
-    rcases hl with ⟨hΓa, hta, hΓb, htb, hm⟩
+  · rename_i subs _ d a b ja jb
+    rcases hl with ⟨hΓa, hta, hΓb, htb, hsubs, hm⟩
     have ha := hp ja (by simp)
     have hb := hp jb (by simp)
     rw [hΓa, hta] at ha
     rw [hΓb, htb] at hb
-    exact .merge ha hb hm
+    exact .merge ha hb (fun e he => List.all_eq_true.mp hsubs e he) hm
   · rename_i k a jk ja
     rcases hl with ⟨hΓk, htk, hΓa, hta, hm, hpay⟩
     have hk := hp jk (by simp)

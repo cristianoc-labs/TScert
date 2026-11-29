@@ -137,8 +137,8 @@ Reads and calls deliberately do not qualify, even if their types look stable. -/
     | _ => none
   | _ => none
 
-/-- The field, tag and polarity a singleton or shape test of a field read of
-an immutable variable tests: the variable's slot, the field, the tag and
+/-- The field, tag and polarity a singleton, shape, or truthiness test of a field
+read of an immutable variable tests: the variable's slot, the field, the tag and
 whether the test holds where the tag does. -/
 @[nospecialize] def fieldConditionTag (scope : List (ScopeBinding ι)) :
     Fragment.Expr → Option (Nat × PropKey × Tag × Bool)
@@ -149,6 +149,8 @@ whether the test holds where the tag does. -/
     match (if testLeft then left else right) with
     | .read _ f (.var _ name) => (valueSlot scope name).map (·, f, tag, equal)
     | _ => none
+  | .read _ f (.var _ name) =>
+    (valueSlot scope name).map (·, f, .truthy, true)
   | _ => none
 
 /-- The witness of the path one member longer than the witness at slot `i`:

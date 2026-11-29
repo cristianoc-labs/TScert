@@ -216,7 +216,9 @@ held in a slot. -/
     let L := (← executionSaved scope Γ base).2
     let F ← groupType [key] [V]
     if key == Fragment.protoKeyName then return F
-    if final && ObjectMerge.MergeOk (SourceTypes.graph (← table)) [] L F A then pure A
+    let T ← table
+    let mergeOk := ObjectMerge.MergeOkWith (fun X Y => ObjectMerge.inLabels X Y || within T X Y) (SourceTypes.graph T)
+    if final && mergeOk [] L F A then pure A
     else mergeType L F
   | .mergeObjects source left right final assign =>
     let L := (← executionSaved scope Γ left).2
@@ -231,7 +233,8 @@ held in a slot. -/
         "Object.assign from a source that may own `__proto__`: it sets that key through the prototype's setter, which replaces the target's prototype rather than adds a key")
     if final then
       let A ← claimAt fc source
-      if ObjectMerge.MergeOk (SourceTypes.graph (← table)) [] L R A then return A
+      let T ← table
+      if ObjectMerge.MergeOkWith (fun X Y => ObjectMerge.inLabels X Y || within T X Y) (SourceTypes.graph T) [] L R A then return A
     mergeType L R
 
 @[nospecialize] partial def executionPlanType (fc : SourceClaims.Function Tree)

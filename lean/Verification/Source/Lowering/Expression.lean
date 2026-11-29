@@ -296,8 +296,11 @@ slots are introduced only after the operand supplying their type is checked. -/
     -- built so far as soon as its operand is evaluated, and each later run
     -- of fields allocated, then copied on too. One nested term evaluates the
     -- parts in source order.
-    let merge (a b : DirectProof.Plan Tree) : Compiler (DirectProof.Plan Tree) := do
-      let R ← mergeType a.type b.type
+    let merge (a b : DirectProof.Plan Tree) (final : Bool := false) : Compiler (DirectProof.Plan Tree) := do
+      let T ← table
+      let R ← if final && ObjectMerge.MergeOkWith (fun X Y => ObjectMerge.inLabels X Y || within T X Y) (SourceTypes.graph T) [] a.type b.type A then
+          pure A
+        else mergeType a.type b.type
       pure (DirectProof.node Γ (.merge [] a.term b.term) R .merge [a, b])
     let claimed ← claimedFields A
     let group (fields : List (String × (DirectProof.Plan Tree))) : Compiler (DirectProof.Plan Tree) := do
@@ -309,7 +312,8 @@ slots are introduced only after the operand supplying their type is checked. -/
         (fields.map Prod.snd))
     let mut acc : Option (DirectProof.Plan Tree) := none
     let mut fields : List (String × (DirectProof.Plan Tree)) := []
-    for (n, a) in ns.zip es do
+    let total := (ns.zip es).length
+    for ((n, a), idx) in (ns.zip es).zipIdx do
       let p ← closureExpr recursive fc scope Γ a
       match n with
       | some k => fields := fields ++ [(k, p)]
@@ -319,9 +323,9 @@ slots are introduced only after the operand supplying their type is checked. -/
           | none => pure g
           | some x => if fields.isEmpty then pure x else merge x g
         fields := []
-        acc := some (← merge base (← throughBound Γ p))
+        acc := some (← merge base (← throughBound Γ p) (final := idx + 1 == total))
     let some x := acc | throw "internal: an object literal with spreads has none"
-    let result ← if fields.isEmpty then pure x else merge x (← group fields)
+    let result ← if fields.isEmpty then pure x else merge x (← group fields) (final := true)
     pure (DirectProof.cast Γ A result)
   | .read _ fld a => do
     let receiver := a

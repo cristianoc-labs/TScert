@@ -645,6 +645,51 @@ result. Untrusted: the consumer checks the table and each use. -/
       let failed : CheckResult ι Nat := ⟨none, r.exhaustion⟩
       (failed, { s with summaryAnswers := s.summaryAnswers.insert (C, f, B) failed })
 
+/-- Certified covariant field-subtyping pairs witnessing `MergeOkWith` for
+merging `R` and `S` (dropping `d`) into `N`. Fast path: returns `[]` with no
+subtype searches when `ObjectMerge.MergeOk G d R S N` already holds. -/
+@[nospecialize] def mergeSubsUsing [DecidableEq ι] [Hashable ι] [Instantiates ι] (G : NormalGraph ι)
+    (images : InstanceImageCheck G) (d : List PropKey) (R S N : Ty ι) :
+    SearchM G (List (Ty ι × Ty ι × PositiveCertificates.SubtypeChoices ι)) := fun s0 =>
+  if ObjectMerge.MergeOk G d R S N then (pure [], s0)
+  else if !G.plainTy R || !G.plainTy S then (failure, s0)
+  else Id.run do
+    let cas := expand G R
+    let cbs := expand G S
+    let crs := expand G N
+    if !cas.all ObjectMerge.hostFree || !cbs.all ObjectMerge.hostFree then return (failure, s0)
+    let mut s := s0
+    let mut subs : List (Ty ι × Ty ι × PositiveCertificates.SubtypeChoices ι) := []
+    let mut exh : Option (Exhaustion ι) := none
+    for ca in cas do
+      for cb in cbs do
+        let pairs := subs.map fun e => (e.1, e.2.1)
+        if crs.any (ObjectMerge.MergeClauseWith (ObjectMerge.subIn pairs) G d ca cb ·) then
+          continue
+        let mut matched := false
+        for cr in crs do
+          let cands := (ObjectMerge.mergeClauseSubPairs G ca cb cr).filter fun p =>
+            !ObjectMerge.subIn pairs p.1 p.2
+          if !ObjectMerge.MergeClauseWith (ObjectMerge.subIn (pairs ++ cands)) G d ca cb cr then
+            continue
+          let mut found : List (Ty ι × Ty ι × PositiveCertificates.SubtypeChoices ι) := []
+          for (X, Y) in cands do
+            let (r, s') := subtypeUsing G images X Y s
+            s := s'
+            exh := exh <|> r.exhaustion
+            if let some p := r.value then
+              found := found ++ [(X, Y, p)]
+          let allPairs := pairs ++ found.map fun e => (e.1, e.2.1)
+          if ObjectMerge.MergeClauseWith (ObjectMerge.subIn allPairs) G d ca cb cr then
+            subs := subs ++ found
+            matched := true
+            break
+        if !matched then return (⟨none, exh⟩, s)
+    if ObjectMerge.MergeOkWith (ObjectMerge.subIn (subs.map fun e => (e.1, e.2.1))) G d R S N then
+      return (pure subs, s)
+    else
+      return (⟨none, exh⟩, s)
+
 /-- Proofs that the member of key `k` on `O` covers each signature of `F`:
 for each fixed one, a member signature of as many parameters, each claimed
 parameter within the member's and the member's result within the claimed;
@@ -1226,10 +1271,9 @@ came from a different context. No execution budget is inspected. -/
         let ea ← recur Γ a R
         (slot b ++ pool).findSearch? fun S => do
           let eb ← recur Γ b S
-          (A :: pool).findSearch? fun N =>
-            if ObjectMerge.MergeOk G d R S N then
-              coerce G images aliases (.node ⟨Γ,t,N⟩ .merge [ea,eb]) A
-            else none
+          (A :: pool).findSearch? fun N => do
+            let subs ← mergeSubsUsing G images d R S N
+            coerce G images aliases (.node ⟨Γ,t,N⟩ (.merge subs) [ea,eb]) A
     | .makeKey k a =>
       -- The key and the initializer at their slots' types, or a pool type;
       -- the result the requested type, when each clause of the key's type

@@ -353,6 +353,7 @@ meaning for an invalid serialized type reference. -/
     (j.type :: j.context).all (validTy ok) &&
     (match r with
       | .sub p => (subtypeChoiceTypes p).all (validTy ok)
+      | .merge subs => subs.all fun e => validTy ok e.1 && validTy ok e.2.1 && (subtypeChoiceTypes e.2.2).all (validTy ok)
       | .bindMember ps rs vs => (ps.all fun p =>
           (p.1.flatMap subtypeChoiceTypes ++ subtypeChoiceTypes p.2).all (validTy ok)) && (rs.all fun p =>
           (p.1.flatMap subtypeChoiceTypes ++ subtypeChoiceTypes p.2.1 ++ subtypeChoiceTypes p.2.2).all (validTy ok)) &&

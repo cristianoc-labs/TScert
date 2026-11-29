@@ -1304,8 +1304,9 @@ with the knowledge their edges carry, such as the field a failed test left
       if refines && !T.all fixes then
         let A ← exprType fc cond
         let width := scope.length
+        let longer := longerWitness scope k f
         let drop := fun (t : Target) =>
-          (⟨t.label, some ((t.mapping.getD (List.range width)).map (·+2))⟩ : Target)
+          (⟨t.label, some ((t.mapping.getD (List.range width)).map fun i => if longer == some i then 0 else i+2)⟩ : Target)
         let dispatchNode ← emitAt p (.var 0) (.tagBind .truthy (drop yes) (drop no)) (A::Γ) A "tag-dispatch"
           (scope := held ⟨"",some p⟩ :: scope)
         emitAt p (.readAt f (.var k)) (.bind dispatchNode) Γ A "tag-dispatch" (scope := scope)
