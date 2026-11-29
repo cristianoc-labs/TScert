@@ -32,7 +32,7 @@
 //   locale for the user's first Chinese language (FontDescription.cpp:74-83, 107-113).
 //   Pretext resolves no bidi levels here and takes preparation's language as it is.
 
-import { checkOrThrowError, failError, failRange, missing } from './checked.js'
+import { checkOrThrowError, failError, failRange } from './checked.js'
 import {
   appleQuoteRemaps,
   blinkLinePairsPacked,
@@ -154,7 +154,7 @@ export type ClassTable = {
 /** @requires index.length === 4352 && safeInteger(c) && 0 <= c && c <= 0x10ffff */
 export function getClassFrom(index: Uint16Array, values: Uint8Array, c: number): Effects<{}, number> {
   // domain guard (packed-table): unpacked two-stage trie block index into values[]
-  return values[(index[c >> 8]! << 8) | (c & 0xff)] ?? missing()
+  return values[(index[c >> 8]! << 8) | (c & 0xff)] ?? failRange('class table block index out of range')
 }
 
 // For c in U+0000..U+10FFFF, which is every code point a scan decodes from UTF-16: `index` has no
@@ -199,10 +199,10 @@ export function unpackClassRuns(runs: Int32Array, remap: Uint8Array, blocks: num
     let nextClass = -1
     if (r < runs.length) {
       // domain guard (packed-table): packed class-run pair length integrity check
-      if (r + 1 >= runs.length) return missing()
+      if (r + 1 >= runs.length) failRange('packed class-run entry truncated')
       const cls = runs[r + 1]!
       // domain guard (packed-table): packed joint-class index bounds check against remap[]
-      if (cls < 0 || cls >= remap.length) return missing()
+      if (cls < 0 || cls >= remap.length) failRange('packed joint-class index out of range')
       nextClass = remap[cls]!
     }
     if (nextClass !== value) {
@@ -352,7 +352,7 @@ export function unpackStateRows(width: number, states: number, base: Uint16Array
   /** @invariant safeInteger(i) && 0 <= i */
   for (let i = 0, row = -width; i < differences.length;) {
     // domain guard (packed-table): packed state-row diff header triple integrity check
-    if (differences.length - i < 3) return missing()
+    if (differences.length - i < 3) failRange('packed state-row header truncated')
     row += (differences[i]! + 1) * width
     const back = differences[i + 1]! * width
     const count = differences[i + 2]!
@@ -362,7 +362,7 @@ export function unpackStateRows(width: number, states: number, base: Uint16Array
     /** @invariant safeInteger(i) && 0 <= i */
     for (let n = count; n > 0; n--) {
       // domain guard (packed-table): packed state-row diff cell pair integrity check
-      if (differences.length - i < 2) return missing()
+      if (differences.length - i < 2) failRange('packed state-row cell entry truncated')
       at += 1 + differences[i]!
       rows[at] = differences[i + 1]!
       i += 2
@@ -474,7 +474,7 @@ function markRuleBoundariesWith(r: BreakRules, classIndex: Uint16Array, classVal
         result = pos
       } else if (accepting > ACCEPTING_UNCONDITIONAL) {
         // domain guard (packed-table): unpacked ICU RBBI look-ahead match slot index
-        const match = matches[accepting] ?? missing()
+        const match = matches[accepting] ?? failRange('RBBI look-ahead match slot out of range')
         if (Number.isSafeInteger(match) && match >= 0) {
           boundary = match
           break
