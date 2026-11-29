@@ -21,6 +21,7 @@
 //   node dev/census.mts report <before.json[,…]> <after.json[,…]>
 //   node dev/census.mts coverage <record.json[,…]> [--per-function] [--sources checkout|commit]
 //   node dev/census.mts refusals <record.json[,…]>
+//   node dev/census.mts merge <out.json> <shard1.json[,shard2.json…]>
 // `report` prints the shallow and deep counts, the initializations blocking
 // deep status with how many functions each blocks, statement coverage under
 // both, and each stage's cost, CPU time first; with two records (each one
@@ -944,6 +945,81 @@ function readCensus(paths: string): Census {
   return { source, runs, inventory, elapsedMs };
 }
 
+/** Merge shard records of one census into a single record with `policy.shard: null`. */
+function mergeRecords(paths: string): CensusRecord {
+  let verifierCommit: string | null = null;
+  let source: CensusRecord["source"] | null = null;
+  let policy: CensusRecord["policy"] | null = null;
+  let started: string | null = null;
+  let elapsedMs = 0;
+  const runs = new Map<string, FileRun>();
+  const fileHashes = new Map<string, string>();
+  const units: Unit[] = [];
+  const seenUnits = new Set<string>();
+  for (const path of paths.split(",")) {
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+    const s = field(parsed, "source"), p = field(parsed, "policy"), inv = field(parsed, "inventory");
+    const elapsed = field(parsed, "elapsedMs"), start = field(parsed, "started");
+    const commit = field(s, "commit"), dirty = field(s, "dirty"), directory = field(s, "directory");
+    const verifier = field(parsed, "verifierCommit") ?? commit;
+    const files = field(s, "files"), functions = field(s, "functions");
+    const store = field(p, "store"), stepLimitMs = field(p, "stepLimitMs"), memoryLimitBytes = field(p, "memoryLimitBytes");
+    const runList = field(parsed, "files"), fileList = field(inv, "files"), unitList = field(inv, "units");
+    if (typeof commit !== "string" || typeof verifier !== "string" || typeof dirty !== "boolean" ||
+        typeof directory !== "string" || typeof store !== "string" || typeof stepLimitMs !== "number" ||
+        typeof memoryLimitBytes !== "number" || typeof start !== "string" || typeof elapsed !== "number" ||
+        !Array.isArray(runList) || !Array.isArray(fileList) || !Array.isArray(unitList))
+      throw Error(`${path} is no census record`);
+    const shardFiles = files === null ? null : strings(files, "the census's files");
+    const shardFunctions = functions === null ? null : strings(functions, "the census's functions");
+    if (verifierCommit !== null && verifierCommit !== verifier)
+      throw Error(`${path} used verifier ${verifier}, the other records used ${verifierCommit}`);
+    if (source && (source.commit !== commit || source.dirty !== dirty || source.directory !== directory))
+      throw Error(`${path} is a census of ${directory} at ${commit}, the others of ${source.directory} at ${source.commit}`);
+    if (policy && (policy.stepLimitMs !== stepLimitMs || policy.memoryLimitBytes !== memoryLimitBytes))
+      throw Error(`${path} used different stage limits than the other records`);
+    verifierCommit = verifier;
+    source = {
+      commit, dirty, directory,
+      files: source && source.files !== null && shardFiles !== null
+        ? [...new Set([...source.files, ...shardFiles])].sort()
+        : source ? (source.files ?? shardFiles) : shardFiles,
+      functions: source && source.functions !== null && shardFunctions !== null
+        ? [...new Set([...source.functions, ...shardFunctions])].sort()
+        : source ? (source.functions ?? shardFunctions) : shardFunctions,
+    };
+    if (policy === null) policy = { store, stepLimitMs, memoryLimitBytes, shard: null };
+    if (started === null || start < started) started = start;
+    elapsedMs = Math.max(elapsedMs, elapsed);
+    for (const r of runList.map(readFileRun)) {
+      if (runs.has(r.file)) throw Error(`${path} duplicates file ${r.file}`);
+      runs.set(r.file, r);
+    }
+    for (const f of fileList) {
+      const file = field(f, "file"), hash = field(f, "sourceSha256");
+      if (typeof file !== "string" || typeof hash !== "string") throw Error(`${path}: a file hash is malformed`);
+      fileHashes.set(file, hash);
+    }
+    for (const u of unitList.map(readUnit)) {
+      const k = `${u.file}:${u.start}:${u.end}`;
+      if (!seenUnits.has(k)) {
+        seenUnits.add(k);
+        units.push(u);
+      }
+    }
+  }
+  if (!verifierCommit || !source || !policy || started === null) throw Error("no census record");
+  return {
+    verifierCommit, source, policy, started, elapsedMs,
+    files: [...runs.values()].sort((a, b) => a.file.localeCompare(b.file)),
+    inventory: {
+      files: [...fileHashes.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([file, sourceSha256]) => ({ file, sourceSha256 })),
+      units,
+    },
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Reports
 
@@ -1167,6 +1243,8 @@ if (import.meta.filename === resolve(process.argv[1] ?? "")) {
   try {
     if (args[0] === "refusals" && args[1] !== undefined && args.length === 2)
       process.stdout.write(JSON.stringify(refusals(readCensus(args[1]), args[1]), null, 1) + "\n");
+    else if (args[0] === "merge" && args[1] !== undefined && args[2] !== undefined && args.length === 3)
+      writeFileSync(args[1], JSON.stringify(mergeRecords(args[2]), null, 1) + "\n");
     else if (args[0] === "report" || args[0] === "coverage") {
       const perFunction = args.includes("--per-function");
       const rest = args.slice(1).filter((a) => a !== "--per-function");

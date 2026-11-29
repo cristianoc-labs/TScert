@@ -22,27 +22,62 @@ on:
   push:
     branches: [main, single-pass]
   pull_request:
-    paths: [.github/workflows/census.yml]
+    paths: [.github/workflows/census.yml, dev/census.mts]
   workflow_dispatch:
 
 concurrency:
   group: census-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Corpus and per-stage limits used for the v0.94 release measurement.
+  CENSUS_CORPUS: "ae20a6c6b62705b42d9e049c6fc90f0bad10b8ed"
+  TSCERT_STEP_LIMIT: "1800"
+  TSCERT_STAGE_MEMORY: "4"
+  TSCERT_STORE_BUDGET: "3G"
+  CENSUS_SHARDS: "8"
+
 jobs:
-  census:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
-    permissions:
-      contents: write
-      pull-requests: write
-      actions: read
-    env:
-      # Corpus and per-stage limits used for the v0.94 release measurement.
-      CENSUS_CORPUS: "ae20a6c6b62705b42d9e049c6fc90f0bad10b8ed"
-      TSCERT_STEP_LIMIT: "1800"
-      TSCERT_STAGE_MEMORY: "4"
-      TSCERT_STORE_BUDGET: "3G"
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      # CI publishes the cache on the development branches.
+      - uses: ./.github/actions/build-lean
+
+      - name: Build the stage runner
+        run: make build-runner
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: verifier-linux-x64
+          path: lean/.lake/build/bin/verifier
+          if-no-files-found: error
+          retention-days: 1
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: stage-runner-linux-x64
+          path: pipeline/runner/_build/stage-runner
+          if-no-files-found: error
+          retention-days: 1
+
+  shard:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v5
 
@@ -56,20 +91,21 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      - name: Install elan
-        run: |
-          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
-            | sh -s -- -y --default-toolchain none
-          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-
-      # CI publishes the cache on the development branches.
-      - uses: ./.github/actions/build-lean
-
       - name: Install the node dependencies
         run: make setup
 
-      - name: Build the stage runner
-        run: make build-runner
+      - uses: actions/download-artifact@v7
+        with:
+          name: verifier-linux-x64
+          path: lean/.lake/build/bin
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: stage-runner-linux-x64
+          path: pipeline/runner/_build
+
+      - name: Restore executable bits
+        run: chmod +x lean/.lake/build/bin/verifier pipeline/runner/_build/stage-runner
 
       - name: Prepare the release corpus
         run: |
@@ -77,16 +113,63 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/census-corpus" "$CENSUS_CORPUS"
           node dev/prepare-v094-census.mts "$RUNNER_TEMP/census-corpus"
 
-      - name: Census
+      - name: Census shard ${{ matrix.shard }}/${{ env.CENSUS_SHARDS }}
+        run: |
+          CENSUS="$RUNNER_TEMP/census"
+          mkdir -p "$CENSUS"
+          # Progress shows in the step's log as the shard runs.
+          set -o pipefail
+          node dev/census.mts --source-root "$RUNNER_TEMP/census-corpus" --dir tools \
+            --shard "${{ matrix.shard }}/${{ env.CENSUS_SHARDS }}" \
+            --out "$CENSUS/tools" --record "$CENSUS/shard-${{ matrix.shard }}.json" 2>&1 \
+            | tee "$CENSUS/run.log"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: census-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/census/shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 1
+
+  report:
+    needs: shard
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install the node dependencies
+        run: make setup
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: census-shard-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/census/shards
+
+      - name: Prepare the release corpus for refusal snippets
+        run: |
+          git fetch --no-tags --depth=1 origin "$CENSUS_CORPUS"
+          git worktree add --detach "$RUNNER_TEMP/census-corpus" "$CENSUS_CORPUS"
+          node dev/prepare-v094-census.mts "$RUNNER_TEMP/census-corpus"
+          mkdir -p "$RUNNER_TEMP/census/tools"
+          cp -R "$RUNNER_TEMP/census-corpus/tools" "$RUNNER_TEMP/census/tools/tools"
+
+      - name: Merge shard records
         run: |
           CENSUS="$RUNNER_TEMP/census"
           echo "CENSUS=$CENSUS" >> "$GITHUB_ENV"
-          mkdir -p "$CENSUS"
-          # Progress shows in the step's log as the census runs.
-          set -o pipefail
-          node dev/census.mts --source-root "$RUNNER_TEMP/census-corpus" --dir tools \
-            --out "$CENSUS/tools" --record "$CENSUS/record.json" 2>&1 \
-            | tee "$CENSUS/run.log"
+          SHARDS=$(printf '%s,' "$CENSUS"/shards/shard-*.json)
+          SHARDS=${SHARDS%,}
+          node dev/census.mts merge "$CENSUS/record.json" "$SHARDS"
 
       - uses: actions/upload-artifact@v6
         with:
