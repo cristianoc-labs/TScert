@@ -38,7 +38,7 @@ A sliced read's proof is at the location's contract, another sequent. -/
 @[nospecialize] def _root_.Verification.HeapExpressionRules.StepEvidence.proof? :
     HeapExpressionRules.StepEvidence ι → Option (Evidence ι)
   | .ordinary e | .pure e | .reading e | .created e | .typedRead _ e | .allocated e | .written _ _ _ e => some e
-  | .observedRead .. | .slicedRead .. | .knownValue .. | .linkedRead .. | .boundedWrite .. => none
+  | .observedRead .. | .slicedRead .. | .knownValue .. | .linkedRead .. | .boundedWrite .. | .boundedRead .. => none
 
 /-- A node's ordinary typing derivation: its step's proof, or a separate tree. -/
 inductive OrdinaryEvidence (ι : Type) where

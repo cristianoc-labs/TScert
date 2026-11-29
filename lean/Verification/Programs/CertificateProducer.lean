@@ -1606,6 +1606,24 @@ read/value rule may succeed when ordinary derivation search cannot. -/
         incomplete := incomplete <|> compared.exhaustion
         if let some p := compared.value then
           choices := choices ++ [.boundedWrite a i v p]
+  | .elemAt (.readAt f (.var a)) (.num b) =>
+    if ordinary.value.isNone && f == arraySpineKey then
+      if let (some R, some idx) := (j.context[a]?, indexOfBits b) then
+        if IndexWrites.constLengthBound k a idx then
+          if let some E := IndexWrites.readableElement G R (some idx) then
+            let compared ← (subtypeUsing G images E j.type).result
+            incomplete := incomplete <|> compared.exhaustion
+            if let some p := compared.value then
+              choices := choices ++ [.boundedRead a 0 p]
+  | .elemAt (.readAt f (.var a)) (.var i) =>
+    if ordinary.value.isNone && f == arraySpineKey then
+      if IndexWrites.bounded k a i true then
+        if let some R := j.context[a]? then
+          if let some E := IndexWrites.readableElement G R none then
+            let compared ← (subtypeUsing G images E j.type).result
+            incomplete := incomplete <|> compared.exhaustion
+            if let some p := compared.value then
+              choices := choices ++ [.boundedRead a i p]
   | _ => pure ()
   if let some e := ordinary.value then
     match j.term with

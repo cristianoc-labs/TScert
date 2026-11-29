@@ -503,17 +503,28 @@ instance with the same equation and bound checks used by subtyping. -/
         (S.map Subtype.val) (M.map Subtype.val)
         (.exhausted T.subtypeBudget.rounds rounds visited) "subtype search exhausted while checking the constructor instance")
 
-/-- The type a meet row, a bounded binder read as its row met with its
-bound, is read at: the row holding exactly the meet's clauses, which the meet
-is below (`PositiveRules.meetSources`), stated as a hint for the search. Any
-other type is itself. -/
+/-- A meet row's bound, read as the union of its clauses' single-clause labels,
+which the meet is below (`PositiveRules.meetSources`), stated as hints for the
+search. A union containing a meet row replaces each meet row by its bound's
+clauses so downstream consumers (`readCell`, `elementAt`, method lookup) inspect
+each alternative separately. Any other type is itself. -/
 @[nospecialize] def boundOf (A : Ty Tree) : Compiler (Ty Tree) := do
-  let T ← table
-  let [l] := A | return A
-  let some cs := EquationStore.meetClauses? T l | return A
-  let m ← lower (SourceTypes.useRow cs)
-  recordHints [m]
-  return [m]
+  let mut out : Ty Tree := []
+  let mut hints : Ty Tree := []
+  let mut changed := false
+  for l in A do
+    let T ← table
+    match EquationStore.meetClauses? T l with
+    | some cs =>
+      changed := true
+      let ms ← cs.mapM fun c => lower (SourceTypes.use c)
+      hints := hints ++ ms
+      out := out ++ ms
+    | none =>
+      out := out ++ [l]
+  if !changed then return A
+  recordHints hints.eraseDups
+  return out.eraseDups
 
 /-- A plan at a meet row, a bounded binder read as its row met with its bound,
 cast to the bound: the row holding exactly the meet's clauses, which the meet

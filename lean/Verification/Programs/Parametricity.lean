@@ -1016,6 +1016,14 @@ theorem boundedWriteCheck_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge
   simp only [check_reassign]
   rfl
 
+theorem boundedReadCheck_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge) (a i : Nat)
+    (p : SubtypeChoices ι) :
+    IndexWrites.boundedReadCheck (reassign G η) (images.reassign η) j k a i p =
+      IndexWrites.boundedReadCheck G images j k a i p := by
+  unfold IndexWrites.boundedReadCheck
+  simp only [check_reassign]
+  rfl
+
 theorem keepsLengths_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge) (a i : Nat) :
     IndexWrites.keepsLengths (reassign G η) j k a i = IndexWrites.keepsLengths G j k a i := rfl
 
@@ -1068,6 +1076,7 @@ theorem boundedWrites_value_reassign (j : Sequent ι) (k : HeapKnowledge.Knowled
   · rw [boundedWriteCheck_reassign, keepsLengths_reassign, keepsDenseSpine_reassign, writeAtoms_reassign,
       growOutput_reassign, stableFirst_reassign, writeFrameAtoms_reassign, writeFrameLinks_reassign,
       atLengthAtoms_reassign, overwriteAtoms_reassign, denseAppendAtoms_reassign, valuesAt_reassign]
+  · rw [boundedReadCheck_reassign]
   · simp only [CheckResult.map]
     rw [indexing_value_reassign, growOutput_reassign]
 

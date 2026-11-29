@@ -51,6 +51,11 @@ inductive StepEvidence (ι : Type) where
   takes the value's type to the spine's element type. The base checker
   accepts none: a layer of `Checker.ordinary` checks it. -/
   | boundedWrite (receiver index value : Nat) (sub : PositiveCertificates.SubtypeChoices ι)
+  /-- A read `x.[][k]` of the spine of the non-sparse array in `receiver` at
+  an index bounded strictly below the spine's length (`IndexWrites.boundedReadCheck`);
+  `sub` takes the position's element type to the claimed type. The base checker
+  accepts none: `Checker.boundedWrites` checks it. -/
+  | boundedRead (receiver index : Nat) (sub : PositiveCertificates.SubtypeChoices ι)
 
 /-- An expression-step checker carries the safety theorem required by graph
 composition, including its output heap knowledge. -/
@@ -4061,7 +4066,7 @@ frame. Subtype comparisons retain unfinished work through the step validation. -
         (writeOutput k i v fld R
           (fieldChanges G (expand G (j.context.getD i [])) fld) (stableFirst G j.context)) codes sums tree
     | none => failure
-  | .boundedWrite .. => failure
+  | .boundedWrite .. | .boundedRead .. => failure
 
 @[nospecialize] def checkStepUsing [DecidableEq ι] (G : NormalGraph ι) (images : InstanceImageCheck G) (j : Sequent ι)
     (k : Knowledge) (step : StepEvidence ι) (codes : CodeEntry ι → Bool := fun _ => false)
@@ -4163,7 +4168,7 @@ theorem checkStepUsing_eq [DecidableEq ι] (G : NormalGraph ι) (images : Instan
       then some (writeOutput k i v fld R
           (fieldChanges G (expand G (j.context.getD i [])) fld) (stableFirst G j.context)) else none
     | none => none
-  | .boundedWrite .. => none := by
+  | .boundedWrite .. | .boundedRead .. => none := by
   cases step <;> simp only [checkStepUsing, checkStepResult, checkedOutput_value,
     CheckResult.value_bind_const,
     CheckResult.accepted_ofBool,
@@ -4413,7 +4418,7 @@ theorem checkStep_sound [DecidableEq ι] {G : NormalGraph ι} {images : Instance
           (hρ ⟨_, _, _, _, rfl⟩)
       · contradiction
     · contradiction
-  | boundedWrite =>
+  | boundedWrite | boundedRead =>
     simp only [checkStepUsing_eq] at hc
     cases hc
 
@@ -4652,7 +4657,7 @@ theorem base_shape {G : NormalGraph ι} {images : InstanceImageCheck G} {j : Seq
   cases e with
   | ordinary p => exact absurd rfl (hord p)
   | written i v R q => exact absurd rfl (hwr i v R q)
-  | boundedWrite => simp at hc
+  | boundedWrite | boundedRead => simp at hc
   | pure e =>
     simp only at hc
     split at hc
@@ -4791,7 +4796,7 @@ closure's creation (`base_shape`), whose normal exit keeps every old
 location (`base_keeps`). -/
 def stepsNormal (e : StepEvidence ι) : Footprints.Closed :=
   match e with
-  | .ordinary _ | .written .. | .boundedWrite .. => .top
+  | .ordinary _ | .written .. | .boundedWrite .. | .boundedRead .. => .top
   | _ => .empty
 
 omit [DecidableEq ι] in

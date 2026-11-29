@@ -2992,6 +2992,364 @@ theorem boundedWrite_sound [DecidableEq ι] {G : NormalGraph ι} {images : Insta
     · cases htypes
   · cases htypes
 
+/-! ## A read at a checked index -/
+
+/-- The element type at index `idx` (or at any index when `idx = none`, for a
+homogeneous array) of a record whose spine field (invariant or readonly view)
+holds one non-sparse list contract. -/
+def readableElement (G : NormalGraph ι) (R : Ty ι) (idx : Option Nat) : Option (Ty ι) :=
+  match expand G R with
+  | [.refs fs [] vs _ _ _ _] =>
+    let spine := match (Stored.views fs).lookup arraySpineKey with
+      | some S => some S
+      | none => vs.lookup arraySpineKey
+    match spine with
+    | some S => match expand G S with
+      | [.list T []] =>
+        if T.presence == .sparse then none
+        else match idx with
+          | some k => positionTy T k
+          | none => if T.required.isEmpty && T.optional.isEmpty then T.rest else none
+      | _ => none
+    | none => none
+  | _ => none
+
+private theorem readableElement_spine {G : NormalGraph ι} {S E : Ty ι} {idx : Option Nat}
+    (h : (match expand G S with
+      | [.list T []] =>
+        if T.presence == .sparse then none
+        else match idx with
+          | some k => positionTy T k
+          | none => if T.required.isEmpty && T.optional.isEmpty then T.rest else none
+      | _ => none) = some E) :
+    ∃ T, Represents G S (.list T []) ∧ T.presence ≠ .sparse ∧
+      (∀ k, idx = some k → positionTy T k = some E) ∧
+      (idx = none → T.required = [] ∧ T.optional = [] ∧ T.rest = some E) := by
+  cases hS : expand G S with
+  | nil => simp [hS] at h
+  | cons c cs =>
+    cases cs with
+    | cons _ _ => simp [hS] at h
+    | nil =>
+      cases c with
+      | list T rest =>
+        cases rest with
+        | cons _ _ => simp [hS] at h
+        | nil =>
+          simp only [hS] at h
+          by_cases hpr : T.presence = .sparse
+          · simp [hpr] at h
+          · simp only [beq_iff_eq, hpr, ite_false] at h
+            cases idx with
+            | some k =>
+              exact ⟨T, hS, hpr, fun k' hk => (by cases hk; exact h), fun hn => (by cases hn)⟩
+            | none =>
+              by_cases hro : T.required.isEmpty && T.optional.isEmpty
+              · simp only [hro, ite_true] at h
+                simp only [Bool.and_eq_true, List.isEmpty_iff] at hro
+                exact ⟨T, hS, hpr, fun _ hk => (by cases hk), fun _ => ⟨hro.1, hro.2, h⟩⟩
+              · simp [hro] at h
+      | _ => simp [hS] at h
+
+theorem readableElement_sound {G : NormalGraph ι} {R E : Ty ι} {idx : Option Nat}
+    (h : readableElement G R idx = some E) :
+    ∃ fs vs os ms ks st S T, Represents G R (.refs fs [] vs os ms ks st) ∧
+      ((∃ sr, (arraySpineKey, sr, S) ∈ fs) ∨ (arraySpineKey, S) ∈ vs) ∧
+      Represents G S (.list T []) ∧ T.presence ≠ .sparse ∧
+      (∀ k, idx = some k → positionTy T k = some E) ∧
+      (idx = none → T.required = [] ∧ T.optional = [] ∧ T.rest = some E) := by
+  unfold readableElement at h
+  cases hR : expand G R with
+  | nil => simp [hR] at h
+  | cons c cs =>
+    cases cs with
+    | cons _ _ => simp [hR] at h
+    | nil =>
+      cases c with
+      | refs fs rest vs os ms ks st =>
+        cases rest with
+        | cons _ _ => simp [hR] at h
+        | nil =>
+          simp only [hR] at h
+          cases hlook : (Stored.views fs).lookup arraySpineKey with
+          | some S =>
+            simp only [hlook] at h
+            obtain ⟨T, hS, hpr, hpos1, hpos2⟩ := readableElement_spine h
+            obtain ⟨sr, hm⟩ := Stored.mem_views.mp (PositiveRules.mem_of_lookup hlook)
+            exact ⟨fs, vs, os, ms, ks, st, S, T, hR, .inl ⟨sr, hm⟩, hS, hpr, hpos1, hpos2⟩
+          | none =>
+            simp only [hlook] at h
+            cases hview : vs.lookup arraySpineKey with
+            | some S =>
+              simp only [hview] at h
+              obtain ⟨T, hS, hpr, hpos1, hpos2⟩ := readableElement_spine h
+              exact ⟨fs, vs, os, ms, ks, st, S, T, hR, .inr (PositiveRules.mem_of_lookup hview), hS, hpr, hpos1, hpos2⟩
+            | none => simp [hview] at h
+      | _ => simp [hR] at h
+
+/-- A spine element read `x.[][k]` at a variable slot or numeric literal. -/
+def boundedReadSlots : Tm → Option (Nat × Sum Nat UInt64)
+  | .elemAt (.readAt f (.var a)) (.var i) => if f = arraySpineKey then some (a, .inl i) else none
+  | .elemAt (.readAt f (.var a)) (.num b) => if f = arraySpineKey then some (a, .inr b) else none
+  | _ => none
+
+/-- **A read at an index strictly below a non-sparse spine's length.**
+The object `obj` is a record whose spine field (invariant or readonly view)
+holds a non-sparse list contract; at its location now the spine has `ls` and
+`idx < ls.length`. Reading at `idx` lands on a present element meeting `E` or,
+for a readable spine, a hole where `undefined` meets `E`. -/
+theorem boundedRead_safe [DecidableEq ι] {Ξ : Fam} {G : NormalGraph ι} {R S E : Ty ι}
+    {fs : List (Stored (Ty ι))} {vs : List (PropKey × Ty ι)} {os : List (OptionalField (Ty ι))}
+    {ms : List (MethodMembers.Sig (Ty ι))} {ks : List KeyBound} {st : List PropKey}
+    {T : Tuple (Ty ι)}
+    (hr : Represents G R (.refs fs [] vs os ms ks st))
+    (hm : (∃ sr, (arraySpineKey, sr, S) ∈ fs) ∨ (arraySpineKey, S) ∈ vs)
+    (hS : Represents G S (.list T [])) (hpr : T.presence ≠ .sparse)
+    {obj : Tm} {s : Nat} {ls : List (Option Nat)} {b : UInt64} {idx : Nat}
+    {n : Nat} {W : WorldT n} {h : Heap}
+    (hpos : positionTy T idx = some E)
+    (hobj : meaning G R n W obj) (hs : Footprints.spineOf obj = some s) (hl : h[s]? = some (.arr ls))
+    (hb : indexOfBits b = some idx) (hi : idx < ls.length)
+    (hw : WorldAdm W) (hh : HeapOk n W h)
+    (href : RefsOk W (.elemAt (.readAt arraySpineKey obj) (.num b))) :
+    Safe Ξ (meaning G E) n W h (.elemAt (.readAt arraySpineKey obj) (.num b)) := by
+  obtain ⟨flds, l, c, oid, rfl, hf, hlc, hag⟩ :
+      ∃ (flds : List (PropKey × Nat)) (l : Nat) (c : Ctr n) (oid : Nat),
+        obj = .objAt flds .absent oid ∧ flds.lookup arraySpineKey = some l ∧ lookup W l = some c ∧
+        ∀ (j : Nat) (hj : j < n) (W' : WorldT j) (u : Val), c j hj W' u → meaning G S j W' u := by
+    rcases hm with ⟨sr, hmem⟩ | hmem
+    · obtain ⟨flds, l, c, oid, rfl, hf, hlc, hag⟩ :=
+        recT_at (ReferenceConjunctions.mem_famsOf.mpr ⟨S, hmem, rfl⟩) ((represents_raw hr n W _) hobj).1.1
+      exact ⟨flds, l, c, oid, rfl, hf, hlc, fun j hj W' u hcu => (hag j hj W' u).mp hcu⟩
+    · have hne : arraySpineKey ≠ lengthKey := by decide
+      exact viewsT_at (ReferenceConjunctions.mem_viewsOf.mpr ⟨S, hmem, rfl⟩) hne
+        ((represents_raw hr n W _) hobj).2.1
+  have hsl : s = l := by
+    simp only [Footprints.spineOf, Footprints.fieldsOf] at hs
+    rw [hf] at hs; cases hs; rfl
+  subst hsl
+  cases n with
+  | zero => exact href
+  | succ p =>
+    obtain ⟨w, hwv, hwc⟩ := hh.1.2 s c hlc
+    rw [hl] at hwv; cases hwv
+    have hspine : meaning G S p (trunc p (Nat.le_succ p) W) (.arr ls) := hag p (by omega) _ _ (hwc p (by omega))
+    obtain ⟨ls', hls_eq, hpres, -, -, -, hreq, hopt, hrest⟩ := ((represents_raw hS p (trunc p (Nat.le_succ p) W) (.arr ls)) hspine).1
+    cases hls_eq
+    have href' : RefsOk (trunc p (Nat.le_succ p) W) (.elemAt (.arr ls) (.num b)) := by
+      intro r hr'
+      simp only [refs, List.mem_append] at hr'
+      rcases hr' with hr' | hr'
+      · exact read_value_refs hh hl r hr'
+      · simp at hr'
+    apply pure_step hw hh href (.elemC1 (.readField hf hl))
+    have hget : ls[idx]? = some ls[idx] := List.getElem?_eq_getElem hi
+    cases ho : ls[idx] with
+    | some loc =>
+      rw [ho] at hget
+      have hel : elemLoc ls b = some loc := by simp [elemLoc, hb, hget]
+      have hcell : ∃ c' : Ctr p, lookup (trunc p (Nat.le_succ p) W) loc = some c' ∧
+          ∀ (j : Nat) (hj : j < p) (W' : WorldT j) (u : Val), c' j hj W' u → meaning G E j W' u := by
+        simp only [positionTy] at hpos
+        simp only [tupleFams, List.length_map, List.getElem?_map] at hreq hopt hrest
+        split at hpos
+        · rename_i A hA
+          cases hpos
+          obtain ⟨l', c', hl', hwl', hag'⟩ := hreq idx (meaning G E) (by simp [hA])
+          rw [hget] at hl'; cases hl'
+          exact ⟨c', hwl', fun j hj W' u hcu => (hag' j hj W' u).1 hcu⟩
+        · rename_i hnone
+          split at hpos
+          · rename_i A hA
+            cases hpos
+            have hk' : T.required.length + (idx - T.required.length) = idx := by
+              have := List.getElem?_eq_none_iff.mp hnone; omega
+            obtain ⟨c', hwl', hag'⟩ := hopt (idx - T.required.length) (meaning G E) loc (by simp [hA]) (by rwa [hk'])
+            exact ⟨c', hwl', fun j hj W' u hcu => (hag' j hj W' u).1 hcu⟩
+          · rename_i hnone2
+            split at hpos
+            · rename_i hge
+              obtain ⟨E', c', hrestE, hwl', hag'⟩ := hrest.1 idx loc hge hget
+              rw [hpos] at hrestE; cases hrestE
+              exact ⟨c', hwl', fun j hj W' u hcu => (hag' j hj W' u).1 hcu⟩
+            · cases hpos
+      obtain ⟨c', hwl', hag'⟩ := hcell
+      exact elem_read_rule (meaning_valOnly G E) p (trunc p (Nat.le_succ p) W) h loc
+        (WorldAdm_trunc _ hw) (HeapOk_trunc _ W h hh) hel hwl' hag' href'
+    | none =>
+      rw [ho] at hget
+      have hel : elemLoc ls b = none := by simp [elemLoc, hb, hget]
+      cases p with
+      | zero => exact href'
+      | succ q =>
+        have hsp := hpres q (by omega)
+        have hposF : positionFam (tupleFams (meaning G) T) idx = some (meaning G E) := by
+          rw [ProgramTyping.positionFam_tupleFams, hpos]; rfl
+        have hundef : meaning G E q (trunc q (Nat.le_succ q) (trunc (q + 1) (Nat.le_succ (q + 1)) W)) .undef := by
+          unfold SpinePresence at hsp
+          cases htp : T.presence with
+          | dense =>
+            simp [tupleFams, htp] at hsp
+            exact False.elim (hsp (List.mem_of_getElem? hget))
+          | sparse => exact False.elim (hpr htp)
+          | readable =>
+            simp only [tupleFams, htp] at hsp
+            exact hsp idx hget (meaning G E) hposF _
+        exact pure_step (WorldAdm_trunc _ hw) (HeapOk_trunc _ W h hh) href' (.elemAbsent hel)
+          (value_safe _ _ _ _ _ rfl hundef RefsOk_undef)
+
+/-- Whether the linear facts establish `idx < len(y)` for some alias `y` of `a`. -/
+def constLengthBound (k : Knowledge) (a idx : Nat) : Bool :=
+  let K := knownOf k.indices
+  (HeapLinks.aliases k.links a).any fun y =>
+    termDefined k.indices (.length y) &&
+      K.entails (.le [(.length y, -1)] (-((idx : Int) + 1)))
+
+theorem constLengthBound_sound {k : Knowledge} {a idx : Nat} {ρ h}
+    (hc : constLengthBound k a idx = true) (hk : Holds k ε ρ h) :
+    ∃ s ls, Footprints.spineOf (ρ a) = some s ∧ h[s]? = some (.arr ls) ∧ idx < ls.length := by
+  unfold constLengthBound at hc
+  obtain ⟨y, hy, hm⟩ := List.any_eq_true.mp hc
+  simp only [Bool.and_eq_true] at hm
+  obtain ⟨hd, e2⟩ := hm
+  have f2 := Linear.Known.entails_sound (knownOf_holds hk.2.2.2.2.2) e2
+  simp only [Linear.Fact.Holds, Linear.Form.eval] at f2
+  obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp (termDefined_sound hk.2.2.2.2.2 hd)
+  obtain ⟨s, ls, hs, hl, rfl, -⟩ := lengthOf_spine hn
+  have hvn : termValuation ε ρ h (.length y) = ls.length := by simp [termValuation, hn]
+  rw [hvn] at f2
+  exact ⟨s, ls, by rw [← HeapLinks.aliases_eq hk.2.2.1 hy]; exact hs, hl, by omega⟩
+
+/-- Whether a bounded read step is admitted: its term `x.[][k]` at a variable
+slot `i` (bounded strictly below `x`'s spine length) or numeric literal `b`
+(whose decoded index is strictly below `x`'s spine length by linear facts),
+`x` a non-sparse array/tuple whose element type at that position is below
+`j.type` by `sub`. -/
+@[nospecialize] def boundedReadCheck [DecidableEq ι] (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (j : Sequent ι) (k : Knowledge) (a i : Nat) (sub : PositiveCertificates.SubtypeChoices ι) : Bool :=
+  match boundedReadSlots j.term, j.context[a]? with
+  | some (a', .inl i'), some R =>
+    a' == a && i' == i && j.context[i]?.isSome && bounded k a i true &&
+      match readableElement G R none with
+      | some E => PositiveCertificates.checkUsing G images E j.type sub
+      | none => false
+  | some (a', .inr b), some R =>
+    a' == a &&
+      match indexOfBits b with
+      | some idx => constLengthBound k a idx &&
+        match readableElement G R (some idx) with
+        | some E => PositiveCertificates.checkUsing G images E j.type sub
+        | none => false
+      | none => false
+  | _, _ => false
+
+private theorem boundedRead_core [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {j : Sequent ι} {k : Knowledge} {a i : Nat} {sub : PositiveCertificates.SubtypeChoices ι}
+    (hc : boundedReadCheck G images j k a i sub = true) {ρ n W h}
+    (he : EnvOk G j.context ρ n W) (hk : Holds k ε ρ h) (hw : WorldAdm W) (hh : HeapOk n W h)
+    (href : RefsOk W (instantiate 0 ρ j.term)) :
+    Safe (excOf G) (meaning G j.type) n W h (instantiate 0 ρ j.term) ∧
+      Purity.inspectTerm (instantiate 0 ρ j.term) = true := by
+  unfold boundedReadCheck at hc
+  cases ht : j.term with
+  | elemAt r idxTm =>
+    cases r with
+    | readAt f recv =>
+      cases recv with
+      | var a' =>
+        cases idxTm with
+        | var i' =>
+          by_cases hf : f = arraySpineKey
+          · subst hf
+            simp only [ht, boundedReadSlots, ite_true] at hc
+            cases hR : j.context[a]? with
+            | none => simp [hR] at hc
+            | some R =>
+              simp only [hR, Bool.and_eq_true, beq_iff_eq] at hc
+              obtain ⟨⟨⟨⟨rfl, rfl⟩, -⟩, hbd⟩, hsub⟩ := hc
+              cases hE : readableElement G R none with
+              | none => simp [hE] at hsub
+              | some E =>
+                simp only [hE] at hsub
+                obtain ⟨fs, vs, os, ms, ks, st, S, T, hrep, hm, hS, hpr, -, hnone⟩ :=
+                  readableElement_sound hE
+                obtain ⟨hreq, hopt, hrest⟩ := hnone rfl
+                obtain ⟨s, ls, b, idx, hs, hl, hb_slot, hidx, hlt⟩ := bounded_sound hbd hk
+                have hpos : positionTy T idx = some E := by simp [positionTy, hreq, hopt, hrest]
+                have hterm : instantiate 0 ρ (.elemAt (.readAt arraySpineKey (.var a')) (.var i')) =
+                    .elemAt (.readAt arraySpineKey (ρ a')) (.num b) := by
+                  simp [instantiate, hb_slot]
+                rw [ht] at href
+                rw [hterm] at href ⊢
+                have hsafe := boundedRead_safe (Ξ := excOf G) hrep hm hS hpr hpos
+                  (he.2 a' R hR) hs hl hidx (by simp only [ite_true] at hlt; omega) hw hh href
+                refine ⟨Safe_mono n (fun m _ U u hu => PositiveCertificates.acceptedUsing hsub m U u hu) W h _ hsafe, ?_⟩
+                have hva : isVal (ρ a') = true := (meaning_value (he.2 a' R hR)).1
+                have hia : Purity.inspectTerm (ρ a') = true := by
+                  cases hv : ρ a' <;> simp [hv, isVal] at hva <;> simp [Purity.inspectTerm, isVal]
+                simp [Purity.inspectTerm, hia, isVal]
+          · simp [ht, boundedReadSlots, hf] at hc
+        | num b =>
+          by_cases hf : f = arraySpineKey
+          · subst hf
+            simp only [ht, boundedReadSlots, ite_true] at hc
+            cases hR : j.context[a]? with
+            | none => simp [hR] at hc
+            | some R =>
+              simp only [hR, Bool.and_eq_true, beq_iff_eq] at hc
+              obtain ⟨rfl, hrest'⟩ := hc
+              cases hidx' : indexOfBits b with
+              | none => simp [hidx'] at hrest'
+              | some idx =>
+                simp only [hidx', Bool.and_eq_true] at hrest'
+                obtain ⟨hbd, hsub⟩ := hrest'
+                cases hE : readableElement G R (some idx) with
+                | none => simp [hE] at hsub
+                | some E =>
+                  simp only [hE] at hsub
+                  obtain ⟨fs, vs, os, ms, ks, st, S, T, hrep, hm, hS, hpr, hposSome, -⟩ :=
+                    readableElement_sound hE
+                  have hpos := hposSome idx rfl
+                  obtain ⟨s, ls, hs, hl, hlt⟩ := constLengthBound_sound hbd hk
+                  have hterm : instantiate 0 ρ (.elemAt (.readAt arraySpineKey (.var a')) (.num b)) =
+                      .elemAt (.readAt arraySpineKey (ρ a')) (.num b) := by
+                    simp [instantiate]
+                  rw [ht] at href
+                  rw [hterm] at href ⊢
+                  have hsafe := boundedRead_safe (Ξ := excOf G) hrep hm hS hpr hpos
+                    (he.2 a' R hR) hs hl hidx' hlt hw hh href
+                  refine ⟨Safe_mono n (fun m _ U u hu => PositiveCertificates.acceptedUsing hsub m U u hu) W h _ hsafe, ?_⟩
+                  have hva : isVal (ρ a') = true := (meaning_value (he.2 a' R hR)).1
+                  have hia : Purity.inspectTerm (ρ a') = true := by
+                    cases hv : ρ a' <;> simp [hv, isVal] at hva <;> simp [Purity.inspectTerm, isVal]
+                  simp [Purity.inspectTerm, hia, isVal]
+          · simp [ht, boundedReadSlots, hf] at hc
+        | _ => simp [ht, boundedReadSlots] at hc
+      | _ => simp [ht, boundedReadSlots] at hc
+    | _ => simp [ht, boundedReadSlots] at hc
+  | _ => simp [ht, boundedReadSlots] at hc
+
+theorem boundedRead_sound [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {j : Sequent ι} {k : Knowledge} {a i : Nat} {sub : PositiveCertificates.SubtypeChoices ι}
+    (hc : boundedReadCheck G images j k a i sub = true) {ρ n W h}
+    (he : EnvOk G j.context ρ n W) (hk : Holds k ε ρ h) (hw : WorldAdm W) (hh : HeapOk n W h)
+    (href : RefsOk W (instantiate 0 ρ j.term)) :
+    SafePost (excOf G) (meaning G j.type)
+      (fun h' u => Holds (HeapKnowledge.shift k) ε (push u ρ) h') n W h (instantiate 0 ρ j.term) := by
+  obtain ⟨hsafe, hinst⟩ := boundedRead_core hc he hk hw hh href
+  exact HeapExpressionRules.inspect_frame hsafe hinst hw hh
+    (fun _ _ hpre => HeapExpressionRules.knowledge_extend (HeapKnowledge.shift_holds hk) hpre)
+
+theorem boundedRead_normal_sound [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {j : Sequent ι} {k : Knowledge} {a i : Nat} {sub : PositiveCertificates.SubtypeChoices ι}
+    (hc : boundedReadCheck G images j k a i sub = true) {ρ n W h}
+    (he : EnvOk G j.context ρ n W) (hk : Holds k ε ρ h) (hw : WorldAdm W) (hh : HeapOk n W h)
+    (href : RefsOk W (instantiate 0 ρ j.term)) :
+    SafePost (excOf G) (meaning G j.type)
+      (fun h' _ => Footprints.Closed.empty.Holds h h' ∧ True) n W h (instantiate 0 ρ j.term) := by
+  obtain ⟨hsafe, hinst⟩ := boundedRead_core hc he hk hw hh href
+  exact HeapExpressionRules.inspection_keeps hsafe hinst hw hh
+
 /-- The knowledge after a write below its spine's length: what the ordinary
 output keeps, and every atom reading spines' lengths alone or locations
 `stable` keeps (`ExpressionEffects.elem_var_write_length`, `stable-first`). -/
@@ -10412,6 +10770,10 @@ every other step is `base`'s. -/
           (IndexWrites.writtenCells k (valuesAt G j.context k v)))
           (IndexWrites.writeFrameLinks G j.context (stableFirst G j.context) k a dense))
       else failure
+    | .boundedRead a i p =>
+      if IndexWrites.boundedReadCheck G images j k a i p then
+        pure (HeapKnowledge.shift k)
+      else failure
     | _ => (base.run j k e codes sums).map (IndexWrites.growOutput G j k)
   select := fun j k e codes sums => match e with
     | .boundedWrite a i v p =>
@@ -10424,6 +10786,10 @@ every other step is `base`'s. -/
             IndexWrites.denseAppendAtoms G j.context k a i v))
           (IndexWrites.writtenCells k (valuesAt G j.context k v)))
           (IndexWrites.writeFrameLinks G j.context (stableFirst G j.context) k a dense))
+      else failure
+    | .boundedRead a i p =>
+      if IndexWrites.boundedReadCheck G images j k a i p then
+        pure (HeapKnowledge.shift k)
       else failure
     | _ => (base.select j k e codes sums).map (IndexWrites.growOutput G j k)
   sound := by
@@ -10451,16 +10817,28 @@ every other step is `base`'s. -/
           exact IndexWrites.boundedLength_sound hck hkeep he hk hw hh href
         · exact IndexWrites.growOutput_sound he hk hw hh (IndexWrites.boundedWrite_sound hck he hk hw hh href)
       · cases hc
+    · split at hc
+      · rename_i hck
+        cases hc
+        exact IndexWrites.boundedRead_sound hck he hk hw hh href
+      · cases hc
     · simp only [CheckResult.map, Option.map_eq_some_iff] at hc
       obtain ⟨out0, hrun, rfl⟩ := hc
       exact IndexWrites.growOutput_sound he hk hw hh (base.sound hrun hcodes hsums he hk hw hh href hρ)
   normal := fun j k e codes sums => match e with
     | .boundedWrite .. => .top
+    | .boundedRead .. => .empty
     | _ => base.normal j k e codes sums
   normal_sound := by
     intro j k e out codes sums hc hcodes hsums ε ρ n W h he hk hw hh href hn
     cases e with
     | boundedWrite => exact absurd hn Footprints.Closed.top_ne_empty
+    | boundedRead a i p =>
+      dsimp only at hc
+      split at hc
+      · rename_i hck
+        exact IndexWrites.boundedRead_normal_sound hck he hk hw hh href
+      · cases hc
     | _ =>
       dsimp only at hc hn
       simp only [CheckResult.map, Option.map_eq_some_iff] at hc

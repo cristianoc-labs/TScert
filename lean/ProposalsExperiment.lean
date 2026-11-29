@@ -111,6 +111,7 @@ def evidenceKind (st : SinglePass.Stepped ι) : String :=
   | some (.allocated _) => "allocated"
   | some (.written ..) => "written"
   | some (.boundedWrite ..) => "boundedWrite"
+  | some (.boundedRead ..) => "boundedRead"
 
 /-- One label's local effects on the direct route: on normal return with no
 live handler (`normal`), where a live handler catches its throw

@@ -2402,6 +2402,25 @@ def keyedRead (vars : List (String × Ty Tree)) (O K : Ty Tree) (missing : Bool)
     | false, _, _ => out := out ++ (← elementAt [l] index missing)
   return norm out
 
+/-- When an element-like read (`array`, `string`, `TypedArray`) includes
+`undefined` solely from the unbounded fallback while the expected type `exp`
+admits the defined element type and excludes `undefined`, propose the defined
+type so the single pass can discharge it from in-bounds facts (the same rule
+`xs[i]!` uses). -/
+def expectedElement (O R : Ty Tree) (exp : Option (Ty Tree)) : Compiler (Ty Tree) := do
+  let some D := exp | return R
+  let T ← table
+  let G := SourceTypes.graph T
+  if !(BranchRefinement.tagSlice G D .isUndef true).isEmpty then return R
+  let defined ← slice R .isUndef false
+  if defined == R then return R
+  let O ← (present G O).mapM fun l => boundOf [l]
+  let O := norm O.flatten
+  let G ← graphNow
+  if O.isEmpty || !O.all (fun l => shapeOf G l == some .isStr || (spineOf G [l]).isSome) then return R
+  if defined == D || within T defined D then return defined
+  return R
+
 /-- The allocations a body returns last: its last statement's `return` of
 an object literal, or of each arm of its last `if`. -/
 partial def tailAllocs : Expr → List Span
@@ -3808,16 +3827,6 @@ def literalRows (span : Span) (a : CallEffects.Arrow (Ty Tree)) (qs : List (Ty T
     ([{ a with arguments := qs ++ a.arguments.drop qs.length }], []) else (rows, restOffers)
   return [← StateT.lift (lower (SourceTypes.use (.arrs rows restOffers)))]
 
-/-- Whether an expression yields `name` directly or through a conditional or
-logical branch. -/
-partial def escapesVar (name : String) : Expr → Bool
-  | .var _ n => n == name
-  | .ifBody _ _ t f => escapesVar name t || escapesVar name f
-  | .logical _ _ l r => escapesVar name l || escapesVar name r
-  | .coalesce _ l r => escapesVar name l || escapesVar name r
-  | .comma _ _ r => escapesVar name r
-  | _ => false
-
 /-- Whether `expected` contains a mutable general array arm (no required
 positions) and no tuple arm with required positions: returning a required-position
 tuple there fails because a mutable general array permits shrinking. -/
@@ -3840,25 +3849,116 @@ def expectsMutableGeneralArray (G : PositiveGraphs.NormalGraph Tree) (expected :
       | _ => false
     hasMutableGeneral && !hasRequired
 
-/-- Definite non-reading uses from Source.reads_only:
-an alias, a mutating member, or a return to a mutable general array contract
-prevents a required-position result contract.
-Other uses leave the existing proposal unchanged. -/
-partial def generalArrayUse (name : String) (generalReturn : Bool := false) : Stmt → Bool
-  | .constants _ bs | .mutables _ bs => bs.any fun b => match b.init with
-    | .var _ n => n == name
-    | _ => false
-  | .ret _ e => generalReturn && escapesVar name e
-  | .effect _ (.invoke _ (.read _ (.str m) (.var _ n)) _ _ _) =>
-    n == name && !["map", "filter", "every", "some", "forEach", "join", "slice", "at", "indexOf",
-      "lastIndexOf", "includes", "find", "findIndex", "flatMap", "reduce", "reduceRight", "entries", "keys", "values"].contains m
-  | .effect _ (.write _ _ (.var _ n) _) | .effect _ (.indexWrite _ _ (.var _ n) _ _) => n == name
-  | .ite _ _ a b => (a ++ b.getD []).any (generalArrayUse name generalReturn)
-  | .loop _ _ b u _ => (b ++ u).any (generalArrayUse name generalReturn)
-  | .block _ _ b | .forOf _ _ _ _ _ b => b.any (generalArrayUse name generalReturn)
-  | .tryStmt _ b h f => (b ++ (h.map (·.2)).getD [] ++ f.getD []).any (generalArrayUse name generalReturn)
-  | .closing _ c b => (c ++ b).any (generalArrayUse name generalReturn)
-  | _ => false
+private def arrayReadingMembers : List String :=
+  ["map", "filter", "every", "some", "forEach", "join", "slice", "at", "indexOf",
+    "lastIndexOf", "includes", "find", "findIndex", "flatMap", "reduce", "reduceRight",
+    "entries", "keys", "values", "concat", "flat", "toString"]
+
+mutual
+/-- Whether every free occurrence of `name` in `e` only reads the array
+without aliasing, passing, storing, or mutating it (`Source.reads_only`).
+A required-position tuple result (such as `split`'s non-empty form) forbids
+shrinking and is proposed only when every subsequent use of the binding reads
+it; any escaping or mutating use takes the general `T[]` form. -/
+partial def readsOnlyExpr (name : String) : Expr → Bool
+  | .var _ n => n != name
+  | .lit .. => true
+  | .index _ none (.var _ _) k | .elemAt _ (.var _ _) k => readsOnlyExpr name k
+  | .read _ (.str "length") (.var _ _) => true
+  | .call _ (.var _ f) args [] _ =>
+    if f == "%ElementAt%" then
+      match args with
+      | .var _ n :: rest =>
+        if n == name then rest.all (readsOnlyExpr name) else args.all (readsOnlyExpr name)
+      | _ => args.all (readsOnlyExpr name)
+    else f != name && args.all (readsOnlyExpr name)
+  | .invoke _ (.read _ (.str m) (.var _ n)) args _ _ =>
+    if n == name then arrayReadingMembers.contains m && args.all (readsOnlyExpr name)
+    else args.all (readsOnlyExpr name)
+  | .arrayLit _ es spreads =>
+    es.zipIdx.all fun (e, i) =>
+      match e with
+      | .var _ n => if n == name then spreads.contains i else true
+      | _ => readsOnlyExpr name e
+  | .lambda _ receiver _ ps ds _ _ _ _ _ _ b =>
+    let dsOk := ds.all fun (_, d) => readsOnlyExpr name d
+    let shadowed := (ps.map Prod.fst).contains name || (receiver.isSome && name == "this")
+    dsOk && (shadowed || readsOnlyExpr name b)
+  | .shapeTest _ _ _ e | .tagMember _ _ _ _ _ e | .not _ e | .unary _ _ e | .cast _ _ e | .read _ _ e =>
+    readsOnlyExpr name e
+  | .ctor _ e fs => readsOnlyExpr name e && fs.all fun (_, x) => readsOnlyExpr name x
+  | .construct _ f args _ _ => readsOnlyExpr name f && args.all (readsOnlyExpr name)
+  | .alloc _ _ es | .build _ _ es => es.all (readsOnlyExpr name)
+  | .logical _ _ a b | .coalesce _ a b | .equality _ _ a b
+  | .singletonTest _ _ _ _ a b | .write _ _ a b | .index _ _ a b
+  | .elemAt _ a b | .arith _ _ a b | .logicalAssign _ _ a b | .comma _ a b | .inKeys _ a b
+  | .withValue _ a b _ _ => readsOnlyExpr name a && readsOnlyExpr name b
+  | .indexWrite _ _ a b c | .elemWrite _ a b c | .ifBody _ a b c =>
+    readsOnlyExpr name a && readsOnlyExpr name b && readsOnlyExpr name c
+  | .update _ _ a b _ => readsOnlyExpr name a && b.all (readsOnlyExpr name)
+  | .assign _ n _ e | .nullishAssign _ n _ e => n != name && readsOnlyExpr name e
+  | .arrayAssign _ targets rest rhs =>
+    readsOnlyExpr name rhs &&
+    targets.all (fun q => readsOnlyExpr name q.target && q.default_.all (readsOnlyExpr name)) &&
+    rest.all (fun (_, _, q) => readsOnlyExpr name q.target)
+  | .bindWithReceiver _ f r args | .callWithReceiver _ f r args =>
+    readsOnlyExpr name f && readsOnlyExpr name r && args.all (readsOnlyExpr name)
+  | .applyWithReceiver _ f r list _ =>
+    readsOnlyExpr name f && readsOnlyExpr name r && list.all (readsOnlyExpr name)
+  | .call _ f args _ _ | .invoke _ f args _ _ =>
+    readsOnlyExpr name f && args.all (readsOnlyExpr name)
+  | .objectAssign _ t ss => readsOnlyExpr name t && ss.all (readsOnlyExpr name)
+  | .optional _ _ r b => readsOnlyExpr name r && (name == chainName || readsOnlyExpr name b)
+  | .withObject _ _ o b => readsOnlyExpr name o && (name == objectName || readsOnlyExpr name b)
+  | .block _ ss => readsOnlyStmts name true ss
+
+partial def readsOnlyStmts (name : String) (generalReturn : Bool) : List Stmt → Bool
+  | [] => true
+  | s :: rest =>
+    let ok := match s with
+      | .ret _ e =>
+        if !generalReturn then
+          match e with
+          | .var _ n => n == name || readsOnlyExpr name e
+          | _ => readsOnlyExpr name e
+        else readsOnlyExpr name e
+      | .effect _ e | .throw _ e => readsOnlyExpr name e
+      | .constants _ bs =>
+        (bs.foldl (fun (acc : Bool × Bool) b =>
+          if !acc.1 || acc.2 then acc
+          else
+            let shadowSelf := match b.init with | .lambda .. => b.name == name | _ => false
+            let ok := shadowSelf || readsOnlyExpr name b.init
+            (ok, b.name == name)) (true, false)).1
+      | .mutables _ bs =>
+        (bs.foldl (fun (acc : Bool × Bool) b =>
+          if !acc.1 || acc.2 then acc
+          else (readsOnlyExpr name b.init, b.name == name)) (true, false)).1
+      | .destructure _ t d init =>
+        let initOk := match init with | .var _ n => n == name || readsOnlyExpr name init | _ => readsOnlyExpr name init
+        initOk && d.all (readsOnlyExpr name) && t.defaults.all (readsOnlyExpr name)
+      | .ite _ c t e =>
+        readsOnlyExpr name c && readsOnlyStmts name generalReturn t &&
+        readsOnlyStmts name generalReturn (e.getD [])
+      | .loop _ c b u _ =>
+        readsOnlyExpr name c && readsOnlyStmts name generalReturn b &&
+        readsOnlyStmts name generalReturn u
+      | .block _ _ b => readsOnlyStmts name generalReturn b
+      | .forOf _ v _ _ iter b =>
+        let iterOk := match iter with | .var _ n => n == name || readsOnlyExpr name iter | _ => readsOnlyExpr name iter
+        iterOk && (v == name || readsOnlyStmts name generalReturn b)
+      | .tryStmt _ b h f =>
+        readsOnlyStmts name generalReturn b &&
+        (match h with
+         | some (some (v, _), hs) => v == name || readsOnlyStmts name generalReturn hs
+         | some (none, hs) => readsOnlyStmts name generalReturn hs
+         | none => true) &&
+        readsOnlyStmts name generalReturn (f.getD [])
+      | .closing _ c b =>
+        readsOnlyStmts name generalReturn b && readsOnlyStmts name generalReturn c
+      | .brk .. | .cont .. => true
+    ok && (s.bound.contains name || readsOnlyStmts name generalReturn rest)
+end
 
 /-- The producer's matching overloads without required result positions,
 where one exists, before the fresh call. -/
@@ -3870,6 +3970,7 @@ def generalArrayCallee (c : Callee) (As : List (Option (Ty Tree))) : Compiler Ca
     match (spineOf G a.result).map (PositiveRules.expand G) with
     | some [.list t []] => !t.required.isEmpty
     | _ => false
+  if !c.fixed.any required then return c
   let matching := c.fixed.filter fun a =>
     As.length ≤ a.arguments.length &&
     (a.arguments.drop As.length).all (fun D => within T [Labels.undef] D) &&
@@ -4344,7 +4445,9 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
       | some f => readField e2.vars O (.str f)
       | none => match ← keyString K with
         | some s => readField e2.vars O (.str s)
-        | none => keyedRead e2.vars O K (missing := !forceElements) (firstOnly := forceKeys)
+        | none => do
+          let R ← keyedRead e2.vars O K (missing := !forceElements) (firstOnly := forceKeys)
+          expectedElement O R exp
     return (r, e2)
   | .elemWrite p recv key rhs => expr env (.indexWrite p none recv key rhs)
   | .indexWrite _ field recv key rhs =>
@@ -4402,7 +4505,10 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
   | .elemAt _ x key =>
     let (O, e1) ← expr env x
     let (K, e2) ← expr e1 key
-    let r ← attempt e do keyedRead e2.vars (← need O "the receiver") (← need K "the key") (missing := !forceElements) (firstOnly := forceKeys)
+    let r ← attempt e do
+      let O ← need O "the receiver"
+      let R ← keyedRead e2.vars O (← need K "the key") (missing := !forceElements) (firstOnly := forceKeys)
+      expectedElement O R exp
     return (r, e2)
   | .arrayLit _ es spreads =>
     -- Each element walked at the position the expected type states.
@@ -5205,8 +5311,11 @@ partial def called (env : Env) (c : Except String Callee) (args : List Expr) (As
   modify fun w => { w with changedValues := false, misfits := [], altMisfits := [] }
   match c with
   | .ok c =>
-    let c ← if (← get).generalCalls.contains at_ then StateT.lift (generalArrayCallee c As) else pure c
-    applyCall env c args As (exp <|> (← get).hints.lookup at_) receiverFresh retrying
+    let expEff := exp <|> (← get).hints.lookup at_
+    let c ← if (← get).generalCalls.contains at_ || expectsMutableGeneralArray (← StateT.lift graphNow) expEff then
+        StateT.lift (generalArrayCallee c As)
+      else pure c
+    applyCall env c args As expEff receiverFresh retrying
   | .error m =>
     for x in args do if callback x then let _ ← walkLambda env x none
     return .error m
@@ -6553,9 +6662,12 @@ partial def stmt (env : Env) (s : Stmt) : W (Option Env) := do
       let written ← match b.annot with
         | some ty => StateT.lift (tryCatch (some <$> lower (Fragment.translate ty)) fun _ => pure none)
         | none => pure (if b.name.startsWith "%items@" || b.name.startsWith "%rest@" then collected else none)
-      let generalRet := expectsMutableGeneralArray (← StateT.lift graphNow) (← get).expected
-      if b.annot.isNone && (← get).following.any (generalArrayUse b.name generalRet) then
-        modify fun w => { w with generalCalls := b.init.span :: w.generalCalls }
+      if b.annot.isNone && (match b.init with | .call .. | .invoke .. => true | _ => false) then
+        let rest := bs.drop (idx + 1)
+        let after := (if rest.isEmpty then [] else [.constants p rest]) ++ (← get).following
+        let generalRet := expectsMutableGeneralArray (← StateT.lift graphNow) (← get).expected
+        if !readsOnlyStmts b.name generalRet after then
+          modify fun w => { w with generalCalls := b.init.span :: w.generalCalls }
       let written ← declarationHint env b false written
       if let some D := written then modify fun w => { w with hints := (b.init.span, D) :: w.hints }
       if b.name.endsWith ".[[class]]" then

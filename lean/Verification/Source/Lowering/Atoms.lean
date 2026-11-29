@@ -620,7 +620,14 @@ Mappings discard only the temporaries introduced by this expression. -/
           fun (t : Target) => pure t)
     let split := nullishSplit (SourceTypes.graph (← table)) B₀
     let B := (split.map (·.2)).getD B₀
-    let behind := fun (t : Target) => guarded e.span (B₀::Γ) 0 split (held ⟨"",some a.span⟩ :: scope) t
+    let B' ← boundOf B
+    let behind := fun (t : Target) => do
+      let t ← if B' == B then pure t else
+        let narrowedTarget : Target := ⟨t.label, some ((t.mapping.getD (List.range (Γ.length + 1))).map
+          fun i => if i == 0 then 0 else i + 1)⟩
+        emitAt a.span (.var 0) (.bind narrowedTarget) (B::Γ) B' (scope := held ⟨"",some a.span⟩ :: scope)
+      guarded e.span (B₀::Γ) 0 split (held ⟨"",some a.span⟩ :: scope) t
+    let B := B'
     let drop := ⟨next.label, some ((next.mapping.getD (List.range (Γ.length+1))).map
       (fun i => if i == 0 then 0 else i+1))⟩
     -- An array's `length` is its spine's, read as a number; a primitive's
