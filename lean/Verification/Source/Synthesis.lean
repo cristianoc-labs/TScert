@@ -4165,9 +4165,10 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
       D := r.toOption
     -- The value made at the field's type.
     let (R, e2) ← expr e1 rhs D
-    -- A write ends the narrowing of every path through the field.
+    -- A write ends the narrowing of every path through the field and resets
+    -- any cell its key reaches.
     ends (.field fld)
-    let e2 := { e2 with paths := e2.paths.filter fun ((_, p), _) => !p.contains fld }
+    let e2 := cellsReached (← get) [.field fld] { e2 with paths := e2.paths.filter fun ((_, p), _) => !p.contains fld }
     -- A key a constant's records may lack: the write at the contract it adds
     -- the key at, and the constant's records owning it after.
     if let (.var _ n, some O, some R) := (recv, O, R) then
@@ -4251,8 +4252,8 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
     let e3 ← match ended with
       | some x => do
         ends x
-        pure { e3 with paths := surviving e3 [x] }
-      | none => pure e3
+        pure (cellsReached (← get) [x] { e3 with paths := surviving e3 [x] })
+      | none => pure (cellsReached (← get) [.all] e3)
     if let (.var _ n, some O, some K, some R) := (recv, O, K, R) then
       if (← get).consts.contains n then
         let names ← StateT.lift (keyNames K)
@@ -4366,7 +4367,7 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
       if let some d := t.default_ then env := (← expr env d).2
     if let some (_, _, t) := rest then
       env := (← expr env t.target).2
-    env := reset env
+    env := cellsReached (← get) [.all] (reset env)
     return (← record e (match R with | some R => .ok R | none => .error "the value undetermined"), env)
   | .arith _ op l r =>
     let (L, e1) ← expr env l
@@ -4410,11 +4411,12 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
       | .var _ n, some A => do
         let D := (e2.decl.lookup n).getD A
         pure { e2 with vars := upd e2.vars n (← StateT.lift (assigned D A)), paths := e2.paths.filter (·.1.1 != n) }
-      -- A field's update ends the paths through the field.
+      -- A field's update ends the paths through the field and resets cells its key reaches.
       | .read _ fld _, _ => do
         ends (.field fld)
-        pure { e2 with paths := surviving e2 [.field fld] }
-      | _, _ => pure e2
+        pure (cellsReached (← get) [.field fld] { e2 with paths := surviving e2 [.field fld] })
+      | .var _ _, _ => pure e2
+      | _, _ => pure (cellsReached (← get) [.all] e2)
     return (r, e3)
   | .logicalAssign _ op target rhs =>
     match target with
@@ -4447,13 +4449,14 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
       | .var _ n, some A => pure { e2 with vars := upd e2.vars n A, paths := e2.paths.filter (·.1.1 != n) }
       | .read _ fld _, r => do
         ends (.field fld)
-        let e3 := { e2 with paths := surviving e2 [.field fld] }
+        let e3 := cellsReached (← get) [.field fld] { e2 with paths := surviving e2 [.field fld] }
         -- The field holds the assignment's value after it: its path so
         -- narrowed.
         match memberPath target, r with
         | some (root, path), some A => StateT.lift (narrowPath e3 root path fun _ => pure A)
         | _, _ => pure e3
-      | _, _ => pure e2
+      | .var _ _, _ => pure e2
+      | _, _ => pure (cellsReached (← get) [.all] e2)
     return (r, e3)
   | .nullishAssign _ n namePos rhs =>
     -- `x ??= v` of a binding held in a cell whose `v` changes nothing
@@ -4543,9 +4546,9 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
       let alts := if forceCopyBounds then alts.map fun c =>
         { c with excluded := c.excluded ++ c.fields.map (·.1) } else alts
       return norm (← alts.mapM copyType).flatten
-    -- It writes the target's keys: every path ends.
+    -- It writes the target's keys: every path ends and cells reset.
     ends .all
-    return (r, { e2 with paths := [] })
+    return (r, cellsReached (← get) [.all] { e2 with paths := [] })
   -- A function literal where a callable is expected, writing no parameter's
   -- type: at the expected signature taking the most parameters.
   | .lambda _ _ _ params .. =>
@@ -6172,18 +6175,10 @@ partial def stmts (env : Option Env) (ss : List Stmt) : W (Option Env) := do
               modify fun w => { w with collected := bs.map (·.name, norm (E ++ [Labels.undef])) ++ w.collected }
     let outer := (← get).stmtAt
     modify fun w => { w with stmtAt := s.pos }
-    let before := (← get).valueWriteCount
     let following := (← get).following
     modify fun w => { w with following := ss.drop (i + 1) }
     env ← stmt e s
     modify fun w => { w with following }
-    -- A cell's narrowed contents end at a change of a value location: a
-    -- current-content fact no separation keeps (the producer's entries
-    -- after a write; PROGRAM-TYPING, "No general frame rule").
-    -- (`--force-proposals cells` keeps them)
-    let w ← get
-    if w.valueWriteCount != before then
-      env := env.map (cellsReached w (w.valueWrites.take (w.valueWriteCount - before)))
     -- A loop's kept paths, at its head's entry and its body's.
     if let some (body, update) := (match s with
         | .loop _ _ body update _ => some (body, update)
@@ -6599,12 +6594,17 @@ partial def stmt (env : Env) (s : Stmt) : W (Option Env) := do
     -- iterator the call made, a fresh spine (`ClassSummary.ofEffect` at
     -- position `0`, Fresh-Eff); an iteration whose stepper the walk does not
     -- determine may change anything.
+    let beforeForOf := (← get).valueWriteCount
     if !(← get).force.contains "steps" then
       if let some N := stepper then
         let G ← StateT.lift graphNow
         if let some eff := ((ProgramTyping.callSigs G N).map (·.effect)).head? then
           meets (ClassSummary.ofEffect eff [0])
-    let exit := loopEntry (← get) e1 body
+    let wForOf ← get
+    let e1 := if wForOf.valueWriteCount != beforeForOf then
+        cellsReached wForOf (wForOf.valueWrites.take (wForOf.valueWriteCount - beforeForOf)) e1
+      else e1
+    let exit := loopEntry wForOf e1 body
     let head := match stepper with
       | some N => { exit with vars := upd exit.vars s!"%next@{p.1}%" N, decl := upd exit.decl s!"%next@{p.1}%" N }
       | none => exit

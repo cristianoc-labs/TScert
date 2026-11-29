@@ -3951,11 +3951,10 @@ export function collectDeclarations(file: string, options: DeclarationOptions = 
         // A `ReadonlySet`'s or a `ReadonlyMap`'s `keys`, `values` and
         // `entries`, which TypeScript types `SetIterator` or `MapIterator`,
         // give the iterable iterator of the program's object meeting the
-        // view (`array-prototype.mts`): a loop over the call, on a receiver
-        // whose static type is the view itself, runs the protocol. A spread
-        // of one, and any call on a host `Set` or `Map`, keeps the host's
-        // iteration.
-        if (!spread && ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression)) {
+        // view (`array-prototype.mts`): a loop or spread over the call, on a
+        // receiver whose static type is the view itself, runs the protocol.
+        // Any call on a host `Set` or `Map` keeps the host's iteration.
+        if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression)) {
           const declaration = checker.getResolvedSignature(e)?.declaration?.resolve();
           const owner = declaration?.parent;
           const receiver = checker.getTypeAtLocation(e.expression.expression);
@@ -7035,7 +7034,7 @@ function selectGlobal(checker: Checker, uses: readonly Identifier[], context: Se
           const stated = entry.forms;
           for (const call of calls) for (const form of stated) boundedArguments(call, form, what);
           const at = spanOf(overload);
-          const signatures: FunctionTerm[] = stated.map(form => ({ k: "function", effect: entry.effect ?? ordinaryEffect,
+          const signatures: FunctionTerm[] = stated.map(form => ({ k: "function", effect: form.effect ?? entry.effect ?? ordinaryEffect,
             receiver: { k: "self", span: at }, params: form.params, rest: form.rest ?? null, result: form.result, span: at }));
           // A generic statement is a scheme over its binders, which every
           // form names alike, as a generic interface method is.

@@ -646,38 +646,65 @@ function's footprint keep/keep. -/
         | some j => settledInterface fp proposalDepth j
     set (σ := RoundState σ) { state with answers := state.answers.insert i ((inputs, answer, drops) :: previous), planning }
     return (answer, drops)
-  -- A written effect fixes `summary` to `S`; `establish` can only contribute a
-  -- returned function's footprint, which `resultWithFootprint` rejects unless
-  -- `f.ret` is a function type whose signatures state no effect.
+  -- A written effect bounds `summary` by `S`. When `S`'s normal exit already
+  -- keeps everything (or `f` states spine regions) and `f.ret` cannot carry a
+  -- returned-function footprint, nothing tighter can be inferred and `establish`
+  -- is skipped. Otherwise infer a tighter summary within `S` (falling back to
+  -- `S` if inference fails or does not tighten within `S`), so recursive
+  -- functions with a conservative written bound (e.g. `values: "any"`) keep
+  -- facts across recursive calls when their bodies actually preserve them.
   let canReturnFn := (resultWithFootprint fr.d.types f.ret keepAll).isOk
+  let hasRegions := f.stated.any (!·.regions.isEmpty)
+  let inferRecursive (limit : Option SourceElaboration.ClassSummary) :
+      StateM (RoundState σ) (Option Established × SettledDrops) := do
+    -- A recursion assumption, per exit, found by a bounded search: first
+    -- both exits keeping everything; kept where each exit of what the
+    -- body establishes entails the assumption's (`ClassSummary.within`,
+    -- `ClassSummary.within_weakens`), else widened to the join
+    -- (`ClassSummary.choice`, `ClassSummary.within_choice`); none after
+    -- 25 rounds that do not stop. (Argued, not proved: a round that does
+    -- not stop raises a component of an exit's bound, at most 4 raises
+    -- for each of the 3 components of the 2 exits.)
+    let mut assumed : SourceElaboration.ClassSummary := .ofFormat keepAll true
+    let mut lastDrops : SettledDrops := ([], [])
+    for _ in List.range 25 do
+      if let some lim := limit then
+        if !assumed.within lim then return (none, lastDrops)
+      let (got, drops) ← establish (some { name := f.name, summary := assumed })
+      lastDrops := drops
+      match got with
+      | none => return (none, lastDrops)
+      | some got =>
+        if got.summary.within assumed then
+          return (some { got with summary := assumed }, lastDrops)
+        assumed := assumed.choice got.summary
+    return (none, lastDrops)
+  let tighterWithin (got S : SourceElaboration.ClassSummary) : Bool :=
+    let (gfp, gon) := got.format
+    let (sfp, son) := S.format
+    got.within S && gfp.le sfp && (!son || gon)
   let infer : StateM (RoundState σ) (Option Established × SettledDrops) := do
     if let some S := written f then
-      if !canReturnFn then
+      if (S.normal == some keepAll || hasRegions) && !canReturnFn then
         pure (some { summary := S, result := .top, visits := 0 }, ([], []))
-      else do
+      else if S.normal == some keepAll || hasRegions then do
         let (got, drops) ← establish (some { name := f.name, summary := S })
         return (got.map fun got => { got with summary := S }, drops)
-    else if (fr.mentions i).contains f.name then do
-      -- A recursion assumption, per exit, found by a bounded search: first
-      -- both exits keeping everything; kept where each exit of what the
-      -- body establishes entails the assumption's (`ClassSummary.within`,
-      -- `ClassSummary.within_weakens`), else widened to the join
-      -- (`ClassSummary.choice`, `ClassSummary.within_choice`); none after
-      -- 25 rounds that do not stop. (Argued, not proved: a round that does
-      -- not stop raises a component of an exit's bound, at most 4 raises
-      -- for each of the 3 components of the 2 exits.)
-      let mut assumed : SourceElaboration.ClassSummary := .ofFormat keepAll true
-      let mut lastDrops : SettledDrops := ([], [])
-      for _ in List.range 25 do
-        let (got, drops) ← establish (some { name := f.name, summary := assumed })
-        lastDrops := drops
+      else do
+        let (got, drops) ← if (fr.mentions i).contains f.name then inferRecursive (some S) else establish none
         match got with
-        | none => return (none, lastDrops)
         | some got =>
-          if got.summary.within assumed then
-            return (some { got with summary := assumed }, lastDrops)
-          assumed := assumed.choice got.summary
-      return (none, lastDrops)
+          if tighterWithin got.summary S then return (some got, drops)
+          else if !canReturnFn then return (some { summary := S, result := .top, visits := 0 }, ([], []))
+          else
+            let (gotS, dropsS) ← establish (some { name := f.name, summary := S })
+            return (gotS.map fun g => { g with summary := S }, dropsS)
+        | none =>
+          if !canReturnFn then return (some { summary := S, result := .top, visits := 0 }, ([], []))
+          else
+            let (gotS, dropsS) ← establish (some { name := f.name, summary := S })
+            return (gotS.map fun g => { g with summary := S }, dropsS)
+    else if (fr.mentions i).contains f.name then inferRecursive none
     else establish none
   let (r, drops) ← infer
   return (r.map fun got =>

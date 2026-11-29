@@ -248,7 +248,22 @@ const jsonValue: TypeTerm = { k: "reference", args: [], span: at,
 const jsonValueDefinition: TypeDefinition = { declaration: jsonValueIdentity, parameters: [], bases: [],
   expression: { k: "union", span: at, parts: [atom("null"), atom("boolean"), atom("number"), atom("string"),
     { k: "array", presence: "readable", readonly: true,
-      element: { k: "union", parts: [jsonValue, atom("undefined")], span: at }, span: at }, dictionary(jsonValue)] } };
+      element: { k: "union", parts: [jsonValue, atom("undefined")], span: at }, span: at },
+    dictionary({ k: "union", parts: [jsonValue, atom("undefined")], span: at })] } };
+const jsonStringifySpace: TypeTerm = optional({ k: "union", parts: [atom("number"), atom("string")], span: at });
+/** A plain object whose own keys are bounded (no prototype, no host mark)
+ * and whose own `toJSON` property, if present, is `undefined` (never callable):
+ * `JSON.stringify` enters `SerializeJSONObject` directly without invoking a
+ * root `toJSON` hook and therefore always returns a `string` (or throws), even
+ * when nested fields hold arbitrary values whose own `toJSON` or getters may
+ * run arbitrary code (covered by `ordinaryEffect`). */
+const jsonRootObject: TypeTerm = {
+  k: "object",
+  fields: [{ name: "toJSON", optional: true, readonly: true, type: atom("undefined"), span: at }],
+  stringIndex: { readonly: true, value: atom("unknown"), span: at },
+  calls: [],
+  span: at,
+};
 
 /** What `JSON.parse` returns without a reviver: `null`, a Boolean, a number,
  * a string, an array of such values, or an object of them,
@@ -1128,17 +1143,31 @@ export const globalsOverlay: readonly GlobalEntry[] = [
   // replacer is client code: the call is read with the value, a replacer
   // that is `null` or absent, and an indent that is a primitive number or
   // string, which `ToIntegerOrInfinity` or the string's own characters give
-  // without running code. At a `JsonValue` it runs no code of the client's
-  // and writes nothing: it reads own data properties and allocates the
-  // string, also before it throws on a cycle, so the empty footprint holds
-  // on a throw too.
-  { host: transparent("the parameter is JsonValue, whose serialization enumerates the keys of no host object (HOST-FAMILIES.md, Excluding host values)"), trust: { onThrow: "footprint", stores: "operands", callsArgs: "during", passesOwnAllocations: true,
+  // without running code.
+  // 1. At a `JsonValue` it runs no code of the client's and writes nothing:
+  //    it reads own data properties and allocates the string, also before it
+  //    throws on a cycle, so the empty footprint holds on a throw too.
+  // 2. At a closed plain object without a callable `toJSON` (`jsonRootObject`),
+  //    `SerializeJSONProperty` enters `SerializeJSONObject` directly and always
+  //    returns a `string` (or throws); nested properties may run client code,
+  //    so the effect is `ordinaryEffect`.
+  // 3. At any `unknown` value, `JSON.stringify` without a replacer either
+  //    throws or returns `string | undefined` without exposing object
+  //    references to client code; nested getters/`toJSON` may run arbitrary
+  //    code, so the effect is `ordinaryEffect`.
+  { host: transparent("without a replacer, JSON.stringify returns only a primitive string or undefined and exposes no host object reference (ECMA-262 sec-json.stringify); the empty-footprint form takes JsonValue, which enumerates no host object"), trust: { onThrow: "footprint", stores: "operands", callsArgs: "during", passesOwnAllocations: true,
       spec: "ECMA-262 sec-json.stringify, sec-serializejsonproperty" }, global: "JSON", member: "stringify",
     signature: "stringify(value: any, replacer?: (this: any, key: string, value: any) => any, space?: string | number): string;",
-    stated: { binders: [], params: [jsonValue, optional(atom("null")),
-      optional({ k: "union", parts: [atom("number"), atom("string")], span: at })], result: atom("string") },
-    definitions: [jsonValueDefinition],
-    effect: footprintEffect(emptyFootprint, { onThrow: true }) },
+    forms: [
+      { binders: [], params: [jsonValue, optional(atom("null")), jsonStringifySpace], result: atom("string"),
+        effect: footprintEffect(emptyFootprint, { onThrow: true }) },
+      { binders: [], params: [jsonRootObject, optional(atom("null")), jsonStringifySpace], result: atom("string"),
+        effect: ordinaryEffect },
+      { binders: [], params: [atom("unknown"), optional(atom("null")), jsonStringifySpace],
+        result: { k: "union", parts: [atom("string"), atom("undefined")], span: at },
+        effect: ordinaryEffect },
+    ],
+    definitions: [jsonValueDefinition] },
   // The overload whose replacer is a list of keys, which `JSON.stringify`
   // reads by its length and indices, primitive numbers and strings whose
   // conversion runs no code; or `null` or absent, as the other.
