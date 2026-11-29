@@ -20,10 +20,10 @@
 //   node dev/paper-rules.mts --check dev/paper-rules/expected.json
 // The second form runs every file the expectations list, with their
 // directory as the project, and fails on any verdict that differs.
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { cpus, homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { check, sourceKey, stepTimeoutMs } from "../pipeline/verify-source.mts";
 import { canonical, verifier, verifierCall, type Canonical } from "../pipeline/stage-execution.mts";
@@ -40,6 +40,18 @@ function prototypeDigest(): string {
   return prototypeDigestCache;
 }
 const paperInterfaceCacheDir = join(homedir(), ".cache", "tscert", "paper-interfaces");
+const paperVerdictCacheDir = join(homedir(), ".cache", "tscert", "paper-verdicts");
+
+function cacheDisabled(): boolean {
+  return process.env.TSCERT_NO_CACHE === "1";
+}
+
+function writeAtomic(targetPath: string, content: string): void {
+  mkdirSync(dirname(targetPath), { recursive: true });
+  const tmpPath = `${targetPath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  writeFileSync(tmpPath, content);
+  renameSync(tmpPath, targetPath);
+}
 
 /** A unit's verdict line from the prototype. */
 interface Verdict {
@@ -178,11 +190,6 @@ function resolvePaperInterfaces(artifacts: string, project: string | undefined):
     }));
     let stdout: string | null = null;
     let depKey = "paper-rules-interface";
-    const ordRun = invokeProcess(
-      verifierCall(verifier, ["--subtype-rounds", "100", "--module-interface", reqPath]),
-      { limitMs: stepTimeoutMs, force: false, recorder: null },
-    );
-    const ordParsed = ordRun.status === 0 ? parseCanonical(ordRun.stdout) : null;
     const baseDir = project !== undefined ? resolve(project) : process.cwd();
     const depSides = members.map((loc) => {
       const depPath = resolve(baseDir, loc);
@@ -194,7 +201,12 @@ function resolvePaperInterfaces(artifacts: string, project: string | undefined):
         Object.values(side.functions).some((f) =>
           (f.denseWrites?.length ?? 0) > 0 || (f.callbackPreChecks?.length ?? 0) > 0 || (f.importedCallbackPreTargets?.length ?? 0) > 0)),
     );
-    if (ordParsed !== null && !hasUnestablished(ordParsed, raw.names) && !needsPaperCheck) {
+    const ordRun = needsPaperCheck ? null : invokeProcess(
+      verifierCall(verifier, ["--subtype-rounds", "100", "--module-interface", reqPath]),
+      { limitMs: stepTimeoutMs, force: false, recorder: null },
+    );
+    const ordParsed = ordRun !== null && ordRun.status === 0 ? parseCanonical(ordRun.stdout) : null;
+    if (ordRun !== null && ordParsed !== null && !hasUnestablished(ordParsed, raw.names)) {
       stdout = ordRun.stdout;
       depKey = ordRun.record.key ?? "executed-without-replay";
     } else {
@@ -239,7 +251,7 @@ function resolvePaperInterfaces(artifacts: string, project: string | undefined):
         .update(reqText).update("\0")
         .update(sideMapText).digest("hex");
       const cachePath = join(paperInterfaceCacheDir, `${cacheKey}.json`);
-      if (existsSync(cachePath)) {
+      if (!cacheDisabled() && !process.env.PAPER_PROFILE && existsSync(cachePath)) {
         trace(`cache hit for ${members.join(",")}`);
         stdout = readFileSync(cachePath, "utf8");
         depKey = `paper-${cacheKey.slice(0, 16)}`;
@@ -255,15 +267,12 @@ function resolvePaperInterfaces(artifacts: string, project: string | undefined):
           });
           const parsedOut = parseCanonical(stdout);
           if (parsedOut !== null && isCanonicalObject(parsedOut) && isCanonicalArray(parsedOut.modules)) {
-            mkdirSync(paperInterfaceCacheDir, { recursive: true });
-            const tmpPath = `${cachePath}.${process.pid}.tmp`;
-            writeFileSync(tmpPath, stdout);
-            renameSync(tmpPath, cachePath);
+            if (!cacheDisabled()) writeAtomic(cachePath, stdout);
             depKey = `paper-${cacheKey.slice(0, 16)}`;
           }
         } catch (e) {
           trace(`prototype --module-interface failed on ${members.join(",")}: ${e instanceof Error ? e.message.slice(0, 200) : String(e)}`);
-          if (ordRun.status === 0 && !needsPaperCheck) {
+          if (ordRun !== null && ordRun.status === 0 && !needsPaperCheck) {
             stdout = ordRun.stdout;
             depKey = ordRun.record.key ?? "executed-without-replay";
           } else {
@@ -286,14 +295,18 @@ function resolvePaperInterfaces(artifacts: string, project: string | undefined):
 
 function run(file: string, project: string | undefined, quiet: boolean = false): Run {
   const result: Run = { ordinary: "", units: new Map() };
+  const trace = process.env.PAPER_TRACE !== undefined;
+  const tStart = Date.now();
   // The run's directory retained: the prototype reads its parsed file.
   const ordinary = check(file, project === undefined ? undefined : tsconfigOf(project), false, undefined, true,
     { omitted: [], select: null });
+  const tOrdinary = Date.now();
   const detail = "detail" in ordinary && typeof ordinary.detail === "string" ? `: ${ordinary.detail.split("\n")[0]?.slice(0, 160) ?? ""}` : "";
   result.ordinary = ordinary.status;
   if (!quiet) process.stdout.write(`ordinary: ${ordinary.status}${detail}\n`);
   const artifacts = ordinary.artifacts;
   const side = annotations(resolve(file));
+  const tAnnot = Date.now();
   // Verify any imported `@callbackRequires` callee or forwarding target under
   // the paper-rules prototype before accepting its clauses (even when the
   // imported function has the ordinary effect and is skipped by `--module-interface`).
@@ -313,6 +326,7 @@ function run(file: string, project: string | undefined, quiet: boolean = false):
       }
     }
   }
+  const tCbPre = Date.now();
   // The interfaces the ordinary check read: its imports' established module
   // interfaces where it established them, else paper-established interfaces
   // where dependencies need the paper's rules.
@@ -323,11 +337,39 @@ function run(file: string, project: string | undefined, quiet: boolean = false):
     return parsed !== null && !hasUnestablished(parsed);
   })();
   const interfaces = estComplete ? established : (resolvePaperInterfaces(artifacts, project) ?? established);
+  const tIfaces = Date.now();
   const sidePath = join(artifacts, "paper-side.json");
-  writeFileSync(sidePath, JSON.stringify(side));
-  if (process.env.PAPER_TRACE) process.stderr.write(`paper-rules: artifacts=${artifacts} estComplete=${estComplete} interfaces=${interfaces}\n`);
-  const out = execFileSync(prototype, [sidePath, "fragment.json", interfaces,
-    sourceKey(artifacts), "12"], { cwd: artifacts, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", process.env.PAPER_TRACE ? "inherit" : "ignore"], timeout: 300_000 });
+  const sideText = JSON.stringify(side);
+  writeFileSync(sidePath, sideText);
+  const key = sourceKey(artifacts);
+  const fragText = readFileSync(join(artifacts, "fragment.json"), "utf8");
+  const ifacesFull = join(artifacts, interfaces);
+  const ifacesText = existsSync(ifacesFull) ? readFileSync(ifacesFull, "utf8") : "";
+  const verdictCacheKey = createHash("sha256")
+    .update(prototypeDigest()).update("\0")
+    .update(fragText).update("\0")
+    .update(ifacesText).update("\0")
+    .update(sideText).update("\0")
+    .update(key).digest("hex");
+  const verdictCachePath = join(paperVerdictCacheDir, `${verdictCacheKey}.jsonl`);
+  if (trace) process.stderr.write(`paper-rules: file=${file} artifacts=${artifacts} estComplete=${estComplete} interfaces=${interfaces}\n`);
+  let out: string;
+  if (!cacheDisabled() && !process.env.PAPER_PROFILE && existsSync(verdictCachePath)) {
+    if (trace) process.stderr.write(`paper-rules: verdict cache hit for ${file}\n`);
+    out = readFileSync(verdictCachePath, "utf8");
+  } else {
+    out = execFileSync(prototype, [sidePath, "fragment.json", interfaces,
+      key, "12"], { cwd: artifacts, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", trace ? "inherit" : "ignore"], timeout: 300_000 });
+    if (!cacheDisabled() && out.split("\n").some((l) => l.startsWith("{"))) {
+      writeAtomic(verdictCachePath, out);
+    }
+  }
+  const tProto = Date.now();
+  if (trace) {
+    process.stderr.write(
+      `timing ${file}: ordinary=${tOrdinary - tStart}ms annot=${tAnnot - tOrdinary}ms cbPre=${tCbPre - tAnnot}ms ifaces=${tIfaces - tCbPre}ms proto=${tProto - tIfaces}ms total=${tProto - tStart}ms\n`,
+    );
+  }
   const failed = new Map([
     ...side.refusals.map((r): [string, string] => [r.unit, r.reason]),
     ...side.calls.filter((c) => !c.ok).map((c): [string, string] => [c.caller, c.reason ?? "instance"]),
@@ -358,15 +400,91 @@ function isExpected(v: unknown): v is Expected {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+function parseRunJson(text: string): Run {
+  const raw: unknown = JSON.parse(text);
+  if (typeof raw !== "object" || raw === null || !("ordinary" in raw) || typeof raw.ordinary !== "string" ||
+      !("units" in raw) || typeof raw.units !== "object" || raw.units === null || Array.isArray(raw.units)) {
+    throw new Error(`malformed worker Run JSON: ${text.slice(0, 200)}`);
+  }
+  const units = new Map<string, { kind: "accepted" | "refused"; text: string }>();
+  for (const [name, entry] of Object.entries(raw.units)) {
+    if (typeof entry !== "object" || entry === null || !("kind" in entry) || !("text" in entry) ||
+        (entry.kind !== "accepted" && entry.kind !== "refused") || typeof entry.text !== "string") {
+      throw new Error(`malformed worker unit entry for ${name}`);
+    }
+    units.set(name, { kind: entry.kind, text: entry.text });
+  }
+  return { ordinary: raw.ordinary, units };
+}
+
+function runWorker(filePath: string, projectDir: string): Promise<Run> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    execFile(
+      process.execPath,
+      [import.meta.filename, "--json", filePath, "--project", projectDir],
+      { maxBuffer: 64 * 1024 * 1024 },
+      (err, stdout, stderr) => {
+        if (err !== null) {
+          rejectPromise(new Error(`worker failed for ${filePath}: ${err.message}${stderr ? `\n${stderr}` : ""}`));
+          return;
+        }
+        try {
+          resolvePromise(parseRunJson(stdout));
+        } catch (parseErr) {
+          rejectPromise(parseErr instanceof Error ? parseErr : new Error(String(parseErr)));
+        }
+      },
+    );
+  });
+}
+
+function jobsLimit(): number {
+  const raw = process.env.TSCERT_JOBS;
+  if (raw !== undefined) {
+    const n = Number.parseInt(raw, 10);
+    if (Number.isFinite(n) && n >= 1) return n;
+  }
+  return Math.min(4, Math.max(1, cpus().length));
+}
+
 /** Every listed file against its expectations: a table, and a failing exit on
- * any difference, a missing unit included. */
-function checkAll(path: string): void {
+ * any difference, a missing unit included. Runs files concurrently up to
+ * `TSCERT_JOBS` (default `min(4, cpus)`), printing in deterministic order. */
+async function checkAll(path: string): Promise<void> {
   const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
   if (!isExpected(parsed)) throw new Error(`${path}: an object of files`);
   const dir = dirname(resolve(path));
+  const entries = Object.entries(parsed);
+  const concurrency = Math.min(jobsLimit(), Math.max(1, entries.length));
+  const results: (Run | undefined)[] = new Array<Run | undefined>(entries.length).fill(undefined);
+
+  if (concurrency <= 1) {
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      if (entry !== undefined) results[i] = run(join(dir, entry[0]), dir, true);
+    }
+  } else {
+    let nextIdx = 0;
+    const worker = async (): Promise<void> => {
+      while (true) {
+        const idx = nextIdx++;
+        if (idx >= entries.length) return;
+        const entry = entries[idx];
+        if (entry === undefined) return;
+        results[idx] = await runWorker(join(dir, entry[0]), dir);
+      }
+    };
+    const workers: Promise<void>[] = [];
+    for (let w = 0; w < concurrency; w++) workers.push(worker());
+    await Promise.all(workers);
+  }
+
   let failures = 0;
-  for (const [file, want] of Object.entries(parsed)) {
-    const got = run(join(dir, file), dir, true);
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    const got = results[i];
+    if (entry === undefined || got === undefined) continue;
+    const [file, want] = entry;
     const okOrdinary = got.ordinary === want.ordinary;
     if (!okOrdinary) failures++;
     process.stdout.write(`${okOrdinary ? "ok  " : "FAIL"} ${file} (ordinary): expected ${want.ordinary}, got ${got.ordinary}\n`);
@@ -385,17 +503,28 @@ function checkAll(path: string): void {
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const args = process.argv.slice(2);
+  const jsonIdx = args.indexOf("--json");
+  const jsonMode = jsonIdx >= 0;
+  if (jsonMode) args.splice(jsonIdx, 1);
   const checkAt = args.indexOf("--check");
   const at = args.indexOf("--project");
   const project = at < 0 ? undefined : args.splice(at, 2)[1];
   const file = args[0];
   const expectations = checkAt < 0 ? undefined : args[checkAt + 1];
-  if (expectations !== undefined) checkAll(expectations);
-  else if (file === undefined) {
+  if (expectations !== undefined) {
+    await checkAll(expectations);
+  } else if (file === undefined) {
     process.stderr.write("usage: node dev/paper-rules.mts file.ts [--project dir]\n");
     process.exitCode = 2;
   } else {
     readFileSync(file);
-    run(file, project);
+    if (jsonMode) {
+      const res = run(file, project, true);
+      const unitsObj: Record<string, { kind: "accepted" | "refused"; text: string }> = {};
+      for (const [k, v] of res.units) unitsObj[k] = v;
+      process.stdout.write(`${JSON.stringify({ ordinary: res.ordinary, units: unitsObj })}\n`);
+    } else {
+      run(file, project);
+    }
   }
 }
