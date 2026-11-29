@@ -133,7 +133,7 @@ so that their effect parameters, which their bodies do not name, are no
 unused ones to TypeScript. Every edit is marked to distinguish permanent
 changes from temporary paper-experiment edits:
 
-**Permanent changes** (same core markers as `.claude/skills/bounds-chain/SKILL.md`, with all `throw` statements centralized in `pretext/src/checked.ts` (`failRange`, `failError`, `checkOrThrow`, `checkOrThrowError`) and every call site audited by `node dev/pretext-guard-audit.mts` for 0 raw `throw`s outside `checked.ts`, 0 `missing()` calls, 0 `// PAPER` comments, 0 verification workarounds on runtime guards, and 0 unmarked guards):
+**Permanent changes** (same core markers as `.claude/skills/bounds-chain/SKILL.md`, with all `throw` statements centralized in `pretext/src/checked.ts` (`failRange`, `failError`, `checkOrThrow`, `checkOrThrowError`) and every call site audited by `node dev/pretext-guard-audit.mts` for 0 raw `throw`s outside `checked.ts`, 0 `missing()` calls, 0 generic `'missing value'` messages, 0 `// PAPER` comments, 0 `// REFACTOR` markers on guard sites, 0 trailing `// REFACTOR` comments, closed `// REFACTOR` tags, and 0 unmarked guards):
 
 - `// bounds bug: <what upstream does wrong>`: an upstream bounds defect fixed
   in place;
@@ -154,14 +154,22 @@ changes from temporary paper-experiment edits:
   implying a non-null `emojiStretchRe` match);
 - `// domain guard (float): <reason>`: a permanent runtime check guarding
   IEEE-754 floating-point edge cases (`NaN`, `Infinity`, or subnormal
-  underflow, as in `line-break.ts`'s `retreated` calculation).
+  underflow, as in `line-break.ts`'s `retreated` calculation);
+- `// invariant check (<tag>): <justification>`: an internal runtime invariant
+  check protecting bounds or type safety where the verifier does not yet prove
+  the upstream contract (`analysis-ensures`, `string-length`,
+  `guarded-fact-join`, `map-value-invariant`, or non-throwing
+  `cache-recompute` in `measurement.ts`); tracked transparently by
+  `node dev/pretext-guard-audit.mts` (throwing vs non-throwing).
 
 **Verification-oriented refactors and prototype-fixture annotations**:
 
-- `// REFACTOR (<reason>): <justification>`: a structural code shape used so
-  static verification can prove safety without runtime checks (audited by
-  `node dev/pretext-guard-audit.mts`, which also asserts 0 `// PAPER` comments
-  across `pretext/src/*.ts`);
+- `// REFACTOR (<tag>): <justification>` (always on the line directly above
+  the code, never trailing and never on a runtime guard): a structural code
+  shape used so the verifier can prove safety without runtime checks, using
+  one of the seven closed tags: `cfg-scaling`, `local-binding`, `dense-write`,
+  `map-materialization`, `branch-split`, `loop-shape`, `effect-framing`
+  (audited by `node dev/pretext-guard-audit.mts`);
 - `paperAssume(fact, "#N");`: an unsafe assumption of a condition, tracked
   by issue N, which is either a verifier extension or a proof the source
   does not yet give. `paperAssume` is

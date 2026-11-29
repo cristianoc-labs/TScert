@@ -109,11 +109,11 @@ function prepareInternal(
   // One language read: break rules and measurement both follow it.
   const language = getPreparationLanguage(engineProfile)
   const analysis = analyzeText(text, engineProfile, options?.whiteSpace, wordBreak, language)
-  // REFACTOR (call-ensures-arg-locals): `from` and `to` must be locals so `measureAnalysis`'s `@ensures` (`to - from`) substitutes at the call site
+  // REFACTOR (local-binding): from and to must be locals so measureAnalysis's @ensures (to - from) substitutes at the call site
   const from = 0
   const to = analysis.flags.length
   const prepared = measureAnalysis(analysis, from, to, font, segments, letterSpacing, engineProfile, language, true, null, 0)
-  // REFACTOR (object-literal-field-locals): copy fields into locals and rebuild object explicitly so `PreparedLineData` invariant sees local length/forall facts (direct return, `{ ...prepared }`, and inline `prepared.<field>` all fail `binding-annotation` / `ensures`)
+  // REFACTOR (local-binding): copy fields into locals and rebuild object explicitly so PreparedLineData invariant sees local length and forall facts
   const widths = prepared.widths
   const segmentFlags = prepared.segmentFlags
   const breakableFitAdvances = prepared.breakableFitAdvances
@@ -325,18 +325,18 @@ export function measureNaturalWidth(prepared: PreparedText): number {
 // Where a line stream starts without a `start`: the text's first line.
 const TEXT_START_CURSOR: LayoutCursor = { segmentIndex: 0, graphemeIndex: 0 }
 
-// Validates a caller-supplied LayoutCursor at the public streaming API entry points (#365).
+// Validates a caller-supplied LayoutCursor at the public streaming API entry points.
 /** @ensures result === false || (safeInteger(cursor.segmentIndex) && 0 <= cursor.segmentIndex && safeInteger(cursor.graphemeIndex) && 0 <= cursor.graphemeIndex)
  *  @ensures result === false || (safeInteger(cursor.segmentIndex) && safeInteger(cursor.graphemeIndex) && (cursor.graphemeIndex === 0 || (cursor.segmentIndex < prepared.widths.length && prepared.breakableFitAdvances[cursor.segmentIndex] !== null && cursor.graphemeIndex < prepared.breakableFitAdvances[cursor.segmentIndex].length))) */
 function validateLayoutCursor(prepared: PreparedText, cursor: LayoutCursor): Modifies<{}, boolean> {
-  // boundary check (api): validates caller-supplied LayoutCursor segmentIndex at public streaming entry points (#365).
+  // boundary check (api): validates caller-supplied LayoutCursor segmentIndex at public streaming entry points
   if (!(Number.isSafeInteger(cursor.segmentIndex) && 0 <= cursor.segmentIndex)) failRange('cursor segment index out of range')
-  // boundary check (api): validates caller-supplied LayoutCursor graphemeIndex at public streaming entry points (#365).
+  // boundary check (api): validates caller-supplied LayoutCursor graphemeIndex at public streaming entry points
   if (!(Number.isSafeInteger(cursor.graphemeIndex) && 0 <= cursor.graphemeIndex)) failRange('cursor grapheme index out of range')
   if (cursor.graphemeIndex > 0) {
     if (cursor.segmentIndex >= prepared.widths.length || cursor.segmentIndex >= prepared.breakableFitAdvances.length) return false
     const advances = prepared.breakableFitAdvances[cursor.segmentIndex]
-    // boundary check (api): validates caller-supplied LayoutCursor graphemeIndex against breakableFitAdvances[segmentIndex] at public streaming entry points (#365).
+    // boundary check (api): validates caller-supplied LayoutCursor graphemeIndex against breakableFitAdvances[segmentIndex] at public streaming entry points
     if (advances === undefined || advances === null || cursor.graphemeIndex >= advances.length) failRange('cursor grapheme index out of range')
     return true
   }
@@ -361,7 +361,7 @@ function stepNextLine(
   lineEnd.graphemeIndex = start.graphemeIndex
   if (!normalizePreparedLineStart(internal, lineEnd)) return null
 
-  // REFACTOR (object-disjointness-requires): copy lineStart fields through locals and write after step because `@requires` only supports `!==` on arrays (`lineStart !== lineEnd` is rejected), so writing `lineStart.*` before `stepPreparedLineGeometryFromStart` clobbers `lineEnd` bounds
+  // REFACTOR (local-binding): copy lineStart fields through locals and write after step because @requires only supports !== on arrays, so writing lineStart.* before stepPreparedLineGeometryFromStart clobbers lineEnd bounds
   const lineStartSegmentIndex = lineEnd.segmentIndex
   const lineStartGraphemeIndex = lineEnd.graphemeIndex
   const width = stepPreparedLineGeometryFromStart(internal, lineEnd, maxWidth)
