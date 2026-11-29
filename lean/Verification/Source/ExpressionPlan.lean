@@ -326,6 +326,44 @@ private partial def jump (root place : Span) (cond : Expr) (yes no : Plan) : Bui
   | .not _ a => jump root place a no yes
   | .ifBody _ c a b => do jump root place c (← jump root place a yes no) (← jump root place b yes no)
   | .comma _ left right => operand root left "discard" fun _ => jump root place right yes no
+  -- A strict-equality, singleton, or shape test on an optional chain rooted at
+  -- a member read (`o.f?.k !== "tag"`, `typeof o.f?.v === "string"`) against a
+  -- pure literal short-circuits on the receiver's nullishness before evaluating
+  -- the chain's body, keeping the receiver's narrowing and heap link across the
+  -- branch without reading `o.f` twice. Bare identifiers are handled at the
+  -- parser boundary (`chainComparison`), which excludes ambient globals.
+  | .equality p equal (.optional _ mark receiver@(.read ..) body) (.lit lp v) => do
+      let binding ← saved root mark "optional"
+      let binding := { binding with name := chainName }
+      let undefMatches := match v with | .vundef => true | _ => false
+      let onNullish := if equal == undefMatches then yes else no
+      let onPresent ← jump root place (.equality p equal body (.lit lp v)) yes no
+      pure (.choose place receiver.span .nullish binding (← expression root receiver) onNullish onPresent)
+  | .equality p equal (.lit lp v) (.optional _ mark receiver@(.read ..) body) => do
+      let binding ← saved root mark "optional"
+      let binding := { binding with name := chainName }
+      let undefMatches := match v with | .vundef => true | _ => false
+      let onNullish := if equal == undefMatches then yes else no
+      let onPresent ← jump root place (.equality p equal (.lit lp v) body) yes no
+      pure (.choose place receiver.span .nullish binding (← expression root receiver) onNullish onPresent)
+  | .singletonTest p tag equal true (.optional _ mark receiver@(.read ..) body) (.lit lp v) => do
+      let binding ← saved root mark "optional"
+      let binding := { binding with name := chainName }
+      let onNullish := if equal == tagHolds tag .undef then yes else no
+      let onPresent ← jump root place (.singletonTest p tag equal true body (.lit lp v)) yes no
+      pure (.choose place receiver.span .nullish binding (← expression root receiver) onNullish onPresent)
+  | .singletonTest p tag equal false (.lit lp v) (.optional _ mark receiver@(.read ..) body) => do
+      let binding ← saved root mark "optional"
+      let binding := { binding with name := chainName }
+      let onNullish := if equal == tagHolds tag .undef then yes else no
+      let onPresent ← jump root place (.singletonTest p tag equal false (.lit lp v) body) yes no
+      pure (.choose place receiver.span .nullish binding (← expression root receiver) onNullish onPresent)
+  | .shapeTest p tag equal (.optional _ mark receiver@(.read ..) body) => do
+      let binding ← saved root mark "optional"
+      let binding := { binding with name := chainName }
+      let onNullish := if equal == tagHolds tag .undef then yes else no
+      let onPresent ← jump root place (.shapeTest p tag equal body) yes no
+      pure (.choose place receiver.span .nullish binding (← expression root receiver) onNullish onPresent)
   | e => do
     let binding ← saved root e.span "truth"
     pure (.choose place e.span .truthy binding (← expression root e) yes no)

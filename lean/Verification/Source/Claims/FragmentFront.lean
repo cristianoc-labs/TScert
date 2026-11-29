@@ -479,7 +479,11 @@ certificate its type's form gives (`Synthesis.Walk.resolutions`). -/
 def instancesFromWalk (force : List String := []) : Instances Synthesis.Walk := fun fr T f c module scope => do
   let calls := f.body.flatMap Fragment.Stmt.callees
   let used := fr.generics.filter fun g => calls.any (·.2.2.1 == g.name)
-  if used.isEmpty then return (T, c, none)
+  let G := SourceTypes.graph T
+  let hasSchemeRow := c.expressions.any fun e => match e.type with
+    | .labels [l] => (G.schemes l).isSome
+    | _ => false
+  if used.isEmpty && !hasSchemeRow then return (T, c, none)
   let (schemes, generics) := fr.genericValues
   let init := f.name.isEmpty
   let (w, T) ← SinglePass.timedKind "lower: of elaborateSome, the walk" fun _ =>
@@ -687,7 +691,7 @@ def plansOnFront (ast claims : Json) (fr : Front) (frInit : Thunk Front)
     return SinglePass.work "propose: member plans" (fr.nameItem name) fun _ => (do
     let members := (fr'.selected (some [name])).flatMap fr'.group
     let (T, plans) := fr'.elaborateSome (members.foldl (·.insert ·) {}) (some (retypeFromFragment force))
-      (some (instancesFromWalk force)) (some (writtenSchemes force))
+      (some (instancesFromWalk force)) (some (writtenSchemes force)) Synthesis.Walk.schemeEffects
     let F ← EquationStore.freeze T
     -- Provider identities are used by the final verdict only.
     let f : FilePlans := ⟨⟨ast, withStandIns claims sis, qualified, [], []⟩, fr', F,
@@ -724,7 +728,7 @@ def plansOnFront (ast claims : Json) (fr : Front) (frInit : Thunk Front)
   let wanted := wantedOf fr names
   let (T, plans) := SinglePass.timedKind "lower: elaborateSome" fun _ =>
     fr.elaborateSome (wanted.foldl (·.insert ·) {}) (some (retypeFromFragment force)) (some (instancesFromWalk force))
-      (some (writtenSchemes force))
+      (some (writtenSchemes force)) Synthesis.Walk.schemeEffects
   -- With `interfaceSlots`, each ordinary function's type as its callers
   -- read it, lowered into the store: the module's interface types.
   let own := (fr.units.filterMap fun (g, tps, c) => if tps.isEmpty && c.isNone then some g.name else none).eraseDups

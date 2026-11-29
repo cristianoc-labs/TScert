@@ -566,7 +566,8 @@ abbrev ClosureSchemes := EquationStore.State → Json →
 /-- One unit's plan, elaborated from the front over the store `T`. -/
 def elaborateMember {ω : Type} (fr : Front) (T : EquationStore.State)
     (u : Fragment.Fn × List Fragment.TypeParam × Option (Function Tree)) (retype : Option (Retype ω) := none)
-    (instances : Option (Instances ω) := none) (closureSchemes : Option ClosureSchemes := none) :
+    (instances : Option (Instances ω) := none) (closureSchemes : Option ClosureSchemes := none)
+    (schemeEffects : ω → List (Span × CallEffects.Effect) := fun _ => []) :
     Except String (EquationStore.State × FunctionPlan EquationStore.State Tree) := do
   let ⟨ast, d, functionJsons, init, generics, unitBinders, initBinders, classNames, freshConstructors,
     moduleFunctions, moduleConstants, classSelves, _, _, initOrder, moduleOwned, _, _, _, values, componentAt⟩ := fr
@@ -632,74 +633,115 @@ def elaborateMember {ω : Type} (fr : Front) (T : EquationStore.State)
   -- name instances its slot holds (`Scheme.moduleInstances`) instead.
   let localCalls := (f.body.flatMap Fragment.Stmt.callees).filter fun call =>
     !generics.any (·.name == call.2.2.1)
-  let mut sourceScheme : Option (SchemeRow Tree) := none
-  if !tps.isEmpty then
-    -- A generic unit is an ordinary graph request: each binder is read as
-    -- its parameter row, a bounded one as its meet with its bound (an
-    -- earlier binder's row, for a dependent bound), and the unit is
-    -- certified at every assignment of those rows
-    -- (`Parametricity.accepted_at`).
-    let some source := unitSource
-      | throw "a generic unit's source function is missing"
-    if nestedBinders ((source.getObjVal? "body").toOption.getD .null) && !graphClosures then
-      throw (sourceRefusal d.types f.namePos .genericValidation
-        "a generic closure inside a generic body has binders of its own")
-    let binders := if initClaims.isSome then initBinders else
-      ((unitBinders.lookup (f.name, f.namePos)).getD [])
-    if (binders.map (·.1)).filter (!·.endsWith "#pack") != tps.flatMap (fun p => ResolutionWire.ownedNames p.name p.resolution) then
-      throw (sourceRefusal d.types f.namePos .genericValidation
-        "a generic unit's binders are not the ones its declaration lowers")
-    let resolution := ResolutionWire.groups (tps.map fun p => (p.name, p.resolution))
-    if !resolution.isEmpty then
-      sourceScheme := some {
-        binders := binders.map (·.2.1)
-        signatures := []
-        bounds := binders.filterMap fun (n, p, B) =>
-          if tps.any (·.name == n) then B.map (p, ·) else none
-        resolution }
-    let (T, rows) ← match binderRows d.types binders with
-      | .ok r => pure r
-      | .error reason => throw (sourceRefusal d.types f.namePos .genericValidation reason)
-    let (T, atRows, scopes) ← if graphClosures || c.hasScheme then
-        match Scheme.closureRows T rows closures localCalls c with
+  let bindSchemes (d0 : Document EquationStore.State Tree) (c0 : Function Tree) (f0 : Fragment.Fn) :
+      Except String (Document EquationStore.State Tree × Function Tree × Fragment.Fn ×
+        Option (SchemeRow Tree) × Option ω) := do
+    let mut d := d0
+    let mut c := c0
+    let mut f := f0
+    let mut sourceScheme : Option (SchemeRow Tree) := none
+    if !tps.isEmpty then
+      -- A generic unit is an ordinary graph request: each binder is read as
+      -- its parameter row, a bounded one as its meet with its bound (an
+      -- earlier binder's row, for a dependent bound), and the unit is
+      -- certified at every assignment of those rows
+      -- (`Parametricity.accepted_at`).
+      let some source := unitSource
+        | throw "a generic unit's source function is missing"
+      if nestedBinders ((source.getObjVal? "body").toOption.getD .null) && !graphClosures then
+        throw (sourceRefusal d.types f.namePos .genericValidation
+          "a generic closure inside a generic body has binders of its own")
+      let binders := if initClaims.isSome then initBinders else
+        ((unitBinders.lookup (f.name, f.namePos)).getD [])
+      if (binders.map (·.1)).filter (!·.endsWith "#pack") != tps.flatMap (fun p => ResolutionWire.ownedNames p.name p.resolution) then
+        throw (sourceRefusal d.types f.namePos .genericValidation
+          "a generic unit's binders are not the ones its declaration lowers")
+      let resolution := ResolutionWire.groups (tps.map fun p => (p.name, p.resolution))
+      if !resolution.isEmpty then
+        sourceScheme := some {
+          binders := binders.map (·.2.1)
+          signatures := []
+          bounds := binders.filterMap fun (n, p, B) =>
+            if tps.any (·.name == n) then B.map (p, ·) else none
+          resolution }
+      let (T, rows) ← match binderRows d.types binders with
         | .ok r => pure r
-        | .error reason => throw (sourceRefusal T f.namePos .schemeIntroduction reason)
+        | .error reason => throw (sourceRefusal d.types f.namePos .genericValidation reason)
+      let (T, atRows, scopes) ← if graphClosures || c.hasScheme then
+          match Scheme.closureRows T rows closures localCalls c with
+          | .ok r => pure r
+          | .error reason => throw (sourceRefusal T f.namePos .schemeIntroduction reason)
+        else
+          let (T, atRows) := c.atRows T rows
+          pure (T, atRows, [])
+      d := { d with types := T }
+      c := atRows
+      let source := Scheme.annotationAtScopes T scopes rows source
+      if initClaims.isSome then
+        let body ← Fragment.decodeInit (Json.mkObj [("init", source.getObjValD "body")])
+        f := { f with body }
       else
-        let (T, atRows) := c.atRows T rows
-        pure (T, atRows, [])
-    d := { d with types := T }
-    c := atRows
-    let source := Scheme.annotationAtScopes T scopes rows source
-    if initClaims.isSome then
-      let body ← Fragment.decodeInit (Json.mkObj [("init", source.getObjValD "body")])
-      f := { f with body }
+        f := (← Fragment.decodeFn source).1
+    else if c.hasScheme then
+      -- A scheme claim in a unit without binders of its own is a scheme row;
+      -- a generic closure's code is graph code checked at its row's
+      -- signatures.
+      let some source := unitSource | throw "a unit's source function is missing"
+      let (T, claims, scopes) ← match Scheme.closureRows d.types [] closures localCalls c with
+        | .ok r => pure r
+        | .error reason => throw (sourceRefusal d.types f.namePos .schemeIntroduction reason)
+      d := { d with types := T }
+      c := claims
+      let source := Scheme.annotationAtScopes T scopes [] source
+      if initClaims.isSome then
+        let body ← Fragment.decodeInit (Json.mkObj [("init", source.getObjValD "body")])
+        f := { f with body }
+      else
+        f := (← Fragment.decodeFn source).1
+    -- The calls' type arguments, where computed (`instances`), and any walk
+    -- it produced for `retype` to reuse.
+    let mut cachedWalk : Option ω := none
+    if let some h := instances then
+      let (T, c', w) ← h fr d.types f c module (sourceScheme.map fun row =>
+        (row, tps.flatMap fun p => ResolutionWire.ownedNames p.name p.resolution))
+      d := { d with types := T }
+      c := c'
+      cachedWalk := w
+    return (d, c, f, sourceScheme, cachedWalk)
+  let cSeed := c
+  let fSeed := f
+  let (d1, c1, f1, sourceScheme1, cachedWalk1) ← bindSchemes d c f
+  -- When a generic closure's body establishes a strictly tighter effect than
+  -- `writtenSchemes` proposed, re-bind its scheme row with the inferred effect
+  -- so callers inside this unit (such as `Array.prototype.map` callbacks) see
+  -- the tighter footprint, while `ClosureSetup` and `SinglePass` check the
+  -- closure body at that tighter effect.
+  let (d', c', f', sourceScheme, cachedWalk) ← do
+    if !graphClosures || closureSchemes.isNone then
+      pure (d1, c1, f1, sourceScheme1, cachedWalk1)
     else
-      f := (← Fragment.decodeFn source).1
-  else if c.hasScheme then
-    -- A scheme claim in a unit without binders of its own is a scheme row;
-    -- a generic closure's code is graph code checked at its row's
-    -- signatures.
-    let some source := unitSource | throw "a unit's source function is missing"
-    let (T, claims, scopes) ← match Scheme.closureRows d.types [] closures localCalls c with
-      | .ok r => pure r
-      | .error reason => throw (sourceRefusal d.types f.namePos .schemeIntroduction reason)
-    d := { d with types := T }
-    c := claims
-    let source := Scheme.annotationAtScopes T scopes [] source
-    if initClaims.isSome then
-      let body ← Fragment.decodeInit (Json.mkObj [("init", source.getObjValD "body")])
-      f := { f with body }
-    else
-      f := (← Fragment.decodeFn source).1
-  -- The calls' type arguments, where computed (`instances`), and any walk
-  -- it produced for `retype` to reuse.
-  let mut cachedWalk : Option ω := none
-  if let some h := instances then
-    let (T, c', w) ← h fr d.types f c module (sourceScheme.map fun row =>
-      (row, tps.flatMap fun p => ResolutionWire.ownedNames p.name p.resolution))
-    d := { d with types := T }
-    c := c'
-    cachedWalk := w
+      let mut cur := (d1, c1, f1, sourceScheme1, cachedWalk1)
+      let mut seed := cSeed
+      for _ in [0:2] do
+        let tighter := (cur.2.2.2.2.map schemeEffects).getD []
+        if tighter.isEmpty then break
+        let mut changed := false
+        let mut updated : List (Expression Tree) := []
+        for e in seed.expressions do
+          match tighter.lookup e.pos, e.type with
+          | some eff, .scheme bs rc ps rest r curEff =>
+            if eff != curEff then
+              changed := true
+              updated := updated ++ [{ e with type := .scheme bs rc ps rest r eff }]
+            else updated := updated ++ [e]
+          | _, _ => updated := updated ++ [e]
+        if !changed then break
+        seed := { seed with expressions := updated }
+        cur ← bindSchemes { d with types := cur.1.types } seed fSeed
+      pure cur
+  d := d'
+  c := c'
+  f := f'
   let finish (d : Document EquationStore.State Tree) (module : List (SourceElaboration.ModuleValue Tree)) (c : Function Tree)
       (f : Fragment.Fn) : Except String (FunctionPlan EquationStore.State Tree) := do
     let mut d := d

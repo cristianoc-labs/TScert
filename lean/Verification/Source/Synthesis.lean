@@ -238,6 +238,10 @@ structure Walk where
   /-- Each generic closure's scheme, by its span: the claim its annotations
   state (`writtenSchemes`), its row `Scheme.closureRows`'s. -/
   schemes : List (Span × Ty Tree) := []
+  /-- Generic closures whose body established a strictly tighter effect than
+  their scheme row's signatures (`Elaboration` re-runs `closureRows` with
+  these effects when non-empty). -/
+  schemeEffects : List (Span × CallEffects.Effect) := []
   /-- The binders of the call a callback is being walked for that no actual
   has given a type yet. -/
   pending : List Tree := []
@@ -879,7 +883,24 @@ def narrowTargetWith (env : Env) (target : Expr) (slice : Ty Tree → Compiler (
     return env
   | none => return env
 
-def narrowTarget (env : Env) (target : Expr) (tag : Tag) (q : Bool) (literalOperand : Bool := false) : Compiler Env :=
+partial def narrowTarget (env : Env) (target : Expr) (tag : Tag) (q : Bool) (literalOperand : Bool := false)
+    (optionalLocals : Option (List String) := none) : Compiler Env := do
+  if let .optional _ _ recv@(.read ..) body := target then
+    -- An optional chain rooted at a local member read (`o.f?.k`) short-circuits
+    -- to `undefined` when `recv` is nullish. Only narrow when `ExpressionPlan.jump`
+    -- also short-circuits the test and `recv`'s root is a local binding (never an
+    -- ambient global).
+    let localRoot := match optionalLocals, memberPath recv with
+      | some locals, some (root, _ :: _) => locals.contains root
+      | _, _ => false
+    if localRoot && (← slice [Labels.undef] tag q literalOperand).isEmpty then
+      let env ← narrowTarget env recv .isNullish false false optionalLocals
+      let rec substChain : Expr → Expr
+        | .var p name => if name == chainName then recv else .var p name
+        | .read p f e => .read p f (substChain e)
+        | .optional p m r b => .optional p m (substChain r) b
+        | e => e
+      return ← narrowTarget env (substChain body) tag q literalOperand optionalLocals
   narrowTargetWith env target fun A => slice A tag q literalOperand
 
 /-- A binding narrowed to a promised type `R`: its members within
@@ -3157,6 +3178,53 @@ partial def useHints (env : Env) (n : String) (ss : List Stmt) (typed : Bool := 
     out := out ++ found
   return out
 
+/-- Every use of `n` in `ss` (descending into nested control statements and
+stopping when `n` is shadowed), preserving `none` for untyped uses so callers
+can require that every use agrees on a single contextual type. -/
+partial def allUseHints (env : Env) (n : String) (ss : List Stmt) : W (List (Option (Ty Tree))) := do
+  let mut out : List (Option (Ty Tree)) := []
+  for s in ss do
+    match s with
+    | .constants _ bs | .mutables _ bs =>
+      let mut shadowed := false
+      for b in bs do
+        let P ← match b.annot with
+          | some t => StateT.lift (tryCatch (some <$> lower (Fragment.translate t)) fun _ => pure none)
+          | none => pure none
+        out := out ++ (← useIn env n b.init P)
+        if b.name == n then shadowed := true; break
+      if shadowed then break
+    | .destructure _ p d e =>
+      for x in e :: d.toList ++ p.defaults do
+        out := out ++ (← useIn env n x none)
+      if p.names.contains n then break
+    | .ret _ e => out := out ++ (← useIn env n e (← get).expected)
+    | .effect _ e | .throw _ e => out := out ++ (← useIn env n e none)
+    | .ite _ c a b =>
+      out := out ++ (← useIn env n c none)
+      out := out ++ (← allUseHints env n a)
+      out := out ++ (← allUseHints env n (b.getD []))
+    | .loop _ c b u _ =>
+      out := out ++ (← useIn env n c none)
+      out := out ++ (← allUseHints env n (b ++ u))
+    | .block _ _ b =>
+      out := out ++ (← allUseHints env n b)
+    | .forOf _ bound _ _ e b =>
+      out := out ++ (← useIn env n e none)
+      if bound != n then
+        out := out ++ (← allUseHints env n b)
+    | .tryStmt _ b h f =>
+      out := out ++ (← allUseHints env n b)
+      if let some (param, hs) := h then
+        if param.map (·.1) != some n then
+          out := out ++ (← allUseHints env n hs)
+      out := out ++ (← allUseHints env n (f.getD []))
+    | .closing _ c b =>
+      out := out ++ (← allUseHints env n b)
+      out := out ++ (← allUseHints env n c)
+    | .brk .. | .cont .. => pure ()
+  return out
+
 mutual
 
 /-- Field paths written through any binding in `roots` within an expression. -/
@@ -3308,6 +3376,17 @@ partial def declarationHint (env : Env) (b : Binding) (mutable_ : Bool)
       if let some H := (← useHints env b.name (← get).following).head? then
         let G ← StateT.lift graphNow
         if !H.isEmpty && H.all (fun l => (spineOf G [l]).isSome) then return some H
+    if written.isNone then
+      if let .alloc _ (_ :: _) _ := b.init then
+        let rawUses ← allUseHints env b.name (← get).following
+        if let some H :: rest := rawUses then
+          if rest.all (· == some H) then
+            let G ← StateT.lift graphNow
+            let hasObject := H.any fun l => match PositiveRules.expand G [l] with
+              | [.refs ..] | [.dict ..] => true
+              | _ => false
+            let hasUnknown := H.any fun l => PositiveRules.expand G [l] == [.source]
+            if !H.isEmpty && hasObject && !hasUnknown then return some H
   return written
 
 /-- Each binder in `lambdaBinders` (a callback literal's parameter) that an
@@ -3452,7 +3531,9 @@ partial def refine (env : Env) (c : Expr) (q : Bool) : W Env := do
       let a ← left q
       let b ← refine (← after (← left !q)) r q
       return (join (some a) (some b)).getD a
-  | .shapeTest _ tag equal e => StateT.lift (narrowTarget env e tag (equal == q))
+  | .shapeTest _ tag equal e => do
+    let locals := (← get).locals
+    StateT.lift (narrowTarget env e tag (equal == q) (optionalLocals := some locals))
   | .singletonTest _ tag equal testLeft l r =>
     -- A comparison of a saved field cannot refine its current contents
     -- after the other operand may write it.
@@ -3460,7 +3541,9 @@ partial def refine (env : Env) (c : Expr) (q : Bool) : W Env := do
       if let some (root, path@(_ :: _)) := memberPath l then
         if !(← StateT.lift (stablePath env root path)) then return env
     let other := if testLeft then r else l
-    StateT.lift (narrowTarget env (if testLeft then l else r) tag (equal == q) (match other with | .lit .. => true | _ => false))
+    let isLitOther := match other with | .lit .. => true | _ => false
+    let locals := (← get).locals
+    StateT.lift (narrowTarget env (if testLeft then l else r) tag (equal == q) isLitOther (if isLitOther then some locals else none))
   -- Strict equality with an operand of one value: the test of that value on
   -- the other operand (`comparisonsExpr`'s choice, `PromiseCalls.singletonTag`).
   | .equality _ equal l r =>
@@ -3473,8 +3556,8 @@ partial def refine (env : Env) (c : Expr) (q : Bool) : W Env := do
       if (w.endsIn.get? r.span).getD (mayCall r) then
         if let some (root, path@(_ :: _)) := memberPath l then
           if !(← StateT.lift (stablePath env root path)) then return env
-      StateT.lift (narrowTarget env l tag (equal == q) (isLit r))
-    | _, some tag => StateT.lift (narrowTarget env r tag (equal == q) (isLit l))
+      StateT.lift (narrowTarget env l tag (equal == q) (isLit r) (if isLit r then some w.locals else none))
+    | _, some tag => StateT.lift (narrowTarget env r tag (equal == q) (isLit l) (if isLit l then some w.locals else none))
     | _, _ =>
       -- Equal to an operand of any other type: each operand the union of
       -- its slices at the tags of the other's type, as the comparison's
@@ -5738,7 +5821,6 @@ partial def walkLambda (env : Env) (e : Expr) (sig : Option (CallEffects.Arrow (
   -- calls are checked at.
   let kept := proposal true
   let pure_ := kept.changeBound == .empty
-  let changed := kept
   modify fun w => { w with breaks := saved.breaks, returns := saved.returns, held := saved.held, expected := saved.expected, literalSlots := saved.literalSlots, heldCells := saved.heldCells, evolving := saved.evolving, holders := saved.holders }
   modify fun w => { w with summary := saved.summary, locals := saved.locals, inLiteral := saved.inLiteral }
   modify fun w => { w with lastBody := R }
@@ -5750,9 +5832,15 @@ partial def walkLambda (env : Env) (e : Expr) (sig : Option (CallEffects.Arrow (
   -- A closure without its own `@requires` inherits the precondition of its
   -- contextual signature (for example a callback parameter's function type).
   let effPre := if requires.isEmpty then (ctxSig.map (·.effect.pre)).getD [] else requires
-  -- A written effect (`Modifies<…>`) is the one it states.
-  let kept := match stated with | some s => s.effect effPre | none => { kept with pre := effPre }
-  let changed := match stated with | some s => s.effect effPre | none => { changed with pre := effPre }
+  -- A written effect (`Modifies<…>`) bounds the closure: when the body's
+  -- inferred effect is tighter within it (and the annotation names no spine
+  -- regions or return-alias), propose the tighter effect; otherwise keep the
+  -- stated effect for the single pass to check.
+  let inferred := { kept with pre := effPre }
+  let tighten (s : EffectJson.StatedEffect) (cand : CallEffects.Effect) (base : CallEffects.Effect) : CallEffects.Effect :=
+    if s.regions.isEmpty && s.retAlias.isNone && cand.covers base then cand else base
+  let kept := match stated with | some s => tighten s inferred (s.effect effPre) | none => inferred
+  let changed := kept
   -- A generic closure: at the scheme its annotations state, its body walked
   -- with each binder a rigid row (`Scheme.closureRows`), where that scheme's
   -- effect covers its body's.
@@ -5765,6 +5853,11 @@ partial def walkLambda (env : Env) (e : Expr) (sig : Option (CallEffects.Arrow (
     let mine := if pure_ then kept else changed
     if !forced && !(← get).force.contains "schemes" && !(s.signatures.all (mine.covers ·.effect) && s.variadic.all (mine.covers ·.effect)) then
       return ← record e (.error "a generic closure whose body changes the heap beyond its scheme's effect")
+    if !forced && !(← get).force.contains "schemes" && !(← get).force.contains "literals" &&
+        !(s.signatures.isEmpty && s.variadic.isEmpty) &&
+        s.signatures.all (fun sig => mine.covers sig.effect && mine != sig.effect) &&
+        s.variadic.all (fun sig => mine.covers sig.effect && mine != sig.effect) then
+      modify fun w => { w with schemeEffects := (e.span, mine) :: w.schemeEffects.filter (·.1 != e.span) }
     return ← record e (.ok S)
   match ps.mapM id, R, restPack with
   | some _, some _, some none => record e (.error "a function value: a rest of no array element")
@@ -5794,9 +5887,12 @@ partial def walkLambda (env : Env) (e : Expr) (sig : Option (CallEffects.Arrow (
         -- the parameter's exceptional exit is (`ClassSummary.project`).
         else
           let bounded := Footprints.Footprint.boundBelow [] a.effect.schema.exceptional.frame != .top
+          let cand := { proposal bounded with pre := effPre }
           pure { a with result := R, effect := match stated with
-            | some s => if bounded then s.effect effPre else (s.effect effPre).throwUnbounded
-            | none => { proposal bounded with pre := effPre } }
+            | some s =>
+              let base := if bounded then s.effect effPre else (s.effect effPre).throwUnbounded
+              tighten s cand base
+            | none => cand }
       -- Any other literal at its own parameters and written receiver (a
       -- method's `this`), else a receiver admitting every value.
       | none => do pure ⟨← match thisTy with
@@ -6097,108 +6193,150 @@ partial def loopOverrides (env : Env) (c : Expr) (body update : List Stmt) : W (
 /-- Walk statements from `env` (none: unreached), recording each statement
 entry; the environment where the list completes, none where it does not. -/
 partial def stmts (env : Option Env) (ss : List Stmt) : W (Option Env) := do
-  let mut env := env
-  -- The list's early bindings, each allocated at the list's entry (the flow
-  -- graph's `.early` node): from there on at its written contract, which
-  -- is its storage contract.
-  if let some e0 := env then
-    let mut e := e0
-    for s in ss do
-      let bs := match s with
-        | .constants _ bs | .mutables _ bs => bs
-        | _ => []
-      for b in bs.filter (·.early) do
-        if let some D ← earlyContract b then
-          modify fun w => { w with contracts := w.contracts ++ [((b.init.span, b.name), D)] }
-          e := { e with vars := upd e.vars b.name D, decl := upd e.decl b.name D }
-    env := some e
-  let mut prev : Option Stmt := none
-  for (s, i) in ss.zipIdx do
-    let some e := env | return none
-    -- (`--force-proposals reads`: a read's receiver kept present whatever ends it)
-    let forced := (← get).readForced
-    let e ← if forced.isEmpty then pure e else do
-      let G ← StateT.lift graphNow
-      pure { e with vars := e.vars.map fun (n, A) => if forced.contains n then (n, present G A) else (n, A) }
-    -- (`--force-proposals paths`: each path narrowed so far kept narrowed)
+  let walkOnce (earlyEffs : List (Span × CallEffects.Effect)) : W (Option Env) := do
+    let mut env := env
+    -- The list's early bindings, each allocated at the list's entry (the flow
+    -- graph's `.early` node): from there on at its written contract, which
+    -- is its storage contract.
+    if let some e0 := env then
+      let mut e := e0
+      for s in ss do
+        let bs := match s with
+          | .constants _ bs | .mutables _ bs => bs
+          | _ => []
+        for b in bs.filter (·.early) do
+          let eff := (earlyEffs.lookup b.init.span).getD .ordinary
+          if let some D ← earlyContract b eff then
+            modify fun w => { w with contracts := w.contracts ++ [((b.init.span, b.name), D)] }
+            e := { e with vars := upd e.vars b.name D, decl := upd e.decl b.name D }
+      env := some e
+    let mut prev : Option Stmt := none
+    for (s, i) in ss.zipIdx do
+      let some e := env | return none
+      -- (`--force-proposals reads`: a read's receiver kept present whatever ends it)
+      let forced := (← get).readForced
+      let e ← if forced.isEmpty then pure e else do
+        let G ← StateT.lift graphNow
+        pure { e with vars := e.vars.map fun (n, A) => if forced.contains n then (n, present G A) else (n, A) }
+      -- (`--force-proposals paths`: each path narrowed so far kept narrowed)
+      let w ← get
+      let e := if !w.force.contains "paths" then e else
+        { e with paths := e.paths ++ (w.pathsForced.filter fun (p, _) => (e.paths.lookup p).isNone) }
+      if w.force.contains "paths" then
+        modify fun w => { w with pathsForced := w.pathsForced ++ e.paths.filter fun (p, _) => (w.pathsForced.lookup p).isNone }
+      -- A `for`'s loop, right after its declarations, has its head's entry at
+      -- the `for`'s start, the declarations' position: there the bindings
+      -- the loop's entry holds, then the declarations' entry's.
+      let at_ := match prev, s with
+        | some (.mutables p _), .loop q .. | some (.constants p _), .loop q .. => if p.2 == q.1 then p.1 else s.pos.1
+        | _, _ => s.pos.1
+      -- A loop's entry is its head's: each binding the loop assigns at its
+      -- declared type, and each held in a cell where the loop calls
+      -- (`loopEntry`).
+      let vars ← match s with
+        | .loop q c body update _ => do
+          let ts ← loopOverrides e c body update
+          if !ts.isEmpty then modify fun w => { w with loopNarrowed := w.loopNarrowed.insert q.1 ts }
+          pure ((loopEntry (← get) e (.effect c.span c :: body ++ update)).vars.map fun (n, D) => (n, (ts.lookup n).getD D))
+        | _ => pure e.vars
+      modify fun w =>
+        let earlier := if at_ == s.pos.1 then [] else
+          ((w.entries.get? at_).getD []).filter fun (n, _) => (vars.lookup n).isNone
+        let current := match s with
+          | .loop .. | .forOf .. => []
+          | _ => currentOf e
+        { w with entries := (w.entries.insert s.pos.1 vars).insert at_ (vars ++ earlier),
+                 spanEntries := w.spanEntries.insert s.pos (vars, current) }
+      -- The narrowed paths of an entry no loop's head is (a `for`'s head
+      -- shares its declarations' entry).
+      match s with
+      | .loop .. | .forOf .. => modify fun w => { w with currents := w.currents.erase at_ }
+      | _ => if !e.paths.isEmpty then modify fun w => { w with currents := w.currents.insert s.pos.1 (currentOf e) }
+      -- An array pattern's element bindings (`let %v0 = undefined, …`,
+      -- `protocolPattern`, tools/fragment-statements.mts) before the
+      -- protocol's `%next`: each an evolving `let` holding what a step not done
+      -- yields, at `undefined` or that, the
+      -- step's type read off the next statement, walked ahead.
+      if let .mutables _ bs := s then
+        if !bs.isEmpty && bs.all (fun b => b.name.startsWith "%v" && b.annot.isNone &&
+            (match b.init with | .lit _ .vundef => true | _ => false)) then
+          let tag := (((bs.head?.map (·.name)).getD "").splitOn "@").getLast!
+          let rest := ss.dropWhile (·.pos != s.pos)
+          if let some next@(Stmt.constants _ _) := rest[1]? then
+            let saved ← get
+            let ahead ← match ← stmt e s with
+              | some e' => stmt e' next
+              | none => pure none
+            set saved
+            if let some N := ahead.bind (·.vars.lookup s!"%next@{tag}") then
+              if let some E ← StateT.lift (tryCatch (stepValue N) fun _ => pure none) then
+                modify fun w => { w with collected := bs.map (·.name, norm (E ++ [Labels.undef])) ++ w.collected }
+      let outer := (← get).stmtAt
+      modify fun w => { w with stmtAt := s.pos }
+      let following := (← get).following
+      modify fun w => { w with following := ss.drop (i + 1) }
+      env ← stmt e s
+      modify fun w => { w with following }
+      -- A loop's kept paths, at its head's entry and its body's.
+      if let some (body, update) := (match s with
+          | .loop _ _ body update _ => some (body, update)
+          | .forOf _ _ _ _ _ body => some (body, [])
+          | _ => none) then
+        let kept := (← get).loopKept
+        if !kept.isEmpty then
+          let ps := s.pos :: ownStmts (body ++ update)
+          modify fun w => { w with
+            loopKept := []
+            currents := (at_ :: ps.map (·.1)).eraseDups.foldl (fun m k => m.insert k (withPaths kept ((m.get? k).getD []))) w.currents
+            spanEntries := ps.foldl (fun m sp => match m.get? sp with
+              | some (vs, cs) => m.insert sp (vs, withPaths kept cs)
+              | none => m) w.spanEntries }
+      if (← get).force.contains "paths" then
+        if let some e' := env then
+          modify fun w => { w with pathsForced := w.pathsForced ++ e'.paths.filter fun (p, _) => (w.pathsForced.lookup p).isNone }
+      modify fun w => { w with stmtAt := outer }
+      prev := some s
+    return env
+  -- Early local `const` function literals with unwritten effects (such as
+  -- mutually recursive local helpers): seed their early cell contracts at
+  -- keep/keep (bounded throws) and raise any whose walked body is not covered
+  -- by its assumed contract until they agree, falling back to `.ordinary`.
+  let earlyClosures : List Fragment.Binding := ss.flatMap fun
+    | .constants _ bs => bs.filter fun b => b.early && b.annot.isNone &&
+        match b.init with
+        | .lambda _ _ [] _ _ false (some _) _ none _ _ _ => true
+        | _ => false
+    | _ => []
+  if env.isNone || earlyClosures.isEmpty || (← get).force.contains "literals" then
+    return ← walkOnce []
+  let w0 ← get
+  let mut earlyEffs : List (Span × CallEffects.Effect) :=
+    earlyClosures.map fun b => (b.init.span, CallEffects.Effect.ofClosed ⟨.keep, .keep, .keep⟩ true)
+  for _ in [0:5] do
+    set w0
+    let res ← walkOnce earlyEffs
+    let G ← StateT.lift graphNow
     let w ← get
-    let e := if !w.force.contains "paths" then e else
-      { e with paths := e.paths ++ (w.pathsForced.filter fun (p, _) => (e.paths.lookup p).isNone) }
-    if w.force.contains "paths" then
-      modify fun w => { w with pathsForced := w.pathsForced ++ e.paths.filter fun (p, _) => (w.pathsForced.lookup p).isNone }
-    -- A `for`'s loop, right after its declarations, has its head's entry at
-    -- the `for`'s start, the declarations' position: there the bindings
-    -- the loop's entry holds, then the declarations' entry's.
-    let at_ := match prev, s with
-      | some (.mutables p _), .loop q .. | some (.constants p _), .loop q .. => if p.2 == q.1 then p.1 else s.pos.1
-      | _, _ => s.pos.1
-    -- A loop's entry is its head's: each binding the loop assigns at its
-    -- declared type, and each held in a cell where the loop calls
-    -- (`loopEntry`).
-    let vars ← match s with
-      | .loop q c body update _ => do
-        let ts ← loopOverrides e c body update
-        if !ts.isEmpty then modify fun w => { w with loopNarrowed := w.loopNarrowed.insert q.1 ts }
-        pure ((loopEntry (← get) e (.effect c.span c :: body ++ update)).vars.map fun (n, D) => (n, (ts.lookup n).getD D))
-      | _ => pure e.vars
-    modify fun w =>
-      let earlier := if at_ == s.pos.1 then [] else
-        ((w.entries.get? at_).getD []).filter fun (n, _) => (vars.lookup n).isNone
-      let current := match s with
-        | .loop .. | .forOf .. => []
-        | _ => currentOf e
-      { w with entries := (w.entries.insert s.pos.1 vars).insert at_ (vars ++ earlier),
-               spanEntries := w.spanEntries.insert s.pos (vars, current) }
-    -- The narrowed paths of an entry no loop's head is (a `for`'s head
-    -- shares its declarations' entry).
-    match s with
-    | .loop .. | .forOf .. => modify fun w => { w with currents := w.currents.erase at_ }
-    | _ => if !e.paths.isEmpty then modify fun w => { w with currents := w.currents.insert s.pos.1 (currentOf e) }
-    -- An array pattern's element bindings (`let %v0 = undefined, …`,
-    -- `protocolPattern`, tools/fragment-statements.mts) before the
-    -- protocol's `%next`: each an evolving `let` holding what a step not done
-    -- yields, at `undefined` or that, the
-    -- step's type read off the next statement, walked ahead.
-    if let .mutables _ bs := s then
-      if !bs.isEmpty && bs.all (fun b => b.name.startsWith "%v" && b.annot.isNone &&
-          (match b.init with | .lit _ .vundef => true | _ => false)) then
-        let tag := (((bs.head?.map (·.name)).getD "").splitOn "@").getLast!
-        let rest := ss.dropWhile (·.pos != s.pos)
-        if let some next@(Stmt.constants _ _) := rest[1]? then
-          let saved ← get
-          let ahead ← match ← stmt e s with
-            | some e' => stmt e' next
-            | none => pure none
-          set saved
-          if let some N := ahead.bind (·.vars.lookup s!"%next@{tag}") then
-            if let some E ← StateT.lift (tryCatch (stepValue N) fun _ => pure none) then
-              modify fun w => { w with collected := bs.map (·.name, norm (E ++ [Labels.undef])) ++ w.collected }
-    let outer := (← get).stmtAt
-    modify fun w => { w with stmtAt := s.pos }
-    let following := (← get).following
-    modify fun w => { w with following := ss.drop (i + 1) }
-    env ← stmt e s
-    modify fun w => { w with following }
-    -- A loop's kept paths, at its head's entry and its body's.
-    if let some (body, update) := (match s with
-        | .loop _ _ body update _ => some (body, update)
-        | .forOf _ _ _ _ _ body => some (body, [])
-        | _ => none) then
-      let kept := (← get).loopKept
-      if !kept.isEmpty then
-        let ps := s.pos :: ownStmts (body ++ update)
-        modify fun w => { w with
-          loopKept := []
-          currents := (at_ :: ps.map (·.1)).eraseDups.foldl (fun m k => m.insert k (withPaths kept ((m.get? k).getD []))) w.currents
-          spanEntries := ps.foldl (fun m sp => match m.get? sp with
-            | some (vs, cs) => m.insert sp (vs, withPaths kept cs)
-            | none => m) w.spanEntries }
-    if (← get).force.contains "paths" then
-      if let some e' := env then
-        modify fun w => { w with pathsForced := w.pathsForced ++ e'.paths.filter fun (p, _) => (w.pathsForced.lookup p).isNone }
-    modify fun w => { w with stmtAt := outer }
-    prev := some s
-  return env
+    let mut changed := false
+    let mut nextEffs : List (Span × CallEffects.Effect) := []
+    for (sp, assumed) in earlyEffs do
+      let actual? := ((w.exprs.get? sp).bind (·.2.toOption)).bind fun L =>
+        (ProgramTyping.callSigs G L).head?.map (·.effect)
+      let next := match actual? with
+        | some actual =>
+          if actual.covers assumed then assumed
+          else
+            let c := assumed.changeBound.join actual.changeBound
+            let tb := Footprints.Footprint.boundBelow [] assumed.schema.exceptional.frame != .top &&
+              Footprints.Footprint.boundBelow [] actual.schema.exceptional.frame != .top
+            if c == .top then CallEffects.Effect.ordinary else CallEffects.Effect.ofClosed c tb
+        | none => CallEffects.Effect.ordinary
+      if next != assumed then changed := true
+      nextEffs := nextEffs ++ [(sp, next)]
+    if !changed then return res
+    earlyEffs := nextEffs
+  set w0
+  walkOnce []
 
 /-- A function literal a constant holds that reads the constant (its self
 entry, SOURCE-ELABORATION.md, "Recursive constants"): walked with the
@@ -6209,8 +6347,8 @@ footprint of each class of contents only rises and `onThrow` only falls. -/
 partial def recursiveConstant (env : Env) (b : Fragment.Binding) (written : Bool) :
     W (Option (Ty Tree) × Env) := do
   -- An early self is read through its cell at the early contract, rather than a self-entry proposal.
-  let some S0 ← earlyContract b (if b.early then .ordinary else
-      CallEffects.Effect.ofClosed ⟨.keep, .keep, .keep⟩ true)
+  let some S0 ← (if b.early then pure (env.decl.lookup b.name) else
+      earlyContract b (CallEffects.Effect.ofClosed ⟨.keep, .keep, .keep⟩ true))
     | expr env b.init
   -- An annotation supplies the signature, not the self-effect seed:
   -- statement_analysis.ml:294-317 seeds every non-early self at keep/keep.
@@ -6681,12 +6819,22 @@ partial def stmt (env : Env) (s : Stmt) : W (Option Env) := do
         -- The handler starts where the body throws: a caught throw's path
         -- continues in it (`ClassSummary.handle`), every path walked so far
         -- kept.
+        let bBefore := (← get).breaks.length
+        let cBefore := (← get).continues.length
+        let rBefore := (← get).returns.length
         modify fun w => { w with summary := ⟨ClassSummary.alt B.normal B.exceptional, none⟩ }
         let r ← stmts (some hEnv) hs
-        let H := (← get).summary
+        let wH ← get
+        let H := wH.summary
+        -- A handler has no normal exit when `throwOnly` holds or when walking
+        -- it neither falls through nor jumps nor returns a non-empty value
+        -- (for example, `return fail(...)` where `fail` returns `never`).
+        let noNormalExit := rethrows ||
+          (!r.any (!·.ghost) && wH.breaks.length == bBefore && wH.continues.length == cBefore &&
+            (wH.returns.drop rBefore).all (· == some []))
         -- It returns where the body or the handler does, the handler where
         -- it has a normal exit; it throws where the handler does.
-        modify fun w => { w with summary := ⟨if rethrows then B.normal else H.normal,
+        modify fun w => { w with summary := ⟨if noNormalExit then B.normal else H.normal,
           ClassSummary.alt S0.exceptional H.exceptional⟩ }
         pure r
       | none =>
