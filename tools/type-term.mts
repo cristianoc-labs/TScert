@@ -2227,7 +2227,7 @@ export function classInstance(scope: TermScope, node: ts.ClassDeclaration, span:
       }
       const forms = signature(scope, member.parameters, member.type, member, memberSpan, true);
       const bound = forms.map((f) => ({ ...f, receiver: hostReceiver(f, memberSpan) }));
-      // A concrete non-ambient class method in the checked module without a
+      // A concrete non-ambient class method in a program module without a
       // rest parameter, defaulted parameters, method type parameters or a guard
       // discards actuals past its declared parameters, so its contract offers
       // both its fixed signature and that signature extended by `...unknown[]`,

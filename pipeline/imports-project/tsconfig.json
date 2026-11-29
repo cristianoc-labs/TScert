@@ -62,7 +62,9 @@
       "@fixture/failures-heritage-hook": ["./failures-heritage-hook.ts"],
       "@fixture/failures-setter-hook": ["./failures-setter-hook.ts"],
       "@fixture/mapped-service-api": ["./mapped-service-api.d.ts"],
-      "@fixture/merged-interface-value": ["./merged-interface-value.d.ts"]
+      "@fixture/merged-interface-value": ["./merged-interface-value.d.ts"],
+      "@fixture/cyclic-class-method-helper": ["./cyclic-class-method-helper.ts"],
+      "@fixture/base-class-method": ["./base-class-method.ts"]
     }
   },
   "include": [
@@ -130,6 +132,8 @@
     "./failures-default-hook.ts",
     "./failures-heritage-hook.ts",
     "./failures-setter-hook.ts",
+    "./cyclic-class-method-helper.ts",
+    "./base-class-method.ts",
     "../../tools/resolvable.d.ts"
   ]
 }

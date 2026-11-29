@@ -5899,7 +5899,7 @@ export function collectDeclarations(file: string, options: DeclarationOptions = 
           return null;
         }
       },
-      ownClass: (node) => node.getSourceFile() === client && !ambient(node) && node.parent === client,
+      ownClass: (node) => programFile(node.getSourceFile()) && !ambient(node) && node.parent === node.getSourceFile(),
       collecting: (node, key) => {
         if (node && key !== null && ts.isClassDeclaration(node) && programFile(node.getSourceFile()) && !ambient(node))
           programClasses.add(key);
@@ -7609,8 +7609,8 @@ interface DeclarationElaborationContext {
    * families' markers and their definitions' names: each the tag values of
    * its entry. */
   guardPromises: ReadonlyMap<string, ReadonlyMap<string, readonly TagValue[]>>;
-  /** Whether a class declaration is a concrete top-level class of the client
-   * module, whose method bodies are checked by this run (`classInstance`). */
+  /** Whether a class declaration is a concrete top-level class of a program
+   * module, whose method bodies are checked as part of the program (`classInstance`). */
   ownClass: (node: ts.ClassDeclaration) => boolean;
 }
 
