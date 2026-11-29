@@ -5590,8 +5590,9 @@ partial def walkLambda (env : Env) (e : Expr) (sig : Option (CallEffects.Arrow (
     (ctx : Option (Ty Tree) := none) (rowInterior : Bool := false) :
     W (Option (Ty Tree)) := do
   let G ← StateT.lift graphNow
-  let expected := (sig <|> ctx.bind (widestOf G)).map (·.arguments)
-  let expectedResult := sig.map (·.result)
+  let ctxSig := sig <|> ctx.bind (widestOf G)
+  let expected := ctxSig.map (·.arguments)
+  let expectedResult := ctxSig.map (·.result)
   let .lambda _ receiver tps params defaults rest result guard stated async requires body := e
     | return none
   -- A captured binding held in a cell at its declared type (a cell holds
@@ -5726,7 +5727,6 @@ partial def walkLambda (env : Env) (e : Expr) (sig : Option (CallEffects.Arrow (
   let forced := (← get).force.contains "literals"
   -- A closure without its own `@requires` inherits the precondition of its
   -- contextual signature (for example a callback parameter's function type).
-  let ctxSig := sig <|> ctx.bind (widestOf G)
   let effPre := if requires.isEmpty then (ctxSig.map (·.effect.pre)).getD [] else requires
   -- A written effect (`Modifies<…>`) is the one it states.
   let kept := match stated with | some s => s.effect effPre | none => { kept with pre := effPre }

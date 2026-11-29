@@ -5323,4 +5323,7 @@ export const cases: Case[] = [
   positive("type-invariant-wrapper-alias", "unfolding transparent generic wrapper aliases (`type Tagged<Tag, T> = T`) in `invariantsNamed` enforces and propagates `T`'s `@invariant`"),
   negative("invalid-type-invariant-wrapper-alias", "returning mismatched lengths through a transparent generic wrapper alias (`Tagged<\"pair\", EqualPair>`) violates the wrapped `@invariant` and reads `undefined`/`NaN` under Node",
     /source ensures refusal at \[442,465\)/),
+  positive("closure-contextual-return", "contextually typed closures with typed parameters and omitted return types inherit the expected callable's return type when walking their bodies, preserving fresh literal tags and mutable union field contracts in object spreads, plain literals, and annotated arrow bindings"),
+  negative("invalid-closure-contextual-return", "returning an existing `{ name: string; res: null }` alias from a contextually typed spread method cannot widen its mutable `res` field to `number | null` (mutates `narrow.res` to `42` under Node)",
+    /source expression obligation at \[572,674\): evidence search failed: no derivation of its binding-annotation claim/),
 ];
