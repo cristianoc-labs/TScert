@@ -63,7 +63,6 @@ export type PreparedLineBreakData = {
 // What the line walkers lay out: a text's handle, or the handle of a rich-inline paragraph that
 // isn't one text's handle (src/rich-inline.ts), which also holds what its segments have of their
 // own. A text's handle has no `items`, so its type, PreparedLineBreakData, doesn't name it.
-// PAPER: annotation
 // segmentFlags and breakableFitAdvances have one entry per segment. Left out: each nullable
 // per-segment list is null or at least as long, as prepareRichInline() makes it, which the
 // walkers' loop invariants state over their local copies; and the lists of the optional
@@ -138,25 +137,25 @@ export type ParagraphSegmentData = {
   hangEnds: Uint8Array | null
 }
 
-// PAPER: the visitor's effect is the effect variable E (docs/drafts/effect-languages.md).
-type InternalLineVisitor<E extends Footprint> = (   // PAPER
+// The visitor's effect is the effect variable E (docs/drafts/effect-languages.md).
+type InternalLineVisitor<E extends Footprint> = (
   width: number,
   startSegmentIndex: number,
   startGraphemeIndex: number,
   endSegmentIndex: number,
   endGraphemeIndex: number,
-) => Modifies<E, void>   // PAPER
+) => Modifies<E, void>
 
-function breaksAfterKind(kind: number): Modifies<{}, boolean> {   // PAPER: annotation
+function breaksAfterKind(kind: number): Modifies<{}, boolean> {
   return (1 << kind & BREAK_AFTER_KINDS) !== 0
 }
 
-// PAPER: workaround (SinglePass CFG scaling): extracted from walkPreparedComplexLines to avoid nested-loop Houdini candidates over 40+ outer locals
+// REFACTOR (SinglePass CFG scaling): extracted from walkPreparedComplexLines to avoid nested-loop Houdini candidates over 40+ outer locals
 /** @requires safeInteger(index) && safeInteger(segmentCount) && 0 <= index && index <= segmentCount && segmentCount <= segmentFlags.length
  *  @ensures safeInteger(result) && 0 <= result && result <= segmentCount */
-function skipZeroWidthBreaks(segmentFlags: Uint8Array, segmentCount: number, index: number): Modifies<{}, number> {   // PAPER: annotation
+function skipZeroWidthBreaks(segmentFlags: Uint8Array, segmentCount: number, index: number): Modifies<{}, number> {
   /** @invariant safeInteger(index) && safeInteger(segmentCount) && 0 <= index && index <= segmentCount && segmentCount <= segmentFlags.length */
-  while (index < segmentCount && ((segmentFlags[index]!) & KIND_BITS) === ZERO_WIDTH_BREAK) index++   // PAPER: guard removed
+  while (index < segmentCount && ((segmentFlags[index]!) & KIND_BITS) === ZERO_WIDTH_BREAK) index++
   return index
 }
 
@@ -170,7 +169,7 @@ export function isDiscretionaryLineEnd(
   segmentCount: number,
   endSegmentIndex: number,
   endGraphemeIndex: number,
-): Effects<{}, boolean> {   // PAPER: annotation
+): Effects<{}, boolean> {
   return endGraphemeIndex === 0 && Number.isSafeInteger(endSegmentIndex) && endSegmentIndex > 0 && endSegmentIndex < segmentCount &&
     (segmentFlags[endSegmentIndex - 1]! & KIND_BITS) === SOFT_HYPHEN
 }
@@ -187,7 +186,7 @@ export function isDiscretionaryLineEnd(
 // tall, though nothing else is on it: where nothing follows it, where a hard break does, and
 // where the word after it doesn't fit beside it and goes down whole, as from any line that has a
 // break (walkPreparedComplexLines has where a line ends before one).
-function consumesAtLineStart(flags: number): Modifies<{}, boolean> {   // PAPER: annotation
+function consumesAtLineStart(flags: number): Modifies<{}, boolean> {
   const kind = flags & KIND_BITS
   return kind === SPACE || kind === SOFT_HYPHEN || (flags & DROPPED) !== 0
 }
@@ -201,7 +200,7 @@ function consumesAtLineStart(flags: number): Modifies<{}, boolean> {   // PAPER:
 // whole app units (EngineProfile's tabsInAppUnits), so a tab exactly the minimum from its
 // stop takes it, as many do: in Arial and Helvetica a space is half a `0`. Canvas sums come
 // within float error of such a tie.
-function getTabAdvance(position: number, tabStopAdvance: number, minimumAdvance: number, appUnits: boolean): Modifies<{}, number> {   // PAPER: annotation
+function getTabAdvance(position: number, tabStopAdvance: number, minimumAdvance: number, appUnits: boolean): Modifies<{}, number> {
   if (appUnits) {
     const stop = Math.round(tabStopAdvance * 60)
     if (stop <= 0) return 0
@@ -231,14 +230,13 @@ function getTabAdvance(position: number, tabStopAdvance: number, minimumAdvance:
  *  @requires items.tabStopAdvances === null || prepared.widths.length <= items.tabStopAdvances.length
  *  @requires items.minimumTabAdvances === null || prepared.widths.length <= items.minimumTabAdvances.length
  *  @requires items.insideExtras === null || prepared.widths.length <= items.insideExtras.length */
-export function getItemTabAdvance(prepared: PreparedLineData, items: ParagraphSegmentData, index: number, lineWidth: number, appUnits: boolean): Modifies<{}, number> {   // PAPER: annotation
-  const stopAdvance = items.tabStopAdvances === null ? prepared.tabStopAdvance : (items.tabStopAdvances[index]!)   // PAPER: guard removed
-  const minimumAdvance = items.minimumTabAdvances === null ? prepared.minimumTabAdvance : (items.minimumTabAdvances[index]!)   // PAPER: guard removed
-  const endEdge = items.insideExtras === null ? 0 : (items.insideExtras[index]!) / 2   // PAPER: guard removed
-  return getTabAdvance(lineWidth - endEdge, stopAdvance, minimumAdvance, appUnits) + (prepared.widths[index]!)   // PAPER: guard removed
+export function getItemTabAdvance(prepared: PreparedLineData, items: ParagraphSegmentData, index: number, lineWidth: number, appUnits: boolean): Modifies<{}, number> {
+  const stopAdvance = items.tabStopAdvances === null ? prepared.tabStopAdvance : (items.tabStopAdvances[index]!)
+  const minimumAdvance = items.minimumTabAdvances === null ? prepared.minimumTabAdvance : (items.minimumTabAdvances[index]!)
+  const endEdge = items.insideExtras === null ? 0 : (items.insideExtras[index]!) / 2
+  return getTabAdvance(lineWidth - endEdge, stopAdvance, minimumAdvance, appUnits) + (prepared.widths[index]!)
 }
 
-// PAPER: annotation
 /** @requires safeInteger(startSegmentIndex) && 0 <= startSegmentIndex
  *  @requires safeInteger(endSegmentIndex) && 0 <= endSegmentIndex && endSegmentIndex <= prepared.widths.length
  *  @requires safeInteger(endGraphemeIndex) && 0 <= endGraphemeIndex
@@ -252,27 +250,27 @@ function getTerminalLetterSpacing(
   startGraphemeIndex: number,
   endSegmentIndex: number,
   endGraphemeIndex: number,
-): Modifies<{}, number> {   // PAPER: annotation
+): Modifies<{}, number> {
   const { letterSpacing, segmentFlags } = prepared
   if (letterSpacing === 0) return 0
 
-  if (endGraphemeIndex > 0) return ((segmentFlags[endSegmentIndex]!) & SPACED) !== 0 ? letterSpacing : 0   // PAPER: guard removed
+  if (endGraphemeIndex > 0) return ((segmentFlags[endSegmentIndex]!) & SPACED) !== 0 ? letterSpacing : 0
 
   const segmentCount = prepared.widths.length
   if (isDiscretionaryLineEnd(segmentFlags, segmentCount, endSegmentIndex, endGraphemeIndex)) return 0
   // A run of preserved spaces and tabs that hangs where the line wraps already
   // charged the gap after the glyph before it. Gecko doesn't hang tabs.
-  if (endSegmentIndex > startSegmentIndex && endSegmentIndex < segmentCount && ((segmentFlags[endSegmentIndex]!) & KIND_BITS) !== HARD_BREAK &&   // PAPER: guard removed
-    (1 << ((segmentFlags[endSegmentIndex - 1]!) & KIND_BITS) & hangingKinds) !== 0) return 0   // PAPER: guard removed
+  if (endSegmentIndex > startSegmentIndex && endSegmentIndex < segmentCount && ((segmentFlags[endSegmentIndex]!) & KIND_BITS) !== HARD_BREAK &&
+    (1 << ((segmentFlags[endSegmentIndex - 1]!) & KIND_BITS) & hangingKinds) !== 0) return 0
 
   for (let i = endSegmentIndex - 1; i >= startSegmentIndex; i--) {
-    const flags = segmentFlags[i]!   // PAPER: guard removed
+    const flags = segmentFlags[i]!
     const kind = flags & KIND_BITS
     // Segments that take no letter spacing, such as zero-width glue or marks
     // shaped on the grapheme before them, leave that grapheme's gap last. A tab
     // that takes none follows that gap, which its stop counts from. An object
     // leaves none after itself, nor does the edge of a padded opening.
-    if (kind === SPACE || (kind !== CONTROL && kind !== TAB && (flags & SPACED) === 0 && kind !== OBJECT && (openingEdges === null || (openingEdges[i]!) === 0))) continue   // PAPER: guard removed
+    if (kind === SPACE || (kind !== CONTROL && kind !== TAB && (flags & SPACED) === 0 && kind !== OBJECT && (openingEdges === null || (openingEdges[i]!) === 0))) continue
 
     if (i === startSegmentIndex && startGraphemeIndex > 0) return letterSpacing
 
@@ -287,7 +285,7 @@ function getTerminalLetterSpacing(
 // others whether it overflows, so the line APIs called once for a paragraph pass their width
 // through here and the loops stay written for numbers. The streams, called once for each
 // line, take their width as given (RESEARCH.md, Decisions Log, 2026-10-02).
-export function normalizeMaxWidth(maxWidth: number): Effects<{}, number> {   // PAPER: annotation
+export function normalizeMaxWidth(maxWidth: number): Effects<{}, number> {
   return maxWidth <= Infinity ? maxWidth : Infinity
 }
 
@@ -297,7 +295,6 @@ export function normalizeMaxWidth(maxWidth: number): Effects<{}, number> {   // 
 // source a line start consumes before it, such as soft hyphens, is an empty line,
 // which starts at its hard break. The rest of a chunk after a line that wrapped
 // inside it is no line of its own when a line start consumes all of it.
-// PAPER: annotation
 /** @requires safeInteger(cursor.segmentIndex) && 0 <= cursor.segmentIndex
  *  @requires safeInteger(cursor.graphemeIndex) && 0 <= cursor.graphemeIndex
  *  @requires cursor.graphemeIndex === 0 || (prepared.breakableFitAdvances[cursor.segmentIndex] !== null && cursor.graphemeIndex < prepared.breakableFitAdvances[cursor.segmentIndex].length)
@@ -308,17 +305,17 @@ export function normalizeMaxWidth(maxWidth: number): Effects<{}, number> {   // 
 export function normalizePreparedLineStart(
   prepared: PreparedLineData,
   cursor: LayoutCursor,
-): Modifies<{ "cursor.segmentIndex": "scalar"; "cursor.graphemeIndex": "scalar" }, boolean> {   // PAPER: annotation
+): Modifies<{ "cursor.segmentIndex": "scalar"; "cursor.graphemeIndex": "scalar" }, boolean> {
   const { segmentFlags } = prepared
   const segmentCount = prepared.widths.length
   let segmentIndex = cursor.segmentIndex
   if (segmentIndex >= segmentCount) return false
   if (cursor.graphemeIndex > 0) return true
 
-  let atChunkStart = segmentIndex === 0 || ((segmentFlags[segmentIndex - 1]!) & KIND_BITS) === HARD_BREAK   // PAPER: guard removed
-  /** @invariant safeInteger(segmentIndex) && safeInteger(segmentCount) && 0 <= segmentIndex && segmentIndex < segmentCount && safeInteger(cursor.graphemeIndex) && cursor.graphemeIndex === 0 */   // PAPER: annotation
+  let atChunkStart = segmentIndex === 0 || ((segmentFlags[segmentIndex - 1]!) & KIND_BITS) === HARD_BREAK
+  /** @invariant safeInteger(segmentIndex) && safeInteger(segmentCount) && 0 <= segmentIndex && segmentIndex < segmentCount && safeInteger(cursor.graphemeIndex) && cursor.graphemeIndex === 0 */
   while (true) {
-    const flags = segmentFlags[segmentIndex]!   // PAPER: guard removed
+    const flags = segmentFlags[segmentIndex]!
     if ((flags & KIND_BITS) === HARD_BREAK) {
       if (atChunkStart) {
         cursor.segmentIndex = segmentIndex
@@ -340,14 +337,13 @@ export function normalizePreparedLineStart(
 }
 
 // Walks every line of the text into `stats`, visiting each, and returns the line count.
-// PAPER: annotation
 /** @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => safeInteger(startSegmentIndex) && 0 <= startSegmentIndex && startSegmentIndex < prepared.widths.length
  *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => safeInteger(startGraphemeIndex) && 0 <= startGraphemeIndex
  *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => startGraphemeIndex === 0 || (prepared.breakableFitAdvances[startSegmentIndex] !== null && startGraphemeIndex < prepared.breakableFitAdvances[startSegmentIndex].length)
  *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => safeInteger(endSegmentIndex) && 0 <= endSegmentIndex && endSegmentIndex <= prepared.widths.length
  *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => safeInteger(endGraphemeIndex) && 0 <= endGraphemeIndex
  *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => endGraphemeIndex === 0 || (endSegmentIndex < prepared.widths.length && prepared.breakableFitAdvances[endSegmentIndex] !== null && endGraphemeIndex < prepared.breakableFitAdvances[endSegmentIndex].length) */
-export function walkPreparedLinesRaw<E extends AtMost<{ "prepared.**": "keep"; else: "any" }>>(   // PAPER
+export function walkPreparedLinesRaw<E extends AtMost<{ "prepared.**": "keep"; else: "any" }>>(
   prepared: PreparedLineData,
   maxWidth: number,
   onLine?: InternalLineVisitor<E>,
@@ -355,7 +351,7 @@ export function walkPreparedLinesRaw<E extends AtMost<{ "prepared.**": "keep"; e
 ): number {
   const cursor: LayoutCursor = { segmentIndex: 0, graphemeIndex: 0 }
   if (!prepared.simpleLineWalkFastPath) {
-    if (normalizePreparedLineStart(prepared, cursor)) walkPreparedComplexLines<E>(prepared, cursor, maxWidth, onLine, stats, false)   // PAPER: forwards E
+    if (normalizePreparedLineStart(prepared, cursor)) walkPreparedComplexLines<E>(prepared, cursor, maxWidth, onLine, stats, false)   // forwards E
     return stats.lineCount
   }
   // A fast-path handle is one chunk of text, spaces and ZWSPs, so each line steps
@@ -367,12 +363,12 @@ export function walkPreparedLinesRaw<E extends AtMost<{ "prepared.**": "keep"; e
   const segmentCount = prepared.widths.length
   /** @invariant safeInteger(cursor.segmentIndex) && 0 <= cursor.segmentIndex
    *  @invariant safeInteger(cursor.graphemeIndex) && 0 <= cursor.graphemeIndex
-   *  @invariant cursor.graphemeIndex === 0 || (prepared.breakableFitAdvances[cursor.segmentIndex] !== null && cursor.graphemeIndex < prepared.breakableFitAdvances[cursor.segmentIndex].length) */   // PAPER: annotation
+   *  @invariant cursor.graphemeIndex === 0 || (prepared.breakableFitAdvances[cursor.segmentIndex] !== null && cursor.graphemeIndex < prepared.breakableFitAdvances[cursor.segmentIndex].length) */
   while (true) {
     let startSegmentIndex = cursor.segmentIndex
-    if (cursor.graphemeIndex === 0) {   // PAPER: workaround (kind-breakable invariant): PreparedLineData does not relate consumesAtLineStart to breakableFitAdvances === null
-      /** @invariant safeInteger(startSegmentIndex) && 0 <= startSegmentIndex && safeInteger(cursor.graphemeIndex) && cursor.graphemeIndex === 0 */   // PAPER: annotation
-      while (startSegmentIndex < segmentCount && consumesAtLineStart(segmentFlags[startSegmentIndex]!)) {   // PAPER: guard removed
+    if (cursor.graphemeIndex === 0) {   // REFACTOR (kind-breakable invariant): PreparedLineData does not relate consumesAtLineStart to breakableFitAdvances === null
+      /** @invariant safeInteger(startSegmentIndex) && 0 <= startSegmentIndex && safeInteger(cursor.graphemeIndex) && cursor.graphemeIndex === 0 */
+      while (startSegmentIndex < segmentCount && consumesAtLineStart(segmentFlags[startSegmentIndex]!)) {
         startSegmentIndex++
       }
       if (startSegmentIndex >= segmentCount) return stats.lineCount
@@ -394,7 +390,7 @@ export function walkPreparedLinesRaw<E extends AtMost<{ "prepared.**": "keep"; e
 // segment starts the next one, a zero-width space too (stepPreparedSimpleLineGeometry).
 // The full walker costs three to five times as much per segment, so one walker for
 // all text was rejected (RESEARCH.md, Decisions Log, 2026-09-24).
-export function countPreparedLines(prepared: PreparedLineData, maxWidth: number): Effects<{ "@state": "any" }, number> {   // PAPER: annotation
+export function countPreparedLines(prepared: PreparedLineData, maxWidth: number): Effects<{ "@state": "any" }, number> {
   // The loop takes no overflow trims, which the stepper takes for a line's first segment.
   if (!prepared.simpleLineWalkFastPath || prepared.overflowLineEndTrims !== null) {
     return prepared.simpleLineCountFastPath ? countSteppedLines(prepared, maxWidth) : walkPreparedLinesRaw(prepared, maxWidth)
@@ -410,9 +406,9 @@ export function countPreparedLines(prepared: PreparedLineData, maxWidth: number)
   let hasContent = false
 
   for (let i = 0; i < segmentCount; i++) {
-    const kind = (segmentFlags[i]!) & KIND_BITS   // PAPER: guard removed
-    const w = widths[i]!   // PAPER: guard removed
-    const endTrim = lineEndTrims === null ? 0 : (lineEndTrims[i]!)   // PAPER: guard removed
+    const kind = (segmentFlags[i]!) & KIND_BITS
+    const w = widths[i]!
+    const endTrim = lineEndTrims === null ? 0 : (lineEndTrims[i]!)
     if (hasContent) {
       // A segment that fits only by its line-end trim ends the line, as the full
       // width it adds leaves no room after it.
@@ -428,8 +424,8 @@ export function countPreparedLines(prepared: PreparedLineData, maxWidth: number)
       continue
     }
 
-    const startW = lineStartExtras === null ? w : w + (lineStartExtras[i]!)   // PAPER: guard removed
-    const advances = breakableFitAdvances[i] ?? null   // PAPER: guard removed
+    const startW = lineStartExtras === null ? w : w + (lineStartExtras[i]!)
+    const advances = breakableFitAdvances[i] ?? null
     if (startW - endTrim <= fitLimit || advances === null) {
       lineW += startW
       hasContent = true
@@ -439,7 +435,7 @@ export function countPreparedLines(prepared: PreparedLineData, maxWidth: number)
     const startExtras = breakableLineStartExtras?.[i] ?? null
     let g = 0
     while (g < advances.length) {
-      if (startExtras !== null) lineW += (startExtras[g]!)   // PAPER: guard removed
+      if (startExtras !== null) lineW += (startExtras[g]!)
       lineW += advances[g++]!
       while (g < advances.length && lineW + advances[g]! <= fitLimit) lineW += advances[g++]!
       if (g < advances.length) {
@@ -461,19 +457,19 @@ export function countPreparedLines(prepared: PreparedLineData, maxWidth: number)
 // Chrome's count of all other text once the check had ever held, and the line APIs
 // keep the full walker for this text, since the stepper's widths can differ from
 // its in the last bits (RESEARCH.md, Keeping Work Bounded).
-function countSteppedLines(prepared: PreparedLineData, maxWidth: number): Effects<{ "@state": "any" }, number> {   // PAPER: annotation
+function countSteppedLines(prepared: PreparedLineData, maxWidth: number): Effects<{ "@state": "any" }, number> {
   const { segmentFlags } = prepared
   const segmentCount = prepared.widths.length
   const cursor: LayoutCursor = { segmentIndex: 0, graphemeIndex: 0 }
   let count = 0
   /** @invariant safeInteger(cursor.segmentIndex) && 0 <= cursor.segmentIndex
    *  @invariant safeInteger(cursor.graphemeIndex) && 0 <= cursor.graphemeIndex
-   *  @invariant cursor.graphemeIndex === 0 || (prepared.breakableFitAdvances[cursor.segmentIndex] !== null && cursor.graphemeIndex < prepared.breakableFitAdvances[cursor.segmentIndex].length) */   // PAPER: annotation
+   *  @invariant cursor.graphemeIndex === 0 || (prepared.breakableFitAdvances[cursor.segmentIndex] !== null && cursor.graphemeIndex < prepared.breakableFitAdvances[cursor.segmentIndex].length) */
   while (normalizePreparedLineStart(prepared, cursor)) {
     const startSegmentIndex = cursor.segmentIndex
     const startGraphemeIndex = cursor.graphemeIndex
     stepPreparedSimpleLineGeometry(prepared, cursor, maxWidth)
-    if (cursor.graphemeIndex === 0 && cursor.segmentIndex < segmentCount && ((segmentFlags[cursor.segmentIndex]!) & UNBROKEN) !== 0) {   // PAPER: guard removed
+    if (cursor.graphemeIndex === 0 && cursor.segmentIndex < segmentCount && ((segmentFlags[cursor.segmentIndex]!) & UNBROKEN) !== 0) {
       cursor.segmentIndex = startSegmentIndex
       cursor.graphemeIndex = startGraphemeIndex
       walkPreparedComplexLines(prepared, cursor, maxWidth, undefined, null, true)
@@ -496,12 +492,11 @@ function countSteppedLines(prepared: PreparedLineData, maxWidth: number): Effect
 // spaces and tabs (nsLineBreaker.cpp:323, :586) and doesn't hang a tab, so where the white space
 // runs into a tab, Firefox moves all of it to the next line with the tab. The walker asks once
 // per run, so a long run costs one pass.
-// PAPER: annotation
 /** @requires safeInteger(start) && 0 <= start && safeInteger(segmentCount) && start < segmentCount && segmentCount <= segmentFlags.length */
-function staysAfterObject(segmentFlags: Uint8Array, segmentCount: number, start: number, hangingKinds: number): Modifies<{}, boolean> {   // PAPER: annotation
+function staysAfterObject(segmentFlags: Uint8Array, segmentCount: number, start: number, hangingKinds: number): Modifies<{}, boolean> {
   let after = start + 1
-  while (after < segmentCount && (1 << ((segmentFlags[after]!) & KIND_BITS) & hangingKinds) !== 0) after++   // PAPER: guard removed
-  return after === segmentCount || ((segmentFlags[after]!) & KIND_BITS) !== TAB   // PAPER: guard removed
+  while (after < segmentCount && (1 << ((segmentFlags[after]!) & KIND_BITS) & hangingKinds) !== 0) after++
+  return after === segmentCount || ((segmentFlags[after]!) & KIND_BITS) !== TAB
 }
 
 // Whether a line that would end at the break before `breakSegmentIndex`, painting
@@ -511,7 +506,6 @@ function staysAfterObject(segmentFlags: Uint8Array, segmentCount: number, start:
 // by less than the overflow. Those are the soft hyphens the line passes, whose text the
 // engine shapes whole, and with `endKeepsJoin` the one the line ends at too
 // (EngineProfile, unfitHyphenRetreat).
-// PAPER: annotation
 /** @requires safeInteger(lineStartSegmentIndex) && 0 <= lineStartSegmentIndex
  *  @requires safeInteger(breakSegmentIndex) && 0 <= breakSegmentIndex && breakSegmentIndex <= prepared.widths.length */
 function returnsFromUnfitHyphen(
@@ -521,14 +515,14 @@ function returnsFromUnfitHyphen(
   breakWidth: number,
   fitLimit: number,
   endKeepsJoin: boolean,
-): Modifies<{}, boolean> {   // PAPER: annotation
+): Modifies<{}, boolean> {
   const { discretionaryHyphenContexts, segmentFlags } = prepared
   const softHyphenIndex = breakSegmentIndex - 1
-  if (softHyphenIndex < lineStartSegmentIndex || ((segmentFlags[softHyphenIndex]!) & KIND_BITS) !== SOFT_HYPHEN || breakWidth <= fitLimit) return false   // PAPER: guard removed
+  if (softHyphenIndex < lineStartSegmentIndex || ((segmentFlags[softHyphenIndex]!) & KIND_BITS) !== SOFT_HYPHEN || breakWidth <= fitLimit) return false
   const overflow = breakWidth - fitLimit
   let narrowing = 0
   const last = endKeepsJoin ? softHyphenIndex : softHyphenIndex - 1
-  if (discretionaryHyphenContexts !== null) for (let i = lineStartSegmentIndex; i <= last; i++) narrowing += (discretionaryHyphenContexts[i]!)   // PAPER: guard removed
+  if (discretionaryHyphenContexts !== null) for (let i = lineStartSegmentIndex; i <= last; i++) narrowing += (discretionaryHyphenContexts[i]!)
   return narrowing < overflow
 }
 
@@ -540,7 +534,6 @@ function returnsFromUnfitHyphen(
 // stepping one line per call, it read the handle and the profile and derived its
 // limits again for every line, and short lines laid out 7 to 40% slower in all
 // three browsers (RESEARCH.md, Keeping Work Bounded).
-// PAPER: annotation
 /** @requires safeInteger(cursor.segmentIndex) && 0 <= cursor.segmentIndex && cursor.segmentIndex < prepared.widths.length
  *  @requires safeInteger(cursor.graphemeIndex) && 0 <= cursor.graphemeIndex
  *  @requires cursor.graphemeIndex === 0 || (prepared.breakableFitAdvances[cursor.segmentIndex] !== null && cursor.graphemeIndex < prepared.breakableFitAdvances[cursor.segmentIndex].length)
@@ -554,7 +547,7 @@ function returnsFromUnfitHyphen(
  *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => safeInteger(endSegmentIndex) && 0 <= endSegmentIndex && endSegmentIndex <= prepared.widths.length
  *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => safeInteger(endGraphemeIndex) && 0 <= endGraphemeIndex
  *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => endGraphemeIndex === 0 || (endSegmentIndex < prepared.widths.length && prepared.breakableFitAdvances[endSegmentIndex] !== null && endGraphemeIndex < prepared.breakableFitAdvances[endSegmentIndex].length) */
-function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cursor.segmentIndex": "keep"; "cursor.graphemeIndex": "keep"; else: "any" }>>(   // PAPER
+function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cursor.segmentIndex": "keep"; "cursor.graphemeIndex": "keep"; else: "any" }>>(
   prepared: PreparedLineData,
   cursor: LayoutCursor,
   maxWidth: number,
@@ -635,7 +628,7 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
    *  @invariant fillExtras === null || segmentCount <= fillExtras.length
    *  @invariant openingEdges === null || segmentCount <= openingEdges.length
    *  @invariant emptyObjectSpaces === null || segmentCount <= emptyObjectSpaces.length
-   *  @invariant emptyObjectReturns === null || segmentCount <= emptyObjectReturns.length */   // PAPER: annotation
+   *  @invariant emptyObjectReturns === null || segmentCount <= emptyObjectReturns.length */
   while (true) {
     const lineStartSegmentIndex = cursor.segmentIndex
     const lineStartGraphemeIndex = cursor.graphemeIndex
@@ -680,13 +673,13 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
     let returnsFromHyphen = false
 
     let lineWidth: number | null = null
-    if (((segmentFlags[lineStartSegmentIndex]!) & KIND_BITS) === HARD_BREAK) {   // PAPER: guard removed
+    if (((segmentFlags[lineStartSegmentIndex]!) & KIND_BITS) === HARD_BREAK) {
       // A line that starts at a hard break is an empty chunk's (normalizePreparedLineStart),
       // as wide as what a line pays where it starts there: inside a padded rich-inline item,
       // its extraWidth.
       cursor.segmentIndex = lineStartSegmentIndex + 1
       cursor.graphemeIndex = 0
-      lineWidth = lineStartExtras === null ? 0 : (lineStartExtras[lineStartSegmentIndex]!)   // PAPER: guard removed
+      lineWidth = lineStartExtras === null ? 0 : (lineStartExtras[lineStartSegmentIndex]!)
     } else {
       decided: {
         // Where the line ends when its source runs out: after the chunk's hard
@@ -709,7 +702,7 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
          *  @invariant fillExtras === null || segmentCount <= fillExtras.length
          *  @invariant openingEdges === null || segmentCount <= openingEdges.length
          *  @invariant emptyObjectSpaces === null || segmentCount <= emptyObjectSpaces.length
-         *  @invariant emptyObjectReturns === null || segmentCount <= emptyObjectReturns.length */   // PAPER: annotation
+         *  @invariant emptyObjectReturns === null || segmentCount <= emptyObjectReturns.length */
         for (let i = lineStartSegmentIndex; ; i++) {
           if (i >= segmentCount) {
             consumedEndSegmentIndex = segmentCount
@@ -719,7 +712,7 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
           // the gap fillSpacing.
           let fillStart: number
           let fillSpacing = 0
-          const flags = segmentFlags[i]!   // PAPER: guard removed
+          const flags = segmentFlags[i]!
           const kind = flags & KIND_BITS
           if (kind === HARD_BREAK) {
             consumedEndSegmentIndex = i + 1
@@ -735,16 +728,16 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
           // space; other segments that take none leave it as it was.
           const gap = letterSpacing !== 0 && hasContent && !zeroWidthPrefix && !afterUnspacedControl ? letterSpacing : 0
           let leadingSpacing = 0
-          if (letterSpacing !== 0 && (spaced || kind === CONTROL || kind === TAB || kind === OBJECT || (openingEdges !== null && (openingEdges[i]!) !== 0))) {   // PAPER: guard removed
+          if (letterSpacing !== 0 && (spaced || kind === CONTROL || kind === TAB || kind === OBJECT || (openingEdges !== null && (openingEdges[i]!) !== 0))) {
             leadingSpacing = gap
             afterUnspacedControl = !spaced
           }
           if (kind !== ZERO_WIDTH_BREAK && kind !== ZERO_WIDTH_GLUE) zeroWidthPrefix = false
-          const w = kind !== TAB ? (widths[i]!)   // PAPER: guard removed
+          const w = kind !== TAB ? (widths[i]!)
             : items === undefined ? getTabAdvance(lineW + leadingSpacing, tabStopAdvance, minimumTabAdvance, tabsInAppUnits)
-            : getItemTabAdvance(prepared, items, i, hasContent ? lineW + leadingSpacing : lineStartExtras === null ? 0 : (lineStartExtras[i]!), tabsInAppUnits)   // PAPER: guard removed
+            : getItemTabAdvance(prepared, items, i, hasContent ? lineW + leadingSpacing : lineStartExtras === null ? 0 : (lineStartExtras[i]!), tabsInAppUnits)
           const advance = leadingSpacing + w
-          const endTrim = lineEndTrims === null ? 0 : (lineEndTrims[i]!)   // PAPER: guard removed
+          const endTrim = lineEndTrims === null ? 0 : (lineEndTrims[i]!)
 
           if (kind === SOFT_HYPHEN && startGraphemeIndex === 0) {
             if (hasContent) {
@@ -757,7 +750,7 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
                 // A break comes after an object, so a line returns to it from a soft hyphen right
                 // after the object whose hyphen doesn't fit: Chrome, Firefox and Safari break
                 // there with the hyphen where it fits, and else after the object.
-                if (retreatsFromUnfitHyphen && i > lineStartSegmentIndex && ((segmentFlags[i - 1]!) & KIND_BITS) === OBJECT) {   // PAPER: guard removed
+                if (retreatsFromUnfitHyphen && i > lineStartSegmentIndex && ((segmentFlags[i - 1]!) & KIND_BITS) === OBJECT) {
                   fitBreakSegmentIndex = i
                   fitBreakPaintWidth = lineW
                 }
@@ -765,14 +758,14 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
                   hangEndSegmentIndex = i + 1
                   hangStartWidth = Math.max(hangStartWidth, Math.min(lineW, availableWidth))
                 }
-                if (hyphenWidths !== null) hyphenWidth = hyphenWidths[i]!   // PAPER: guard removed
+                if (hyphenWidths !== null) hyphenWidth = hyphenWidths[i]!
                 // A soft hyphen's fit includes its own hyphen, but for one right before an atomic
                 // item where the engine never tests that hyphen (EngineProfile).
-                fitsHyphen = testsHyphenBeforeAtomic || i + 1 === segmentCount || ((segmentFlags[i + 1]!) & KIND_BITS) !== OBJECT || (openingEdges !== null && (openingEdges[i + 1]!) !== 0)   // PAPER: guard removed
+                fitsHyphen = testsHyphenBeforeAtomic || i + 1 === segmentCount || ((segmentFlags[i + 1]!) & KIND_BITS) !== OBJECT || (openingEdges !== null && (openingEdges[i + 1]!) !== 0)
               }
               lineEndSegmentIndex = i + 1
               lineEndGraphemeIndex = 0
-              if (i + 1 < segmentCount && ((segmentFlags[i + 1]!) & KIND_BITS) !== HARD_BREAK) {   // PAPER: guard removed
+              if (i + 1 < segmentCount && ((segmentFlags[i + 1]!) & KIND_BITS) !== HARD_BREAK) {
                 pendingBreakSegmentIndex = i + 1
                 pendingBreakWidth = lineW + hyphenWidth
                 if (retreatsFromUnfitHyphen && ((fitsHyphen ? pendingBreakWidth : lineW) <= fitLimit || (keepsFirstBreak && fitBreakSegmentIndex < 0))) {
@@ -806,7 +799,7 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
             if (hangEndSegmentIndex !== i) {
               hangStartWidth = lineW - lineEndTrimmed + leadingSpacing
               hangStays = false
-              if (items !== undefined && i > lineStartSegmentIndex && ((segmentFlags[i - 1]!) & KIND_BITS) === OBJECT) {   // PAPER: guard removed
+              if (items !== undefined && i > lineStartSegmentIndex && ((segmentFlags[i - 1]!) & KIND_BITS) === OBJECT) {
                 hangStays = staysAfterObject(segmentFlags, segmentCount, i, hangingKinds)
                 // A run that goes down with its tab leaves from the break after the object.
                 if (!hangStays) {
@@ -818,8 +811,8 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
             }
             hangEndSegmentIndex = i + 1
             if (openingEdges !== null) {
-              hangStartWidth += (openingEdges[i]!)   // PAPER: guard removed
-              hangEdgesWidth += (openingEdges[i]!)   // PAPER: guard removed
+              hangStartWidth += (openingEdges[i]!)
+              hangEdgesWidth += (openingEdges[i]!)
             }
           }
           // Where glue can't hold a line, glue at a line start isn't the line's content:
@@ -838,11 +831,11 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
             if (startGraphemeIndex > 0) {
               fillStart = startGraphemeIndex
             } else {
-              const startExtra = lineStartExtras === null ? 0 : (lineStartExtras[i]!)   // PAPER: guard removed
+              const startExtra = lineStartExtras === null ? 0 : (lineStartExtras[i]!)
               // With no break before it on the line, an overflowing segment is laid out
               // by Blink's retry between graphemes, which halts where that lets it fit.
-              const startTrim = overflowLineEndTrims !== null && fitAdvance + startExtra - (overflowLineEndTrims[i]!) <= fitLimit   // PAPER: guard removed
-                ? (overflowLineEndTrims[i]!)   // PAPER: guard removed
+              const startTrim = overflowLineEndTrims !== null && fitAdvance + startExtra - (overflowLineEndTrims[i]!) <= fitLimit
+                ? (overflowLineEndTrims[i]!)
                 : endTrim
               // Preserved spaces hang whole, with the advances rich inline gives them too
               // (hardBreakItemRetreat).
@@ -857,17 +850,17 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
                 if (hangs) hangStartWidth += startExtra
                 lineEndTrimmed = fitAdvance + startExtra > fitLimit && kind !== OBJECT ? startTrim : 0
                 // A mark halted at its item's end stays halted where the line goes on (below).
-                if (itemEndHalts !== null && lineEndTrimmed !== 0 && (itemEndHalts[i]!) !== 0) {   // PAPER: guard removed
+                if (itemEndHalts !== null && lineEndTrimmed !== 0 && (itemEndHalts[i]!) !== 0) {
                   lineW -= lineEndTrimmed
                   lineEndTrimmed = 0
                 }
                 // The break segment hangs with the gap before it, a run of preserved
                 // spaces and tabs hangs whole, and a tab that doesn't hang counts whole.
-                if (breakAfter && (i + 1 === segmentCount || ((segmentFlags[i + 1]!) & UNBROKEN) === 0)) {   // PAPER: guard removed
+                if (breakAfter && (i + 1 === segmentCount || ((segmentFlags[i + 1]!) & UNBROKEN) === 0)) {
                   pendingBreakSegmentIndex = i + 1
                   pendingBreakWidth = hangs ? hangStartWidth : kind === TAB ? lineW : lineW - advance
                 }
-                if (retreatsFromUnfitHyphen && breakAfter && pendingBreakWidth + (hyphenRooms === null || pendingBreakSegmentIndex < 0 ? reservedHyphenWidth : (hyphenRooms[pendingBreakSegmentIndex]!)) <= fitLimit) {   // PAPER: guard removed
+                if (retreatsFromUnfitHyphen && breakAfter && pendingBreakWidth + (hyphenRooms === null || pendingBreakSegmentIndex < 0 ? reservedHyphenWidth : (hyphenRooms[pendingBreakSegmentIndex]!)) <= fitLimit) {
                   fitBreakSegmentIndex = pendingBreakSegmentIndex
                   fitBreakPaintWidth = pendingBreakWidth
                 }
@@ -896,8 +889,8 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
               let placesEmptyObject = false
               if (emptyObjectSpaces !== null && emptyObjectReturns !== null && kind === OBJECT && w === 0 && newFitW > fitLimit) {
                 const contentW = hangEndSegmentIndex === i ? hangStartWidth : lineW
-                const space = emptyObjectSpaces[i]!   // PAPER: guard removed
-                placesEmptyObject = contentW <= fitLimit || !((space >= 0 && contentW - space > fitLimit) || emptyObjectReturns[i] === 1)   // PAPER: guard removed
+                const space = emptyObjectSpaces[i]!
+                placesEmptyObject = contentW <= fitLimit || !((space >= 0 && contentW - space > fitLimit) || emptyObjectReturns[i] === 1)
               }
               // No engine lets content make a line narrower (findWholeLine in src/rich-inline.ts),
               // so a segment of less than no advance, as a letter under a letter spacing more
@@ -957,9 +950,9 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
               // Work Bounded, Work Done Only Where A Rule Applies).
               const contentW = lineW - lineEndTrimmed
               if (breakAfter) {
-                const afterObject = kind === ZERO_WIDTH_BREAK && ((segmentFlags[i - 1]!) & KIND_BITS) === OBJECT   // PAPER: guard removed
+                const afterObject = kind === ZERO_WIDTH_BREAK && ((segmentFlags[i - 1]!) & KIND_BITS) === OBJECT
                 const stays = kind === ZERO_WIDTH_BREAK && (flags & DROPPED) === 0
-                  ? afterObject && (engineProfile.zeroWidthSpaceStaysAfterAtomic || (openingEdges !== null && (openingEdges[i - 1]!) !== 0))   // PAPER: guard removed
+                  ? afterObject && (engineProfile.zeroWidthSpaceStaysAfterAtomic || (openingEdges !== null && (openingEdges[i - 1]!) !== 0))
                   : (hangs || kind !== TAB) && (contentW <= fitLimit || (pendingBreakSegmentIndex < 0 && (kind === SPACE || kind === ZERO_WIDTH_BREAK)) || afterObject)
                 if (stays) {
                   endWidth = hangs ? hangStartWidth : contentW
@@ -1020,12 +1013,12 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
               }
               // Blink's retry halts the segment where that lets it fit, and the line ends after it,
               // but where the segment ends its item, whose mark stays halted while the line goes on.
-              if (overflowLineEndTrims !== null && newFitW - (overflowLineEndTrims[i]!) <= fitLimit) {   // PAPER: guard removed
+              if (overflowLineEndTrims !== null && newFitW - (overflowLineEndTrims[i]!) <= fitLimit) {
                 lineW += advance
                 lineEndSegmentIndex = i + 1
                 lineEndGraphemeIndex = 0
-                lineEndTrimmed = overflowLineEndTrims[i]!   // PAPER: guard removed
-                if (itemEndHalts !== null && (itemEndHalts[i]!) !== 0) {   // PAPER: guard removed
+                lineEndTrimmed = overflowLineEndTrims[i]!
+                if (itemEndHalts !== null && (itemEndHalts[i]!) !== 0) {
                   lineW -= lineEndTrimmed
                   lineEndTrimmed = 0
                 }
@@ -1039,21 +1032,21 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
               // gives, Gecko moves the last and WebKit those that don't fit: all of them where a
               // negative letter spacing leaves a space no advance, so that giving one up gives no
               // overflow back. The ones the line keeps hang.
-              if (kind === OBJECT && hardBreakItemRetreat !== 'item' && i + 1 < segmentCount && ((segmentFlags[i + 1]!) & KIND_BITS) === HARD_BREAK) {   // PAPER: guard removed
-                // PAPER: workaround (ternary element-read link): SinglePass drops element-read links across cond ? arr[i - 1] : null and separate i - 1 temps
+              if (kind === OBJECT && hardBreakItemRetreat !== 'item' && i + 1 < segmentCount && ((segmentFlags[i + 1]!) & KIND_BITS) === HARD_BREAK) {
+                // REFACTOR (ternary element-read link): SinglePass drops element-read links across cond ? arr[i - 1] : null and separate i - 1 temps
                 const prevIdx = i - 1
-                const beforeFlags = segmentFlags[prevIdx]!   // PAPER: guard removed
+                const beforeFlags = segmentFlags[prevIdx]!
                 const beforeKind = beforeFlags & KIND_BITS
                 let spaceAdvances: number[] | null = null
                 if (beforeKind === PRESERVED_SPACE) {
-                  const rawSpaceAdvances = breakableFitAdvances[prevIdx] ?? null   // PAPER: guard removed
+                  const rawSpaceAdvances = breakableFitAdvances[prevIdx] ?? null
                   spaceAdvances = rawSpaceAdvances
                   if (rawSpaceAdvances !== null) {
                     const count = rawSpaceAdvances.length
-                    const spaceAdvance = rawSpaceAdvances[0]!   // PAPER: guard removed
+                    const spaceAdvance = rawSpaceAdvances[0]!
                     const moved = hardBreakItemRetreat !== 'fit' || lineW <= fitLimit ? 1 : spaceAdvance > 0 ? Math.min(count, Math.ceil((lineW - fitLimit) / spaceAdvance)) : count
                     // The start edge of the spaces' own item is no content to leave on the line.
-                    const contentStart = openingEdges !== null && (openingEdges[lineStartSegmentIndex]!) !== 0 ? lineStartSegmentIndex + 1 : lineStartSegmentIndex   // PAPER: guard removed
+                    const contentStart = openingEdges !== null && (openingEdges[lineStartSegmentIndex]!) !== 0 ? lineStartSegmentIndex + 1 : lineStartSegmentIndex
                     const retreated = count - moved
                     if (prevIdx > contentStart || retreated > lineStartGraphemeIndex) {
                       // domain guard (float): IEEE-754 Math.ceil/Math.min can yield NaN or count via subnormal underflow on edge widths
@@ -1066,18 +1059,18 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
                   }
                 }
                 if (beforeKind === TEXT || beforeKind === CONTROL) {
-                  const rawBeforeAdvances = breakableFitAdvances[prevIdx] ?? null   // PAPER: guard removed
+                  const rawBeforeAdvances = breakableFitAdvances[prevIdx] ?? null
                   const spacing = (beforeFlags & SPACED) !== 0 ? letterSpacing : 0
                   if (rawBeforeAdvances !== null && (prevIdx > lineStartSegmentIndex || rawBeforeAdvances.length - 1 > lineStartGraphemeIndex)) {
                     endSegmentIndex = prevIdx
                     endGraphemeIndex = rawBeforeAdvances.length - 1
-                    endWidth = lineW - (rawBeforeAdvances[endGraphemeIndex]!) - spacing   // PAPER: guard removed
+                    endWidth = lineW - (rawBeforeAdvances[endGraphemeIndex]!) - spacing
                     break decided
                   }
                   if (rawBeforeAdvances === null && prevIdx > lineStartSegmentIndex) {
                     endSegmentIndex = prevIdx
                     endGraphemeIndex = 0
-                    endWidth = lineW - (widths[prevIdx]!) - spacing   // PAPER: guard removed
+                    endWidth = lineW - (widths[prevIdx]!) - spacing
                     break decided
                   }
                 }
@@ -1106,13 +1099,13 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
               // to it fit when its last segment was admitted, with the letter-spacing gap after
               // it that lineW leaves out, so only Blink's room for the hyphen is tested here.
               if (retreatsFromUnfitHyphen && !breakAfter && (flags & UNBROKEN) === 0 && i > lineStartSegmentIndex &&
-                !breaksAfterKind((segmentFlags[i - 1]!) & KIND_BITS) && (!reservesHyphenWidth || lineW + (hyphenRooms === null ? discretionaryHyphenWidth : (hyphenRooms[i]!)) <= fitLimit)) {   // PAPER: guard removed
+                !breaksAfterKind((segmentFlags[i - 1]!) & KIND_BITS) && (!reservesHyphenWidth || lineW + (hyphenRooms === null ? discretionaryHyphenWidth : (hyphenRooms[i]!)) <= fitLimit)) {
                 fitBreakSegmentIndex = i
                 fitBreakPaintWidth = lineW
               }
               lineEndSegmentIndex = i + 1
               lineEndGraphemeIndex = 0
-              if (itemEndHalts !== null && newFitW > fitLimit && (itemEndHalts[i]!) !== 0) {   // PAPER: guard removed
+              if (itemEndHalts !== null && newFitW > fitLimit && (itemEndHalts[i]!) !== 0) {
                 // A closing mark that ends its item and fits the line only halted stays halted where
                 // the line goes on: the line takes it at its halted width, and what follows fits
                 // after that (ParagraphSegmentData, itemEndHalts).
@@ -1124,11 +1117,11 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
                 // before it last on the line, with its trim.
                 if (fitAdvance !== 0 && !hangs) lineEndTrimmed = newFitW > fitLimit && kind !== OBJECT ? endTrim : 0
               }
-              if (breakAfter && (i + 1 === segmentCount || ((segmentFlags[i + 1]!) & UNBROKEN) === 0)) {   // PAPER: guard removed
+              if (breakAfter && (i + 1 === segmentCount || ((segmentFlags[i + 1]!) & UNBROKEN) === 0)) {
                 pendingBreakSegmentIndex = i + 1
                 pendingBreakWidth = hangs ? hangStartWidth : kind === TAB ? lineW : lineW - advance - lineEndTrimmed
               }
-              if (retreatsFromUnfitHyphen && breakAfter && pendingBreakWidth + (hyphenRooms === null || pendingBreakSegmentIndex < 0 ? reservedHyphenWidth : (hyphenRooms[pendingBreakSegmentIndex]!)) <= fitLimit) {   // PAPER: guard removed
+              if (retreatsFromUnfitHyphen && breakAfter && pendingBreakWidth + (hyphenRooms === null || pendingBreakSegmentIndex < 0 ? reservedHyphenWidth : (hyphenRooms[pendingBreakSegmentIndex]!)) <= fitLimit) {
                 fitBreakSegmentIndex = pendingBreakSegmentIndex
                 fitBreakPaintWidth = pendingBreakWidth
               }
@@ -1137,31 +1130,31 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
           }
 
           // A grapheme fits with the letter spacing after it.
-          const fitAdvances = breakableFitAdvances[i]!   // PAPER: guard removed
+          const fitAdvances = breakableFitAdvances[i]!
           const fitCount = fitAdvances.length
           /** @invariant safeInteger(g) && 0 <= g && safeInteger(i) && safeInteger(segmentCount) && safeInteger(lineStartSegmentIndex) && safeInteger(lineEndSegmentIndex) && lineStartSegmentIndex <= lineEndSegmentIndex && lineEndSegmentIndex <= segmentCount
            *  @invariant safeInteger(cursor.segmentIndex) && 0 <= cursor.segmentIndex && safeInteger(cursor.graphemeIndex) && 0 <= cursor.graphemeIndex
            *  @invariant cursor.graphemeIndex === 0 || (prepared.breakableFitAdvances[cursor.segmentIndex] !== null && cursor.graphemeIndex < prepared.breakableFitAdvances[cursor.segmentIndex].length)
            *  @invariant safeInteger(lineEndGraphemeIndex) && 0 <= lineEndGraphemeIndex
            *  @invariant lineEndGraphemeIndex === 0 || (lineEndSegmentIndex < segmentCount && prepared.breakableFitAdvances[lineEndSegmentIndex] !== null && lineEndGraphemeIndex < prepared.breakableFitAdvances[lineEndSegmentIndex].length)
-           *  @invariant safeInteger(fitCount) && breakableFitAdvances[i] !== null && fitCount <= breakableFitAdvances[i].length */   // PAPER: annotation
+           *  @invariant safeInteger(fitCount) && breakableFitAdvances[i] !== null && fitCount <= breakableFitAdvances[i].length */
           for (let g = fillStart; g < fitCount; g++) {
-            const baseGw = fitAdvances[g]!   // PAPER: guard removed
+            const baseGw = fitAdvances[g]!
             if (!hasContent) {
               hasContent = true
               const startExtras = prepared.breakableLineStartExtras?.[i] ?? null
-              lineW = startExtras === null ? baseGw : baseGw + (startExtras[g]!)   // PAPER: guard removed
+              lineW = startExtras === null ? baseGw : baseGw + (startExtras[g]!)
               // A line that starts inside a padded rich-inline item, or fills its first
               // segment, pays the item's extraWidth (ParagraphSegmentData).
               if (g > 0) {
-                if (insideExtras !== null) lineW += insideExtras[i]!   // PAPER: guard removed
+                if (insideExtras !== null) lineW += insideExtras[i]!
               } else if (fillExtras !== null) {
-                lineW += fillExtras[i]!   // PAPER: guard removed
+                lineW += fillExtras[i]!
               }
               if (g + 1 === fitCount) {
                 lineEndSegmentIndex = i + 1
                 lineEndGraphemeIndex = 0
-                break   // PAPER: workaround (final-iteration loop exit): exit on g + 1 === fitCount so loop invariant keeps lineEndGraphemeIndex < fitCount at break decided
+                break   // REFACTOR (final-iteration loop exit): exit on g + 1 === fitCount so loop invariant keeps lineEndGraphemeIndex < fitCount at break decided
               }
               lineEndSegmentIndex = i
               lineEndGraphemeIndex = g + 1
@@ -1172,7 +1165,7 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
               if (g + 1 === fitCount) {
                 lineEndSegmentIndex = i + 1
                 lineEndGraphemeIndex = 0
-                break   // PAPER: workaround (final-iteration loop exit): exit on g + 1 === fitCount so loop invariant keeps lineEndGraphemeIndex < fitCount at break decided
+                break   // REFACTOR (final-iteration loop exit): exit on g + 1 === fitCount so loop invariant keeps lineEndGraphemeIndex < fitCount at break decided
               }
               lineEndSegmentIndex = i
               lineEndGraphemeIndex = g + 1
@@ -1220,7 +1213,7 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
           endGraphemeIndex === 0 &&
           hangEndSegmentIndex >= 0 &&
           (endSegmentIndex === hangEndSegmentIndex || endSegmentIndex === hangEndSegmentIndex + 1) &&
-          (hangEndSegmentIndex === segmentCount || ((segmentFlags[hangEndSegmentIndex]!) & KIND_BITS) === HARD_BREAK)   // PAPER: guard removed
+          (hangEndSegmentIndex === segmentCount || ((segmentFlags[hangEndSegmentIndex]!) & KIND_BITS) === HARD_BREAK)
         const paintWidth = (hangsWhereUnfit ? lineW - lineEndTrimmed : endWidth) +
           getTerminalLetterSpacing(prepared, openingEdges, hangingKinds, lineStartSegmentIndex, lineStartGraphemeIndex, endSegmentIndex, endGraphemeIndex)
         lineWidth = hangsWhereUnfit ? Math.max(hangStartWidth, Math.min(paintWidth, availableWidth)) : paintWidth
@@ -1240,7 +1233,6 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
 }
 
 // Steps one line of a fast-path handle from a normalized line start.
-// PAPER: annotation
 /** @requires safeInteger(cursor.segmentIndex) && 0 <= cursor.segmentIndex && cursor.segmentIndex < prepared.widths.length
  *  @requires safeInteger(cursor.graphemeIndex) && 0 <= cursor.graphemeIndex
  *  @requires cursor.graphemeIndex === 0 || (prepared.breakableFitAdvances[cursor.segmentIndex] !== null && cursor.graphemeIndex < prepared.breakableFitAdvances[cursor.segmentIndex].length)
@@ -1251,7 +1243,7 @@ function stepPreparedSimpleLineGeometry(
   prepared: PreparedLineData,
   cursor: LayoutCursor,
   maxWidth: number,
-): Modifies<{ values: "init"; "cursor.segmentIndex": "scalar"; "cursor.graphemeIndex": "scalar" }, Effects<{ "@state": "any"; "cursor.segmentIndex": "any"; "cursor.graphemeIndex": "any" }, number>> {   // PAPER: annotation
+): Modifies<{ values: "init"; "cursor.segmentIndex": "scalar"; "cursor.graphemeIndex": "scalar" }, Effects<{ "@state": "any"; "cursor.segmentIndex": "any"; "cursor.graphemeIndex": "any" }, number>> {
   const { widths, segmentFlags, breakableFitAdvances, lineStartExtras, lineEndTrims, overflowLineEndTrims } = prepared
   const engineProfile = getEngineProfile()
   // A negative width lays out as 0, as in the complex walker.
@@ -1261,40 +1253,40 @@ function stepPreparedSimpleLineGeometry(
   // The first segment of the line, or the rest of one a line ended inside. One that
   // overflows and can break fills the line grapheme by grapheme.
   const startAdvances = breakableFitAdvances[start]
-  const startW = lineStartExtras === null ? (widths[start]!) : (widths[start]!) + (lineStartExtras[start]!)   // PAPER: guard removed
-  const startEndTrim = lineEndTrims === null ? 0 : (lineEndTrims[start]!)   // PAPER: guard removed
+  const startW = lineStartExtras === null ? (widths[start]!) : (widths[start]!) + (lineStartExtras[start]!)
+  const startEndTrim = lineEndTrims === null ? 0 : (lineEndTrims[start]!)
   // Blink's retry between graphemes halts an overflowing first segment where that lets it fit.
-  const startTrim = overflowLineEndTrims !== null && startW - (overflowLineEndTrims[start]!) <= fitLimit   // PAPER: guard removed
-    ? (overflowLineEndTrims[start]!)   // PAPER: guard removed
+  const startTrim = overflowLineEndTrims !== null && startW - (overflowLineEndTrims[start]!) <= fitLimit
+    ? (overflowLineEndTrims[start]!)
     : startEndTrim
   let lineW: number
   // The line-end trim of the last segment, where only that trim let it fit. Every
   // later segment overflows, so the line ends after it and paints that much less.
   let endTrimmed = 0
   if (cursor.graphemeIndex > 0 || (startW - startTrim > fitLimit && startAdvances !== null)) {
-    const fitAdvances = startAdvances!   // PAPER: guard removed
+    const fitAdvances = startAdvances!
     const startExtras = prepared.breakableLineStartExtras?.[start] ?? null
     let g = cursor.graphemeIndex + 1
-    lineW = startExtras === null ? (fitAdvances[g - 1]!) : (fitAdvances[g - 1]!) + (startExtras[g - 1]!)   // PAPER: guard removed
+    lineW = startExtras === null ? (fitAdvances[g - 1]!) : (fitAdvances[g - 1]!) + (startExtras[g - 1]!)
     // A line that starts inside a padded rich-inline item, or fills its first segment, pays
     // the item's extraWidth (ParagraphSegmentData).
     const items = prepared.items
     if (items !== undefined) {
       if (g > 1) {
-        if (items.insideExtras !== null) lineW += items.insideExtras[start]!   // PAPER: guard removed
+        if (items.insideExtras !== null) lineW += items.insideExtras[start]!
       } else if (items.fillExtras !== null) {
-        lineW += items.fillExtras[start]!   // PAPER: guard removed
+        lineW += items.fillExtras[start]!
       }
     }
     /** @invariant safeInteger(g) && 0 <= g
      *  @invariant lineEndTrims === null || widths.length <= lineEndTrims.length
-     *  @invariant safeInteger(cursor.segmentIndex) && 0 <= cursor.segmentIndex && prepared.breakableFitAdvances[cursor.segmentIndex] !== null && fitAdvances.length <= prepared.breakableFitAdvances[cursor.segmentIndex].length */   // PAPER: annotation
+     *  @invariant safeInteger(cursor.segmentIndex) && 0 <= cursor.segmentIndex && prepared.breakableFitAdvances[cursor.segmentIndex] !== null && fitAdvances.length <= prepared.breakableFitAdvances[cursor.segmentIndex].length */
     for (; g < fitAdvances.length; g++) {
-      if (lineW + (fitAdvances[g]!) > fitLimit) {   // PAPER: guard removed
+      if (lineW + (fitAdvances[g]!) > fitLimit) {
         cursor.graphemeIndex = g
         return lineW
       }
-      lineW += (fitAdvances[g]!)   // PAPER: guard removed
+      lineW += (fitAdvances[g]!)
     }
   } else {
     lineW = startW
@@ -1307,23 +1299,23 @@ function stepPreparedSimpleLineGeometry(
   // before it does, and then starts the next line, but right after an object where
   // the engine keeps it there (walkPreparedComplexLines has the rule). Before
   // other text, the line leaves out a space it ends with.
-  /** @invariant lineEndTrims === null || widths.length <= lineEndTrims.length */   // PAPER: annotation
+  /** @invariant lineEndTrims === null || widths.length <= lineEndTrims.length */
   for (let i = start + 1; i < widths.length; i++) {
-    const w = widths[i]!   // PAPER: guard removed
-    const endTrim = lineEndTrims === null ? 0 : (lineEndTrims[i]!)   // PAPER: guard removed
+    const w = widths[i]!
+    const endTrim = lineEndTrims === null ? 0 : (lineEndTrims[i]!)
     if (lineW + w - endTrim > fitLimit) {
-      const kind = (segmentFlags[i]!) & KIND_BITS   // PAPER: guard removed
+      const kind = (segmentFlags[i]!) & KIND_BITS
       let end = i
       if (kind === SPACE) {
         end = i + 1
-      } else if (kind === ZERO_WIDTH_BREAK && engineProfile.zeroWidthSpaceStaysAfterAtomic && ((segmentFlags[i - 1]!) & KIND_BITS) === OBJECT) {   // PAPER: guard removed
+      } else if (kind === ZERO_WIDTH_BREAK && engineProfile.zeroWidthSpaceStaysAfterAtomic && ((segmentFlags[i - 1]!) & KIND_BITS) === OBJECT) {
         end = i + 1
         /** @invariant safeInteger(end) && 0 <= end && end <= widths.length */
-        while (end < widths.length && ((segmentFlags[end]!) & KIND_BITS) === ZERO_WIDTH_BREAK) end++   // PAPER: guard removed
+        while (end < widths.length && ((segmentFlags[end]!) & KIND_BITS) === ZERO_WIDTH_BREAK) end++
       }
       cursor.segmentIndex = end
       cursor.graphemeIndex = 0
-      return end === i && breaksAfterKind((segmentFlags[i - 1]!) & KIND_BITS) ? lineW - (widths[i - 1]!) : lineW - endTrimmed   // PAPER: guard removed
+      return end === i && breaksAfterKind((segmentFlags[i - 1]!) & KIND_BITS) ? lineW - (widths[i - 1]!) : lineW - endTrimmed
     }
     lineW += w
     endTrimmed = lineW > fitLimit ? endTrim : 0
@@ -1335,7 +1327,6 @@ function stepPreparedSimpleLineGeometry(
 
 // Steps one line from a normalized line start. A cursor inside a segment needs that segment's
 // breakable fit advances.
-// PAPER: annotation
 /** @requires safeInteger(cursor.segmentIndex) && 0 <= cursor.segmentIndex && cursor.segmentIndex < prepared.widths.length
  *  @requires safeInteger(cursor.graphemeIndex) && 0 <= cursor.graphemeIndex
  *  @requires cursor.graphemeIndex === 0 || (prepared.breakableFitAdvances[cursor.segmentIndex] !== null && cursor.graphemeIndex < prepared.breakableFitAdvances[cursor.segmentIndex].length)
@@ -1346,7 +1337,7 @@ export function stepPreparedLineGeometryFromStart(
   prepared: PreparedLineData,
   cursor: LayoutCursor,
   maxWidth: number,
-): Effects<{ "@state": "any"; "cursor.segmentIndex": "any"; "cursor.graphemeIndex": "any" }, number | null> {   // PAPER: annotation
+): Effects<{ "@state": "any"; "cursor.segmentIndex": "any"; "cursor.graphemeIndex": "any" }, number | null> {
   if (prepared.simpleLineWalkFastPath) return stepPreparedSimpleLineGeometry(prepared, cursor, maxWidth)
   return walkPreparedComplexLines(prepared, cursor, maxWidth, undefined, null, true)
 }

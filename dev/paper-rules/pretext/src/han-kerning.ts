@@ -46,18 +46,18 @@ const closePunctuationRe = /\p{Pe}/u
 // and closing mark and every quote is in these ranges.
 const maybeHanKerningRe = /[\u2018-\u301F\uFF08-\uFF60]/
 
-function maybeHanKerns(c: number): Effects<{}, boolean> {   // PAPER: annotation
+function maybeHanKerns(c: number): Effects<{}, boolean> {
   return (c >= 0x2018 && c <= 0x301F) || (c >= 0xFF08 && c <= 0xFF60)
 }
 
-export function textMayHanKern(text: string): Effects<{}, boolean> {   // PAPER: annotation
+export function textMayHanKern(text: string): Effects<{}, boolean> {
   return maybeHanKerningRe.test(text)
 }
 
 // HanKerningCharType (character_property_data_generator.cc:143-167, han_kerning_char_type.h:17-44)
 // of the code unit at `index`: the listed quotes, dots, colon, semicolon and middles, then Ps and Pe,
 // fullwidth when in the CJK Symbols block or East_Asian_Width F.
-function getStaticCharType(text: string, index: number): Effects<{ "@state": "any" }, number> {   // PAPER: annotation
+function getStaticCharType(text: string, index: number): Effects<{ "@state": "any" }, number> {
   const c = text.charCodeAt(index)
   switch (c) {
     case 0x2018: case 0x201C: return OPEN_QUOTE
@@ -91,7 +91,7 @@ export type HanKerningFontData = {
 // centered. Canvas shapes a CJK symbol next to 中 as Han, so its right edge comes from `中c`
 // and its left edge from `c中`, where 中's ink covers neither. Curly quotes and U+FF1B are
 // words of their own in Canvas (NextWordEndIndex) and are measured alone.
-function getTypeFromBounds(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, c: number, hanWidth: number): Effects<{}, { advance: number; type: number }> {   // PAPER: annotation
+function getTypeFromBounds(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, c: number, hanWidth: number): Effects<{}, { advance: number; type: number }> {
   const s = String.fromCharCode(c)
   let advance: number
   let left: number
@@ -112,7 +112,7 @@ function getTypeFromBounds(ctx: CanvasRenderingContext2D | OffscreenCanvasRender
   return { advance, type }
 }
 
-function getTrim(data: HanKerningFontData, c: number, measurement: FontMeasurement): Effects<{ fields: "any" }, number> {   // PAPER: annotation
+function getTrim(data: HanKerningFontData, c: number, measurement: FontMeasurement): Effects<{ fields: "any" }, number> {
   let trim = data.trims.get(c)
   if (trim === undefined) {
     const one = String.fromCharCode(c)
@@ -124,7 +124,7 @@ function getTrim(data: HanKerningFontData, c: number, measurement: FontMeasureme
 
 // A group has one type only when its glyphs share the advance and the type (han_kerning.cc:88-135).
 /** @requires safeInteger(from) && safeInteger(to) && 0 <= from && from < to && to <= glyphs.length */
-function glyphGroup(glyphs: Dense<{ advance: number; type: number }[]>, from: number, to: number): Effects<{}, number> {   // PAPER: annotation
+function glyphGroup(glyphs: Dense<{ advance: number; type: number }[]>, from: number, to: number): Effects<{}, number> {
   const first = glyphs[from]!
   for (let i = from + 1; i < to; i++) {
     const g = glyphs[i]!
@@ -134,7 +134,7 @@ function glyphGroup(glyphs: Dense<{ advance: number; type: number }[]>, from: nu
 }
 
 // HanKerning::FontData (han_kerning.cc:400-535); null where the font that draws 「 has no halt.
-function getFontData(measurement: FontMeasurement): Effects<{ fields: "any" }, HanKerningFontData | null> {   // PAPER: annotation
+function getFontData(measurement: FontMeasurement): Effects<{ fields: "any" }, HanKerningFontData | null> {
   if (measurement.hanKerning !== undefined) return measurement.hanKerning
   const data: HanKerningFontData = { typeForDot: OTHER, typeForColon: OTHER, typeForSemicolon: OTHER, quoteFullwidth: false, trims: new Map() }
   if (getTrim(data, 0x300C, measurement) <= 1e-3) {
@@ -164,7 +164,7 @@ function getFontData(measurement: FontMeasurement): Effects<{ fields: "any" }, H
 }
 
 // HanKerning::GetCharType (han_kerning.cc:142-168).
-function getCharType(data: HanKerningFontData, text: string, index: number): Effects<{ "@state": "any" }, number> {   // PAPER: annotation
+function getCharType(data: HanKerningFontData, text: string, index: number): Effects<{ "@state": "any" }, number> {
   const type = getStaticCharType(text, index)
   switch (type) {
     case DOT: return data.typeForDot
@@ -178,7 +178,7 @@ function getCharType(data: HanKerningFontData, text: string, index: number): Eff
 
 // HanKerning::ShouldKern and ShouldKernLast (han_kerning.h:164-174): the halted character of
 // the pair (earlier, later), 1 for the later, -1 for the earlier, 0 for neither.
-function haltedSide(earlier: number, later: number): Effects<{}, number> {   // PAPER: annotation
+function haltedSide(earlier: number, later: number): Effects<{}, number> {
   if (later === OPEN && (earlier === OPEN || earlier === MIDDLE || earlier === CLOSE || earlier === OPEN_NARROW)) return 1
   if (earlier === CLOSE && (later === CLOSE || later === MIDDLE || later === CLOSE_NARROW)) return -1
   return 0
@@ -188,7 +188,7 @@ function haltedSide(earlier: number, later: number): Effects<{}, number> {   // 
 // HanKerning types. Canvas starts a word where exactly one of two such characters is a CJK
 // symbol (NextWordEndIndex, plain_text_node.cc:93-155): curly quotes, U+00B7, U+2027, U+FF1B
 // and the narrow brackets aren't.
-function isCanvasCjkSymbol(c: number): Effects<{}, boolean> {   // PAPER: annotation
+function isCanvasCjkSymbol(c: number): Effects<{}, boolean> {
   return (c >= 0x3000 && c <= 0x30FF) || (c >= 0xFE30 && c <= 0xFE6F) || (c >= 0xFF00 && c <= 0xFFEF && c !== 0xFF1B)
 }
 
@@ -214,7 +214,7 @@ export type HanKerningTrims = {
 // (HanKerning::AppendFontFeatures, han_kerning.cc:242-243, 266-273, 288-294, 314-319), so a pair
 // of marks an item start splits halts as in one text, each mark by its own item's font.
 /** @requires safeInteger(idx) && 0 <= idx && idx < trims.length */
-function addWidthTrim(trims: Dense<number[]>, idx: number, trim: number): Effects<{ "trims[#]": "any" }, void> {   // PAPER: workaround (nested-closure-effect): top-level helper because nested closure capturing trim array fails stated Effects check
+function addWidthTrim(trims: Dense<number[]>, idx: number, trim: number): Effects<{ "trims[#]": "any" }, void> {   // REFACTOR (nested-closure-effect): top-level helper because nested closure capturing trim array fails stated Effects check
   trims[idx] = trims[idx]! + trim
 }
 
@@ -223,8 +223,8 @@ function addWidthTrim(trims: Dense<number[]>, idx: number, trim: number): Effect
  *  @ensures result.lineStartExtras === null || to - from <= result.lineStartExtras.length
  *  @ensures result.lineEndTrims === null || to - from <= result.lineEndTrims.length
  *  @ensures result.overflowLineEndTrims === null || to - from <= result.overflowLineEndTrims.length */
-export function getHanKerningTrims(measurement: FontMeasurement, analysis: TextAnalysis, from: number, to: number): Effects<{ fields: "any"; "@state": "any" }, HanKerningTrims> {   // PAPER: annotation
-  // PAPER: workaround (fresh-object-field-framing): four locals instead of `out` object because `fields: "any"` calls clobber `out.*` length invariants and `out.widthTrims` loses fresh-local provenance for stated Effects check
+export function getHanKerningTrims(measurement: FontMeasurement, analysis: TextAnalysis, from: number, to: number): Effects<{ fields: "any"; "@state": "any" }, HanKerningTrims> {
+  // REFACTOR (fresh-object-field-framing): four locals instead of `out` object because `fields: "any"` calls clobber `out.*` length invariants and `out.widthTrims` loses fresh-local provenance for stated Effects check
   let widthTrims: Dense<number[]> | null = null
   let lineStartExtras: Dense<number[]> | null = null
   let lineEndTrims: Dense<number[]> | null = null

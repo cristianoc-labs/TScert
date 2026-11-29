@@ -1,4 +1,4 @@
-// PAPER: the verifier's declarations at the version whose `Modifies` bound admits "extend", which the instances write.
+// The verifier's declarations whose `Modifies` bound admits "extend", which the instances write.
 // The verifier's own declarations a program writes. The parser recognizes
 // each by its declaration here, which TypeScript binds the name to, never by
 // its spelling.

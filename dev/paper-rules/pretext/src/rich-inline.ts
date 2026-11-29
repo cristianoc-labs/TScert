@@ -290,7 +290,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
     padItemSegments(itemSegments, onlyIndex, 0, null)
     padItemSegments(itemSegments, itemCount, singleSegCount, null)
     const data = prepareSingleSegments(analysis, singleSegCount, only.font, readLetterSpacing(only.letterSpacing, profile), profile, language)
-    // PAPER: workaround (optional-field guarded discharge): split on data.items === undefined before constructing the handle so SinglePass discharges `data.items !== undefined || onlyItem >= 0`
+    // REFACTOR (optional-field guarded discharge): split on data.items === undefined before constructing the handle so SinglePass discharges `data.items !== undefined || onlyItem >= 0`
     if (data.items === undefined) {
       return findWholeLine({
         data, onlyItem: onlyIndex, wholeWidth: null, wholeStart: 0, wholeEnd: 0, itemSegments, segmentItems: null, gapSegments: null, plainWidths: false,
@@ -331,7 +331,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
   let spacingsDiffer = false
   // Whether an item may make a line narrower: under a negative letter spacing or extraWidth.
   let mayNarrow = false
-  // PAPER: workaround (coarse-effect framing in loop): pre-measure atomic items before the main loop because measureAtomicItem calls analyzeText (coarse effects)
+  // REFACTOR (coarse-effect framing in loop): pre-measure atomic items before the main loop because measureAtomicItem calls analyzeText (coarse effects)
   let atomicMeasures: Dense<(AtomicMeasure | null)[]> | null = null
   /** @invariant safeInteger(padded) && 0 <= padded && paddedItems.length === padded && safeInteger(index) && 0 <= index && index <= items.length && 0 < items.length && starts.length === index && atomic.length === index && items !== starts && items !== atomic && starts !== atomic && paddedItems !== items && paddedItems !== starts && paddedItems !== atomic
    *  @invariant atomicMeasures === null || atomicMeasures.length === items.length && atomicMeasures !== items && atomicMeasures !== starts && atomicMeasures !== atomic && atomicMeasures !== paddedItems */
@@ -386,7 +386,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
   const segments: Dense<string[]> = []
   const sourceStarts: Dense<number[]> = []
   const sourceEnds: Dense<number[]> = []
-  // PAPER: workaround (sparse arrays / Map conversion): collect sparse sourceUnits in Map and materialize after the main loop
+  // REFACTOR (sparse arrays / Map conversion): collect sparse sourceUnits in Map and materialize after the main loop
   const sourceUnitsMap = new Map<number, Dense<number[]>>()
   let hasSourceUnits = false
   const itemSegments: Dense<number[]> = []
@@ -396,7 +396,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
   // Firefox 156 and Safari 27 prepare CJK styled paragraphs again up to 8% faster with the lists
   // made whole than with each filled by a call and a push a segment (RESEARCH.md, Keeping Work
   // Bounded, JavaScript Engines, under A paragraph's sparse lists made whole).
-  // PAPER: workaround (sparse arrays / Map conversion): collect sparse breakableLineStartExtras in Map and validate/materialize after the main loop so sparse writes do not clobber breakableFitAdvances invariants
+  // REFACTOR (sparse arrays / Map conversion): collect sparse breakableLineStartExtras in Map and validate/materialize after the main loop so sparse writes do not clobber breakableFitAdvances invariants
   const breakableLineStartExtrasMap = new Map<number, number[]>()
   let hasBreakableLineStartExtras = false
   let lineStartExtras: Dense<number[]> | null = null
@@ -449,7 +449,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
    *  @invariant discretionaryHyphenContexts === null || flags.length <= discretionaryHyphenContexts.length && discretionaryHyphenContexts !== widths && discretionaryHyphenContexts !== breakableFitAdvances && discretionaryHyphenContexts !== itemSegments
    *  @invariant insideExtras === null || flags.length <= insideExtras.length && insideExtras !== widths && insideExtras !== itemSegments && insideExtras !== breakableFitAdvances
    *  @invariant fillExtras === null || flags.length <= fillExtras.length && fillExtras !== widths && fillExtras !== itemSegments && fillExtras !== breakableFitAdvances
-   *  @invariant forall i in breakableFitAdvances: breakableFitAdvances[i] === null || 1 <= breakableFitAdvances[i].length */   // PAPER: annotation
+   *  @invariant forall i in breakableFitAdvances: breakableFitAdvances[i] === null || 1 <= breakableFitAdvances[i].length */
   for (let from: SafeInt = 0; from < count;) {
     // The item this segment starts in, and the segments that start in it.
     const offset = segSourceStarts[from]!
@@ -461,7 +461,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
 
     const measuredAtomic = atomicMeasures !== null ? (atomicMeasures[index] ?? null) : null
     if (measuredAtomic !== null || item.text === undefined) {
-      // PAPER: workaround (Linear.elimSteps cap of 64): advance `from` before itemStart/widths.push/segs++ so projecting out old `from` stays under 64 pairs and preserves `segs + (count - from) <= flags.length`
+      // REFACTOR (Linear.elimSteps cap of 64): advance `from` before itemStart/widths.push/segs++ so projecting out old `from` stays under 64 pairs and preserves `segs + (count - from) <= flags.length`
       from = to
       // One object: a box's width, or the width of the item's text on a line of its own, laid out
       // in normal white space, as a chip's box with `white-space: nowrap` collapses its own, plus
@@ -500,7 +500,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
     if (to === from + 1 && (analysis.flags[from]! & KIND_BITS) === SPACE && analysis.texts[from] === ' ') {
       const spaceFlags = analysis.flags[from]!
       const spaceWidth = getSpaceWidth(getFontMeasurement(item.font, language, letterSpacing !== 0)) + (spacingsDiffer ? letterSpacing : 0)
-      // PAPER: workaround (Linear.elimSteps cap of 64): advance `from` and push arrays before `segs++` and `itemStart` so projecting out old `from`/`segs` stays under 64 pairs
+      // REFACTOR (Linear.elimSteps cap of 64): advance `from` and push arrays before `segs++` and `itemStart` so projecting out old `from`/`segs` stays under 64 pairs
       from = to
       // An item of only collapsible white space, as between two styled words: its one space, as
       // measureAnalysis() measures one.
@@ -633,7 +633,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
      *  @invariant discretionaryHyphenContexts === null || flags.length <= discretionaryHyphenContexts.length && discretionaryHyphenContexts !== widths && discretionaryHyphenContexts !== breakableFitAdvances && discretionaryHyphenContexts !== itemSegments
      *  @invariant insideExtras === null || flags.length <= insideExtras.length && insideExtras !== widths && insideExtras !== itemSegments && insideExtras !== breakableFitAdvances
      *  @invariant fillExtras === null || flags.length <= fillExtras.length && fillExtras !== widths && fillExtras !== itemSegments && fillExtras !== breakableFitAdvances
-     *  @invariant forall k in breakableFitAdvances: breakableFitAdvances[k] === null || 1 <= breakableFitAdvances[k].length */   // PAPER: annotation
+     *  @invariant forall k in breakableFitAdvances: breakableFitAdvances[k] === null || 1 <= breakableFitAdvances[k].length */
     for (let i = from; i < to; i++) {
       const s = i - from
       const at = itemAt + s
@@ -761,7 +761,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
         fillExtras[at] = extraWidth
       }
     }
-    // PAPER: workaround (dense-write ordering): update item font tables after the inner loop to keep sub field facts intact across inner loop
+    // REFACTOR (dense-write ordering): update item font tables after the inner loop to keep sub field facts intact across inner loop
     if (readsItemFonts) {
       // The gap before the hyphen is the letter spacing after the grapheme before it.
       const hw = spacingsDiffer ? sub.discretionaryHyphenWidth - letterSpacing : sub.discretionaryHyphenWidth
@@ -798,7 +798,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
    *  @invariant discretionaryHyphenContexts === null || segmentCount <= discretionaryHyphenContexts.length && discretionaryHyphenContexts !== itemSegments
    *  @invariant insideExtras === null || segmentCount <= insideExtras.length && insideExtras !== itemSegments
    *  @invariant fillExtras === null || segmentCount <= fillExtras.length && fillExtras !== itemSegments
-   *  @invariant forall i in breakableFitAdvances: breakableFitAdvances[i] === null || 1 <= breakableFitAdvances[i].length */   // PAPER: annotation
+   *  @invariant forall i in breakableFitAdvances: breakableFitAdvances[i] === null || 1 <= breakableFitAdvances[i].length */
   for (let index = 0; index < items.length && !paddedOrObject; index++) {
     if (itemSegments[index] === itemSegments[index + 1]) continue
     if (onlyItem >= 0) {
@@ -836,7 +836,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
    *  @invariant discretionaryHyphenContexts === null || segmentCount <= discretionaryHyphenContexts.length && discretionaryHyphenContexts !== itemSegments
    *  @invariant insideExtras === null || segmentCount <= insideExtras.length && insideExtras !== itemSegments
    *  @invariant fillExtras === null || segmentCount <= fillExtras.length && fillExtras !== itemSegments
-   *  @invariant forall j in breakableFitAdvances: breakableFitAdvances[j] === null || 1 <= breakableFitAdvances[j].length */   // PAPER: annotation
+   *  @invariant forall j in breakableFitAdvances: breakableFitAdvances[j] === null || 1 <= breakableFitAdvances[j].length */
   for (let i = 0; i < segmentCount; i++) {
     if (doMarksReturnable && (segmentFlags[i]! & UNBROKEN) === 0) segmentFlags[i] = segmentFlags[i]! | RETURNABLE
     itemIndex = findItemIndex(itemSegments, itemIndex, i, items.length)
@@ -869,7 +869,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
    *  @invariant insideExtras === null || segmentCount <= insideExtras.length
    *  @invariant fillExtras === null || segmentCount <= fillExtras.length
    *  @invariant forall j in breakableFitAdvances: breakableFitAdvances[j] === null || 1 <= breakableFitAdvances[j].length
-   *  @invariant forall k < segIdx of segmentItems: safeInteger(segmentItems[k]) && 0 <= segmentItems[k] && segmentItems[k] + 1 < itemSegments.length */   // PAPER: annotation
+   *  @invariant forall k < segIdx of segmentItems: safeInteger(segmentItems[k]) && 0 <= segmentItems[k] && segmentItems[k] + 1 < itemSegments.length */
   while (segIdx < segmentCount) {
     segItemIdx = findItemIndex(itemSegments, segItemIdx, segIdx, items.length)
     const nextSeg: SafeInt = segIdx + 1
@@ -943,11 +943,11 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
 // a soft hyphen of that item: for one inside an earlier item Blink asks only that the line fit
 // (:4138-4158), and this leaves room for that item's hyphen (ENGINE_FOLLOWUPS.md, Rich-inline item
 // edges).
-// PAPER: workaround (SinglePass CFG scaling): extracted from prepareRichInline to keep CFG verification under 60s
+// REFACTOR (SinglePass CFG scaling): extracted from prepareRichInline to keep CFG verification under 60s
 /** @requires _itemSegments.length <= table.length + 1
  *  @requires forall k in segmentItems: safeInteger(segmentItems[k]) && 0 <= segmentItems[k] && segmentItems[k] + 1 < _itemSegments.length
  *  @ensures result.length === segmentItems.length */
-function buildSegmentNumbers(table: Dense<number[]>, _itemSegments: Dense<number[]>, segmentItems: Int32Array): Modifies<{}, Fresh<number[]>> {   // PAPER: annotation
+function buildSegmentNumbers(table: Dense<number[]>, _itemSegments: Dense<number[]>, segmentItems: Int32Array): Modifies<{}, Fresh<number[]>> {
   const out: number[] = []
   const n = segmentItems.length
   let i = 0
@@ -963,9 +963,9 @@ function buildSegmentNumbers(table: Dense<number[]>, _itemSegments: Dense<number
 /** @requires itemSegments.length <= hyphenWidths.length + 1
  *  @requires forall k in segmentItems: safeInteger(segmentItems[k]) && 0 <= segmentItems[k] && segmentItems[k] + 1 < itemSegments.length
  *  @ensures segmentItems.length < result.length */
-function getHyphenRooms(hyphenWidths: Dense<number[]>, itemSegments: Dense<number[]>, segmentItems: Int32Array): Modifies<{}, Fresh<number[]>> {   // PAPER: annotation
+function getHyphenRooms(hyphenWidths: Dense<number[]>, itemSegments: Dense<number[]>, segmentItems: Int32Array): Modifies<{}, Fresh<number[]>> {
   const rooms: number[] = []
-  // PAPER: workaround (push-argument ternary/call): split ternary and ?? missing() out of rooms.push(...) so SinglePass tracks rooms.length === i + 1
+  // REFACTOR (push-argument ternary/call): split ternary out of rooms.push(...) so SinglePass tracks rooms.length === i + 1
   const n = segmentItems.length
   let i = 0
   /** @invariant safeInteger(i) && safeInteger(n) && 0 <= i && i <= n && n === segmentItems.length && rooms.length === i && itemSegments.length <= hyphenWidths.length + 1
@@ -985,7 +985,7 @@ function getHyphenRooms(hyphenWidths: Dense<number[]>, itemSegments: Dense<numbe
 // A soft hyphen, as a segment of any kind: Gecko drops soft hyphens from a text frame's text
 // (IsDiscardable, nsTextFrameUtils.cpp:32-49).
 /** @requires safeInteger(i) && 0 <= i && i < segmentFlags.length && segmentFlags.length === segments.length */
-function isSoftHyphenSegment(segmentFlags: Uint8Array, segments: readonly string[], i: number): Modifies<{}, boolean> {   // PAPER: annotation
+function isSoftHyphenSegment(segmentFlags: Uint8Array, segments: readonly string[], i: number): Modifies<{}, boolean> {
   const kind = segmentFlags[i]! & KIND_BITS
   return kind === SOFT_HYPHEN || ((kind === ZERO_WIDTH_BREAK || kind === ZERO_WIDTH_GLUE) && segments[i]!.charCodeAt(0) === 0x00AD)
 }
@@ -1041,9 +1041,9 @@ function setEmptyObjectFacts(
   segmentItems: Int32Array,
   source: string,
   starts: Dense<number[]>,
-): Effects<{}, EmptyObjectFacts> {   // PAPER: annotation
+): Effects<{}, EmptyObjectFacts> {
   const count = segmentFlags.length
-  // PAPER: workaround (Fresh return effect erasure): Fresh<Dense<number[]>> from zeros(count) is not erased as local allocation in Effects postcondition check
+  // REFACTOR (Fresh return effect erasure): Fresh<Dense<number[]>> from zeros(count) is not erased as local allocation in Effects postcondition check
   const spaces: Dense<number[]> = []
   /** @invariant safeInteger(i) && safeInteger(count) && 0 <= i && i <= count && spaces.length === i */
   for (let i = 0; i < count; i++) spaces.push(0)
@@ -1127,7 +1127,7 @@ function setEmptyObjectFacts(
 // measured and left out (RESEARCH.md, Decisions Log, 2026-10-09, a loop of its own for the count
 // of lines).
 function findWholeLine(flow: InternalPreparedRichInline): InternalPreparedRichInline {
-  // PAPER: the visitor's instance
+  // the visitor's effect instance
   const lineCount = walkPreparedLinesRaw<{ "flow.wholeWidth": "any"; "flow.wholeStart": "any"; "flow.wholeEnd": "any" }>(flow.data, Number.POSITIVE_INFINITY, (width, startSegmentIndex, _startGraphemeIndex, endSegmentIndex) => {
     flow.wholeWidth = width
     flow.wholeStart = startSegmentIndex
@@ -1172,7 +1172,7 @@ function narrowsLine(data: PreparedSegments, itemSegments: Dense<number[]>): Eff
 // width and walked under it, where the walkers can end a line that the whole fit takes
 // (findWholeLine; RESEARCH.md, Decisions Log, 2026-10-09, rich inline's width).
 /** @ensures result === null || (safeInteger(flow.wholeStart) && flow.wholeStart < flow.data.widths.length) */
-function fitsWhole(flow: InternalPreparedRichInline, maxWidth: number): Effects<{ "@state": "any" }, number | null> {   // PAPER: annotation
+function fitsWhole(flow: InternalPreparedRichInline, maxWidth: number): Effects<{ "@state": "any" }, number | null> {
   return flow.wholeWidth !== null && flow.wholeWidth <= maxWidth + getEngineProfile().lineFitEpsilon ? flow.wholeWidth : null
 }
 
@@ -1183,7 +1183,7 @@ type AtomicMeasure = {
   textEnd: number
 }
 
-// PAPER: workaround (sparse arrays / Map conversion): materialize and validate breakableLineStartExtrasMap after the main loop
+// REFACTOR (sparse arrays / Map conversion): materialize and validate breakableLineStartExtrasMap after the main loop
 /** @requires safeInteger(segmentCount) && 0 <= segmentCount && breakableFitAdvances.length === segmentCount
  *  @ensures result.length === segmentCount
  *  @ensures forall k in breakableFitAdvances: breakableFitAdvances[k] === null || result[k] === null || breakableFitAdvances[k].length <= result[k].length */
@@ -1191,7 +1191,7 @@ function checkBreakableLineStartExtras(
   breakableFitAdvances: Dense<(number[] | null)[]>,
   extras: Map<number, number[]>,
   segmentCount: number,
-): Effects<{}, Dense<(number[] | null)[]>> {   // PAPER: annotation
+): Effects<{}, Dense<(number[] | null)[]>> {
   const res: Dense<(number[] | null)[]> = new Array<number[] | null>(segmentCount).fill(null)
   /** @invariant safeInteger(i) && safeInteger(segmentCount) && 0 <= i && i <= segmentCount && breakableFitAdvances.length === segmentCount && res.length === segmentCount && res !== breakableFitAdvances
    *  @invariant forall k in breakableFitAdvances: breakableFitAdvances[k] === null || res[k] === null || breakableFitAdvances[k].length <= res[k].length */
@@ -1207,10 +1207,10 @@ function checkBreakableLineStartExtras(
   return res
 }
 
-// PAPER: workaround (sparse arrays / Map conversion): materialize sourceUnitsMap after the main loop
+// REFACTOR (sparse arrays / Map conversion): materialize sourceUnitsMap after the main loop
 /** @requires safeInteger(count) && 0 <= count
  *  @ensures result.length === count */
-function materializeIndexedMap(map: Map<number, Dense<number[]>>, count: number): Effects<{}, Dense<(Dense<number[]> | null)[]>> {   // PAPER: annotation
+function materializeIndexedMap(map: Map<number, Dense<number[]>>, count: number): Effects<{}, Dense<(Dense<number[]> | null)[]>> {
   const out: Dense<(Dense<number[]> | null)[]> = []
   /** @invariant safeInteger(i) && safeInteger(count) && 0 <= i && i <= count && out.length === i */
   for (let i = 0; i < count; i++) out.push(map.get(i) ?? null)
@@ -1228,10 +1228,10 @@ function prepareSingleSegments(
   letterSpacing: number,
   profile: EngineProfile,
   language: string | null,
-): Effects<{ fields: "any"; views: "grow"; "@state": "any" }, PreparedSegments> {   // PAPER: annotation
+): Effects<{ fields: "any"; views: "grow"; "@state": "any" }, PreparedSegments> {
   const segments = analysis.texts
   const prepared = prepareSingleLineData(analysis, count, font, letterSpacing, profile, language, true)
-  // PAPER: workaround (object-literal field-read links): bind prepared.* to locals before constructing PreparedSegments instead of `{ ...measured, segments }`
+  // REFACTOR (object-literal field-read links): bind prepared.* to locals before constructing PreparedSegments instead of `{ ...measured, segments }`
   const widths = prepared.widths
   const segmentFlags = prepared.segmentFlags
   const breakableFitAdvances = prepared.breakableFitAdvances
@@ -1271,10 +1271,10 @@ function prepareSingleLineData(
   profile: EngineProfile,
   language: string | null,
   overflowBreaks: boolean,
-): Effects<{ fields: "any"; views: "grow"; "@state": "any" }, PreparedLineData> {   // PAPER: annotation
+): Effects<{ fields: "any"; views: "grow"; "@state": "any" }, PreparedLineData> {
   const from = 0
   const prepared = measureAnalysis(analysis, from, count, font, null, letterSpacing, profile, language, overflowBreaks, null, 0)
-  // PAPER: workaround (object-literal field-read links): bind prepared.* to locals before constructing PreparedLineData so SinglePass transfers field invariants
+  // REFACTOR (object-literal field-read links): bind prepared.* to locals before constructing PreparedLineData so SinglePass transfers field invariants
   const widths = prepared.widths
   const segmentFlags = prepared.segmentFlags
   const breakableFitAdvances = prepared.breakableFitAdvances
@@ -1301,7 +1301,7 @@ function prepareSingleLineData(
   }
 }
 
-function measureAtomicItem(item: RichInlineItem, profile: EngineProfile, wordBreak: WordBreakMode, language: string | null): Effects<{ fields: "any"; views: "grow"; "@state": "any" }, AtomicMeasure> {   // PAPER: annotation
+function measureAtomicItem(item: RichInlineItem, profile: EngineProfile, wordBreak: WordBreakMode, language: string | null): Effects<{ fields: "any"; views: "grow"; "@state": "any" }, AtomicMeasure> {
   let width = 0
   let text = ''
   let textStart = 0
@@ -1327,10 +1327,10 @@ function measureAtomicItem(item: RichInlineItem, profile: EngineProfile, wordBre
   return { width, text, textStart, textEnd }
 }
 
-// PAPER: workaround (SinglePass CFG scaling): nested loops extracted from prepareRichInline to keep CFG verification under 60s
+// REFACTOR (SinglePass CFG scaling): nested loops extracted from prepareRichInline to keep CFG verification under 60s
 /** @requires safeInteger(index) && safeInteger(limit) && 0 <= index && index < limit && limit <= starts.length
  *  @ensures safeInteger(result) && index <= result && result < limit */
-function findItemIndex(starts: Dense<number[]>, index: number, offset: number, limit: number): Effects<{}, number> {   // PAPER: annotation
+function findItemIndex(starts: Dense<number[]>, index: number, offset: number, limit: number): Effects<{}, number> {
   let i = index
   /** @invariant safeInteger(i) && safeInteger(index) && safeInteger(limit) && 0 <= index && index <= i && i < limit && limit <= starts.length */
   while (i < limit - 1 && starts[i + 1]! <= offset) i++
@@ -1346,7 +1346,7 @@ type NormalizedSegments = {
 /** @requires safeInteger(index) && safeInteger(value) && 0 <= index && 0 <= value && itemSegments.length <= index + 1
  *  @ensures itemSegments.length === index + 1
  *  @ensures bound === null || result.itemSegments.length === index + 1 && result.segments.length === value */
-function padItemSegments(itemSegments: Dense<number[]>, index: number, value: number, bound: Dense<string[]> | null): Effects<{ "itemSegments[*]": "extend" }, NormalizedSegments> {   // PAPER: annotation
+function padItemSegments(itemSegments: Dense<number[]>, index: number, value: number, bound: Dense<string[]> | null): Effects<{ "itemSegments[*]": "extend" }, NormalizedSegments> {
   /** @invariant safeInteger(index) && safeInteger(value) && 0 <= index && 0 <= value && itemSegments.length <= index + 1 */
   while (itemSegments.length <= index) itemSegments.push(value)
   if (bound === null) {
@@ -1371,7 +1371,7 @@ function padItemSegments(itemSegments: Dense<number[]>, index: number, value: nu
 
 /** @requires safeInteger(from) && safeInteger(count) && 0 <= from && from < count && count <= analysis.starts.length
  *  @ensures safeInteger(result) && from < result && result <= count */
-function findItemEnd(analysis: TextAnalysis, offsets: Int32Array, from: number, count: number, itemEnd: number): Effects<{}, number> {   // PAPER: annotation
+function findItemEnd(analysis: TextAnalysis, offsets: Int32Array, from: number, count: number, itemEnd: number): Effects<{}, number> {
   let to = from + 1
   /** @invariant safeInteger(from) && safeInteger(to) && safeInteger(count) && 0 <= from && from < to && to <= count && count <= analysis.starts.length */
   while (to < count) {
@@ -1384,7 +1384,7 @@ function findItemEnd(analysis: TextAnalysis, offsets: Int32Array, from: number, 
 
 /** @requires safeInteger(from) && safeInteger(to) && 0 <= from && from <= to && to <= flags.length
  *  @ensures safeInteger(result) && from <= result && result <= to */
-function findFirstContent(flags: number[], from: number, to: number): Effects<{}, number> {   // PAPER: annotation
+function findFirstContent(flags: number[], from: number, to: number): Effects<{}, number> {
   let first = from
   /** @invariant safeInteger(from) && safeInteger(first) && safeInteger(to) && 0 <= from && from <= first && first <= to && to <= flags.length */
   while (first < to && ((flags[first]! & KIND_BITS) === SOFT_HYPHEN || (first === from && (flags[from]! & KIND_BITS) === SPACE))) first++
@@ -1393,7 +1393,7 @@ function findFirstContent(flags: number[], from: number, to: number): Effects<{}
 
 /** @requires safeInteger(spaces) && 1 <= spaces
  *  @ensures 1 <= result.length && result.length === spaces */
-function equalAdvances(width: number, spaces: number): Effects<{}, number[]> {   // PAPER: annotation
+function equalAdvances(width: number, spaces: number): Effects<{}, number[]> {
   const advances: number[] = []
   let g = 0
   /** @invariant safeInteger(g) && safeInteger(spaces) && 0 <= g && g <= spaces && 1 <= spaces && advances.length === g */
@@ -1403,7 +1403,7 @@ function equalAdvances(width: number, spaces: number): Effects<{}, number[]> {  
 
 /** @requires 1 <= advances.length
  *  @ensures 1 <= result.length && result.length === advances.length */
-function adjustRichAdvances(advances: number[], spaced: boolean, holdsExtra: boolean, letterSpacing: number, extraWidth: number): Effects<{}, Dense<number[]>> {   // PAPER: annotation
+function adjustRichAdvances(advances: number[], spaced: boolean, holdsExtra: boolean, letterSpacing: number, extraWidth: number): Effects<{}, Dense<number[]>> {
   const len = advances.length
   const copy: Dense<number[]> = []
   let g = 0
@@ -1415,7 +1415,7 @@ function adjustRichAdvances(advances: number[], spaced: boolean, holdsExtra: boo
   return copy
 }
 
-function trimTextEnd(offsets: Int32Array, textEnd: number, itemEnd: number): Effects<{}, number> {   // PAPER: annotation
+function trimTextEnd(offsets: Int32Array, textEnd: number, itemEnd: number): Effects<{}, number> {
   let end = textEnd
   if (!Number.isSafeInteger(end) || end < 0 || end > offsets.length) return end
   /** @invariant safeInteger(end) && 0 <= end && end <= offsets.length */
@@ -1423,10 +1423,10 @@ function trimTextEnd(offsets: Int32Array, textEnd: number, itemEnd: number): Eff
   return end
 }
 
-// PAPER: workaround (slice length / confined cache): delegate to zeros(count) instead of ZEROS.slice(0, count) so SinglePass proves result.length === count
+// REFACTOR (slice length / confined cache): delegate to zeros(count) instead of ZEROS.slice(0, count) so SinglePass proves result.length === count
 /** @requires safeInteger(count) && 0 <= count
  *  @ensures result.length === count */
-function zeroList(count: number): Modifies<{}, Fresh<Dense<number[]>>> {   // PAPER: annotation
+function zeroList(count: number): Modifies<{}, Fresh<Dense<number[]>>> {
   return zeros(count)
 }
 
@@ -1450,7 +1450,7 @@ function zeroList(count: number): Modifies<{}, Fresh<Dense<number[]>>> {   // PA
 // edge too of an item of white space that ends there. Gecko fits a frame's whole width, its
 // cloned end edge too (CanPlaceFrame, nsLineLayout.cpp:1217-1270).
 /** @requires safeInteger(from) && safeInteger(to) && 0 <= from && from < to && to <= flags.length */
-function getOpeningFit(flags: number[], from: number, to: number, extraWidth: number, afterTextSpaces: boolean, profile: EngineProfile): Effects<{}, number> {   // PAPER: annotation
+function getOpeningFit(flags: number[], from: number, to: number, extraWidth: number, afterTextSpaces: boolean, profile: EngineProfile): Effects<{}, number> {
   const fit = profile.paddedOpeningFit
   const firstKind = flags[from]! & KIND_BITS
   const opensWithWhiteSpace = firstKind === PRESERVED_SPACE || (firstKind === TAB && profile.hangTabs)
@@ -1473,7 +1473,7 @@ function getOpeningFit(flags: number[], from: number, to: number, extraWidth: nu
 /** @requires safeInteger(i) && 0 <= i && i < flow.data.widths.length
  *  @requires safeInteger(from) && 0 <= from && flow.data.breakableFitAdvances[i] !== null && from < flow.data.breakableFitAdvances[i].length
  *  @requires safeInteger(to) && (to < 0 || (flow.data.breakableFitAdvances[i] !== null && to <= flow.data.breakableFitAdvances[i].length)) */
-function getPartWidth(flow: InternalPreparedRichInline, i: number, from: number, to: number, startsLine: boolean): Effects<{}, number> {   // PAPER: annotation
+function getPartWidth(flow: InternalPreparedRichInline, i: number, from: number, to: number, startsLine: boolean): Effects<{}, number> {
   const { breakableFitAdvances, breakableLineStartExtras, letterSpacing } = flow.data
   const fitAdvances: number[] = breakableFitAdvances[i]!
   const len = fitAdvances.length
@@ -1510,7 +1510,7 @@ function createOnlyItemLine(
   startGraphemeIndex: number,
   endSegmentIndex: number,
   endGraphemeIndex: number,
-): Modifies<{}, RichInlineLineRange> {   // PAPER: annotation
+): Modifies<{}, RichInlineLineRange> {
   const { onlyItem } = flow
   const ended = endSegmentIndex >= flow.data.widths.length
   return {
@@ -1558,7 +1558,7 @@ function createLine(
   startGraphemeIndex: number,
   endSegmentIndex: number,
   endGraphemeIndex: number,
-): Effects<{ "@state": "any" }, RichInlineLineRange> {   // PAPER: annotation
+): Effects<{ "@state": "any" }, RichInlineLineRange> {
   const { data, itemSegments } = flow
   const { widths, segmentFlags, lineStartExtras, letterSpacing } = data
   const items = data.items!
@@ -1592,7 +1592,7 @@ function createLine(
   let occupiedWidth = 0
   let to = startSegmentIndex
   if (bare) {
-    /** @invariant safeInteger(i) && safeInteger(lastSegmentIndex) && 0 <= i && i <= lastSegmentIndex + 1 && lastSegmentIndex < widths.length && gapSegments.length === widths.length && widths !== fragments && itemSegments !== fragments */   // PAPER: annotation
+    /** @invariant safeInteger(i) && safeInteger(lastSegmentIndex) && 0 <= i && i <= lastSegmentIndex + 1 && lastSegmentIndex < widths.length && gapSegments.length === widths.length && widths !== fragments && itemSegments !== fragments */
     for (let i = startSegmentIndex; i <= lastSegmentIndex; i++) {
       if (i === to) {
         if (fragment !== null) fragment.occupiedWidth = occupiedWidth
@@ -1620,7 +1620,7 @@ function createLine(
       lineW += widths[i]!
     }
   } else {
-    /** @invariant safeInteger(i) && safeInteger(lastSegmentIndex) && 0 <= i && i <= lastSegmentIndex + 1 && lastSegmentIndex < widths.length && data.segmentFlags.length === data.widths.length && gapSegments.length === widths.length && data.widths !== fragments && widths !== fragments && itemSegments !== fragments */   // PAPER: annotation
+    /** @invariant safeInteger(i) && safeInteger(lastSegmentIndex) && 0 <= i && i <= lastSegmentIndex + 1 && lastSegmentIndex < widths.length && data.segmentFlags.length === data.widths.length && gapSegments.length === widths.length && data.widths !== fragments && widths !== fragments && itemSegments !== fragments */
     for (let i = startSegmentIndex; i <= lastSegmentIndex; i++) {
       if (i === to) {
         if (fragment !== null) fragment.occupiedWidth = occupiedWidth
@@ -1716,18 +1716,17 @@ function createLine(
 }
 
 // The paragraph's segment a cursor names, or the segment count for one past the last item.
-/** @requires safeInteger(cursor.itemIndex) && 0 <= cursor.itemIndex */   // PAPER: annotation
+/** @requires safeInteger(cursor.itemIndex) && 0 <= cursor.itemIndex */
 function getSegmentIndex(flow: InternalPreparedRichInline, cursor: RichInlineCursor): Effects<{}, number> {
   const { itemSegments } = flow
-  return cursor.itemIndex < itemSegments.length ? itemSegments[cursor.itemIndex]! + cursor.segmentIndex : flow.data.widths.length   // PAPER: guard removed
+  return cursor.itemIndex < itemSegments.length ? itemSegments[cursor.itemIndex]! + cursor.segmentIndex : flow.data.widths.length
 }
 
 // Validates a caller-supplied RichInlineCursor at the public streaming API entry point (#365).
-// PAPER: annotation
 /** @ensures safeInteger(start.itemIndex) && 0 <= start.itemIndex
  *  @ensures safeInteger(start.segmentIndex) && 0 <= start.segmentIndex
  *  @ensures safeInteger(start.graphemeIndex) && 0 <= start.graphemeIndex */
-function validateRichInlineCursor(start: RichInlineCursor): Modifies<{}, void> {   // PAPER: annotation
+function validateRichInlineCursor(start: RichInlineCursor): Modifies<{}, void> {
   // boundary check (api): validates caller-supplied RichInlineCursor itemIndex at public streaming entry point (#365).
   if (!(Number.isSafeInteger(start.itemIndex) && 0 <= start.itemIndex)) failRange('cursor item index out of range')
   // boundary check (api): validates caller-supplied RichInlineCursor segmentIndex at public streaming entry point (#365).
@@ -1749,11 +1748,11 @@ export function layoutNextRichInlineLineRange(
     return flow.onlyItem >= 0 ? createOnlyItemLine(flow, wholeWidth, flow.wholeStart, 0, flow.wholeEnd, 0) : createLine(flow, wholeWidth, flow.wholeStart, 0, flow.wholeEnd, 0)
   }
   const lineEnd: LayoutCursor = { segmentIndex: getSegmentIndex(flow, start), graphemeIndex: start.graphemeIndex }
-  const segmentAtStart = lineEnd.segmentIndex   // PAPER: a local copy for the check
+  const segmentAtStart = lineEnd.segmentIndex   // REFACTOR (local-field-alias): bind lineEnd.segmentIndex to a local so static verification keeps its validated range across branches
   // boundary check (api): validates resolved RichInlineCursor segment index at public streaming entry point (#365).
   if (!(Number.isSafeInteger(segmentAtStart) && 0 <= segmentAtStart)) failRange('cursor segment index out of range')
-  const data = flow.data   // PAPER: the handle through a local
-  const breakableFitAdvances = data.breakableFitAdvances   // PAPER: keep array read link across branch
+  const data = flow.data   // REFACTOR (local-field-alias): bind flow.data to a local so static verification keeps its handle invariants across calls
+  const breakableFitAdvances = data.breakableFitAdvances   // REFACTOR (array-read-link): bind data.breakableFitAdvances to a local so static verification keeps its length link across the branch
   if (lineEnd.graphemeIndex > 0) {
     if (segmentAtStart >= data.widths.length || segmentAtStart >= breakableFitAdvances.length) return null
     const advances = breakableFitAdvances[segmentAtStart]
@@ -1763,7 +1762,7 @@ export function layoutNextRichInlineLineRange(
   if (!normalizePreparedLineStart(data, lineEnd)) return null
   const startSegmentIndex = lineEnd.segmentIndex
   const startGraphemeIndex = lineEnd.graphemeIndex
-  const width = stepPreparedLineGeometryFromStart(data, lineEnd, safeWidth)   // PAPER: the handle through a local
+  const width = stepPreparedLineGeometryFromStart(data, lineEnd, safeWidth)   // REFACTOR (local-field-alias): pass the local data handle so static verification keeps its invariants across the call
   if (width === null) return null
   return flow.onlyItem >= 0 ? createOnlyItemLine(flow, width, startSegmentIndex, startGraphemeIndex, lineEnd.segmentIndex, lineEnd.graphemeIndex)
     : createLine(flow, width, startSegmentIndex, startGraphemeIndex, lineEnd.segmentIndex, lineEnd.graphemeIndex)
@@ -1773,7 +1772,7 @@ export function layoutNextRichInlineLineRange(
 // at `itemStart`, from the offset in the paragraph's text each unit comes from, where they aren't
 // one stretch of it: Gecko removes a line feed between two ideographs, and white space after a bidi
 // control that follows white space. Else null.
-function getSourceUnits(offsets: Int32Array, from: number, to: number, itemStart: number): Effects<{}, Dense<number[]> | null> {   // PAPER: annotation
+function getSourceUnits(offsets: Int32Array, from: number, to: number, itemStart: number): Effects<{}, Dense<number[]> | null> {
   if (!(Number.isSafeInteger(from) && Number.isSafeInteger(to) && 0 <= from && from < to && to <= offsets.length)) return null
   if (offsets[to - 1]! - offsets[from]! === to - 1 - from) return null
   const units: Dense<number[]> = []
@@ -1803,7 +1802,7 @@ const textSources = new WeakMap<InternalPreparedRichInline, TextSources>()
 // Per segment of a paragraph that is one text's handle, where its text starts and ends in the
 // item's.
 /** @ensures result.sourceStarts.length === flow.data.widths.length && result.sourceEnds.length === flow.data.widths.length && flow.data.widths.length <= result.sourceUnits.length */
-function findSegmentSources(flow: InternalPreparedRichInline): Effects<{ "flow.sourceStarts": "any"; "flow.sourceEnds": "any"; "flow.sourceUnits": "any"; "@state": "any" }, TextSources> {   // PAPER: annotation
+function findSegmentSources(flow: InternalPreparedRichInline): Effects<{ "flow.sourceStarts": "any"; "flow.sourceEnds": "any"; "flow.sourceUnits": "any"; "@state": "any" }, TextSources> {
   const { segments } = flow.data
   const source = flow.text
   const scan = getEngineProfile().lineBreakScan
@@ -1813,7 +1812,7 @@ function findSegmentSources(flow: InternalPreparedRichInline): Effects<{ "flow.s
   const sourceEnds: Dense<number[]> = []
   const sourceUnits: Dense<(Dense<number[]> | null)[]> = []
   let srcPos = 0
-  /** @invariant safeInteger(i) && 0 <= i && i <= segments.length && sourceStarts.length === i && sourceEnds.length === i && sourceUnits.length === i && flow.data.segmentFlags.length === flow.data.widths.length && flow.data.segments.length === flow.data.widths.length && segments.length === flow.data.widths.length && flow.data.widths !== sourceStarts && flow.data.widths !== sourceEnds && flow.data.widths !== sourceUnits && flow.data.segments !== sourceStarts && flow.data.segments !== sourceEnds && flow.data.segments !== sourceUnits && segments !== sourceStarts && segments !== sourceEnds && segments !== sourceUnits && sourceStarts !== sourceEnds && sourceStarts !== sourceUnits && sourceEnds !== sourceUnits */   // PAPER: annotation
+  /** @invariant safeInteger(i) && 0 <= i && i <= segments.length && sourceStarts.length === i && sourceEnds.length === i && sourceUnits.length === i && flow.data.segmentFlags.length === flow.data.widths.length && flow.data.segments.length === flow.data.widths.length && segments.length === flow.data.widths.length && flow.data.widths !== sourceStarts && flow.data.widths !== sourceEnds && flow.data.widths !== sourceUnits && flow.data.segments !== sourceStarts && flow.data.segments !== sourceEnds && flow.data.segments !== sourceUnits && segments !== sourceStarts && segments !== sourceEnds && segments !== sourceUnits && sourceStarts !== sourceEnds && sourceStarts !== sourceUnits && sourceEnds !== sourceUnits */
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i]!
     if (seg.length === 0) {
@@ -1886,7 +1885,7 @@ export function materializeRichInlineLineRange(
 
   const segCount = data.widths.length
   /** @invariant safeInteger(segCount) && segCount === data.widths.length && prepared.data.segmentFlags.length === prepared.data.widths.length && data.segmentFlags.length === data.widths.length && data.segments.length === data.widths.length && sourceStarts.length === data.widths.length && sourceEnds.length === data.widths.length && data.widths !== fragments && data.segments !== fragments && prepared.data.widths !== fragments && itemSegments !== fragments && sourceStarts !== fragments && sourceEnds !== fragments && unitsTable !== fragments
-   *  @invariant hasSourceUnits === false || data.widths.length <= unitsTable.length */   // PAPER: annotation
+   *  @invariant hasSourceUnits === false || data.widths.length <= unitsTable.length */
   for (let i = 0; i < line.fragments.length; i++) {
     const fragment = line.fragments[i]!
     const itemIndex = fragment.itemIndex
@@ -1930,12 +1929,12 @@ export function materializeRichInlineLineRange(
   }
 }
 
-// PAPER: onLine's effect is the effect variable E: a caller states it as the instance, and
+// onLine's effect is the effect variable E: a caller states it as the instance, and
 // the bound requires it to keep every location the paragraph reaches and allows any other change.
 export function walkRichInlineLineRanges<E extends AtMost<{ "prepared.**": "keep"; else: "any" }>>(
   prepared: PreparedRichInline,
   maxWidth: number,
-  onLine: (line: RichInlineLineRange) => Modifies<E, void>,   // PAPER
+  onLine: (line: RichInlineLineRange) => Modifies<E, void>,
 ): number {
   const flow = getInternalPreparedRichInline(prepared)
   const safeWidth = Math.max(0, normalizeMaxWidth(maxWidth))
@@ -1944,7 +1943,7 @@ export function walkRichInlineLineRanges<E extends AtMost<{ "prepared.**": "keep
     onLine(flow.onlyItem >= 0 ? createOnlyItemLine(flow, wholeWidth, flow.wholeStart, 0, flow.wholeEnd, 0) : createLine(flow, wholeWidth, flow.wholeStart, 0, flow.wholeEnd, 0))
     return 1
   }
-  return walkPreparedLinesRaw<Join<E, { "@state": "any" }>>(flow.data, safeWidth, (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => {   // PAPER: forwards E with confined module state
+  return walkPreparedLinesRaw<Join<E, { "@state": "any" }>>(flow.data, safeWidth, (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => {   // forwards E with confined module state
     onLine(flow.onlyItem >= 0 ? createOnlyItemLine(flow, width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex)
       : createLine(flow, width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex))
   })

@@ -60,7 +60,7 @@ const CH_SHY = 0x00ad
 
 /** @requires safeInteger(a) && 0xd800 <= a && a <= 0xdbff && safeInteger(b) && 0xdc00 <= b && b <= 0xdfff
  *  @ensures safeInteger(result) && 0x10000 <= result && result <= 0x10ffff */
-function combine(a: number, b: number): Effects<{}, number> { return 0x10000 + ((a - 0xd800) << 10) + (b - 0xdc00) }   // PAPER: annotation
+function combine(a: number, b: number): Effects<{}, number> { return 0x10000 + ((a - 0xd800) << 10) + (b - 0xdc00) }
 
 // East_Asian_Width H (2), F (3) or W (5), and 0 for any other value, which the first East Asian
 // segment break test unpacks (isEastAsianSegmentBreak).
@@ -69,39 +69,39 @@ let eastAsianWidths: ClassTable | null = null
 // --- Character classes ---
 
 // nsUnicodeProperties.h:202-207, nsUnicodeProperties.cpp:130-138
-function isClusterExtender(cp: number): Effects<{ "@state": "any" }, boolean> {   // PAPER: annotation
+function isClusterExtender(cp: number): Effects<{ "@state": "any" }, boolean> {
   return cp >= 0x0300 && (hasProperty(cp, MARK) || cp === 0x200c || cp === 0x200d || (cp >= 0xff9e && cp <= 0xff9f) ||
     (cp >= 0x1f3fb && cp <= 0x1f3ff) || (cp >= 0xe0020 && cp <= 0xe007f))
 }
 
 // nsUnicodeProperties.h:211-214, nsUnicodeProperties.cpp:140-147
-function isClusterExtenderExcludingJoiners(cp: number): Effects<{ "@state": "any" }, boolean> {   // PAPER: annotation
+function isClusterExtenderExcludingJoiners(cp: number): Effects<{ "@state": "any" }, boolean> {
   return cp >= 0x0300 && (hasProperty(cp, MARK) || (cp >= 0xff9e && cp <= 0xff9f) || (cp >= 0x1f3fb && cp <= 0x1f3ff) ||
     (cp >= 0xe0020 && cp <= 0xe007f))
 }
 
 // UnicodeProperties.h:205-218
 /** @requires safeInteger(cp) && 0 <= cp && cp <= 0x10ffff */
-function isEastAsianWidthFHWExcludingEmoji(widths: ClassTable, cp: number): Effects<{ "@state": "any" }, boolean> {   // PAPER: annotation
+function isEastAsianWidthFHWExcludingEmoji(widths: ClassTable, cp: number): Effects<{ "@state": "any" }, boolean> {
   const width = getClass(widths, cp)
   return width === 2 || width === 3 || (width === 5 && !hasProperty(cp, EMOJI))
 }
 
 // nsUnicharUtils.cpp:500-504
 /** @requires safeInteger(cp) && 0 <= cp && cp <= 0x10ffff */
-function isSegmentBreakSkipChar(widths: ClassTable, cp: number): Effects<{ "@state": "any" }, boolean> {   // PAPER: annotation
+function isSegmentBreakSkipChar(widths: ClassTable, cp: number): Effects<{ "@state": "any" }, boolean> {
   return isEastAsianWidthFHWExcludingEmoji(widths, cp) && !hasProperty(cp, HANGUL) && cp !== 0x20a9
 }
 
 // nsUnicharUtils.cpp:506-527, with UnicodeProperties.h:187-199
 /** @requires safeInteger(cp) && 0 <= cp && cp <= 0x10ffff */
-function isEastAsianPunctuation(widths: ClassTable, cp: number): Effects<{ "@state": "any" }, boolean> {   // PAPER: annotation
+function isEastAsianPunctuation(widths: ClassTable, cp: number): Effects<{ "@state": "any" }, boolean> {
   return getClass(widths, cp) !== 0 && ((hasProperty(cp, PUNCTUATION) && cp !== 0x20a9) || cp === 0xff5e || cp === 0x3000)
 }
 
 // gfxFontGroup::IsInvalidChar(char16_t), gfxTextRun.h:975-992. Below U+0100 it answers as
 // IsInvalidChar(uint8_t), gfxTextRun.h:971-973.
-function isInvalidChar(ch: number): Effects<{}, boolean> {   // PAPER: annotation
+function isInvalidChar(ch: number): Effects<{}, boolean> {
   if (ch >= 0x20 && ch < 0x7f) return false
   if (ch <= 0x9f) return true
   return ((ch & 0xff00) === 0x2000 && (ch === 0x200b || ch === 0x2028 || ch === 0x2029 || ch === 0x2060)) ||
@@ -117,15 +117,15 @@ function isInvalidChar(ch: number): Effects<{}, boolean> {   // PAPER: annotatio
 type Transformed = { text: string, orig: Int32Array, skipped: Uint8Array, leftOut: Uint8Array | null, dropsBidiControl: boolean }
 
 // IsDiscardable, nsTextFrameUtils.cpp:32-49
-export function isDiscardable(ch: number, is8bit: boolean): Effects<{}, boolean> {   // PAPER: annotation
+export function isDiscardable(ch: number, is8bit: boolean): Effects<{}, boolean> {
   return ch === CH_SHY || (!is8bit && isBidiControl(ch))
 }
-function isSpaceOrTab(ch: number): Effects<{}, boolean> { return ch === 0x20 || ch === 0x09 }   // PAPER: annotation
+function isSpaceOrTab(ch: number): Effects<{}, boolean> { return ch === 0x20 || ch === 0x09 }
 // IsSpaceOrTabOrSegmentBreak, nsTextFrameUtils.cpp:51-57: a white-space run's white space, which a CR or FF isn't.
-export function isSpaceOrTabOrSegmentBreak(ch: number): Effects<{}, boolean> { return ch === 0x20 || ch === 0x09 || ch === 0x0a }   // PAPER: annotation
+export function isSpaceOrTabOrSegmentBreak(ch: number): Effects<{}, boolean> { return ch === 0x20 || ch === 0x09 || ch === 0x0a }
 
 // IsSpaceCombiningSequenceTail(const char16_t*, int32_t), nsTextFrameUtils.cpp:24-30, on code units.
-export function isSpaceCombiningSequenceTail(text: string, from: number): Effects<{ "@state": "any" }, boolean> {   // PAPER: annotation
+export function isSpaceCombiningSequenceTail(text: string, from: number): Effects<{ "@state": "any" }, boolean> {
   for (let i = from; i < text.length; i++) {
     const ch = text.charCodeAt(i)
     if (isClusterExtenderExcludingJoiners(ch)) return true
@@ -135,7 +135,7 @@ export function isSpaceCombiningSequenceTail(text: string, from: number): Effect
 }
 
 // aLangIsJapaneseOrChinese, nsTextFrameUtils.cpp:273-285, which takes only `-` after the subtag.
-export function isJapaneseOrChinese(language: string | null): Effects<{}, boolean> {   // PAPER: annotation
+export function isJapaneseOrChinese(language: string | null): Effects<{}, boolean> {
   if (language === null) return false
   const breakLanguage = getBreakLanguage(language)
   return (breakLanguage === 'ja' || breakLanguage === 'zh') && language.charCodeAt(2) !== 0x5f
@@ -145,7 +145,7 @@ export function isJapaneseOrChinese(language: string | null): Effects<{}, boolea
 // nsTextFrameUtils.cpp:120-150): the code points before and after it, past default-ignorable
 // ones, both segment-break skip characters, or on a `ja` or `zh` page either one East Asian
 // punctuation. Only an interior run qualifies.
-export function isEastAsianSegmentBreak(text: string, start: number, end: number, japaneseOrChinese: boolean): Effects<{ "@state": "any" }, boolean> {   // PAPER: annotation
+export function isEastAsianSegmentBreak(text: string, start: number, end: number, japaneseOrChinese: boolean): Effects<{ "@state": "any" }, boolean> {
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return false
   if (start <= 0 || start > text.length || end < 0 || end >= text.length) return false
   let cachedWidths = eastAsianWidths
@@ -194,7 +194,7 @@ export function isEastAsianSegmentBreak(text: string, start: number, end: number
 // ` this word` on a 55.15px line, and not of `see `, `\u00AD `, `this word`, whose text in one node
 // it fits.
 /** @ensures result.orig.length === result.text.length */
-function transformText(input: string, is8bit: boolean, preserveWhiteSpace: boolean, frameStarts: number[] | null): Effects<{ "@state": "any" }, Transformed> {   // PAPER: annotation
+function transformText(input: string, is8bit: boolean, preserveWhiteSpace: boolean, frameStarts: number[] | null): Effects<{ "@state": "any" }, Transformed> {
   const len = input.length
   // The source index of each kept unit.
   const orig = new Int32Array(len)
@@ -369,7 +369,7 @@ function transformText(input: string, is8bit: boolean, preserveWhiteSpace: boole
 }
 
 // IsTrimmableSpace, nsTextFrame.cpp:921-942, in normal white space.
-function isTrimmableSpace(source: string, pos: number, is8bit: boolean): Effects<{ "@state": "any" }, boolean> {   // PAPER: annotation
+function isTrimmableSpace(source: string, pos: number, is8bit: boolean): Effects<{ "@state": "any" }, boolean> {
   switch (source.charCodeAt(pos)) {
     case 0x20: case 0x1680: return is8bit || !isSpaceCombiningSequenceTail(source, pos + 1)
     case 0x0a: case 0x09: case 0x0d: case 0x0c: return true
@@ -378,7 +378,7 @@ function isTrimmableSpace(source: string, pos: number, is8bit: boolean): Effects
 }
 
 // HasCompressedLeadingWhitespace, nsTextFrame.cpp:2869-2887
-function hasCompressedLeadingWhitespace(source: string, skipped: Uint8Array, is8bit: boolean, preserveWhiteSpace: boolean): Effects<{ "@state": "any" }, boolean> {   // PAPER: annotation
+function hasCompressedLeadingWhitespace(source: string, skipped: Uint8Array, is8bit: boolean, preserveWhiteSpace: boolean): Effects<{ "@state": "any" }, boolean> {
   if (preserveWhiteSpace || skipped[0] === 0) return false
   for (let k = 0; k < source.length && skipped[k] === 1; k++) if (isTrimmableSpace(source, k, is8bit)) return true
   return false
@@ -392,7 +392,7 @@ function hasCompressedLeadingWhitespace(source: string, skipped: Uint8Array, is8
 type Glyphs = { clusterStart: Uint8Array, isSpace: Uint8Array }
 
 // CompressedGlyph::MakeComplex(false, true), gfxFont.cpp:716
-function extendCluster(g: Glyphs, i: number): Effects<{ "g.clusterStart[*]": "grow"; "g.clusterStart[#]": "any"; "g.isSpace[*]": "grow"; "g.isSpace[#]": "any" }, void> {   // PAPER: annotation
+function extendCluster(g: Glyphs, i: number): Effects<{ "g.clusterStart[*]": "grow"; "g.clusterStart[#]": "any"; "g.isSpace[*]": "grow"; "g.isSpace[#]": "any" }, void> {
   g.clusterStart[i] = 0
   g.isSpace[i] = 0
 }
@@ -403,7 +403,7 @@ function extendCluster(g: Glyphs, i: number): Effects<{ "g.clusterStart[*]": "gr
 // cluster, which the generator checks, and words hold neither, so a word of such units has a
 // cluster at every unit. `ends` has room for the word's clusters.
 /** @requires safeInteger(from) && safeInteger(to) && 0 <= from && from < to && to <= text.length && to - from <= ends.length */
-function setupClusterBoundaries(g: Glyphs, text: string, from: number, to: number, graphemeTable: GraphemeTable, ends: Int32Array): Effects<{ "g.clusterStart[*]": "grow"; "g.clusterStart[#]": "any"; "g.isSpace[*]": "grow"; "g.isSpace[#]": "any"; "ends[*]": "grow"; "ends[#]": "any"; "@state": "any" }, void> {   // PAPER: annotation
+function setupClusterBoundaries(g: Glyphs, text: string, from: number, to: number, graphemeTable: GraphemeTable, ends: Int32Array): Effects<{ "g.clusterStart[*]": "grow"; "g.clusterStart[#]": "any"; "g.isSpace[*]": "grow"; "g.isSpace[#]": "any"; "ends[*]": "grow"; "ends[#]": "any"; "@state": "any" }, void> {
   let ch0 = text.charCodeAt(from)
   if (to - from > 1) {
     const ch1 = text.charCodeAt(from + 1)
@@ -436,7 +436,7 @@ function setupClusterBoundaries(g: Glyphs, text: string, from: number, to: numbe
 // versions, so 8-bit text and 8-bit words take the char16_t path, at any word length (:3569-3577,
 // :3817-3821).
 /** @requires text.length <= ends.length */
-function splitAndInitTextRun(g: Glyphs, text: string, graphemeTable: GraphemeTable, ends: Int32Array): Effects<{ "g.clusterStart[*]": "grow"; "g.clusterStart[#]": "any"; "g.isSpace[*]": "grow"; "g.isSpace[#]": "any"; "ends[*]": "grow"; "ends[#]": "any"; "@state": "any" }, void> {   // PAPER: annotation
+function splitAndInitTextRun(g: Glyphs, text: string, graphemeTable: GraphemeTable, ends: Int32Array): Effects<{ "g.clusterStart[*]": "grow"; "g.clusterStart[#]": "any"; "g.isSpace[*]": "grow"; "g.isSpace[#]": "any"; "ends[*]": "grow"; "ends[#]": "any"; "@state": "any" }, void> {
   const end = text.length
   let wordStart = 0
   /** @invariant safeInteger(wordStart) && safeInteger(i) && safeInteger(end) && 0 <= wordStart && wordStart <= i && i <= end && end === text.length && end <= ends.length */
@@ -463,7 +463,7 @@ let lineData: LineData | null = null
 
 // The Line_Break value, with error value 0 above U+10FFFF.
 /** @requires classIndex.length === 4352 && safeInteger(c) && 0 <= c */
-function getLineBreakClass(classIndex: Uint16Array, classValues: Uint8Array, c: number): Effects<{}, number> {   // PAPER: annotation
+function getLineBreakClass(classIndex: Uint16Array, classValues: Uint8Array, c: number): Effects<{}, number> {
   return c > 0x10ffff ? 0 : getClassFrom(classIndex, classValues, c)
 }
 
@@ -476,7 +476,7 @@ const BREAK = 253, NO_MATCH = 254, KEEP = 255, INTERMEDIATE = 120
 // LanguageIteratorUtf16 (complex/language.rs:17-45, 78-102) reads single code units: Thai, Lao,
 // Burmese, Khmer, or 0 for Unknown, and Chinese and Japanese, for which the LSTM segmenter has no
 // model (complex/mod.rs:161-180).
-function getComplexLanguage(u: number): Effects<{}, number> {   // PAPER: annotation
+function getComplexLanguage(u: number): Effects<{}, number> {
   if (u >= 0xe01 && u <= 0xe7f) return 1
   if (u >= 0xe80 && u <= 0xeff) return 2
   if ((u >= 0x1000 && u <= 0x109f) || (u >= 0xa9e0 && u <= 0xa9ff) || (u >= 0xaa60 && u <= 0xaa7f)) return 3
@@ -487,7 +487,7 @@ function getComplexLanguage(u: number): Effects<{}, number> {   // PAPER: annota
 // complex_language_segment_utf16 (complex/mod.rs:135-156): splits a run of SA code units by
 // language, and Intl.Segmenter words supply boundaries inside each Thai, Lao, Burmese and Khmer
 // slice. Every slice reports its end; other languages report nothing else (:149-151).
-function segmentComplex(units: number[]): Effects<{ "@state": "any" }, number[]> {   // PAPER: annotation
+function segmentComplex(units: number[]): Effects<{ "@state": "any" }, number[]> {
   const result: number[] = []
   for (let i = 0; i < units.length;) {
     const language = getComplexLanguage(units[i]!)
@@ -505,7 +505,7 @@ function segmentComplex(units: number[]): Effects<{ "@state": "any" }, number[]>
 }
 
 // KeepAll pairs (line.rs:901-907).
-function isKeepAllLetter(p: number): Effects<{}, boolean> {   // PAPER: annotation
+function isKeepAllLetter(p: number): Effects<{}, boolean> {
   return p === AI || p === AL || p === ID || p === NU || p === HY || p === H2 || p === H3 || p === JL ||
     p === JV || p === JT || p === CJ
 }
@@ -514,7 +514,7 @@ function isKeepAllLetter(p: number): Effects<{}, boolean> {   // PAPER: annotati
 // or an unpaired surrogate as a code point of its own.
 /** @requires safeInteger(i) && 0 <= i && i < text.length && safeInteger(end) && end <= text.length
  *  @ensures safeInteger(result) && 0 <= result && result <= 0x10ffff */
-function readCodePoint(text: string, i: number, end: number): Effects<{}, number> {   // PAPER: annotation
+function readCodePoint(text: string, i: number, end: number): Effects<{}, number> {
   const c = text.charCodeAt(i)
   if (c >= 0xd800 && c <= 0xdbff && i + 1 < end) {
     const next = text.charCodeAt(i + 1)
@@ -525,7 +525,7 @@ function readCodePoint(text: string, i: number, end: number): Effects<{}, number
 
 /** @requires safeInteger(pos) && safeInteger(len) && 0 <= pos && pos < len
  *  @ensures safeInteger(result) && 0 <= result && result <= len */
-function advanceCodePoint(pos: number, cp: number, len: number): Effects<{}, number> {   // PAPER: annotation
+function advanceCodePoint(pos: number, cp: number, len: number): Effects<{}, number> {
   if (cp > 0xffff && pos + 1 < len) return pos + 2
   return pos + 1
 }
@@ -537,7 +537,7 @@ function advanceCodePoint(pos: number, cp: number, len: number): Effects<{}, num
 // offset in the word, `cp` its code point and `front` the next one's offset, and `pos` reaches
 // the word's length past its end.
 /** @requires classIndex.length === 4352 && safeInteger(start) && safeInteger(end) && 0 <= start && start < end && end <= text.length */
-function markWordBreaks(classIndex: Uint16Array, classValues: Uint8Array, states: Uint8Array, text: string, start: number, end: number, keepAll: boolean, state: Uint8Array): Effects<{ "state[*]": "grow"; "state[#]": "any"; "@state": "any" }, void> {   // PAPER: annotation
+function markWordBreaks(classIndex: Uint16Array, classValues: Uint8Array, states: Uint8Array, text: string, start: number, end: number, keepAll: boolean, state: Uint8Array): Effects<{ "state[*]": "grow"; "state[#]": "any"; "@state": "any" }, void> {
   const len = end - start
   let pos = 0
   let cp = readCodePoint(text, start, end)
@@ -714,7 +714,7 @@ const NON_BREAKABLE_ASCII = new Uint8Array([
 // ASCII letters goes to LineBreaker::ComputeBreakPositions (intl/lwbrk/LineBreaker.cpp:112-194),
 // which keeps the state before its first unit (AutoRestore, :342, :604; skipSet = 1, :200-206).
 /** @requires line.classes.index.length === 4352 */
-function getBreakStates(line: LineData, text: string, is8bit: boolean, afterLeadingWhitespace: boolean, keepAll: boolean): Effects<{ "@state": "any" }, Uint8Array> {   // PAPER: annotation
+function getBreakStates(line: LineData, text: string, is8bit: boolean, afterLeadingWhitespace: boolean, keepAll: boolean): Effects<{ "@state": "any" }, Uint8Array> {
   const len = text.length
   const state = new Uint8Array(len)
   const classIndex = line.classes.index
@@ -765,7 +765,7 @@ export function getGeckoLineBreaks(
   graphemeTable: GraphemeTable,
   // Where each item of a rich-inline paragraph starts in the source, or null for one text (transformText).
   frameStarts: number[] | null = null,
-): Effects<{ views: "grow"; "@state": "any" }, GeckoLineBreaks> {   // PAPER: annotation
+): Effects<{ views: "grow"; "@state": "any" }, GeckoLineBreaks> {
   const len = source.length
   const flags = new Uint8Array(len + 1)
   if (len === 0) return { breaks: flags, leftOut: null, dropsBidiControl: false }
