@@ -1,8 +1,13 @@
-import Verification.Paper.TolerantFrames.ModelRules
-import Verification.Semantics.KindsNatives
-import Verification.Semantics.AdmissibleCells
-import Verification.Semantics.KindsCapabilities
-import Verification.Semantics.ViewSpines
+module
+
+public import Verification.Paper.TolerantFrames.ModelRules
+public import Verification.Semantics.KindsNatives
+public import Verification.Semantics.AdmissibleCells
+public import Verification.Semantics.KindsCapabilities
+public import Verification.Semantics.ViewSpines
+
+@[expose] public section
+
 /-!
 # Witnesses of (View), Alloc and the view write over kinded worlds
 

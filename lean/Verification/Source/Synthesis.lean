@@ -1,6 +1,10 @@
-import Verification.Source.Lowering
-import Verification.Source.Claims.Schemes
-import Verification.Source.Synthesis.ExitProposals
+module
+
+public import Verification.Source.Lowering
+public import Verification.Source.Claims.Schemes
+public import Verification.Source.Synthesis.ExitProposals
+
+public section
 
 /-! # The types of a function's declarations and expressions, computed
 

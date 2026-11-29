@@ -1,8 +1,12 @@
-import Verification.Source.Lowering.State
-import Verification.Source.Lowering.Types
-import Verification.Source.Lowering.Observations
-import Verification.Source.Lowering.Plans
-import Verification.Source.FragmentTypes
+module
+
+public import Verification.Source.Lowering.State
+public import Verification.Source.Lowering.Types
+public import Verification.Source.Lowering.Observations
+public import Verification.Source.Lowering.Plans
+public import Verification.Source.FragmentTypes
+
+@[expose] public section
 
 /-! Prepares closure signatures, parameters and captures, and recognizes a
 guarded return of a tested read (`guardedReturn`). -/

@@ -1,4 +1,8 @@
-import Verification.Semantics.IndexedStates
+module
+
+public import Verification.Semantics.IndexedStates
+
+@[expose] public section
 
 /-! # The values a term holds and the locations they reach
 

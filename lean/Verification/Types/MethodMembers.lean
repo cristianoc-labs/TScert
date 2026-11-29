@@ -1,6 +1,10 @@
-import Verification.Types.ListEquality
-import Verification.Types.ReferenceConjunctions
-import Verification.Semantics.CallEffects
+module
+
+public import Verification.Types.ListEquality
+public import Verification.Types.ReferenceConjunctions
+public import Verification.Semantics.CallEffects
+
+@[expose] public section
 
 /-! # Host-relative method members
 

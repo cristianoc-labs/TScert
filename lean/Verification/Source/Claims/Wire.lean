@@ -1,6 +1,10 @@
-import Verification.Source.SourceClaims
-import Verification.Source.SourceRequests
-import Verification.Source.Equations.Store
+module
+
+public import Verification.Source.SourceClaims
+public import Verification.Source.SourceRequests
+public import Verification.Source.Equations.Store
+
+public section
 
 /-! Strict producer-independent claims documents. A document carries its producer's
 rows, which its row labels index, and label trees name what only the verifier
@@ -28,7 +32,7 @@ inductive ClaimType (ι : Type) where
   deriving Repr, BEq, Inhabited
 instance : Coe (List ι) (ClaimType ι) := ⟨ClaimType.labels⟩
 
-private partial def ClaimType.toJson [ToJson ι] : ClaimType ι → Json
+partial def ClaimType.toJson [ToJson ι] : ClaimType ι → Json
   | .labels A => Lean.toJson A
   | .union ts => Json.mkObj [("union", Lean.toJson (ts.map ClaimType.toJson))]
   | .array e => Json.mkObj [("array", e.toJson)]
@@ -46,7 +50,7 @@ private partial def ClaimType.toJson [ToJson ι] : ClaimType ι → Json
 instance [ToJson ι] : ToJson (ClaimType ι) where
   toJson := ClaimType.toJson
 
-private partial def ClaimType.fromJson [FromJson ι] (j : Json) : Except String (ClaimType ι) :=
+partial def ClaimType.fromJson [FromJson ι] (j : Json) : Except String (ClaimType ι) :=
   match j with
   | .arr _ => ClaimType.labels <$> Lean.fromJson? j
   | _ => do
@@ -192,13 +196,13 @@ inductive BodyFact where
   | linear (fact : LinearBodyFact)
   | either (left right : BodyFact)
 
-private def bodyFactJson : BodyFact → Json
+def bodyFactJson : BodyFact → Json
   | .linear f => toJson f
   | .either A B => Json.mkObj [("either", Json.mkObj [("left", bodyFactJson A), ("right", bodyFactJson B)])]
 
 instance : ToJson BodyFact := ⟨bodyFactJson⟩
 
-private partial def bodyFactOf (j : Json) : Except String BodyFact := do
+partial def bodyFactOf (j : Json) : Except String BodyFact := do
   let f ← match j.getObjVal? "either" with
     | .ok b => do pure (.either (← bodyFactOf (← b.getObjVal? "left")) (← bodyFactOf (← b.getObjVal? "right")))
     | .error _ => BodyFact.linear <$> fromJson? j

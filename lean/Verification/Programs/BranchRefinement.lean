@@ -1,9 +1,13 @@
-import Verification.Programs.PointClaims
-import Verification.Semantics.HeapFacts
+module
+
+public import Verification.Programs.PointClaims
+public import Verification.Semantics.HeapFacts
 -- Std.Data.HashMap.Lemmas reads a map built by insertion; without it the keyed restriction index has no proof.
-import Std.Data.HashMap.Lemmas
+public import Std.Data.HashMap.Lemmas
 -- PointerEquality.lean gives the pointer-equality fast path at a type variable; without it the generic fast equality does not compile.
-import Verification.Semantics.PointerEquality
+public import Verification.Semantics.PointerEquality
+
+@[expose] public section
 
 /-! Refinement of immutable environment slots under observed Boolean or tag outcomes.
 Heap contents are not refined: the witness concerns the tested value,
@@ -313,7 +317,7 @@ the same (`factFilter_hint`). -/
 
 /-- Share the slot type's clause rows across the labels of the fact's
 type. Delay computing the rows until a label needs an exclusion check. -/
-private def factFilterFast [DecidableEq ι] (G : NormalGraph ι) (A B : Ty ι) : Ty ι :=
+def factFilterFast [DecidableEq ι] (G : NormalGraph ι) (A B : Ty ι) : Ty ι :=
   let plain := Thunk.mk fun _ => G.plainTy A
   let cs := Thunk.mk fun _ => expand G A
   B.filter fun b => (A.contains b && G.overlapping b) ||
@@ -852,7 +856,7 @@ def factSlice (G : NormalGraph ι) (A : Ty ι) (f : PropKey) (R : List HeapFacts
 
 /-- The matching plain field rows of a clause, expanded once for all
 the atom tests. -/
-private def factFieldRows (G : NormalGraph ι) (c : Clause (Ty ι)) (f : PropKey) : List (List (Clause (Ty ι))) :=
+def factFieldRows (G : NormalGraph ι) (c : Clause (Ty ι)) (f : PropKey) : List (List (Clause (Ty ι))) :=
   (fixedFields c).filterMap fun (key, F) =>
     if key = f ∧ G.plainTy F then some (expand G F) else none
 
@@ -867,7 +871,7 @@ private theorem fieldAnswers_rows (G : NormalGraph ι) (c : Clause (Ty ι)) (f :
 /-- Test each clause against all the atom tags while its field rows are
 available. A fact with no atoms or with an atom lacking a tag excludes
 no label. -/
-private def factSliceRows (G : NormalGraph ι) (A : Ty ι) (f : PropKey) (R : List HeapFacts.Atom) : Ty ι :=
+def factSliceRows (G : NormalGraph ι) (A : Ty ι) (f : PropKey) (R : List HeapFacts.Atom) : Ty ι :=
   if R.isEmpty then A else
   match R.mapM atomTag with
   | none => A
@@ -917,7 +921,7 @@ private theorem factSlice_eq_rows (G : NormalGraph ι) (A : Ty ι) (f : PropKey)
 
 /-- Reuse the one-tag slice for a single atom. Prepare shared rows only
 when there are several atom tags to test. -/
-private def factSliceFast (G : NormalGraph ι) (A : Ty ι) (f : PropKey) (R : List HeapFacts.Atom) : Ty ι :=
+def factSliceFast (G : NormalGraph ι) (A : Ty ι) (f : PropKey) (R : List HeapFacts.Atom) : Ty ι :=
   if A.isEmpty then A else
   match R with
   | [a] => ((atomTag a).map fun t => fieldSlice G A f t true).getD A

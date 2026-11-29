@@ -1,4 +1,8 @@
-import Verification.Semantics.Heaps
+module
+
+public import Verification.Semantics.Heaps
+
+@[expose] public section
 
 /-! # Footprints
 

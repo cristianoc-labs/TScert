@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesStoreOpsDrop
+module
+
+public import Verification.Programs.TolerantFramesStoreOpsDrop
+
+@[expose] public section
 
 /-! # Tolerant frames: the store's names below the counter
 

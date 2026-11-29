@@ -1,5 +1,9 @@
-import Verification.Source.Claims.Json
-import Verification.Programs.SinglePassDiagnosis
+module
+
+public import Verification.Source.Claims.Json
+public import Verification.Programs.SinglePassDiagnosis
+
+@[expose] public section
 
 /-! # A member's lacking loop-head proposals, in one walk
 

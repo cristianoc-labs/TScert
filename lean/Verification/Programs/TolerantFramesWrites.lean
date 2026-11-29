@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesSteps
+module
+
+public import Verification.Programs.TolerantFramesSteps
+
+@[expose] public section
 
 /-! # Tolerant frames: the pass's writing steps
 

@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesExitWidths
-import Verification.Programs.TolerantFramesDriverExitTrace
+module
+
+public import Verification.Programs.TolerantFramesExitWidths
+public import Verification.Programs.TolerantFramesDriverExitTrace
+
+@[expose] public section
 
 /-! # Exit records retain each successful indexed check -/
 namespace Verification.TolerantFrames

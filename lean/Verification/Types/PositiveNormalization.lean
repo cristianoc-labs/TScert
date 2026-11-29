@@ -1,6 +1,10 @@
-import Verification.Types.CallableConjunctions
-import Verification.Types.MethodMembers
-import Verification.Programs.RestCalls
+module
+
+public import Verification.Types.CallableConjunctions
+public import Verification.Types.MethodMembers
+public import Verification.Programs.RestCalls
+
+@[expose] public section
 
 /-! Finite positive normalization with nonempty reference conjunctions. Operands
 are parameters: normalization never distributes through invariant contracts or

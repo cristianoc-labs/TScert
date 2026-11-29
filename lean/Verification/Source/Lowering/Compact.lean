@@ -1,4 +1,8 @@
-import Verification.Source.Lowering.State
+module
+
+public import Verification.Source.Lowering.State
+
+public section
 
 /-! # Nodes that do nothing, left out
 

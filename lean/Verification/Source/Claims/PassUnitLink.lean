@@ -1,4 +1,8 @@
-import Verification.Source.Claims.PassUnitInferred
+module
+
+public import Verification.Source.Claims.PassUnitInferred
+
+@[expose] public section
 
 /-! # The single pass's unit theorem: linking a file's units
 

@@ -1,4 +1,8 @@
-import Verification.Semantics.Rules
+module
+
+public import Verification.Semantics.Rules
+
+@[expose] public section
 
 /-!
 # Variadic calls

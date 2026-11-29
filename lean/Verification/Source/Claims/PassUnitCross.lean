@@ -1,4 +1,9 @@
-import Verification.Source.Claims.PassUnitSignatures
+module
+
+public import Verification.Source.Claims.PassUnitSignatures
+import all Verification.Source.Claims.FragmentFront
+
+@[expose] public section
 
 /-! # The single pass's unit theorem: the cross-module theorem
 

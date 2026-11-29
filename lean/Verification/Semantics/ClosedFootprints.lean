@@ -1,5 +1,9 @@
-import Verification.Semantics.Footprints
-import Verification.Semantics.HeapObservations
+module
+
+public import Verification.Semantics.Footprints
+public import Verification.Semantics.HeapObservations
+
+@[expose] public section
 
 /-! # Closed footprints
 

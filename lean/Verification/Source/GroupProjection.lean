@@ -1,4 +1,8 @@
-import Verification.Source.Claims.ModuleInterfaces
+module
+
+public import Verification.Source.Claims.ModuleInterfaces
+
+public section
 
 /-! The source inputs of a fresh group plan. The worker compares a plan over
 these inputs with its ordinary plan before reporting a shadow hit. -/

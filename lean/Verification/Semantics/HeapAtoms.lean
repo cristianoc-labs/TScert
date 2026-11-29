@@ -1,5 +1,9 @@
-import Verification.Programs.PointClaims
-import Verification.Semantics.HeapObservations
+module
+
+public import Verification.Programs.PointClaims
+public import Verification.Semantics.HeapObservations
+
+@[expose] public section
 
 /-! The atoms of today's heap facts: finite predicates on current values,
 which value sets translate (`ValueSets.ofAtoms`). -/

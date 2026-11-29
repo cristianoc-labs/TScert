@@ -1,10 +1,14 @@
-import Verification.Source.Equations.Lowering
+module
+
+public import Verification.Source.Equations.Lowering
 -- ResolutionCapabilities.lean classifies stable, native and union resolution inputs over the native Promise constructor; without it source requests have no descriptor domain.
-import Verification.Source.ResolutionCapabilities
+public import Verification.Source.ResolutionCapabilities
 -- ../Types/EquationDomains.lean proves that installing the descriptor domain preserves the native Promise region's meaning; without it the store cannot use qualified generics.
-import Verification.Types.EquationDomains
+public import Verification.Types.EquationDomains
 -- ../Types/NativePromiseSeparation.lean proves from the source graph that no native Promise type lies within the stable bound; without it native lifting cannot meet stable exactness.
-import Verification.Types.NativePromiseSeparation
+public import Verification.Types.NativePromiseSeparation
+
+public section
 
 /-! The label store over recursive equations (RECURSIVE-EQUATIONS §8;
 REQUEST-PROTOCOL.md, "Equations and tree labels").
@@ -29,7 +33,7 @@ abbrev State := EquationLowering.State
 /-! ### Rows -/
 
 /-- A label's row, not a meet's (`Equations.baseRow`). -/
-def baseRow (s : State) (t : Tree) : GraphRow Tree :=
+@[expose] def baseRow (s : State) (t : Tree) : GraphRow Tree :=
   match t with
   | .app h args => match s.heads[h]?.bind (·.body) with
     | some body => instantiateRow h args body
@@ -41,7 +45,7 @@ def baseRow (s : State) (t : Tree) : GraphRow Tree :=
   | _ => .clauses []
 
 /-- A label's row (`Equations.row`): a meet's from its parts' rows. -/
-def rowOf (s : State) (t : Tree) : GraphRow Tree :=
+@[expose] def rowOf (s : State) (t : Tree) : GraphRow Tree :=
   match t with
   | .meet ps => meetRowOf (ps.toList.map fun q => (q, baseRow s q))
   | t => baseRow s t
@@ -85,7 +89,7 @@ def intern (s : State) (cs : List (Clause (List Tree))) : State × Tree :=
   let s := if cs.any arrayShaped then { s with arrays := true } else s
   grow s (internLifted "type" cs)
 
-def lookup (s : State) (cs : List (Clause (List Tree))) : Option Tree :=
+@[expose] def lookup (s : State) (cs : List (Clause (List Tree))) : Option Tree :=
   let (key, args) := internKey s.heads cs
   (s.keys.get? key).map fun h => mkApp h args
 
@@ -131,7 +135,7 @@ def meetClauses? (s : State) (t : Tree) : Option (List (Clause (List Tree))) :=
   | _ => none
 
 /-- Check the row's form before instantiating its clauses. -/
-private def meetClausesFast? (s : State) (t : Tree) : Option (List (Clause (List Tree))) :=
+def meetClausesFast? (s : State) (t : Tree) : Option (List (Clause (List Tree))) :=
   if rowForm s t == .meet then meetClauses? s t else none
 
 @[csimp] theorem meetClauses_eq_fast : @meetClauses? = @meetClausesFast? := by
@@ -154,7 +158,7 @@ another form is answered from the label's form alone, so a test of a row's
 form (`NormalGraph.plain`) instantiates no template, and a nullary head's
 row is instantiated at most once while its head is unchanged, which a search
 reads at every step. Equal to `rowGraph` (`graph_eq`). -/
-def graph (s : State) : NormalGraph Tree :=
+@[expose] def graph (s : State) : NormalGraph Tree :=
   NormalGraph.ofRowMapForms (cachedRow s) (rowForm s) (builtins s) .ordinary
     fun | .num b => lookup s [.numLit b] | .str v => lookup s [.strLit v]
 
@@ -375,7 +379,7 @@ def primitive (E : Equations) : Except String (PLift (Primitive E)) :=
   else .error "the equations' first four heads are the primitive values"
 
 /-- A closed label of `E`. `p` fixes the primitive values' labels. -/
-def CheckedLabel (E : Equations) (_ : Primitive E) : Type := Label E.signature
+@[expose] def CheckedLabel (E : Equations) (_ : Primitive E) : Type := Label E.signature
 
 /-- A checked label's tree. -/
 def CheckedLabel.tree {E : Equations} {p : Primitive E} (l : CheckedLabel E p) : Tree :=
@@ -571,7 +575,7 @@ def payload (p : NativePromise E) (l : Label E.signature) :
 
 /-- Native descriptor construction uses the actual source application's
 meaning, and retains the child's literal observation and stable result. -/
-def descriptor (p : NativePromise E) {N U : Fam}
+@[expose] def descriptor (p : NativePromise E) {N U : Fam}
     (h : ResolutionCapabilities.NativeSeparation p.constructor N U)
     (d : ResolutionDescriptors.Descriptor (ResolutionCapabilities.capabilities h)) :
     ResolutionDescriptors.Descriptor (ResolutionCapabilities.capabilities h) :=
@@ -633,11 +637,11 @@ theorem native (c : ResolutionContext E) :
     exact source_values c.nativeSource _
   stable_source := source_values c.stableSource _
 
-def capabilities (c : ResolutionContext E) :
+@[expose] def capabilities (c : ResolutionContext E) :
     ResolutionDescriptors.Capabilities (excOf E.graph) c.stableFamily :=
   ResolutionCapabilities.capabilities c.native
 
-def domain (c : ResolutionContext E) : SchemeDomain (Label E.signature) .mixed :=
+@[expose] def domain (c : ResolutionContext E) : SchemeDomain (Label E.signature) .mixed :=
   ResolutionDescriptors.descriptorDomain c.capabilities
 
 def withDomain (c : ResolutionContext E) (D : SchemeDomain (Label E.signature) .mixed) :

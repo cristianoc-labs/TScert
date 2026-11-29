@@ -1,13 +1,17 @@
-import Verification.Programs.WorkTable
-import Verification.Programs.DebugText
-import Verification.Programs.CertificateProducer
-import Verification.Programs.GraphCode
-import Verification.Programs.SinglePassStats
-import Verification.Programs.ArgumentRegionCertificates
-import Verification.Semantics.ExitSummaries
+module
+
+public import Verification.Programs.WorkTable
+public import Verification.Programs.DebugText
+public import Verification.Programs.CertificateProducer
+public import Verification.Programs.GraphCode
+public import Verification.Programs.SinglePassStats
+public import Verification.Programs.ArgumentRegionCertificates
+public import Verification.Semantics.ExitSummaries
 -- PointerEquality.lean gives the pointer-equality fast path at a type variable; without it the generic fast equality does not compile.
-import Verification.Semantics.PointerEquality
-import Verification.Programs.LocalConfinement
+public import Verification.Semantics.PointerEquality
+public import Verification.Programs.LocalConfinement
+
+@[expose] public section
 
 /-! One forward pass over a graph cut at its statement entries
 (docs/SINGLE-PASS.md): each node visited once, in a topological order

@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesMergeNear
+module
+
+public import Verification.Programs.TolerantFramesMergeNear
+
+@[expose] public section
 
 /-! # Tolerant frames: the merge's implications from the edges' check, and the merge theorem
 

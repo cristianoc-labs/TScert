@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesDriverRecords
-import Verification.Programs.TolerantFramesStoreOpsEdge
+module
+
+public import Verification.Programs.TolerantFramesDriverRecords
+public import Verification.Programs.TolerantFramesStoreOpsEdge
+
+@[expose] public section
 
 /-! # Tolerant frames: a visit's record from its parts
 

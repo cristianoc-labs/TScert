@@ -1,8 +1,12 @@
-import Verification.Source.Lowering.Callbacks
-import Verification.Source.Lowering.Compact
-import Verification.Source.Lowering.ClosureSetup
-import Verification.Source.SourceFacts
-import Verification.Source.FlowGraph
+module
+
+public import Verification.Source.Lowering.Callbacks
+public import Verification.Source.Lowering.Compact
+public import Verification.Source.Lowering.ClosureSetup
+public import Verification.Source.SourceFacts
+public import Verification.Source.FlowGraph
+
+public section
 
 namespace Verification.SourceElaboration
 open CallEffects (Arrow RestArrow Contract Effect)

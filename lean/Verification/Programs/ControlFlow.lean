@@ -1,8 +1,12 @@
-import Verification.Semantics.ObjectCoherence
-import Verification.Programs.BranchRefinement
-import Verification.Programs.HeapExpressionRules
-import Verification.Programs.PromiseCalls
-import Verification.Semantics.KnowledgeExpand
+module
+
+public import Verification.Semantics.ObjectCoherence
+public import Verification.Programs.BranchRefinement
+public import Verification.Programs.HeapExpressionRules
+public import Verification.Programs.PromiseCalls
+public import Verification.Semantics.KnowledgeExpand
+
+@[expose] public section
 
 /-! A finite control-flow graph over the existing expression language. Expression
 steps use the existing heap machine. Dispatch and transfers are explicit steps,

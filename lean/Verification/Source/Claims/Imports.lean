@@ -1,5 +1,9 @@
-import Verification.Source.Claims.Elaboration
-import Verification.Source.EffectJson
+module
+
+public import Verification.Source.Claims.Elaboration
+public import Verification.Source.EffectJson
+
+public section
 
 /-! Certified imports (SOURCE-CONTRACTS.md, "Certified imports"): the origin
 each import of a module the fragment lists resolves to, and the module

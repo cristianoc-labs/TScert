@@ -1,5 +1,9 @@
 -- OperationResults.lean defines an operation's result family as the closure of its outcomes; without it operation results have no least admissible bound.
-import Verification.Semantics.OperationResults
+module
+
+public import Verification.Semantics.OperationResults
+
+@[expose] public section
 
 namespace Verification.OperationWorlds
 open OperationResults

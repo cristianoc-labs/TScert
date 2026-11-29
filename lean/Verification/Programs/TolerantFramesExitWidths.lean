@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesDriverEntry
+module
+
+public import Verification.Programs.TolerantFramesDriverEntry
+
+@[expose] public section
 
 /-! # Every accepted exit mapping has the target's width -/
 namespace Verification.TolerantFrames

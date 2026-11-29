@@ -1,9 +1,13 @@
-import Verification.Semantics.Purity
-import Verification.Semantics.HeapKnowledge
-import Verification.Semantics.LinkClasses
-import Verification.Semantics.IndexedStates
-import Verification.Semantics.Survival
-import Verification.Semantics.SurvivalSeparation
+module
+
+public import Verification.Semantics.Purity
+public import Verification.Semantics.HeapKnowledge
+public import Verification.Semantics.LinkClasses
+public import Verification.Semantics.IndexedStates
+public import Verification.Semantics.Survival
+public import Verification.Semantics.SurvivalSeparation
+
+@[expose] public section
 
 /-! Checked expression rules with primitive state postconditions. Ordinary evidence
 retains only immutable-value facts; special rules justify stronger heap facts.
@@ -2645,7 +2649,7 @@ theorem arrayPathOf_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty �
     exact hu
 
 /-- Whether a clause can be inhabited by an object value (not a primitive). -/
-private def nonPrimitiveClause : PositiveNormalization.Clause (Ty ι) → Bool
+def nonPrimitiveClause : PositiveNormalization.Clause (Ty ι) → Bool
   | .nul | .undef | .bool | .boolLit _ | .num | .numLit _ | .str | .strLit _ | .bigint | .symbol => false
   | _ => true
 

@@ -55,7 +55,7 @@ for (const dir of tsDirs) {
 }
 
 const leanFiles = [...walk(join("lean", "Verification"), ".lean"), join("lean", "Main.lean")];
-const leanForbidden: readonly RegExp[] = [/^import\s+PaperRulesPrototype\b/m, /\bpaperKeptFactsSurvive\b/];
+const leanForbidden: readonly RegExp[] = [/^(?:(?:public|meta)\s+)*import(?:\s+all)?\s+PaperRulesPrototype\b/m, /\bpaperKeptFactsSurvive\b/];
 
 for (const file of leanFiles) {
   const text = readFileSync(file, "utf8");

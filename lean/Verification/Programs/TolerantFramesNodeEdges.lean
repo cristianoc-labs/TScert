@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesNodeSound
+module
+
+public import Verification.Programs.TolerantFramesNodeSound
+
+@[expose] public section
 
 /-! # Tolerant frames: a node's exits into their targets
 

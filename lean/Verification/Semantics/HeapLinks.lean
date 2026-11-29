@@ -1,6 +1,10 @@
-import Verification.Semantics.HeapFacts
-import Std.Data.HashSet.Lemmas
-import Std.Data.HashMap.Lemmas
+module
+
+public import Verification.Semantics.HeapFacts
+public import Std.Data.HashSet.Lemmas
+public import Std.Data.HashMap.Lemmas
+
+@[expose] public section
 
 /-! A read-to-cell relation is a current-heap fact, not a timeless alias of an
 immutable value. It survives pure slot transfers and allocation, but is discarded

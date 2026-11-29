@@ -1,4 +1,8 @@
-import Verification.Types.PositiveGraphs
+module
+
+public import Verification.Types.PositiveGraphs
+
+@[expose] public section
 
 /- Qualified generic parameters carry input and literal observation families,
 and, where resolvable, a stable associated-result family. The operation

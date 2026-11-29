@@ -1,23 +1,28 @@
 -- Claims/Wire.lean defines the strict claim document wire and decoder.
-import Verification.Source.Claims.Wire
+module
+
+import all Init.Util
+public import Verification.Source.Claims.Wire
 -- Claims/Diagnostics.lean writes located source and quantified-call diagnostics.
-import Verification.Source.Claims.Diagnostics
+public import Verification.Source.Claims.Diagnostics
 -- Claims/Schemes.lean prepares schemes, generic instances and binder rows.
-import Verification.Source.Claims.Schemes
+public import Verification.Source.Claims.Schemes
 -- Claims/Sites.lean checks claim sites and module initialization order.
-import Verification.Source.Claims.Sites
+public import Verification.Source.Claims.Sites
 -- Claims/Preparation.lean lowers source annotations and claims into their equations.
-import Verification.Source.Claims.Preparation
+public import Verification.Source.Claims.Preparation
 -- Claims/Plans.lean owns the exhaustive certification boundary and frozen plans.
-import Verification.Source.Claims.Plans
+public import Verification.Source.Claims.Plans
 -- Claims/Elaboration.lean coordinates source units and reconstructs graph requests.
-import Verification.Source.Claims.Elaboration
+public import Verification.Source.Claims.Elaboration
 -- Claims/Imports.lean plans certified imports: the module runs and the qualified reads.
-import Verification.Source.Claims.Imports
-import Verification.Programs.SinglePass
-import Verification.Programs.CodeConditions
-import Verification.Programs.SinglePassStats
-import Verification.Source.Synthesis.ExitProposals
+public import Verification.Source.Claims.Imports
+public import Verification.Programs.SinglePass
+public import Verification.Programs.CodeConditions
+public import Verification.Programs.SinglePassStats
+public import Verification.Source.Synthesis.ExitProposals
+
+public section
 
 /-! Source claim validation, evidence production and the theorem relating
 exact accepted plans to modeled graph safety. -/

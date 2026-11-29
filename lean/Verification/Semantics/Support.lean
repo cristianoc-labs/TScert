@@ -1,4 +1,8 @@
-import Verification.Semantics.Footprints
+module
+
+public import Verification.Semantics.Footprints
+
+@[expose] public section
 
 /-! # Support
 

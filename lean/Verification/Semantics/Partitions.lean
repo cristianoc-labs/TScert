@@ -1,5 +1,9 @@
-import Verification.Semantics.CanonicalLists
-import Std.Data.HashMap.Lemmas
+module
+
+public import Verification.Semantics.CanonicalLists
+public import Std.Data.HashMap.Lemmas
+
+@[expose] public section
 
 /-! Partitions of a finite set of slots, as lists of disjoint classes, and
 the merge of two classes (heap-knowledge draft, §3). -/

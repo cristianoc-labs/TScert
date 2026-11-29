@@ -1,5 +1,10 @@
-import Verification.Semantics.CallArguments
-import Verification.Semantics.Heaps
+module
+
+public import Verification.Semantics.CallArguments
+public import Verification.Semantics.Heaps
+
+@[expose] public section
+
 /-!
 # Safety and function types
 

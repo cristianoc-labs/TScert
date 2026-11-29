@@ -1,7 +1,11 @@
-import Lean.Data.Json
-import Verification.Types.GraphRows
-import Verification.Types.PositiveCertificates
-import Verification.Programs.CertificateProducer
+module
+
+public import Lean.Data.Json
+public import Verification.Types.GraphRows
+public import Verification.Types.PositiveCertificates
+public import Verification.Programs.CertificateProducer
+
+@[expose] public section
 
 /-! What the source path asks of the labels it types a program with, and of
 the store that gives them meaning. The checked requests are written against

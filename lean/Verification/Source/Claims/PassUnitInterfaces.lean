@@ -1,5 +1,12 @@
-import Verification.Source.Claims.PassUnitModules
-import Verification.Source.RequestCli
+module
+
+public import Verification.Source.Claims.PassUnitModules
+public import Verification.Source.RequestCli
+import all Verification.Source.Claims.FragmentFront
+import all Verification.Source.Claims.MemberSettle
+import all Verification.Source.Claims.Json
+
+@[expose] public section
 
 /-! # The single pass's unit theorem: module interfaces and outside slots
 

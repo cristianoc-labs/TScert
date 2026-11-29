@@ -1,6 +1,10 @@
-import Verification.Semantics.HeapSeparation
-import Verification.Semantics.IndexFacts
-import Verification.Programs.BranchRefinement
+module
+
+public import Verification.Semantics.HeapSeparation
+public import Verification.Semantics.IndexFacts
+public import Verification.Programs.BranchRefinement
+
+@[expose] public section
 
 /-! Primitive heap and immutable-value facts for expression postconditions. Facts
 are execution-state assertions, not extra world contracts or source type labels. -/
@@ -2987,7 +2991,7 @@ theorem everySubinterval_sound {K : Linear.Known Term} {M : Nat → List Nat} {m
   · cases hf
 
 /-- Interpret each element guard relative to the array binding its index. -/
-private def absoluteElemTarget (s : Nat) (p : List String) : ElemTarget → ElemTarget
+def absoluteElemTarget (s : Nat) (p : List String) : ElemTarget → ElemTarget
   | .self ep => .parallel s p .zero ep
   | t@(.parallel ..) => t
 
@@ -3001,7 +3005,7 @@ private theorem absoluteElemTarget_read {ρ : Env} {h : Heap} {s : Nat} {p : Lis
   | parallel _ _ _ _ => rfl
 
 /-- A linear body with no possible integer valuation cannot discharge a guard. -/
-private def impossibleLinearBody : LinearClause Bound → Bool
+def impossibleLinearBody : LinearClause Bound → Bool
   | .atom (.le [] bound) => bound < 0
   | .atom (.ne [] bound) => bound == 0
   | .atom _ => false
@@ -3039,7 +3043,7 @@ theorem impossibleBody_sound {ε : EntryState} {ρ : Env} {h : Heap} {ls : List 
 tag, or where its read is one that can fail (`ElemTarget.ownElement`), since
 its continuation then also needs the read. It fixes the tag when its
 continuation is impossible. -/
-private def elementGuardReadFollows (M : Nat → List Nat) (m : PointClaims.Mapping)
+def elementGuardReadFollows (M : Nat → List Nat) (m : PointClaims.Mapping)
     (s s' : Nat) (p p' : List String) (source : BodyClause) (target : ElemTarget)
     (want : Option GuardTag) : Bool :=
   match source with
@@ -3090,7 +3094,7 @@ private theorem elementGuardReadFollows_sound {M : Nat → List Nat} {m : PointC
 /-- A guard is established by its tag, or by an established continuation
 where its read evaluates: always for the quantified array's own element
 (`ElemTarget.ownElement`), otherwise by a witnessed read. -/
-private def bodyFromGuards (check : ElemTarget → Option GuardTag → Bool) : BodyClause → Bool
+def bodyFromGuards (check : ElemTarget → Option GuardTag → Bool) : BodyClause → Bool
   | .clause _ => false
   | .guarded t g b => check t (some g) || ((t.ownElement || check t none) && bodyFromGuards check b)
   | .either a b => bodyFromGuards check a || bodyFromGuards check b
@@ -3115,7 +3119,7 @@ private theorem bodyFromGuards_sound {check : ElemTarget → Option GuardTag →
 
 /-- A target guarded body holds where the same element test is known for an
 interval covering its domain. Its array must itself have an element spine. -/
-private def everyGuards (K : Linear.Known Term) (M : Nat → List Nat) (m : PointClaims.Mapping)
+def everyGuards (K : Linear.Known Term) (M : Nat → List Nat) (m : PointClaims.Mapping)
     (a : List IndexAtom) (t : IndexAtom) : Bool :=
   match t.fact with
   | .every s' p' start' stop' body' =>
@@ -3177,7 +3181,7 @@ private theorem everyGuards_sound {K : Linear.Known Term} {M : Nat → List Nat}
 
 /-- A quantified fact over an empty domain (`hi ≤ lo` or `hi ≤ 0`) holds
 vacuously whenever its array spine and both bounds denote. -/
-private def everyEmpty (K : Linear.Known Term) (M : Nat → List Nat) (m : PointClaims.Mapping)
+def everyEmpty (K : Linear.Known Term) (M : Nat → List Nat) (m : PointClaims.Mapping)
     (a : List IndexAtom) (t : IndexAtom) : Bool :=
   match t.fact with
   | .every s' p' start' stop' _ =>
@@ -3497,18 +3501,22 @@ structure GuardLinearCache where
   uncondSet : Option (Std.HashSet IndexFact) := none
   sameMap : Option (Std.HashMap ((Nat × List String) × GuardTag) SameGuardEntry) := none
 
+def GuardLinearCache.insertGuarded (lg : Nat → List String → Nat × List String)
+    (m : Std.HashMap ((Nat × List String) × GuardTag) (List IndexAtom)) (a : IndexAtom) :
+    Std.HashMap ((Nat × List String) × GuardTag) (List IndexAtom) :=
+  if a.cond.isNone then match a.fact with
+  | .guarded s p t B =>
+    let key := (lg s p, t)
+    m.insert key ({ fact := B } :: m.getD key [])
+  | _ => m
+  else m
+
 def GuardLinearCache.build (lt : Term → Term) (lg : Nat → List String → Nat × List String)
     (known : Thunk (Linear.Known Term)) (defSet : Thunk (Std.HashSet Term))
     (as : List IndexAtom) : GuardLinearCache :=
   let uncondSet := as.foldl (fun s a => if a.cond.isNone then s.insert a.fact else s) {}
   let rawSame : Std.HashMap ((Nat × List String) × GuardTag) (List IndexAtom) :=
-    as.reverse.foldl (fun m a =>
-      if a.cond.isNone then match a.fact with
-      | .guarded s p t B =>
-        let key := (lg s p, t)
-        m.insert key ({ fact := B } :: m.getD key [])
-      | _ => m
-      else m) {}
+    as.reverse.foldl (GuardLinearCache.insertGuarded lg) {}
   let sameMap := rawSame.map fun _ bodies =>
     let bodySet := bodies.foldl (fun s a => s.insert a.fact) {}
     let sameK := Thunk.mk fun _ => (bodies.flatMap fun a => bridgeFacts lt (factLinear a.fact)).foldl Linear.Known.add known.get
@@ -3561,25 +3569,13 @@ theorem GuardLinearCache.build_valid {lt : Term → Term} {lg : Nat → List Str
           · exact hs F hF
     exact hstep as {} (fun _ h => h) (by intro F hF; simp at hF)
   have hraw : ∀ (k : (Nat × List String) × GuardTag) (bodies : List IndexAtom),
-      (as.reverse.foldl (fun (m : Std.HashMap ((Nat × List String) × GuardTag) (List IndexAtom)) a =>
-        if a.cond.isNone then match a.fact with
-        | .guarded s p t B =>
-          let key := (lg s p, t)
-          m.insert key ({ fact := B } :: m.getD key [])
-        | _ => m
-        else m) {})[k]? = some bodies →
+      (as.reverse.foldl (GuardLinearCache.insertGuarded lg) {})[k]? = some bodies →
       ∀ b ∈ bodies, ∃ v, readGuard h (ρ k.1.1) k.1.2 = some v ∧ (k.2.holds v ∨ b.fact.HoldsAt ε ρ h) := by
     have hstep : ∀ (xs : List IndexAtom) (m : Std.HashMap ((Nat × List String) × GuardTag) (List IndexAtom)),
         (∀ a ∈ xs, a ∈ as) →
         (∀ (k : (Nat × List String) × GuardTag) (bodies : List IndexAtom), m[k]? = some bodies →
           ∀ b ∈ bodies, ∃ v, readGuard h (ρ k.1.1) k.1.2 = some v ∧ (k.2.holds v ∨ b.fact.HoldsAt ε ρ h)) →
-        ∀ (k : (Nat × List String) × GuardTag) (bodies : List IndexAtom), (xs.foldl (fun m a =>
-          if a.cond.isNone then match a.fact with
-          | .guarded s p t B =>
-            let key := (lg s p, t)
-            m.insert key ({ fact := B } :: m.getD key [])
-          | _ => m
-          else m) m)[k]? = some bodies →
+        ∀ (k : (Nat × List String) × GuardTag) (bodies : List IndexAtom), (xs.foldl (GuardLinearCache.insertGuarded lg) m)[k]? = some bodies →
           ∀ b ∈ bodies, ∃ v, readGuard h (ρ k.1.1) k.1.2 = some v ∧ (k.2.holds v ∨ b.fact.HoldsAt ε ρ h) := by
       intro xs
       induction xs with
@@ -3588,6 +3584,7 @@ theorem GuardLinearCache.build_valid {lt : Term → Term} {lg : Nat → List Str
         intro m hsub hm
         apply ih _ (fun b hb => hsub b (List.mem_cons_of_mem _ hb))
         intro k bodies h b hb
+        unfold GuardLinearCache.insertGuarded at h
         cases hc : a.cond with
         | some _ =>
           simp only [hc, Option.isNone_some, Bool.false_eq_true, ↓reduceIte] at h
@@ -3649,13 +3646,7 @@ theorem GuardLinearCache.build_valid {lt : Term → Term} {lg : Nat → List Str
     simp only [GuardLinearCache.build, Option.some.injEq] at hsm
     subst hsm
     rw [Std.HashMap.getElem?_map] at hent
-    cases hrawK : (as.reverse.foldl (fun (m : Std.HashMap ((Nat × List String) × GuardTag) (List IndexAtom)) a =>
-        if a.cond.isNone then match a.fact with
-        | .guarded s p t B =>
-          let key := (lg s p, t)
-          m.insert key ({ fact := B } :: m.getD key [])
-        | _ => m
-        else m) {})[k]? with
+    cases hrawK : (as.reverse.foldl (GuardLinearCache.insertGuarded lg) {})[k]? with
     | none => rw [hrawK] at hent; cases hent
     | some bodies =>
       rw [hrawK] at hent
@@ -6196,7 +6187,7 @@ def IndexFact.ctorTag : IndexFact → Nat
   | .guarded _ _ _ _ => 14
   | .either _ _ => 15
 
-private def bucketBy {α β : Type} [BEq β] [Hashable β] (key : α → β) (xs : List α) : Std.HashMap β (List α) :=
+def bucketBy {α β : Type} [BEq β] [Hashable β] (key : α → β) (xs : List α) : Std.HashMap β (List α) :=
   xs.foldl (fun m x => let k := key x; m.insert k (x :: m.getD k [])) {}
 
 private theorem bucketBy_mem {α β : Type} [BEq β] [LawfulBEq β] [Hashable β]
@@ -6223,7 +6214,7 @@ private theorem bucketBy_mem {α β : Type} [BEq β] [LawfulBEq β] [Hashable β
         exact hm hx'
   exact hstep xs {} (fun _ h => h) (by intro k' x' h; simp [Std.HashMap.getD_eq_getD_getElem?] at h) hx
 
-private def directGuard (tags : Nat → List String → GuardTag → Bool) (pickS : Nat → Nat)
+def directGuard (tags : Nat → List String → GuardTag → Bool) (pickS : Nat → Nat)
     (aSet : Std.HashSet IndexAtom) : IndexFact → Bool
   | .guarded s p tag B =>
     tags (pickS s) p tag || (p.isEmpty && (aSet.contains { fact := B } || directGuard tags pickS aSet B))
@@ -6262,7 +6253,7 @@ private theorem directGuard_sound {tags : Nat → List String → GuardTag → B
   | .same _ _, h => by cases h
   | .either _ _, h => by cases h
 
-private def guardBodyFact (M : Nat → List Nat) (aUncondByTag : Thunk (Std.HashMap Nat (List IndexAtom))) : IndexFact → Bool
+def guardBodyFact (M : Nat → List Nat) (aUncondByTag : Thunk (Std.HashMap Nat (List IndexAtom))) : IndexFact → Bool
   | .guarded _ [] _ B =>
     (aUncondByTag.get.getD B.ctorTag []).any (fun s => factFollows M none s.fact B) ||
     guardBodyFact M aUncondByTag B
@@ -6297,7 +6288,7 @@ private theorem guardBodyFact_sound {M : Nat → List Nat} {a : List IndexAtom} 
   | .same _ _, h => by cases h
   | .either _ _, h => by cases h
 
-private def baseFollowsFast (M : Nat → List Nat) (ls : HeapLinks.Links) (baseLen : Nat)
+def baseFollowsFast (M : Nat → List Nat) (ls : HeapLinks.Links) (baseLen : Nat)
     (baseByTag : Thunk (Std.HashMap Nat (List IndexAtom)))
     (baseK : Thunk (Linear.Known Term)) (as : List IndexAtom) (F : IndexFact) : Bool :=
   (baseByTag.get.getD F.ctorTag []).any (fun s => factFollows M none s.fact F) ||
@@ -10782,7 +10773,7 @@ def directIn (K : Linear.Known Term) : IndexFact → Bool
 /-- Collect the unconditional linear facts and all terms they mention in a single
 pass, so guarded-body refutation skips building `Linear.Known` when no guarded
 body overlaps the held linear terms (or every such body is already held). -/
-private def linearFactAndTermSets (as : List IndexAtom) : Std.HashSet (Linear.Fact Term) × Std.HashSet Term :=
+def linearFactAndTermSets (as : List IndexAtom) : Std.HashSet (Linear.Fact Term) × Std.HashSet Term :=
   as.foldl (fun (fs, ts) a =>
     if a.cond.isNone then
       match a.fact with
@@ -10796,14 +10787,14 @@ private def linearFactAndTermSets (as : List IndexAtom) : Std.HashSet (Linear.Fa
 
 /-- Whether a linear/disjunctive body is not already held verbatim in `fs` and
 every one of its variables occurs in `ts`. -/
-private def candidateLinearBody (fs : Std.HashSet (Linear.Fact Term)) (ts : Std.HashSet Term) : IndexFact → Bool
+def candidateLinearBody (fs : Std.HashSet (Linear.Fact Term)) (ts : Std.HashSet Term) : IndexFact → Bool
   | .linear L => !fs.contains L && L.vars.all (ts.contains ·)
   | .either A B => candidateLinearBody fs ts A && candidateLinearBody fs ts B
   | _ => false
 
 /-- Filter `as` for unconditional guarded atoms whose body, under term bridge `c`,
 is contradicted by `K` (skipping atoms already in `already` or directly held in `K`). -/
-private def refuteGuardedWithBridge (c : Term → Term) (K : Linear.Known Term)
+def refuteGuardedWithBridge (c : Term → Term) (K : Linear.Known Term)
     (already : Std.HashSet (Nat × List String × GuardTag)) (as : List IndexAtom) : List IndexAtom :=
   as.filterMap fun a => match a with
     | ⟨.guarded s p g B, none, _⟩ =>
@@ -11590,7 +11581,7 @@ def eitherCandInts (eithers : List IndexAtom) : List Int :=
     | _ => []).eraseDups
 
 /-- Release every unconditional `.either` in `eithers` whose opposite arm lies in `contra`. -/
-private def releaseByContra (contra : List IndexFact) (eithers : List IndexAtom) : List IndexAtom :=
+def releaseByContra (contra : List IndexFact) (eithers : List IndexAtom) : List IndexAtom :=
   if contra.isEmpty then [] else
   eithers.flatMap fun a => match a with
     | ⟨.either A B, none, _⟩ =>
@@ -11629,7 +11620,7 @@ private theorem releaseByContra_holds {contra : List IndexFact} {as eithers : Li
 
 /-- Release every surviving arm `P` not already in `skip` whose linear opposite
 arms in `eithers` jointly satisfy `refutes`. -/
-private def releaseGrouped (skip : List IndexAtom) (refutes : List (Linear.Fact Term) → Bool)
+def releaseGrouped (skip : List IndexAtom) (refutes : List (Linear.Fact Term) → Bool)
     (eithers : List IndexAtom) : List IndexAtom :=
   let pairs := eitherLinearPairs eithers
   let targets := (pairs.map Prod.fst).eraseDups
@@ -11847,7 +11838,7 @@ theorem releaseGuardedBodiesInOracle_holds {O : TypeOracle} {K : Linear.Known Te
       | _ => simp at hbm
 
 /-- Whether the type oracle `O` mentions any constraint relevant to refuting `F`. -/
-private def oracleRelevantTo (O : TypeOracle) : IndexFact → Bool
+def oracleRelevantTo (O : TypeOracle) : IndexFact → Bool
   | .linear L => L.vars.any fun t =>
       !t.atEntry && t.kind == .value && t.path.isEmpty && (O.excludesInt t.slot || (O.finiteInts t.slot).isSome)
   | .int s => O.excludesInt s
@@ -11858,7 +11849,7 @@ private def oracleRelevantTo (O : TypeOracle) : IndexFact → Bool
 
 /-- Unconditional guarded atoms in `k` whose body may be refuted by `O` or by
 the linear facts currently held in `k`. -/
-private def guardedRefutationCandidates (O : TypeOracle) (k : Knowledge) : List IndexAtom :=
+def guardedRefutationCandidates (O : TypeOracle) (k : Knowledge) : List IndexAtom :=
   if !k.indices.any (fun a => a.cond.isNone && match a.fact with
       | .guarded _ _ _ B => !impossibleFact B && mayRefuteByOracle B
       | _ => false) then []
@@ -11882,7 +11873,7 @@ private theorem guardedRefutationCandidates_sub {O : TypeOracle} {k : Knowledge}
   · cases hb
   · exact (List.mem_filter.mp hb).1
 
-private def releaseEithersApply (O : TypeOracle) (k : Knowledge)
+def releaseEithersApply (O : TypeOracle) (k : Knowledge)
     (kSet : Std.HashSet IndexAtom) (eithers guardeds : List IndexAtom) : Knowledge :=
   if eithers.isEmpty && guardeds.isEmpty then k else
   let K := Linear.Known.build (linearRaw k.indices) []
@@ -12079,22 +12070,13 @@ theorem withElementsAfterOracle_holds {O : TypeOracle} {recheck : Bool}
     · split
       · exact releaseEithersStepOracle_holds hO hku
       · exact hku
-    · have hk1 : Holds (if ((ku.indices.drop baseIndices).any fun a => a.cond.isNone && match a.fact with
-            | .linear .. | .length .. | .bound .. | .int .. => true | _ => false) ||
-          ((ku.indices.drop baseIndices).any fun a => a.cond.isNone && match a.fact with
-            | .element .. | .every .. | .atIndex .. => true | _ => false)
-        then unguardedInstances (elementInstances ku) else ku) ε ρ h := by
-        split
+    · split
+      · split
+        · exact releaseEithersStepOracle_holds hO (unguardedInstances_holds (elementInstances_holds hku))
         · exact unguardedInstances_holds (elementInstances_holds hku)
+      · split
+        · exact releaseEithersStepOracle_holds hO hku
         · exact hku
-      generalize (if ((ku.indices.drop baseIndices).any fun a => a.cond.isNone && match a.fact with
-            | .linear .. | .length .. | .bound .. | .int .. => true | _ => false) ||
-          ((ku.indices.drop baseIndices).any fun a => a.cond.isNone && match a.fact with
-            | .element .. | .every .. | .atIndex .. => true | _ => false)
-        then unguardedInstances (elementInstances ku) else ku) = k1 at hk1 ⊢
-      split
-      · exact releaseEithersStepOracle_holds hO hk1
-      · exact hk1
 
 def withElementsAfter (baseIndices baseLinks : Nat) (k : Knowledge) : Knowledge :=
   withElementsAfterOracle TypeOracle.empty false baseIndices baseLinks k

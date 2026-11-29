@@ -1,4 +1,8 @@
-import Verification.Semantics.TwoStateFormulas
+module
+
+public import Verification.Semantics.TwoStateFormulas
+
+@[expose] public section
 
 /-! # Exit specifications and their schemas
 

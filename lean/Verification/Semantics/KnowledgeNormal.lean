@@ -1,6 +1,10 @@
-import Verification.Semantics.HeapKnowledge
-import Verification.Semantics.LinkClasses
-import Verification.Semantics.SeparationNormal
+module
+
+public import Verification.Semantics.HeapKnowledge
+public import Verification.Semantics.LinkClasses
+public import Verification.Semantics.SeparationNormal
+
+@[expose] public section
 
 /-! The normal form of heap facts (heap-knowledge draft, §4): one value fact
 per alias class, the meet of every value fact on its slots and of every cell
@@ -109,14 +113,14 @@ end unique
 /-! ## Computing the normal form with one closure -/
 
 /-- First read of each receiver and field, preserving the link order. -/
-private def readIndex : HeapLinks.Links → Std.HashMap (Nat × PropKey) Nat
+def readIndex : HeapLinks.Links → Std.HashMap (Nat × PropKey) Nat
   | [] => {}
   | g :: gs =>
     let m := readIndex gs
     if g.alias then m else m.insert (g.cell, g.field) g.value
 
 /-- Contents grouped by a key, in the facts' order, retaining duplicates. -/
-@[nospecialize] private def buckets {α : Type} [BEq α] [Hashable α]
+@[nospecialize] def buckets {α : Type} [BEq α] [Hashable α]
     (key : HeapFacts.Fact → α) : HeapFacts.Facts → Std.HashMap α (List ValueSet)
   | [] => {}
   | F :: fs =>

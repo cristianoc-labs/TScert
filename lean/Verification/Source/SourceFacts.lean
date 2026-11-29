@@ -1,5 +1,9 @@
-import Verification.Source.Fragment
-import Verification.Source.SourceTypes
+module
+
+public import Verification.Source.Fragment
+public import Verification.Source.SourceTypes
+
+public section
 
 namespace Verification.SourceElaboration
 open Fragment

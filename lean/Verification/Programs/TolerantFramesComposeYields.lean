@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesComposeRunSound
-import Verification.Programs.TolerantFramesNodeRefined
+module
+
+public import Verification.Programs.TolerantFramesComposeRunSound
+public import Verification.Programs.TolerantFramesNodeRefined
+
+@[expose] public section
 
 /-! # Tolerant frames: the graph theorem over the nodes' kept yields
 

@@ -1,3 +1,7 @@
+module
+
+@[expose] public section
+
 /-! # The paper's rules for effect variables, as propositions
 
 The rules of the paper "An effect language for TScert"

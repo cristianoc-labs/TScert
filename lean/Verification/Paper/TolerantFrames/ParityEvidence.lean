@@ -1,6 +1,10 @@
-import Verification.Paper.TolerantFrames.ParityAssertions
-import Verification.Semantics.Survival
-import Verification.Semantics.RegionBounds
+module
+
+public import Verification.Paper.TolerantFrames.ParityAssertions
+public import Verification.Semantics.Survival
+public import Verification.Semantics.RegionBounds
+
+@[expose] public section
 
 /-! # Parity evidence: substitution, marks and support contexts
 

@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesMergeMeet
+module
+
+public import Verification.Programs.TolerantFramesMergeMeet
+
+@[expose] public section
 
 /-! # Tolerant frames: a merge's joins
 

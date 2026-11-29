@@ -1,5 +1,9 @@
-import Verification.Programs.SinglePass.GraphSafety
-import Verification.Semantics.FootprintRebase
+module
+
+public import Verification.Programs.SinglePass.GraphSafety
+public import Verification.Semantics.FootprintRebase
+
+@[expose] public section
 
 /-! # Tolerant frames: one action per graph invocation
 

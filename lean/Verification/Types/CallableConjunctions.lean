@@ -1,6 +1,10 @@
-import Verification.Types.ReferenceConjunctions
-import Verification.Programs.CallableObjects
-import Verification.Semantics.CallEffects
+module
+
+public import Verification.Types.ReferenceConjunctions
+public import Verification.Programs.CallableObjects
+public import Verification.Semantics.CallEffects
+
+@[expose] public section
 
 /-! Nonempty bag conjunctions and overloads on one callable value. Invariant
 operands remain separate, including at budget zero; normalization must not

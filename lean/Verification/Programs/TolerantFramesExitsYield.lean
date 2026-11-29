@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesExitExecution
-import Verification.Programs.TolerantFramesExitWidths
+module
+
+public import Verification.Programs.TolerantFramesExitExecution
+public import Verification.Programs.TolerantFramesExitWidths
+
+@[expose] public section
 
 /-! # Assembly of checked exits into the graph's exit obligation -/
 namespace Verification.TolerantFrames

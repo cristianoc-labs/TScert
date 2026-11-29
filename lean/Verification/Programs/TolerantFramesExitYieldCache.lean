@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesExitTypeChecks
-import Verification.Programs.TolerantFramesExitRecords
+module
+
+public import Verification.Programs.TolerantFramesExitTypeChecks
+public import Verification.Programs.TolerantFramesExitRecords
+
+@[expose] public section
 
 /-! # Checked yields throughout the exit fold
 

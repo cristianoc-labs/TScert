@@ -1,12 +1,16 @@
-import Verification.Semantics.StringPostconditions
+module
 
-import Verification.Programs.HeapExpressionRules
-import Verification.Semantics.ApartSupport
-import Verification.Programs.ExpressionEffects
-import Verification.Semantics.IndexNumbers
-import Verification.Semantics.ArithmeticRules
-import Verification.Semantics.StepRelations
-import Verification.Semantics.SurvivalSeparation
+public import Verification.Semantics.StringPostconditions
+
+public import Verification.Programs.HeapExpressionRules
+public import Verification.Semantics.ApartSupport
+public import Verification.Programs.ExpressionEffects
+public import Verification.Semantics.IndexNumbers
+public import Verification.Semantics.ArithmeticRules
+public import Verification.Semantics.StepRelations
+public import Verification.Semantics.SurvivalSeparation
+
+@[expose] public section
 
 /-! # Writes at a checked index
 
@@ -8387,7 +8391,7 @@ element and `resolveParallelAppend` (or `atIndexAppendVal`) for parallel arrays.
 
 /-- Translate a `Bound` variable from a clause over `a` (with `selfSlot` at `i`) into a `Bound`
 variable over a single parallel array in class `s'Cls` at index `i`. -/
-private def boundForAtIndex (s'Cls : List Nat) (i selfSlot : Nat) : Bound → Option Bound
+def boundForAtIndex (s'Cls : List Nat) (i selfSlot : Nat) : Bound → Option Bound
   | .index => some (.free (.value i))
   | .elem => some (.free (.value selfSlot))
   | .offset _ => none
@@ -8399,7 +8403,7 @@ private def boundForAtIndex (s'Cls : List Nat) (i selfSlot : Nat) : Bound → Op
   | .free t => some (.free t)
 
 /-- Whether every arm of a linear body clause reads the array element (forcing a present cell). -/
-private def clauseReadsElem : LinearClause Bound → Bool
+def clauseReadsElem : LinearClause Bound → Bool
   | .atom F => F.vars.any fun | .elem | .project _ _ => true | _ => false
   | .either A B => clauseReadsElem A && clauseReadsElem B
 
@@ -8455,7 +8459,7 @@ def bodyMentionsParallel (aCls : List Nat) (body : List BodyClause) : Bool :=
     B.targets.any (fun | .parallel s' [] _ _ => aCls.contains s' | _ => false) ||
     B.vars.any (fun | .parallel s' [] _ _ _ => aCls.contains s' | _ => false)
 
-private def knownAfterGuards (K : Linear.Known Term) (gs : List (Nat × GuardTag)) (k' : Knowledge) : Linear.Known Term :=
+def knownAfterGuards (K : Linear.Known Term) (gs : List (Nat × GuardTag)) (k' : Knowledge) : Linear.Known Term :=
   if gs.isEmpty then K else knownOf k'.indices
 
 /-- The slot of a present, non-`undefined` element `s[i]` known before the

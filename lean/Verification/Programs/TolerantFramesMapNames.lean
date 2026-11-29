@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesStoreOpsEdge
-import Verification.Programs.TolerantFramesEdge
+module
+
+public import Verification.Programs.TolerantFramesStoreOpsEdge
+public import Verification.Programs.TolerantFramesEdge
+
+@[expose] public section
 
 /-! # Tolerant frames: an edge's mapped names where its slots are below the source's width
 

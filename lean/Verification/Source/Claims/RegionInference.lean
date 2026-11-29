@@ -1,4 +1,8 @@
-import Verification.Source.Claims.Json
+module
+
+public import Verification.Source.Claims.Json
+
+public section
 
 /-! The regional tables a unit's loop heads are given (`SinglePass.Regional`'s
 `heads`, `regionalFromJson`), inferred from its graph and claims where no

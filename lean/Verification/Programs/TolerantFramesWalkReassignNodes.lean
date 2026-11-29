@@ -1,6 +1,10 @@
-import Verification.Programs.TolerantFramesWalkReassignChecks
-import Verification.Programs.TolerantFramesNodeWalk
-import Verification.Programs.TolerantFramesNodeAsserts
+module
+
+public import Verification.Programs.TolerantFramesWalkReassignChecks
+public import Verification.Programs.TolerantFramesNodeWalk
+public import Verification.Programs.TolerantFramesNodeAsserts
+
+@[expose] public section
 
 /-! # Tolerant frames: a visited node's run at a reassignment
 

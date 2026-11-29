@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesWrites
-import Verification.Paper.TolerantFrames.Bridges.Grow
+module
+
+public import Verification.Programs.TolerantFramesWrites
+public import Verification.Paper.TolerantFrames.Bridges.Grow
+
+@[expose] public section
 
 /-! # Tolerant frames: the supports a typed environment gives
 

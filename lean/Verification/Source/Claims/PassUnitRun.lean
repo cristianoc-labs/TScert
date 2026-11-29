@@ -1,5 +1,12 @@
-import Verification.Source.Claims.PassUnitVerdict
-import Verification.Programs.TolerantFramesSinglePassSound
+module
+
+public import Verification.Source.Claims.PassUnitVerdict
+public import Verification.Programs.TolerantFramesSinglePassSound
+import all Verification.Source.Claims.MemberSettle
+import all Verification.Source.Claims.Json
+import all Verification.Source.RequestCli
+
+@[expose] public section
 
 /-! # The single pass's unit theorem over the graph theorem
 

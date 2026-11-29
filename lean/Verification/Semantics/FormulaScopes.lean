@@ -1,5 +1,9 @@
-import Verification.Semantics.AssertionScopes
-import Verification.Semantics.ExitSchemas
+module
+
+public import Verification.Semantics.AssertionScopes
+public import Verification.Semantics.ExitSchemas
+
+@[expose] public section
 
 /-! # A scoped formula reads its scope alone
 

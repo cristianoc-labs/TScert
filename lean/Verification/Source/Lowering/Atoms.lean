@@ -1,7 +1,11 @@
-import Verification.Source.Lowering.Expression
-import Verification.Source.Lowering.Control
-import Verification.Source.Lowering.Operands
-import Verification.Source.FragmentTypes
+module
+
+public import Verification.Source.Lowering.Expression
+public import Verification.Source.Lowering.Control
+public import Verification.Source.Lowering.Operands
+public import Verification.Source.FragmentTypes
+
+public section
 
 namespace Verification.SourceElaboration
 open CallEffects (Arrow RestArrow Contract Effect)

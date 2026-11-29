@@ -1,5 +1,9 @@
-import Verification.Semantics.Survival
-import Verification.Semantics.HeapKnowledge
+module
+
+public import Verification.Semantics.Survival
+public import Verification.Semantics.HeapKnowledge
+
+@[expose] public section
 
 /-! # Separation queries from knowledge
 

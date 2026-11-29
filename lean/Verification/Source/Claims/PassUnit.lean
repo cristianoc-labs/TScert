@@ -1,6 +1,10 @@
-import Verification.Source.Claims.FragmentFront
-import Verification.Programs.TolerantFramesGuaranteeTarget
-import Verification.Semantics.SafeRet
+module
+
+public import Verification.Source.Claims.FragmentFront
+public import Verification.Programs.TolerantFramesGuaranteeTarget
+public import Verification.Semantics.SafeRet
+
+@[expose] public section
 
 /-! # The single pass's unit theorem: definitions
 

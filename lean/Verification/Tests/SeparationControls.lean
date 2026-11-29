@@ -1,4 +1,9 @@
-import Verification.Semantics.HeapSeparation
+module
+
+public import Verification.Semantics.HeapSeparation
+meta import Verification.Semantics.HeapSeparation
+
+@[expose] public section
 
 /-! The producer's join of separations (`HeapSeparation.meet`, untrusted) keeps
 every pair each state justifies: a pair one state states of every own

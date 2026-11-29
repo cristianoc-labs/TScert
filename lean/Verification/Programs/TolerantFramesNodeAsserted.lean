@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesEdge
+module
+
+public import Verification.Programs.TolerantFramesEdge
+
+@[expose] public section
 
 /-! # Tolerant frames: a written assertion established on an edge
 

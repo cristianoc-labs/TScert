@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesMergeNames
+module
+
+public import Verification.Programs.TolerantFramesMergeNames
+
+@[expose] public section
 
 /-! # Tolerant frames: a merge's met store
 

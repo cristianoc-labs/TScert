@@ -1,8 +1,12 @@
-import Verification.Programs.TolerantFramesGuaranteeTarget
-import Verification.Programs.TolerantFramesWalkReassignWalk
-import Verification.Programs.TolerantFramesComposeEdges
-import Verification.Programs.TolerantFramesGuaranteeWalk
-import Verification.Programs.TolerantFramesWalkJoined
+module
+
+public import Verification.Programs.TolerantFramesGuaranteeTarget
+public import Verification.Programs.TolerantFramesWalkReassignWalk
+public import Verification.Programs.TolerantFramesComposeEdges
+public import Verification.Programs.TolerantFramesGuaranteeWalk
+public import Verification.Programs.TolerantFramesWalkJoined
+
+@[expose] public section
 
 /-! # Tolerant frames: the graph theorem
 

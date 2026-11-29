@@ -1,5 +1,9 @@
-import Verification.Source.ReplayEffectCodec
-import Verification.Source.ReplayText
+module
+
+public import Verification.Source.ReplayEffectCodec
+public import Verification.Source.ReplayText
+
+public section
 
 /-! The exact key of a group operation, with one line per lower proposal. -/
 namespace Verification.ReplayKey

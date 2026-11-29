@@ -1,4 +1,8 @@
-import Verification.Source.SourceTypes
+module
+
+public import Verification.Source.SourceTypes
+
+@[expose] public section
 
 /-! Single-field record claims at the invariant-cell boundary. This module does
 not lower TypeScript objects. It decodes a bounded export's record atoms and
@@ -10,7 +14,7 @@ namespace Verification.CellClaims
 open Lean ProgramTyping PositiveRules SourceTypes LabelStore
 open EquationGraphs (Tree)
 
-private def plainMode (j : Json) (name : String) : Except String Unit := do
+def plainMode (j : Json) (name : String) : Except String Unit := do
   let mode ← jStr (← jField j name)
   if mode != "unknown" && mode != "absent" then throw s!"unsupported cell object mode: {name}"
 

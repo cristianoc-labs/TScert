@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesWrites
+module
+
+public import Verification.Programs.TolerantFramesWrites
+
+@[expose] public section
 
 /-! # Tolerant frames: the pass's selected output under its own tree check
 

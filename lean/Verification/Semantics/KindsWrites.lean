@@ -1,4 +1,9 @@
-import Verification.Semantics.KindsAllocation
+module
+
+public import Verification.Semantics.KindsAllocation
+
+@[expose] public section
+
 /-!
 # Writes preserve kinds
 
@@ -489,7 +494,7 @@ theorem step_refs {k : Nat} {W : WorldT k} {h : Heap} {t t' : Tm} (hs : Step h t
 theorem toString_ne_spine (n : Nat) : toString n ≠ "[]" := by
   intro h
   have := congrArg String.toList h
-  simp [toString, Nat.repr] at this
+  simp [toString, Nat.toList_repr] at this
   have hd : '[' ∈ Nat.toDigits 10 n := by rw [this]; simp
   have := Nat.isDigit_of_mem_toDigits (by decide) (by decide) hd
   simp at this

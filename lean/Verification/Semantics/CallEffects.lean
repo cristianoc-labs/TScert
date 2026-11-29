@@ -1,4 +1,8 @@
-import Verification.Semantics.ContractExits
+module
+
+public import Verification.Semantics.ContractExits
+
+@[expose] public section
 
 /-! # Callable contracts
 

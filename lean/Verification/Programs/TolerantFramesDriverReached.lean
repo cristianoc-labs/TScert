@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesDriverHeadsFuel
+module
+
+public import Verification.Programs.TolerantFramesDriverHeadsFuel
+
+@[expose] public section
 
 /-! # Tolerant frames: the labels the depth-first walk reaches
 

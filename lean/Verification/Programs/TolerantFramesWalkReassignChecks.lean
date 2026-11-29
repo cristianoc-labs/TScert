@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesWalkReassign
-import Verification.Programs.Parametricity
+module
+
+public import Verification.Programs.TolerantFramesWalkReassign
+public import Verification.Programs.Parametricity
+
+@[expose] public section
 
 /-! # Tolerant frames: the pass's checks at a reassignment
 

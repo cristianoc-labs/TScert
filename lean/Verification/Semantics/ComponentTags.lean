@@ -1,4 +1,8 @@
-import Verification.Semantics.ExceptionalPosts
+module
+
+public import Verification.Semantics.ExceptionalPosts
+
+@[expose] public section
 
 /-! # A run's component is ghost
 

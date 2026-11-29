@@ -1,7 +1,11 @@
-import Verification.Semantics.HeapLinks
-import Verification.Semantics.Partitions
-import Verification.Semantics.ValueSets
-import Std.Data.HashMap.Lemmas
+module
+
+public import Verification.Semantics.HeapLinks
+public import Verification.Semantics.Partitions
+public import Verification.Semantics.ValueSets
+public import Std.Data.HashMap.Lemmas
+
+@[expose] public section
 
 /-! The alias classes of links (heap-knowledge draft, §3): the slots alias
 links relate, closed under the law that two reads of one field from one

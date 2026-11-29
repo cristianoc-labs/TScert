@@ -1,4 +1,9 @@
-import Verification.Types.ClauseSelection
+module
+
+public import Verification.Types.ClauseSelection
+meta import Verification.Types.ClauseSelection
+
+@[expose] public section
 
 /-! Controls for clause selection's exclusions on tag sets (UNION-SHAPES.md,
 R3; HOST-FAMILIES.md, "Tag sets"). Selection is pruning: a target clause it

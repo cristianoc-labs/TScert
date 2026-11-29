@@ -1,5 +1,9 @@
-import Verification.Semantics.FormulaScopes
-import Verification.Semantics.ExitSummaries
+module
+
+public import Verification.Semantics.FormulaScopes
+public import Verification.Semantics.ExitSummaries
+
+@[expose] public section
 
 /-! # Forgetting what a specification states of the actuals
 

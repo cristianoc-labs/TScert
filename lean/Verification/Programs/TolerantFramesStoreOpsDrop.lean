@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesMergeMirror
+module
+
+public import Verification.Programs.TolerantFramesMergeMirror
+
+@[expose] public section
 
 /-! # Tolerant frames: forgetting names
 
@@ -155,29 +159,20 @@ theorem drop_holds {s : Store} {D : List Nat} {η : Env} {h : Heap} (hs : StoreO
     rcases List.mem_append.mp ha with ha | ha
     · exact hatoms a ha
     · exact hnear a ha
-  have hi : HeapKnowledge.IndexHolds ε ((atoms ++ near).filterMap fun a => match a with
-      | .index x => some x | _ => none) η h := by
-    intro x hx
+  have hi : ∀ (f : Atom → Option HeapKnowledge.IndexAtom),
+      (∀ a x, f a = some x → a = .index x) →
+      HeapKnowledge.IndexHolds ε ((atoms ++ near).filterMap f) η h := by
+    intro f hf x hx
     obtain ⟨a, ha, hax⟩ := List.mem_filterMap.mp hx
-    rcases a with _ | _ | _ | _ | y | _ <;> simp at hax
-    subst hax
+    rw [hf a x hax] at ha
     exact hboth _ ha _ (List.mem_singleton_self _)
-  have hl : HeapLinks.Holds ((atoms ++ near).filterMap fun a => match a with
-      | .link g => some g | _ => none) η h := by
-    intro g hg
+  have hl : ∀ (f : Atom → Option HeapLinks.Link),
+      (∀ a g, f a = some g → a = .link g) →
+      HeapLinks.Holds ((atoms ++ near).filterMap f) η h := by
+    intro f hf g hg
     obtain ⟨a, ha, hag⟩ := List.mem_filterMap.mp hg
-    rcases a with _ | _ | y | _ | _ | _ <;> simp at hag
-    subst hag
+    rw [hf a g hag] at ha
     exact hboth _ ha _ (List.mem_singleton_self _)
-  generalize ((atoms ++ near).filterMap fun a => match a with | .index x => some x | _ => none) = indices at hi ⊢
-  generalize ((atoms ++ near).filterMap fun a => match a with | .link g => some g | _ => none) = links at hl ⊢
-  have hd := dropDerived_holds (D := D) (isOut := fun n => dset.contains n) hi hl
-  generalize (List.drop indices.length (HeapKnowledge.eliminateIndices D (indices ++
-    HeapKnowledge.restateReads links (fun n => dset.contains n) indices ++
-      HeapKnowledge.restateSpines links (fun n => dset.contains n) indices))) = derived at hd ⊢
-  have hk := keptAliasOf_eq (isOut := fun n => dset.contains n) hl
-  unfold keptAliasOf at hk
-  generalize (List.foldl _ (∅ : Std.HashMap Nat Nat) links) = keptAlias at hk ⊢
   split
   · exact hs
   split
@@ -194,24 +189,40 @@ theorem drop_holds {s : Store} {D : List Nat} {η : Env} {h : Heap} (hs : StoreO
       · exact hb
     · exact hb
   intro b hb
-  have hlast : ∀ b, StoreOk ε b η h → StoreOk ε (forIn derived (b.cellsOfDropped dset atoms links) fun x r =>
-      if (Atom.index x).names.all (fun x => !dset.contains x) = true then ForInStep.yield (r.add (Atom.index x))
-      else ForInStep.yield r : Id Store) η h := by
-    intro b hb
-    refine forIn_inv (P := fun st => StoreOk ε st η h) _ _ _ (cellsOfDropped_ok hb hatoms hl) fun x hx b hb => ?_
+  have hlast : ∀ (b : Store) (fi : Atom → Option HeapKnowledge.IndexAtom) (fl : Atom → Option HeapLinks.Link),
+      (∀ a x, fi a = some x → a = .index x) → (∀ a g, fl a = some g → a = .link g) →
+      StoreOk ε b η h → StoreOk ε (do
+        let __s ← forIn ((HeapKnowledge.eliminateIndices D ((atoms ++ near).filterMap fi ++
+            HeapKnowledge.restateReads ((atoms ++ near).filterMap fl) (fun n => dset.contains n) ((atoms ++ near).filterMap fi) ++
+            HeapKnowledge.restateSpines ((atoms ++ near).filterMap fl) (fun n => dset.contains n) ((atoms ++ near).filterMap fi))).drop
+            ((atoms ++ near).filterMap fi).length)
+          (b.cellsOfDropped dset atoms ((atoms ++ near).filterMap fl))
+          fun x __s =>
+            if ((Atom.index x).names.all fun x => !dset.contains x) = true then pure (ForInStep.yield (__s.add (Atom.index x)))
+            else pure (ForInStep.yield __s)
+        pure __s : Id Store) η h := by
+    intro b fi fl hfi hfl hb
+    refine forIn_inv (P := fun st => StoreOk ε st η h) _ _ _ (cellsOfDropped_ok hb hatoms (hl fl hfl)) fun x hx b hb => ?_
     split
-    · exact add_ok hb (fun y hy => (List.mem_singleton.mp hy) ▸ hd x hx)
+    · exact add_ok hb (fun y hy => (List.mem_singleton.mp hy) ▸ dropDerived_holds (D := D) (isOut := fun n => dset.contains n) (hi fi hfi) (hl fl hfl) x hx)
     · exact hb
   split
-  · refine id_bind_inv _ _ (fun st => StoreOk ε st η h) (fun st => StoreOk ε st η h) (forIn_inv (P := fun st => StoreOk ε st η h) _ _ _ hb ?_) (fun b hb => hlast b hb)
-    intro a ha b hb
-    split
-    · rename_i b' hb'
+  · refine id_bind_inv _ _ (fun st => StoreOk ε st η h) (fun st => StoreOk ε st η h) (forIn_inv (P := fun st => StoreOk ε st η h) _ _ _ hb ?_) ?_
+    · intro a ha b hb
       split
-      · exact add_ok hb (atomHolds_rename (fun x i hxi => by cases hxi; exact hk x) hb' (hatoms a ha))
+      · rename_i b' hb'
+        split
+        · exact add_ok hb (atomHolds_rename (fun x i hxi => by
+            cases hxi
+            exact keptAliasOf_eq (isOut := fun n => dset.contains n)
+              (hl _ (by rintro (_ | _ | y | _ | _ | _) g h <;> simp at h; subst h; rfl)) x) hb' (hatoms a ha))
+        · exact hb
       · exact hb
-    · exact hb
-  · exact hlast b hb
+    · intro b hb
+      exact hlast b _ _ (by rintro (_ | _ | _ | _ | y | _) x h <;> simp at h; subst h; rfl)
+        (by rintro (_ | _ | y | _ | _ | _) g h <;> simp at h; subst h; rfl) hb
+  · exact hlast b _ _ (by rintro (_ | _ | _ | _ | y | _) x h <;> simp at h; subst h; rfl)
+      (by rintro (_ | _ | y | _ | _ | _) g h <;> simp at h; subst h; rfl) hb
 
 /-- **Forgetting names keeps the store well-formed** (`Store.drop`): it
 only removes and adds (`remove_wf`, `add_wf`). -/

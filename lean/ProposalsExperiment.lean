@@ -6,7 +6,11 @@ each function's unwritten interface from the pass's own steps, compares it with
 today's walk proposal, checks it with the ordinary member run (the oracle), and
 runs the whole file with every function read at its inferred interface
 (generic and rest functions included). Its commit can be dropped. -/
-import Verification.Source.RequestCli
+module
+
+public import Verification.Source.RequestCli
+
+@[expose] public section
 
 namespace Verification.ProposalsExperiment
 open Lean ProgramTyping ControlFlow CertificateProducer PositiveCertificates PositiveGraphs ProgramCertificates

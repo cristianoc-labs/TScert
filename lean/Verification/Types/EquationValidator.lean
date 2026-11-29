@@ -1,4 +1,8 @@
-import Verification.Types.EquationGraphs
+module
+
+public import Verification.Types.EquationGraphs
+
+@[expose] public section
 
 /-! The equation validator (RECURSIVE-EQUATIONS §2, §5): raw heads,
 as a decoder or a lowering produces them, become `Equations` only when every
@@ -114,15 +118,15 @@ structure RawHead where
   body : GraphRow Tree (List Tree)
   deriving Repr
 
-private def expressionOf? (sig : Signature) (h : Header) (t : Tree) : Option (Expression sig h) :=
+def expressionOf? (sig : Signature) (h : Header) (t : Tree) : Option (Expression sig h) :=
   if hv : t.scoped sig h.parameters h.binders.length = true ∧ t.lexical true = true then
     some ⟨t, hv⟩ else none
 
-private def referenceOf? (sig : Signature) (h : Header) (t : Tree) : Option (Reference sig h) :=
+def referenceOf? (sig : Signature) (h : Header) (t : Tree) : Option (Reference sig h) :=
   (expressionOf? sig h t).bind fun e => if hs : e.1.single = true then some ⟨e, hs⟩ else none
 
 /-- The first problem among a row's operands, located. -/
-private def operandsProblem (sig : Signature) (h : Header) (place : Place) (what : String)
+def operandsProblem (sig : Signature) (h : Header) (place : Place) (what : String)
     (ops : List (List Tree)) : Option String :=
   ops.zipIdx.findSome? fun (U, oi) => U.zipIdx.findSome? fun (t, ti) =>
     (t.problem sig h.parameters h.binders.length place <|>
@@ -148,7 +152,7 @@ def templateProblem (sig : Signature) (h : Header) : GraphRow Tree (List Tree) �
   | .param .. => some "a parameter row is no template: parameters come from applications"
   | .meet .. => some "a meet row is no template: intersections are meet labels"
 
-private def toTemplateRow (sig : Signature) (head : Fin sig.length) :
+def toTemplateRow (sig : Signature) (head : Fin sig.length) :
     GraphRow Tree (List Tree) → RowTemplate sig head
   | .clauses cs => .clauses (cs.map (Clause.map (·.filterMap (expressionOf? sig sig[head]))))
   | .scheme bs sigs bounds rests resolution construct =>
@@ -159,7 +163,7 @@ private def toTemplateRow (sig : Signature) (head : Fin sig.length) :
       (rests.map (RestArrow.map (·.filterMap (expressionOf? sig sig[head])))) resolution construct
   | .param .. | .meet .. => .clauses []
 
-private def eraseRow (row : RowTemplate sig head) : GraphRow Tree (List Tree) :=
+def eraseRow (row : RowTemplate sig head) : GraphRow Tree (List Tree) :=
   row.map (fun r => r.1.1) (·.map (·.1))
 
 /-- A raw body as a template of its head: converted, then required to be

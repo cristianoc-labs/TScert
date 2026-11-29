@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesDriverVisit
+module
+
+public import Verification.Programs.TolerantFramesDriverVisit
+
+@[expose] public section
 
 namespace Verification.TolerantFrames
 open Verification ControlFlow CertificateProducer PositiveCertificates PositiveGraphs LabelStore

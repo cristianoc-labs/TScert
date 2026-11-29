@@ -1,5 +1,9 @@
-import Verification.Semantics.HeapAtoms
-import Verification.Semantics.ValueSets
+module
+
+public import Verification.Semantics.HeapAtoms
+public import Verification.Semantics.ValueSets
+
+@[expose] public section
 
 /-! Finite current-content assertions. They constrain the current heap, never
 change a world's contract, and carry no ownership or disjointness promise.

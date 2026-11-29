@@ -1,5 +1,9 @@
-import Lean.Data.Json
-import Verification.Types.Decode
+module
+
+public import Lean.Data.Json
+public import Verification.Types.Decode
+
+@[expose] public section
 
 /-! The lines of mode 8's commands (docs/REQUEST-PROTOCOL.md, "The file
 worker"): a unit's verdict, the file worker's preparation, and a request the

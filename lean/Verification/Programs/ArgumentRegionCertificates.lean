@@ -1,4 +1,8 @@
-import Verification.Programs.ArgumentRegionGraph
+module
+
+public import Verification.Programs.ArgumentRegionGraph
+
+@[expose] public section
 
 /-! Executable regional graph checks. Candidate provenance is checked at the
 entry and on every edge. A node is a provenance step (a slot copy, a stable

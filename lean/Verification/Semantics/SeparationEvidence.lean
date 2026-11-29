@@ -1,7 +1,11 @@
-import Verification.Semantics.RegionBounds
-import Verification.Semantics.FootprintProvenance
-import Verification.Semantics.HeapSeparation
-import Verification.Semantics.IndexFacts
+module
+
+public import Verification.Semantics.RegionBounds
+public import Verification.Semantics.FootprintProvenance
+public import Verification.Semantics.HeapSeparation
+public import Verification.Semantics.IndexFacts
+
+@[expose] public section
 
 /-! # Separation evidence and the one disjointness check
 
@@ -1135,7 +1139,9 @@ private theorem SepIndex.byFacts_eq (E : SepEvidence) (r s : Region) :
       simp only [hne, Bool.false_eq_true, ↓reduceIte]
       simp only [SepEvidence.byFact] at hb
       split at hb
-      · refine List.any_eq_true.mpr ⟨_, hmem, ?_⟩
+      · rename_i x y q hx
+        simp only [hx]
+        refine List.any_eq_true.mpr ⟨_, hmem, ?_⟩
         simpa [idx, SepIndex.ofEvidence, sameSiteIdx_eq E.links (pathViewsIdx_mem_iff E.links _ _) (pathViewsIdx_mem_iff E.links _ _)] using hb
       · cases hb
   have hsp : (if idx.spines.isEmpty then false else
@@ -1223,7 +1229,9 @@ private theorem SepIndex.byFacts_eq (E : SepEvidence) (r s : Region) :
       simp only [hne, Bool.false_eq_true, ↓reduceIte]
       simp only [SepEvidence.byFact] at hb
       split at hb
-      · refine List.any_eq_true.mpr ⟨_, hmem, ?_⟩
+      · rename_i x y hx hy
+        simp only [hx, hy]
+        refine List.any_eq_true.mpr ⟨_, hmem, ?_⟩
         simpa [idx, SepIndex.ofEvidence, sameSiteIdx_eq E.links (pathViewsIdx_mem_iff E.links _ _) (pathViewsIdx_mem_iff E.links _ _)] using hb
       · cases hb
   have hloc : (match fieldSite r, fieldSite s with
@@ -1259,7 +1267,7 @@ private theorem SepIndex.byFacts_eq (E : SepEvidence) (r s : Region) :
         have hmem : (x, F, y) ∈ idx.locs.getD g' [] := (SepIndex_locs_mem E.facts g' (x, F, y)).mpr hf
         have hne2 : (idx.locs.getD g' []).isEmpty = false := by
           cases h : idx.locs.getD g' [] with | nil => rw [h] at hmem; cases hmem | cons _ _ => rfl
-        simp only [hne2, Bool.false_eq_true, ↓reduceIte]
+        simp only [hx, hy, hne2, Bool.false_eq_true, ↓reduceIte]
         refine List.any_eq_true.mpr ⟨(x, F, y), hmem, ?_⟩
         simp only [Bool.and_eq_true, List.contains_iff_mem]
         exact ⟨⟨(slotsOfIdx_mem_iff E.links sx.1 sx.2 x).mpr hxs, hcov⟩,

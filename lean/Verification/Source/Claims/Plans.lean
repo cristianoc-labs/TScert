@@ -1,5 +1,9 @@
-import Verification.Source.SourceRequests
-import Verification.Source.Equations.Store
+module
+
+public import Verification.Source.SourceRequests
+public import Verification.Source.Equations.Store
+
+@[expose] public section
 
 namespace Verification.SourceClaimJson
 open Lean ProgramTyping RequestJson SourceElaboration ControlFlow PositiveGraphs PositiveRules LabelStore

@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesExitsYield
-import Verification.Programs.TolerantFramesExitYieldCache
+module
+
+public import Verification.Programs.TolerantFramesExitsYield
+public import Verification.Programs.TolerantFramesExitYieldCache
+
+@[expose] public section
 
 /-! # Non-head checks extracted from successful normal exits -/
 namespace Verification.TolerantFrames

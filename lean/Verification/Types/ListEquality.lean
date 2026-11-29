@@ -1,5 +1,9 @@
-import Init
-import Verification.Semantics.PointerEquality
+module
+
+public import Init
+public import Verification.Semantics.PointerEquality
+
+@[expose] public section
 
 /-! # Equality of shared immutable lists
 

@@ -1,4 +1,8 @@
-import Verification.Semantics.CallArguments
+module
+
+public import Verification.Semantics.CallArguments
+
+@[expose] public section
 
 /-!
 # Source terms

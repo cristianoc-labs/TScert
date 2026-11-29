@@ -1,4 +1,8 @@
-import Verification.Programs.SinglePass.GraphSafety
+module
+
+public import Verification.Programs.SinglePass.GraphSafety
+
+@[expose] public section
 
 /-! # Tolerant frames: transfer along an exit
 

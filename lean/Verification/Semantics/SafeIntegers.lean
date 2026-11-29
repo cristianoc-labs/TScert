@@ -1,4 +1,9 @@
-import Verification.Semantics.IndexNumbers
+module
+
+public import Verification.Semantics.IndexNumbers
+meta import Verification.Semantics.IndexNumbers
+
+@[expose] public section
 
 /-! # Safe integers against the float model
 

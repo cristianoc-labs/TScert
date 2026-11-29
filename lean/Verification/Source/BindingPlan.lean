@@ -1,6 +1,10 @@
 -- persistent lexical bindings and defaults follow a shared syntax-owned execution schedule.
-import Verification.Source.ExpressionPlan
-import Verification.Source.FlowGraph
+module
+
+public import Verification.Source.ExpressionPlan
+public import Verification.Source.FlowGraph
+
+public section
 
 namespace Verification.SourceExecution
 open Fragment

@@ -1,5 +1,9 @@
 -- expression lowering consumes a syntax-owned execution plan with explicit sequencing and branch choices.
-import Verification.Source.Fragment
+module
+
+public import Verification.Source.Fragment
+
+public section
 
 /-! Execution plans separate source operand evaluation from typed primitive
     lowering. Saved values retain their source origin for claim lookup. -/

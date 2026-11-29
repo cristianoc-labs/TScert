@@ -1,7 +1,11 @@
-import Verification.Source.Claims.Wire
-import Verification.Source.Claims.Schemes
-import Verification.Source.Claims.Diagnostics
-import Verification.Source.FragmentTypes
+module
+
+public import Verification.Source.Claims.Wire
+public import Verification.Source.Claims.Schemes
+public import Verification.Source.Claims.Diagnostics
+public import Verification.Source.FragmentTypes
+
+public section
 
 namespace Verification.SourceClaimJson
 open Lean ProgramTyping RequestJson SourceElaboration ControlFlow PositiveGraphs PositiveRules LabelStore

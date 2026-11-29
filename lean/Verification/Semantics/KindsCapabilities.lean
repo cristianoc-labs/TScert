@@ -1,5 +1,10 @@
-import Verification.Semantics.KindsWrites
-import Verification.Semantics.StorageRoles
+module
+
+public import Verification.Semantics.KindsWrites
+public import Verification.Semantics.StorageRoles
+
+@[expose] public section
+
 /-!
 # Role-bearing storage capabilities
 

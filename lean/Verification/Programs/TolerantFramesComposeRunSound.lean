@@ -1,10 +1,14 @@
-import Verification.Programs.TolerantFramesNodeExitTrace
-import Verification.Programs.TolerantFramesRunSound
-import Verification.Programs.TolerantFramesNodeCallFresh
-import Verification.Programs.TolerantFramesNodeReturns
-import Verification.Programs.TolerantFramesComposeShape
-import Verification.Programs.TolerantFramesNodeLabels
-import Verification.Programs.TolerantFramesNodeYieldChecks
+module
+
+public import Verification.Programs.TolerantFramesNodeExitTrace
+public import Verification.Programs.TolerantFramesRunSound
+public import Verification.Programs.TolerantFramesNodeCallFresh
+public import Verification.Programs.TolerantFramesNodeReturns
+public import Verification.Programs.TolerantFramesComposeShape
+public import Verification.Programs.TolerantFramesNodeLabels
+public import Verification.Programs.TolerantFramesNodeYieldChecks
+
+@[expose] public section
 
 /-! # Tolerant frames: the driver's checks at the nodes it visits
 

@@ -1,6 +1,10 @@
-import Verification.Semantics.AdmissibleCells
-import Verification.Semantics.FootprintRebase
-import Verification.Semantics.AssertionScopes
+module
+
+public import Verification.Semantics.AdmissibleCells
+public import Verification.Semantics.FootprintRebase
+public import Verification.Semantics.AssertionScopes
+
+@[expose] public section
 
 /-! # Parity assertions
 

@@ -1,4 +1,8 @@
-import Verification.Source.Lowering.Types
+module
+
+public import Verification.Source.Lowering.Types
+
+@[expose] public section
 
 namespace Verification.SourceClaimJson
 open Lean ProgramTyping RequestJson SourceElaboration ControlFlow PositiveGraphs PositiveRules LabelStore

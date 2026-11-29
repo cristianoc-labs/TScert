@@ -1,4 +1,8 @@
-import Verification.Semantics.Reach.Values
+module
+
+public import Verification.Semantics.Reach.Values
+
+@[expose] public section
 
 /-! # What a step reaches and writes
 

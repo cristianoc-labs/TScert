@@ -1,4 +1,8 @@
-import Verification.Source.SourceTypes
+module
+
+public import Verification.Source.SourceTypes
+
+@[expose] public section
 
 /-! Producer-independent claims for the current bounded fragment. Candidates
 contain calculus type labels, never producer JSON. A decoding failure is retained

@@ -1,6 +1,10 @@
 -- Exporting plans requires the expressions owned by each action and closure entry.
-import Verification.Source.FlowGraph
-import Verification.Source.ExpressionPlan
+module
+
+public import Verification.Source.FlowGraph
+public import Verification.Source.ExpressionPlan
+
+@[expose] public section
 
 /-! Expression occurrences owned by a source execution point. Deferred bodies
     have their own graphs; source spans identify operations within a point. -/

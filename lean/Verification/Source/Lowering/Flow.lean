@@ -1,7 +1,11 @@
-import Verification.Source.Lowering.Bindings
-import Verification.Source.Lowering.ClosureSetup
-import Verification.Source.Lowering.Control
-import Verification.Source.FlowGraph
+module
+
+public import Verification.Source.Lowering.Bindings
+public import Verification.Source.Lowering.ClosureSetup
+public import Verification.Source.Lowering.Control
+public import Verification.Source.FlowGraph
+
+public section
 
 namespace Verification.SourceElaboration
 open CallEffects (Arrow RestArrow Contract Effect)

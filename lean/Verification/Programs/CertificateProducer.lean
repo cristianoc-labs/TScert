@@ -1,5 +1,9 @@
-import Verification.Programs.ControlFlow
-import Std.Data.HashMap
+module
+
+public import Verification.Programs.ControlFlow
+public import Std.Data.HashMap
+
+@[expose] public section
 
 /-! Bounded, untrusted evidence search. Supplied point claims are immutable.
 Search fuel and the finite type vocabulary affect success, never acceptance.
@@ -2690,7 +2694,7 @@ independent consumer. The search's result, and the candidates it left out. -/
 
 /-- Recover a located failed edge from the completed candidate. This includes
 heap entailment; it is not limited to ordinary subtype proof construction. -/
-@[nospecialize] private def failedEdge [DecidableEq ι] (G : NormalGraph ι) (P : Program)
+@[nospecialize] def failedEdge [DecidableEq ι] (G : NormalGraph ι) (P : Program)
     (C : ControlFlow.Certificate ι) : Option (Failure ι) := Id.run do
   for (node,l) in P.zipIdx do
     let some c := C[l]? | return some .claimCount

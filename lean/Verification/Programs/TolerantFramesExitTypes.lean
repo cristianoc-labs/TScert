@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesNodeYieldChecks
+module
+
+public import Verification.Programs.TolerantFramesNodeYieldChecks
+
+@[expose] public section
 
 /-! # Tolerant frames: an exit's types from the checks that pass first
 

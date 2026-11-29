@@ -1,5 +1,9 @@
-import Verification.Source.Claims.PassUnitPlans
-import Verification.Programs.TolerantFramesComposeYields
+module
+
+public import Verification.Source.Claims.PassUnitPlans
+public import Verification.Programs.TolerantFramesComposeYields
+
+@[expose] public section
 
 /-! # The single pass's unit theorem: a member and the headline
 

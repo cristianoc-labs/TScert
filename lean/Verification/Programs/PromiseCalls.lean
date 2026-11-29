@@ -1,7 +1,11 @@
-import Verification.Programs.ExpressionEffects
-import Verification.Programs.IndexWrites
-import Verification.Semantics.SurvivalSeparation
-import Verification.Programs.FrameChecks
+module
+
+public import Verification.Programs.ExpressionEffects
+public import Verification.Programs.IndexWrites
+public import Verification.Semantics.SurvivalSeparation
+public import Verification.Programs.FrameChecks
+
+@[expose] public section
 
 /-! # Promises between slots
 
@@ -7863,14 +7867,16 @@ lists at most once. -/
   let selEff := ExpressionEffects.selectedEffect p
   let treeOk : Thunk Bool := Thunk.mk fun _ => checkTreeUsing G images p codes sums
   let reqOk : Thunk Bool := Thunk.mk fun _ => requiresTreeWithPre G images j.context k kPre codes sums p
-  let elemHit : Option (Nat × ElemPred) := match selEff, receiverSlot j.term with
-    | some eff, some x =>
-      if keepsHeap eff then
-        match eff.schema.normal.elementsWhenTrue.head? with
-        | some R => if claimEq && selOps && onlyBool G j.type && treeOk.get then some (x, R) else none
-        | none => none
-      else none
-    | _, _ => none
+  let elemHit : Option (Nat × ElemPred) := match selEff with
+    | some eff => match receiverSlot j.term with
+      | some x =>
+        if keepsHeap eff then
+          match eff.schema.normal.elementsWhenTrue.head? with
+          | some R => if claimEq && selOps && onlyBool G j.type && treeOk.get then some (x, R) else none
+          | none => none
+        else none
+      | none => none
+    | none => none
   let (baseRes, normalEff) : CheckResult ι HeapKnowledge.Knowledge × Footprints.Closed :=
     match elemHit with
     | some (x, R) => (pure (elementsOutput k x R), .empty)
@@ -7950,17 +7956,20 @@ theorem ordinaryStepFused_eq {G : NormalGraph ι} {images : InstanceImageCheck G
       (c.select j k (.ordinary p) codes sums, rOk, pre, c.normal j k (.ordinary p) codes sums == Footprints.Closed.empty) := by
   have hr : requiresTreeWithPre G images j.context k kPre codes sums p = requiresTree G images k codes sums p :=
     requiresTreeWithPre_eq hkPre p
-  have hel : (match ExpressionEffects.selectedEffect p, receiverSlot j.term with
-      | some eff, some x =>
-        if keepsHeap eff then
-          match eff.schema.normal.elementsWhenTrue.head? with
-          | some R => if decide (claim p = j) && ExpressionEffects.selectedOperands p && onlyBool G j.type &&
-              checkTreeUsing G images p codes sums then some (x, R) else none
-          | none => none
-        else none
-      | _, _ => none) = elementsCall G images j (.ordinary p) codes sums := by
+  have hel : (match ExpressionEffects.selectedEffect p with
+      | some eff => match receiverSlot j.term with
+        | some x =>
+          if keepsHeap eff then
+            match eff.schema.normal.elementsWhenTrue.head? with
+            | some R => if decide (claim p = j) && ExpressionEffects.selectedOperands p && onlyBool G j.type &&
+                checkTreeUsing G images p codes sums then some (x, R) else none
+            | none => none
+          else none
+        | none => none
+      | none => none) = elementsCall G images j (.ordinary p) codes sums := by
     rw [elementsCall_eq_fast]
-    rfl
+    simp only [elementsCallFast, stepProof]
+    cases ExpressionEffects.selectedEffect p <;> cases receiverSlot j.term <;> rfl
   have hbase : ∀ (r : CheckResult ι HeapKnowledge.Knowledge),
       CheckResult.map (HeapExpressionRules.withStable G j.context k)
         (CheckResult.map (IndexWrites.growOutput G j k)

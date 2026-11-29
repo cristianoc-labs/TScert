@@ -1,7 +1,11 @@
-import Verification.Programs.CallableObjects
-import Verification.Programs.ObjectMerge
-import Verification.Programs.ComputedKey
-import Verification.Types.PositiveCertificates
+module
+
+public import Verification.Programs.CallableObjects
+public import Verification.Programs.ObjectMerge
+public import Verification.Programs.ComputedKey
+public import Verification.Types.PositiveCertificates
+
+@[expose] public section
 
 /-! # Program typing: the ingredients
 

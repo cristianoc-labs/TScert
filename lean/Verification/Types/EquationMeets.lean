@@ -1,5 +1,9 @@
-import Verification.Types.EquationGraphs
-import Verification.Types.PairFamilies
+module
+
+public import Verification.Types.EquationGraphs
+public import Verification.Types.PairFamilies
+
+@[expose] public section
 
 /-! Meet labels mean exactly the intersection of their parts' values
 (RECURSIVE-EQUATIONS §2.2). A meet's row is computed from its parts' rows;

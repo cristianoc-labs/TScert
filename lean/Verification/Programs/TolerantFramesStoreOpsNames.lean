@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesStoreOpsBelow
-import Verification.Programs.TolerantFramesMergeHolds
+module
+
+public import Verification.Programs.TolerantFramesStoreOpsBelow
+public import Verification.Programs.TolerantFramesMergeHolds
+
+@[expose] public section
 
 /-! # Tolerant frames: the names the eliminations give
 

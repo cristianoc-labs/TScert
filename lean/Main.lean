@@ -1,7 +1,11 @@
 /- Check a source file's units by the single pass (mode 8), and the module
 interfaces its imports read. -/
-import Verification.Source.RequestCli
-import Verification.Source.RuleExport
+module
+
+public import Verification.Source.RequestCli
+public import Verification.Source.RuleExport
+
+@[expose] public section
 
 open Verification Lean
 

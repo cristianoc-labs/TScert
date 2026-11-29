@@ -1,8 +1,12 @@
-import Verification.Source.Lowering.State
-import Verification.Source.Lowering.Types
-import Verification.Source.Lowering.Observations
-import Verification.Source.Lowering.Plans
-import Verification.Source.ExpressionPlan
+module
+
+public import Verification.Source.Lowering.State
+public import Verification.Source.Lowering.Types
+public import Verification.Source.Lowering.Observations
+public import Verification.Source.Lowering.Plans
+public import Verification.Source.ExpressionPlan
+
+public section
 
 /-! Lowers saved spread and method operands. -/
 namespace Verification.SourceElaboration

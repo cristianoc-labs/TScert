@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesRegionalNode
-import Verification.Programs.TolerantFramesGuarantee
+module
+
+public import Verification.Programs.TolerantFramesRegionalNode
+public import Verification.Programs.TolerantFramesGuarantee
+
+@[expose] public section
 
 /-! # Tolerant frames: the regional check kept along a run
 

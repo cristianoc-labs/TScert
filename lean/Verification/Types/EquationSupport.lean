@@ -1,4 +1,8 @@
-import Verification.Types.EquationMeets
+module
+
+public import Verification.Types.EquationMeets
+
+@[expose] public section
 
 /-! Free-parameter support for equation graphs. These graphs use the same
 recursive semantics and support theorem as checked finite tables. -/
@@ -6,7 +10,7 @@ namespace Verification.EquationGraphs
 open PositiveGraphs PositiveNormalization CallEffects PositiveRules
 
 mutual
-private theorem Tree.free_closed (t : Tree) (valid : t.scoped sig 0 0 = true)
+theorem Tree.free_closed (t : Tree) (valid : t.scoped sig 0 0 = true)
     (p : Tree) (hp : p ∈ t.free) : p.scoped sig 0 0 = true := by
   cases t with
   | app h args => exact Args.free_closed args (Bool.and_eq_true_iff.mp valid).2 p hp
@@ -15,7 +19,7 @@ private theorem Tree.free_closed (t : Tree) (valid : t.scoped sig 0 0 = true)
   | argument i => simp [Tree.free] at hp
   | «local» i => simp [Tree.free] at hp
   | meet ps => exact Types.free_closed ps (Bool.and_eq_true_iff.mp valid).1 p hp
-private theorem Types.free_closed (ts : Types) (valid : ts.scoped sig 0 0 = true)
+theorem Types.free_closed (ts : Types) (valid : ts.scoped sig 0 0 = true)
     (p : Tree) (hp : p ∈ ts.free) : p.scoped sig 0 0 = true := by
   cases ts with
   | nil => simp [Types.free] at hp
@@ -23,7 +27,7 @@ private theorem Types.free_closed (ts : Types) (valid : ts.scoped sig 0 0 = true
     rcases List.mem_append.mp hp with hp | hp
     · exact Tree.free_closed t (Bool.and_eq_true_iff.mp valid).1 p hp
     · exact Types.free_closed ts (Bool.and_eq_true_iff.mp valid).2 p hp
-private theorem Args.free_closed (args : Args) (valid : args.scoped sig 0 0 = true)
+theorem Args.free_closed (args : Args) (valid : args.scoped sig 0 0 = true)
     (p : Tree) (hp : p ∈ args.free) : p.scoped sig 0 0 = true := by
   cases args with
   | nil => simp [Args.free] at hp

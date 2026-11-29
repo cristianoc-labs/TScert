@@ -1,5 +1,9 @@
-import Verification.Source.ReplayCodec
-import Verification.Source.GroupProjection
+module
+
+public import Verification.Source.ReplayCodec
+public import Verification.Source.GroupProjection
+
+public section
 
 /-! Constructor encodings of the terms, facts and effects in a group key. -/
 namespace Verification.ReplayKey

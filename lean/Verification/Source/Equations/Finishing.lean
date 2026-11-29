@@ -1,5 +1,9 @@
-import Verification.Source.Equations.Interning
-import Verification.Source.Equations.Instances
+module
+
+public import Verification.Source.Equations.Interning
+public import Verification.Source.Equations.Instances
+
+@[expose] public section
 
 /-! Section references follow `RECURSIVE-EQUATIONS.md`. -/
 namespace Verification.EquationLowering

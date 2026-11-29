@@ -1,5 +1,9 @@
-import Verification.Types.EquationSubstitution
-import Verification.Types.PositiveCertificates
+module
+
+public import Verification.Types.EquationSubstitution
+public import Verification.Types.PositiveCertificates
+
+@[expose] public section
 
 /-! Recursive equation instances use the ordinary subtyping proof checker.
 The image-table validator proves structural substitution. Admissibility,

@@ -1,6 +1,10 @@
-import Verification.Programs.TolerantFramesExitTypes
-import Verification.Programs.TolerantFramesComposeYields
-import Verification.Programs.TolerantFramesNodeCallFresh
+module
+
+public import Verification.Programs.TolerantFramesExitTypes
+public import Verification.Programs.TolerantFramesComposeYields
+public import Verification.Programs.TolerantFramesNodeCallFresh
+
+@[expose] public section
 
 /-! # Tolerant frames: an exit's type checks in a form every reassigned graph keeps
 

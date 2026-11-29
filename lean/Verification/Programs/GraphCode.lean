@@ -1,7 +1,11 @@
-import Verification.Programs.Parametricity
-import Verification.Programs.ExpressionEffects
-import Verification.Programs.FrameChecks
-import Verification.Programs.CodeConditions
+module
+
+public import Verification.Programs.Parametricity
+public import Verification.Programs.ExpressionEffects
+public import Verification.Programs.FrameChecks
+public import Verification.Programs.CodeConditions
+
+@[expose] public section
 
 /-! # Graph code: a closure whose body is a checked graph
 

@@ -1,5 +1,11 @@
-import Lean.Elab.Command
-import Lean.Elab.Term
+module
+
+public import Lean.Data.Json
+public meta import Lean.Elab.Command
+public meta import Lean.Elab.Term
+
+@[expose] public section
+
 namespace Verification.ReplayKey
 open Lean
 class Codec (α : Type) where
@@ -48,19 +54,19 @@ Mutually recursive field types share a block. The field codecs of all other
 types are inferred. Tags distinguish constructors of a sum. -/
 syntax "replay_codec " ident " for " term,+ : command
 
-private structure Field where
+private meta structure Field where
   binder : Ident
   recursiveIndex : Option Nat
 
-private structure Variant where
+private meta structure Variant where
   name : Name
   fields : Array Field
 
-private structure Shape where
+private meta structure Shape where
   type : Term
   variants : Array Variant
 
-private def inspectShapes (specs : Array Term) : TermElabM (Array Shape) := do
+private meta def inspectShapes (specs : Array Term) : TermElabM (Array Shape) := do
   let types ← specs.mapM fun spec => Lean.Elab.Term.elabType spec
   types.mapIdxM fun i type => do
     let type ← withReducible (whnf type)
@@ -75,11 +81,11 @@ private def inspectShapes (specs : Array Term) : TermElabM (Array Shape) := do
       return { name := ctor, fields }
     return {type := specs[i]!, variants}
 
-private def commandText (source : String) : CommandElabM Unit := do
+private meta def commandText (source : String) : CommandElabM Unit := do
   let cmd ← ofExcept <| Parser.runParserCategory (← getEnv) `command source
   elabCommand cmd
 
-private def keyCommands (shapes : Array Shape) : CommandElabM Unit := do
+private meta def keyCommands (shapes : Array Shape) : CommandElabM Unit := do
   let recursive := shapes.any fun s => s.variants.any fun v => v.fields.any (·.recursiveIndex.isSome)
   let termination := if recursive then "\ntermination_by x => sizeOf x" else ""
   let mut encoders := #[]
@@ -88,9 +94,9 @@ private def keyCommands (shapes : Array Shape) : CommandElabM Unit := do
   let mut instances := #[]
   for s in shapes, i in [:shapes.size] do
     let ty := (← liftCoreM <| PrettyPrinter.ppTerm s.type).pretty
-    let mut enc := s!"private def encode{i} : {ty} → Json"
-    let mut dec := s!"private def decode{i} : Json → Option ({ty})"
-    let mut law := s!"private theorem decode_encode{i} : (x : {ty}) → decode{i} (encode{i} x) = some x"
+    let mut enc := s!"def encode{i} : {ty} → Json"
+    let mut dec := s!"def decode{i} : Json → Option ({ty})"
+    let mut law := s!"theorem decode_encode{i} : (x : {ty}) → decode{i} (encode{i} x) = some x"
     for v in s.variants do
       let tag := v.name.getString!
       let prefixFields := if s.variants.size > 1 then [s!".str {reprStr tag}"] else []
@@ -114,9 +120,16 @@ private def keyCommands (shapes : Array Shape) : CommandElabM Unit := do
     decoders := decoders.push (dec ++ "\n  | _ => none" ++ termination)
     laws := laws.push (law ++ termination)
     instances := instances.push s!"instance : Codec ({ty}) := ⟨encode{i}, decode{i}, decode_encode{i}⟩"
-  for block in #[encoders, decoders, laws] do
+  for block in #[encoders, decoders] do
     if block.size > 1 then commandText ("mutual\n" ++ "\n".intercalate block.toList ++ "\nend")
     else commandText block[0]!
+  let ns ← getCurrNamespace
+  liftCoreM do
+    for i in [:shapes.size] do
+      enableRealizationsForConst (ns ++ Name.mkSimple s!"encode{i}")
+      enableRealizationsForConst (ns ++ Name.mkSimple s!"decode{i}")
+  if laws.size > 1 then commandText ("mutual\n" ++ "\n".intercalate laws.toList ++ "\nend")
+  else commandText laws[0]!
   for inst in instances do commandText inst
 
 elab_rules : command

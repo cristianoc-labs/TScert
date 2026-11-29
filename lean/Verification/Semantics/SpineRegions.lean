@@ -1,4 +1,8 @@
-import Verification.Semantics.ClosedFootprints
+module
+
+public import Verification.Semantics.ClosedFootprints
+
+@[expose] public section
 
 /-! Argument regions read from entry values through data-field paths: the
 locations a call position's path selects at the call's entry, each at a

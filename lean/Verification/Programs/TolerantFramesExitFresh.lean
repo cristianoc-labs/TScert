@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesExitAux
+module
+
+public import Verification.Programs.TolerantFramesExitAux
+
+@[expose] public section
 
 /-! # Tolerant frames: a run's values meet what every terminating run's value meets
 

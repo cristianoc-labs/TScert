@@ -1,7 +1,11 @@
-import Verification.Semantics.SpineRegions
-import Verification.Semantics.IndexFacts
-import Verification.Semantics.ExceptionalPosts
-import Verification.Semantics.FootprintStability
+module
+
+public import Verification.Semantics.SpineRegions
+public import Verification.Semantics.IndexFacts
+public import Verification.Semantics.ExceptionalPosts
+public import Verification.Semantics.FootprintStability
+
+@[expose] public section
 
 /-! Spine regions read from entry values through data-field paths. A region
 excepts the spine location alone. Element locations remain subject to the

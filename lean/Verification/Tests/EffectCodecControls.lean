@@ -1,5 +1,11 @@
-import Verification.Source.EffectCodec
-import Verification.Programs.CodeConditions
+module
+
+public import Verification.Source.EffectCodec
+meta import Verification.Source.EffectCodec
+public import Verification.Programs.CodeConditions
+meta import Verification.Programs.CodeConditions
+
+@[expose] public section
 
 /-! # Controls of the serialized effect at consumers no document reaches
 

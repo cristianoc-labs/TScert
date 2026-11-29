@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesMaterialize
+module
+
+public import Verification.Programs.TolerantFramesMaterialize
+
+@[expose] public section
 
 /-! # Tolerant frames: a step's delta on the named state
 

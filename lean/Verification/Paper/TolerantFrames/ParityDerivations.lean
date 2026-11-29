@@ -1,7 +1,11 @@
-import Verification.Paper.TolerantFrames.ParityEvidence
-import Verification.Semantics.StepRelations
-import Verification.Semantics.HeapKnowledge
-import Verification.Semantics.ArithmeticRules
+module
+
+public import Verification.Paper.TolerantFrames.ParityEvidence
+public import Verification.Semantics.StepRelations
+public import Verification.Semantics.HeapKnowledge
+public import Verification.Semantics.ArithmeticRules
+
+@[expose] public section
 
 /-! # Parity derivations: two-state formulas and the checked consequence
 
@@ -671,11 +675,11 @@ inductive RawDerivation where
   | pushPost (x x' : Nat) (args : List Witness) (dop dl dm : RawDerivation)
 
 /-- The node at a reference, where it is the stated one. -/
-private def node? (arena : AssertionArena) (a : AssertionRef) (n : AssertionNode) :
+def node? (arena : AssertionArena) (a : AssertionRef) (n : AssertionNode) :
     Except String (PLift (arena.nodes[a.index]? = some n)) :=
   if h : arena.nodes[a.index]? = some n then .ok ⟨h⟩ else .error s!"node {a.index} is not the stated node"
 
-private def req (c : Prop) [Decidable c] (msg : String) : Except String (PLift c) :=
+def req (c : Prop) [Decidable c] (msg : String) : Except String (PLift c) :=
   if h : c then .ok ⟨h⟩ else .error msg
 
 /-- **The derivation check** (I4, `checkDerivation`): checks scopes, every

@@ -1,4 +1,12 @@
-import Verification.Source.Claims.PassUnitHeadline
+module
+
+public import Verification.Source.Claims.PassUnitHeadline
+import all Verification.Source.Claims.MemberSettle
+import all Verification.Source.Claims.RegionInference
+import all Verification.Source.Claims.PassUnitWrapper
+import all Verification.Source.Claims.Json
+
+@[expose] public section
 
 /-! # The single pass's unit theorem: mode 8's inferred route
 

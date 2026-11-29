@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesNodeWalk
+module
+
+public import Verification.Programs.TolerantFramesNodeWalk
+
+@[expose] public section
 
 /-! # Tolerant frames: a continuation's shape from the claim's type
 

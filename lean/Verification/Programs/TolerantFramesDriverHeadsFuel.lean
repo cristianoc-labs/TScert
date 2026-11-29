@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesDriverHeads
+module
+
+public import Verification.Programs.TolerantFramesDriverHeads
+
+@[expose] public section
 
 /-! # Tolerant frames: the depth-first walk ends within its fuel
 

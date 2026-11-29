@@ -1,4 +1,10 @@
-import Verification.Source.Claims.PassUnitWrapper
+module
+
+public import Verification.Source.Claims.PassUnitWrapper
+import all Verification.Source.Claims.PassUnitWrapper
+import all Verification.Source.Claims.Json
+
+@[expose] public section
 
 /-! # The single pass's unit theorem: what an accepted member run establishes
 
@@ -68,7 +74,7 @@ end
 /-- The read summaries' check this proof names is the wrapper's. -/
 theorem summariesChecked_eq {σ ι : Type} [Labels ι] [StoreView σ ι] (r : SourceRequest σ ι)
     (s : List (ProgramCertificates.ReadSummary ι)) :
-    summariesChecked r s = SourceClaimJson.summariesChecked r s := rfl
+    summariesChecked r s = SourceClaimJson.summariesChecked r s := by rfl
 
 /-- A run's outcome read as a refusal is acceptance only where the run
 accepted. -/

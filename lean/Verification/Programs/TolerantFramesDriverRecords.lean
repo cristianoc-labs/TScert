@@ -1,7 +1,11 @@
-import Verification.Programs.TolerantFramesDriverSummaries
-import Verification.Programs.TolerantFramesRegionalInputs
-import Verification.Programs.TolerantFramesComposeYields
-import Verification.Programs.TolerantFramesDriverChecks
+module
+
+public import Verification.Programs.TolerantFramesDriverSummaries
+public import Verification.Programs.TolerantFramesRegionalInputs
+public import Verification.Programs.TolerantFramesComposeYields
+public import Verification.Programs.TolerantFramesDriverChecks
+
+@[expose] public section
 
 /-! # Tolerant frames: the driver's record from its visits
 

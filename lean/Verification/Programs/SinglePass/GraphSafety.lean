@@ -1,6 +1,10 @@
-import Verification.Semantics.IndexedStates
-import Verification.Programs.ExpressionEffects
-import Verification.Programs.ControlFlow
+module
+
+public import Verification.Semantics.IndexedStates
+public import Verification.Programs.ExpressionEffects
+public import Verification.Programs.ControlFlow
+
+@[expose] public section
 
 /-! # Graph safety from node obligations
 

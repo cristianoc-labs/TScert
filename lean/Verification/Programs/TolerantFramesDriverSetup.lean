@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesDriverRecords
-import Verification.Programs.TolerantFramesExitVacuity
+module
+
+public import Verification.Programs.TolerantFramesDriverRecords
+public import Verification.Programs.TolerantFramesExitVacuity
+
+@[expose] public section
 
 /-! # Tolerant frames: the setup starts the walk's invariant
 

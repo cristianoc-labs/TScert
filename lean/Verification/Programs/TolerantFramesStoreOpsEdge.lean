@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesStoreOpsDrop
-import Verification.Programs.TolerantFramesStore
+module
+
+public import Verification.Programs.TolerantFramesStoreOpsDrop
+public import Verification.Programs.TolerantFramesStore
+
+@[expose] public section
 
 /-! # Tolerant frames: the edge operations keep the store well-formed
 

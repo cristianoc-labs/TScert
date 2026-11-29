@@ -1,6 +1,10 @@
-import Verification.Types.EquationFamilies
+module
+
+public import Verification.Types.EquationFamilies
 -- QualifiedTemplateEmbedding.lean embeds an ordinary template into a graph with qualified rows; without it domain installation cannot preserve the template's meaning.
-import Verification.Types.QualifiedTemplateEmbedding
+public import Verification.Types.QualifiedTemplateEmbedding
+
+@[expose] public section
 
 namespace Verification.EquationGraphs
 open PositiveGraphs PositiveNormalization PositiveRules CallEffects QualifiedTemplateEmbedding

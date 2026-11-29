@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesNodeAsserts
+module
+
+public import Verification.Programs.TolerantFramesNodeAsserts
+
+@[expose] public section
 
 /-! # Projection of the checked start contract -/
 namespace Verification.TolerantFrames

@@ -1,6 +1,11 @@
-import Verification.Semantics.ArgumentContracts
+module
+
+public import Verification.Semantics.ArgumentContracts
 -- AllocationWorlds.lean proves allocation safe at the successor world its field contracts determine; without it the allocation rule has no safety proof.
-import Verification.Semantics.AllocationWorlds
+public import Verification.Semantics.AllocationWorlds
+
+@[expose] public section
+
 /-!
 # Compatibility rules
 

@@ -1,5 +1,9 @@
-import Verification.Programs.HeapExpressionRules
-import Verification.Semantics.ForgetActuals
+module
+
+public import Verification.Programs.HeapExpressionRules
+public import Verification.Semantics.ForgetActuals
+
+@[expose] public section
 
 /-! Definition-side effect checks over lowered expressions. Safety comes from
 ordinary evidence; this layer establishes the additional heap postcondition. -/

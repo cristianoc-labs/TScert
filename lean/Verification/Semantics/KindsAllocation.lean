@@ -1,4 +1,9 @@
-import Verification.Semantics.Kinds
+module
+
+public import Verification.Semantics.Kinds
+
+@[expose] public section
+
 /-!
 # Allocation preserves kinds
 

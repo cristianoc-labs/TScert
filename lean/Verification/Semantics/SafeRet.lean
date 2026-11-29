@@ -1,4 +1,8 @@
-import Verification.Semantics.SafeUnder
+module
+
+public import Verification.Semantics.SafeUnder
+
+@[expose] public section
 
 /-! # Safety at framed returns
 

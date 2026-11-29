@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesStoreOpsBelowNames
+module
+
+public import Verification.Programs.TolerantFramesStoreOpsBelowNames
+
+@[expose] public section
 
 /-! # Tolerant frames: a merge's facts below its counter
 

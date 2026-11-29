@@ -1,12 +1,16 @@
-import Verification.Source.Claims.Wire
-import Verification.Source.Claims.Diagnostics
-import Verification.Source.FlowGraph
-import Verification.Source.SourceFacts
+module
+
+public import Verification.Source.Claims.Wire
+public import Verification.Source.Claims.Diagnostics
+public import Verification.Source.FlowGraph
+public import Verification.Source.SourceFacts
+
+public section
 
 namespace Verification.SourceClaimJson
 open Lean ProgramTyping RequestJson SourceElaboration ControlFlow PositiveGraphs PositiveRules LabelStore
 open EquationGraphs (Tree)
-private abbrev Sites := List SourcePoint × List Span × List Span
+abbrev Sites := List SourcePoint × List Span × List Span
 private def joinSites (a b : Sites) : Sites := (a.1 ++ b.1,a.2.1 ++ b.2.1,a.2.2 ++ b.2.2)
 /-- Field reads and fresh rest objects/arrays have independently checked
 result claims at their pattern spans. -/

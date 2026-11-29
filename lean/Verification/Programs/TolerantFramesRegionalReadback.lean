@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesRegionalAlignment
+module
+
+public import Verification.Programs.TolerantFramesRegionalAlignment
+
+@[expose] public section
 
 /-! # Sparse readback of recorded regional visits -/
 namespace Verification.TolerantFrames

@@ -1,7 +1,11 @@
-import Verification.Paper.TolerantFrames.Bridges.Transfer
-import Verification.Programs.TolerantFramesNamed
-import Verification.Paper.TolerantFrames.Instances
-import Verification.Paper.TolerantFrames.ParityDerivations
+module
+
+public import Verification.Paper.TolerantFrames.Bridges.Transfer
+public import Verification.Programs.TolerantFramesNamed
+public import Verification.Paper.TolerantFrames.Instances
+public import Verification.Paper.TolerantFrames.ParityDerivations
+
+@[expose] public section
 
 /-! # Tolerant frames: (Grow) and its instances
 

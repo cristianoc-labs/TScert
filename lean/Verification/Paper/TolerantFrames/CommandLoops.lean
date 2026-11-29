@@ -1,4 +1,8 @@
-import Verification.Paper.TolerantFrames.CommandComposition
+module
+
+public import Verification.Paper.TolerantFrames.CommandComposition
+
+@[expose] public section
 
 /-! # The summary of a loop
 

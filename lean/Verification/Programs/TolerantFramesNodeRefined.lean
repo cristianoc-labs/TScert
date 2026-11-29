@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesNodeYielded
+module
+
+public import Verification.Programs.TolerantFramesNodeYielded
+
+@[expose] public section
 
 /-! # Tolerant frames: the context as a step's yields refine it
 

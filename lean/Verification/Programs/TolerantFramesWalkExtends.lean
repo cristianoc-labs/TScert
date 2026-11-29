@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesDriverWalk
+module
+
+public import Verification.Programs.TolerantFramesDriverWalk
+
+@[expose] public section
 
 /-! # Extension of the incoming records of a walk -/
 namespace Verification.TolerantFrames

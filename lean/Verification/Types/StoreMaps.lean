@@ -1,4 +1,8 @@
-import Verification.Types.PositiveRules
+module
+
+public import Verification.Types.PositiveRules
+
+@[expose] public section
 
 /-! # Store maps: one type's meaning in two stores
 

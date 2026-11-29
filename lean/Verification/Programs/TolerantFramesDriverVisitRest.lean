@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesDriverExitGrowth
-import Verification.Programs.TolerantFramesExitVacuity
+module
+
+public import Verification.Programs.TolerantFramesDriverExitGrowth
+public import Verification.Programs.TolerantFramesExitVacuity
+
+@[expose] public section
 
 /-! # Tolerant frames: the rest of a visit's facts from its parts
 

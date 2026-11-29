@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesNamed
-import Verification.Paper.TolerantFrames.Instances
+module
+
+public import Verification.Programs.TolerantFramesNamed
+public import Verification.Paper.TolerantFrames.Instances
+
+@[expose] public section
 
 /-! # Tolerant frames: a fact the effect does not tolerate
 

@@ -1,6 +1,10 @@
-import Verification.Source.Lowering.Closures
-import Verification.Source.Lowering.Plans
-import Verification.Source.FragmentTypes
+module
+
+public import Verification.Source.Lowering.Closures
+public import Verification.Source.Lowering.Plans
+public import Verification.Source.FragmentTypes
+
+@[expose] public section
 
 namespace Verification.SourceElaboration
 open CallEffects (Arrow RestArrow Contract Effect)

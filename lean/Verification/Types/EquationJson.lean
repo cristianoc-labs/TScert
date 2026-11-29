@@ -1,6 +1,10 @@
-import Lean.Data.Json
-import Verification.Types.EquationGraphs
-import Verification.Types.Decode
+module
+
+public import Lean.Data.Json
+public import Verification.Types.EquationGraphs
+public import Verification.Types.Decode
+
+@[expose] public section
 
 /-! The tree spelling of RECURSIVE-EQUATIONS §8: a nullary application is
 its head's number; every other tree is an object with exactly its own fields,
@@ -11,13 +15,13 @@ claims carry graph labels in this spelling (`SourceClaimJson.graphClaim`). -/
 namespace Verification.EquationGraphs
 open Lean PositiveGraphs
 
-private def kindName : ParameterKind → String
+def kindName : ParameterKind → String
   | .value => "value"
   | .arguments => "arguments"
   | .packed => "packed"
   | .spine => "spine"
 
-private def kindOf : String → Except String ParameterKind
+def kindOf : String → Except String ParameterKind
   | "value" => .ok .value
   | "arguments" => .ok .arguments
   | "packed" => .ok .packed

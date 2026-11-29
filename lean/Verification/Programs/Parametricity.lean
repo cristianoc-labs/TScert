@@ -1,4 +1,8 @@
-import Verification.Programs.CertificateProducer
+module
+
+public import Verification.Programs.CertificateProducer
+
+@[expose] public section
 
 /-! # Graph evidence is parametric in the assignment
 
@@ -158,13 +162,25 @@ theorem capturesFree_reassign (s : SchemeRow ι) (Cs : List (List ι)) :
   simp only [capturesFree, captureDomain, readsFrom_reassign, freeMapOf_reassign]
   rfl
 
+private theorem decide_RestSpine_reassign (S P : Ty ι) :
+    decide (RestSpine (reassign G η) S P) = decide (RestSpine G S P) :=
+  decide_eq_decide.mpr Iff.rfl
+
+private theorem offersChecked_reassign (codes : CodeEntry ι → Bool) (arity : Nat)
+    (E : List Tm) (K : List (ControlFlow.Continuation × Option ControlFlow.Target)) (start : Nat)
+    (Cs : List (Ty ι)) (rest : Bool) (L : List (CallEffects.Arrow (Ty ι))) (S : List (CallEffects.RestArrow (Ty ι))) (As : List (Ty ι)) :
+    offersChecked (reassign G η) codes arity E K start Cs rest L S As =
+      offersChecked G codes arity E K start Cs rest L S As := by
+  unfold offersChecked
+  simp only [decide_RestSpine_reassign]
+
 theorem graphCodesChecked_reassign (A : List ι) (codes : CodeEntry ι → Bool) (kind : Invoke) (arity : Nat)
     (E : List Tm) (K : List (ControlFlow.Continuation × Option ControlFlow.Target)) (start : Nat)
     (Cs : List (List ι)) :
     graphCodesChecked (reassign G η) A codes kind arity E K start Cs =
       graphCodesChecked G A codes kind arity E K start Cs := by
   unfold graphCodesChecked
-  simp only [capturesFree_reassign]
+  simp only [capturesFree_reassign, offersChecked_reassign]
   rfl
 
 private theorem ctorSchemeChecked_reassign (A U : Ty ι) (codes : CodeEntry ι → Bool)
@@ -182,7 +198,7 @@ theorem Local_reassign (j : Sequent ι) (r : Rule ι) (ps : List (Sequent ι))
       LocalUsing G images j r ps codes (sums := sums) := by
   unfold LocalUsing MemberProofsUsing
   simp (config := { iota := false }) only [check_fun_reassign, CallProofs_reassign, RestProofs_reassign, graphCodesChecked_reassign,
-    ctorSchemeChecked_reassign, allocBuiltinsUsing_reassign]
+    ctorSchemeChecked_reassign, allocBuiltinsUsing_reassign, offersChecked_reassign]
   rfl
 
 theorem LocalRequires_reassign (j : Sequent ι) (r : Rule ι) (ps : List (Sequent ι))
@@ -191,7 +207,7 @@ theorem LocalRequires_reassign (j : Sequent ι) (r : Rule ι) (ps : List (Sequen
       LocalUsing G images j r ps codes (sums := sums) (allowRequires := allow) := by
   unfold LocalUsing MemberProofsUsing
   simp (config := { iota := false }) only [check_fun_reassign, CallProofs_reassign, RestProofs_reassign, graphCodesChecked_reassign,
-    ctorSchemeChecked_reassign, allocBuiltinsUsing_reassign]
+    ctorSchemeChecked_reassign, allocBuiltinsUsing_reassign, offersChecked_reassign]
   rfl
 
 /-- A body's explicit subsumption procedure is held fixed while its
@@ -203,7 +219,7 @@ theorem LocalWith_reassign (j : Sequent ι) (r : Rule ι) (ps : List (Sequent ι
       LocalUsing G images j r ps codes subtype sums := by
   unfold LocalUsing MemberProofsUsing
   simp (config := { iota := false }) only [check_fun_reassign, CallProofs_reassign, RestProofs_reassign,
-    graphCodesChecked_reassign, ctorSchemeChecked_reassign, allocBuiltinsUsing_reassign]
+    graphCodesChecked_reassign, ctorSchemeChecked_reassign, allocBuiltinsUsing_reassign, offersChecked_reassign]
   rfl
 
 theorem checkTreeWith_reassign

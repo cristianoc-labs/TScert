@@ -1,4 +1,8 @@
-import Verification.Semantics.KnowledgeNormal
+module
+
+public import Verification.Semantics.KnowledgeNormal
+
+@[expose] public section
 
 /-! The expansion of heap knowledge (heap-knowledge draft, §6.2): what the
 normal form leaves implicit, restated for readers that look a fact up by its

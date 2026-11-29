@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesWalkExtends
+module
+
+public import Verification.Programs.TolerantFramesWalkExtends
+
+@[expose] public section
 
 /-! # A node and its successful exit computation
 

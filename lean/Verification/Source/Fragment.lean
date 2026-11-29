@@ -1,7 +1,14 @@
 -- ResolutionWire.lean reads resolution slots on the wire; without it the fragment cannot represent a resolution-qualified binder.
-import Verification.Source.ResolutionWire
-import Verification.Source.EffectJson
-import Verification.Types.Claim
+module
+
+public import Verification.Source.ResolutionWire
+meta import Verification.Source.ResolutionWire
+public import Verification.Source.EffectJson
+meta import Verification.Source.EffectJson
+public import Verification.Types.Claim
+meta import Verification.Types.Claim
+
+@[expose] public section
 
 /-! # The fragment language
 
@@ -724,7 +731,7 @@ structure Fn where
   invariants"), which each of its returns establishes. -/
   «ensures» : List HeapKnowledge.IndexFact := []
 
-private def decodeArith (j : Json) : Except String Arith := do
+def decodeArith (j : Json) : Except String Arith := do
   match ← jStr j with
   | "add" => pure .add
   | "sub" => pure .sub
@@ -789,7 +796,7 @@ partial def decodePattern (decodeExpr : Json → Except String Expr) (j : Json) 
   | k => throw s!"unknown pattern kind {k}"
 
 /-- Explicit type arguments, written only where the source has them. -/
-private def decodeTypeArgs (j : Json) : Except String (List Json) := do
+def decodeTypeArgs (j : Json) : Except String (List Json) := do
   match (j.getObjVal? "typeArgs").toOption with
   | none => pure []
   | some written =>
@@ -797,12 +804,12 @@ private def decodeTypeArgs (j : Json) : Except String (List Json) := do
     if ts.isEmpty then throw "an empty type argument list is written by omitting it"
     pure ts
 
-private def typeArgsField (typeArgs : List Json) : List String :=
+def typeArgsField (typeArgs : List Json) : List String :=
   if typeArgs.isEmpty then [] else ["typeArgs"]
 
 /-- A call's or an array literal's spread positions, and its exact fields:
 `fields`, then `spreads` when written, then the optional ones. -/
-private def decodeSpreads (j : Json) (arity : Nat) (optional : List String)
+def decodeSpreads (j : Json) (arity : Nat) (optional : List String)
     (fields : List String := ["k","pos","callee","args"]) :
     Except String (List Nat) := do
   match (j.getObjVal? "spreads").toOption with
@@ -1415,7 +1422,7 @@ def canonicalSymbol (symbols : Array Json) (what : String) (v : Json) : Except S
 /-- Validate every symbol as the document is traversed. Return a replacement
 only for subtrees containing a symbol field, so untouched objects and arrays
 can be shared with the input. -/
-private partial def symbolChanges (symbols : Array Json) (skip : List String := []) :
+partial def symbolChanges (symbols : Array Json) (skip : List String := []) :
     Json → Except String (Option Json)
   | .arr xs => do
     let mut changed := none

@@ -1,7 +1,11 @@
-import Verification.Semantics.Reach.Runs
-import Verification.Semantics.Footprints
-import Verification.Semantics.Survival
-import Verification.Semantics.HeapObservations
+module
+
+public import Verification.Semantics.Reach.Runs
+public import Verification.Semantics.Footprints
+public import Verification.Semantics.Survival
+public import Verification.Semantics.HeapObservations
+
+@[expose] public section
 
 /-! # Local-object confinement and no-forge framing
 

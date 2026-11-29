@@ -1,5 +1,9 @@
-import Verification.Semantics.KindsAllocation
-import Verification.Semantics.ViewConversion
+module
+
+public import Verification.Semantics.KindsAllocation
+public import Verification.Semantics.ViewConversion
+
+@[expose] public section
 
 /-! # The contract of a view spine
 

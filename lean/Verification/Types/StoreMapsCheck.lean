@@ -1,6 +1,10 @@
-import Verification.Types.StoreMaps
-import Std.Data.HashMap
-import Std.Data.HashSet.Lemmas
+module
+
+public import Verification.Types.StoreMaps
+public import Std.Data.HashMap
+public import Std.Data.HashSet.Lemmas
+
+@[expose] public section
 
 /-! # Store maps: the check
 

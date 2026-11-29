@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesRegionalRuns
+module
+
+public import Verification.Programs.TolerantFramesRegionalRuns
+
+@[expose] public section
 
 /-! # The knowledge carried by regional evidence -/
 namespace Verification.TolerantFrames

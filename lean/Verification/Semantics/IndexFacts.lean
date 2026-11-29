@@ -1,6 +1,10 @@
-import Verification.Semantics.ClosedFootprints
-import Verification.Semantics.SafeIntegers
-import Verification.Semantics.Linear
+module
+
+public import Verification.Semantics.ClosedFootprints
+public import Verification.Semantics.SafeIntegers
+public import Verification.Semantics.Linear
+
+@[expose] public section
 
 /-! Index facts: what a slot holds as an array index, a length, a bound by a
 spine's length, a safe integer or a linear fact (PROGRAM-TYPING.md, "Writes at
@@ -65,7 +69,7 @@ slot renamed only by maps that take the namespace (`Term.mapM` for current
 slots, `Term.mapEntry` for entry slots, `Term.reroot` for both), so a map of
 one namespace is never applied to a slot of the other. -/
 structure Term where
-  private mk ::
+  mk ::
   kind : Term.Kind
   slot : Nat
   path : List String

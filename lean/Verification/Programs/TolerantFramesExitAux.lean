@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesDriverSettle
-import Verification.Programs.TolerantFramesExitVacuity
+module
+
+public import Verification.Programs.TolerantFramesDriverSettle
+public import Verification.Programs.TolerantFramesExitVacuity
+
+@[expose] public section
 
 /-! # Names and freshness used by the exit interpretation -/
 namespace Verification.TolerantFrames

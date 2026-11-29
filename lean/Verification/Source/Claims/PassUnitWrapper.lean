@@ -1,4 +1,9 @@
-import Verification.Source.Claims.PassUnitMember
+module
+
+public import Verification.Source.Claims.PassUnitMember
+import all Verification.Source.Claims.Json
+
+public section
 
 /-! # The single pass's unit theorem: the wrapper's lemmas
 

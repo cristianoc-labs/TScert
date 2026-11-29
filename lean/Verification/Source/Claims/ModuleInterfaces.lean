@@ -1,4 +1,8 @@
-import Verification.Source.Claims.FragmentFront
+module
+
+public import Verification.Source.Claims.FragmentFront
+
+@[expose] public section
 
 /-! Closed component results consumed at the stage-store replay boundary. -/
 namespace Verification.SourceClaimJson

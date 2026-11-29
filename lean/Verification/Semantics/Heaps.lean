@@ -1,4 +1,9 @@
-import Verification.Types.Types
+module
+
+public import Verification.Types.Types
+
+@[expose] public section
+
 /-!
 # Heaps and their invariant
 

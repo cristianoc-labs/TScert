@@ -1,4 +1,8 @@
-import Verification.Types.EquationSupport
+module
+
+public import Verification.Types.EquationSupport
+
+@[expose] public section
 
 /-! Semantic congruence for parameterized equations. Local binders are owned by
 an application, but their names must not affect what a quantified type means. -/

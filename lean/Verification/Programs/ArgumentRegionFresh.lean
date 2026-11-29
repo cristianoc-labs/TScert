@@ -1,4 +1,8 @@
-import Verification.Programs.ArgumentPathTracking
+module
+
+public import Verification.Programs.ArgumentPathTracking
+
+@[expose] public section
 
 /-! # Fresh array spines in a regional body
 

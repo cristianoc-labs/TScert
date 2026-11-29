@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesExitChecks
-import Verification.Programs.TolerantFramesDriverExits
+module
+
+public import Verification.Programs.TolerantFramesExitChecks
+public import Verification.Programs.TolerantFramesDriverExits
+
+@[expose] public section
 
 /-! # Checks exposed by a successful exit type computation -/
 namespace Verification.TolerantFrames

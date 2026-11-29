@@ -1,4 +1,8 @@
-import Verification.Semantics.IndexedStates
+module
+
+public import Verification.Semantics.IndexedStates
+
+@[expose] public section
 
 /-! # Tolerant frames: allocated cells and separation
 

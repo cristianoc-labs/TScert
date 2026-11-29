@@ -1,4 +1,8 @@
-import Verification.Semantics.SeparationEvidence
+module
+
+public import Verification.Semantics.SeparationEvidence
+
+@[expose] public section
 
 /-! # The stability check
 

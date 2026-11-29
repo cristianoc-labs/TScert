@@ -1,5 +1,9 @@
-import Verification.Semantics.Reach.Scoped
-import Verification.Semantics.SafeUnder
+module
+
+public import Verification.Semantics.Reach.Scoped
+public import Verification.Semantics.SafeUnder
+
+@[expose] public section
 
 /-! # Runs of a value's evaluation
 

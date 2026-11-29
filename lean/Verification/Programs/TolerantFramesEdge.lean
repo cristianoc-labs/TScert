@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesStepLinkSound
+module
+
+public import Verification.Programs.TolerantFramesStepLinkSound
+
+@[expose] public section
 
 /-! # Tolerant frames: an edge's store and transfer
 
@@ -260,22 +264,14 @@ theorem afterUnguardedOracle_holds {O : Thunk HeapKnowledge.TypeOracle} {recheck
       · exact HeapKnowledge.releaseEithersStepOracle_holds hO hk
       · exact hk
     · dsimp only
-      have hk1 : HeapKnowledge.Holds (if ((k.indices.drop baseIndices).any fun a => a.cond.isNone && match a.fact with
-              | .linear .. | .length .. | .bound .. | .int .. => true | _ => false) ||
-            ((k.indices.drop baseIndices).any fun a => a.cond.isNone && match a.fact with
-              | .element .. | .every .. | .atIndex .. => true | _ => false)
-          then HeapKnowledge.unguardedInstances (HeapKnowledge.elementInstances k) else k) ε ρ h := by
-        split
-        · exact HeapKnowledge.unguardedInstances_holds (HeapKnowledge.elementInstances_holds hk)
-        · exact hk
-      generalize (if ((k.indices.drop baseIndices).any fun a => a.cond.isNone && match a.fact with
-              | .linear .. | .length .. | .bound .. | .int .. => true | _ => false) ||
-            ((k.indices.drop baseIndices).any fun a => a.cond.isNone && match a.fact with
-              | .element .. | .every .. | .atIndex .. => true | _ => false)
-          then HeapKnowledge.unguardedInstances (HeapKnowledge.elementInstances k) else k) = k1 at hk1 ⊢
       split
-      · exact HeapKnowledge.releaseEithersStepOracle_holds hO hk1
-      · exact hk1
+      · split
+        · exact HeapKnowledge.releaseEithersStepOracle_holds hO
+            (HeapKnowledge.unguardedInstances_holds (HeapKnowledge.elementInstances_holds hk))
+        · exact HeapKnowledge.unguardedInstances_holds (HeapKnowledge.elementInstances_holds hk)
+      · split
+        · exact HeapKnowledge.releaseEithersStepOracle_holds hO hk
+        · exact hk
 
 theorem withElementsAfterOracleFast_holds {O : Thunk HeapKnowledge.TypeOracle} {useRecheck : Bool}
     {baseIndices baseLinks : Nat} {kObs : HeapKnowledge.Knowledge} {ρ : Env} {h : Heap}

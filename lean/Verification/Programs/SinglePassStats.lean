@@ -1,4 +1,8 @@
-import Verification.Programs.CertificateProducer
+module
+
+public import Verification.Programs.CertificateProducer
+
+@[expose] public section
 
 namespace Verification.SinglePassStats
 open ProgramTyping ControlFlow CertificateProducer

@@ -1,4 +1,8 @@
-import Verification.Types.PositiveCertificates
+module
+
+public import Verification.Types.PositiveCertificates
+
+@[expose] public section
 
 /-! Selection preserves a completed certificate (docs/UNION-SHAPES.md §2.2).
 A valid closed family's premise relation is sound, so each covering it

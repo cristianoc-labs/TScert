@@ -1,4 +1,8 @@
-import Verification.Types.EquationCongruence
+module
+
+public import Verification.Types.EquationCongruence
+
+@[expose] public section
 
 /-! Substitution traverses finite application syntax, never recursive rows.
 An existing bound name is atomic; an application's changed arguments determine

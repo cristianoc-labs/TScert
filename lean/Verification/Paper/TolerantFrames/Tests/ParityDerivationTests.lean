@@ -1,4 +1,9 @@
-import Verification.Paper.TolerantFrames.ParityDerivations
+module
+
+public import Verification.Paper.TolerantFrames.ParityDerivations
+meta import Verification.Paper.TolerantFrames.ParityDerivations
+
+@[expose] public section
 
 /-! Research tests of the parity derivations, kept while the derivations
 are built and replaced by pipeline cases once the pass produces them: each

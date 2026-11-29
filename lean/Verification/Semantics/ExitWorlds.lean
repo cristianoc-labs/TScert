@@ -1,4 +1,8 @@
-import Verification.Semantics.ExitPosts
+module
+
+public import Verification.Semantics.ExitPosts
+
+@[expose] public section
 
 /-! # The exit world of a guarantee
 

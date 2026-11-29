@@ -1,5 +1,9 @@
-import Verification.Source.Claims.Json
-import Verification.Types.StoreMapsCheck
+module
+
+public import Verification.Source.Claims.Json
+public import Verification.Types.StoreMapsCheck
+
+@[expose] public section
 
 /-! # A module interface's rows and the store-map checks on them
 

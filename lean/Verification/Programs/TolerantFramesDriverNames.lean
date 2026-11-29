@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesDriverEntry
+module
+
+public import Verification.Programs.TolerantFramesDriverEntry
+
+@[expose] public section
 
 /-! # Names in a visit's implications -/
 namespace Verification.TolerantFrames

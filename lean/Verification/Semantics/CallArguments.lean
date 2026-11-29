@@ -1,4 +1,8 @@
-import Verification.Semantics.Bindings
+module
+
+public import Verification.Semantics.Bindings
+
+@[expose] public section
 
 /-! Call preparation keeps a callee and an ordered argument list separate from
 invocation. It reuses the term machine for operand effects and connects prepared

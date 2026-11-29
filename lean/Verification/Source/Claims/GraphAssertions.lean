@@ -1,4 +1,8 @@
-import Verification.Source.Claims.PassUnit
+module
+
+public import Verification.Source.Claims.PassUnit
+
+@[expose] public section
 
 /-! # Assertions along the run of a graph
 

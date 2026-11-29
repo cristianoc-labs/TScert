@@ -1,8 +1,12 @@
-import Verification.Types.EquationFamilies
-import Verification.Types.EquationValidator
-import Verification.Types.EquationJson
-import Verification.Programs.CertificateProducer
-import Verification.Source.RequestJson
+module
+
+public import Verification.Types.EquationFamilies
+public import Verification.Types.EquationValidator
+public import Verification.Types.EquationJson
+public import Verification.Programs.CertificateProducer
+public import Verification.Source.RequestJson
+
+public section
 
 /-! Section references follow `RECURSIVE-EQUATIONS.md`. -/
 namespace Verification.EquationLowering
@@ -24,7 +28,7 @@ def normUnion (u : Union) : Union :=
 
 /-- A hash set avoids repeated comparisons in wider sorted unions. Short
 unions use the list scan, and a union with at most one tree is already sorted. -/
-private def normUnionFast (u : Union) : Union :=
+def normUnionFast (u : Union) : Union :=
   match u with
   | [] | [_] => u
   | _ =>

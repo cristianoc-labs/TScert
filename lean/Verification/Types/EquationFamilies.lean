@@ -1,4 +1,8 @@
-import Verification.Types.EquationCertificates
+module
+
+public import Verification.Types.EquationCertificates
+
+@[expose] public section
 
 /-! Family subtyping on recursive equations (RECURSIVE-EQUATIONS §4). The
 equation graph supplies what the generic rules need (`Renaming`): structural
@@ -284,14 +288,14 @@ def join : Variance → Variance → Variance
   | .contra, .contra => .contra
   | _, _ => .inv
 
-private def arrowPolar (a : Arrow α) : List (Variance × α) :=
+def arrowPolar (a : Arrow α) : List (Variance × α) :=
   (.contra, a.receiver) :: a.arguments.map (.contra, ·) ++ [(.co, a.result)]
 
-private def restPolar (a : RestArrow α) : List (Variance × α) :=
+def restPolar (a : RestArrow α) : List (Variance × α) :=
   (.contra, a.receiver) :: a.arguments.1.map (.contra, ·) ++
     [(.contra, a.arguments.2), (.co, a.result)]
 
-private def sigPolar (s : MethodMembers.Sig α) : List (Variance × α) :=
+def sigPolar (s : MethodMembers.Sig α) : List (Variance × α) :=
   s.calls.flatMap (fun m => m.arguments.map (.contra, ·) ++ [(.co, m.result)]) ++
     s.rests.flatMap (fun m => m.arguments.1.map (.contra, ·) ++
       [(.contra, m.arguments.2), (.co, m.result)]) ++

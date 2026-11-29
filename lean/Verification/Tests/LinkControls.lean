@@ -1,4 +1,9 @@
-import Verification.Semantics.HeapLinks
+module
+
+public import Verification.Semantics.HeapLinks
+meta import Verification.Semantics.HeapLinks
+
+@[expose] public section
 
 /-! The link check compares alias classes after mapping: an alias stated in
 either orientation, implied by two others, or through a mapping swapping its

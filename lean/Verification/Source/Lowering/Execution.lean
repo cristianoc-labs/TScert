@@ -1,6 +1,10 @@
-import Verification.Source.Lowering.Atoms
-import Verification.Source.Lowering.Control
-import Verification.Source.Lowering.Operands
+module
+
+public import Verification.Source.Lowering.Atoms
+public import Verification.Source.Lowering.Control
+public import Verification.Source.Lowering.Operands
+
+public section
 
 namespace Verification.SourceElaboration
 open CallEffects (Arrow RestArrow Contract Effect)

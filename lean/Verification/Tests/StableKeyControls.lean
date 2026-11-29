@@ -1,4 +1,9 @@
-import Verification.Types.PositiveCertificates
+module
+
+public import Verification.Types.PositiveCertificates
+meta import Verification.Types.PositiveCertificates
+
+@[expose] public section
 
 /-! Controls for subtyping over stable keys (HOST-FAMILIES.md, "Stable keys").
 No claim states a stable key, which only a family's declarations carry, so

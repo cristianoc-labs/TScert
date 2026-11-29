@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesStepSummaries
-import Verification.Programs.TolerantFramesDriverSettle
+module
+
+public import Verification.Programs.TolerantFramesStepSummaries
+public import Verification.Programs.TolerantFramesDriverSettle
+
+@[expose] public section
 
 /-! # Prefix preservation inside a visit -/
 namespace Verification.TolerantFrames

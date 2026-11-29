@@ -1,6 +1,11 @@
-import Verification.Semantics.KindsNatives
-import Verification.Semantics.AdmissibleCells
-import Verification.Semantics.KindsCapabilities
+module
+
+public import Verification.Semantics.KindsNatives
+public import Verification.Semantics.AdmissibleCells
+public import Verification.Semantics.KindsCapabilities
+
+@[expose] public section
+
 /-!
 # Call preservation over kinded worlds
 

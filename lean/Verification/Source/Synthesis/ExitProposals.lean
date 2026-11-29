@@ -1,5 +1,9 @@
-import Verification.Semantics.FootprintJoin
-import Verification.Programs.FrameChecks
+module
+
+public import Verification.Semantics.FootprintJoin
+public import Verification.Programs.FrameChecks
+
+@[expose] public section
 
 /-! # Proposed exit summaries
 

@@ -1,4 +1,8 @@
-import Verification.Semantics.Safety
+module
+
+public import Verification.Semantics.Safety
+
+@[expose] public section
 
 namespace Verification.OperationResults
 

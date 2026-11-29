@@ -1,5 +1,9 @@
-import Verification.Programs.IndexWrites
-import Verification.Paper.TolerantFrames.ParityDerivations
+module
+
+public import Verification.Programs.IndexWrites
+public import Verification.Paper.TolerantFrames.ParityDerivations
+
+@[expose] public section
 
 /-! # The pass's arithmetic atoms read as parity conclusions
 

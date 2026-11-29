@@ -1,5 +1,9 @@
-import Std.Data.HashMap
-import Std.Data.HashSet
+module
+
+public import Std.Data.HashMap
+public import Std.Data.HashSet
+
+@[expose] public section
 
 /-! # Linear certificates over the integers
 
@@ -621,7 +625,7 @@ theorem relevant_mem [DecidableEq V] [Hashable V] {known : List (Fact V)} {goal 
   relevantTo_mem h
 
 /-- Whether the facts `near` entail a `≤` goal `c·x ≤ d`, directly or via `proveFrom`. -/
-private def searchLeFrom [DecidableEq V] [Hashable V] [LT V] [DecidableRel (α := V) (· < ·)]
+def searchLeFrom [DecidableEq V] [Hashable V] [LT V] [DecidableRel (α := V) (· < ·)]
     (near : List (Fact V)) (P : Prepared V) (c : Form V) (d : Int) : Bool :=
   let goal : Fact V := .le c d
   near.contains goal ||
@@ -887,7 +891,7 @@ theorem near_mem {K : Known V} {lim : Nat} {goal F : Fact V} (h : F ∈ K.near l
   · intro hi; cases hi
 
 /-- Direct answer for a `≤` goal `c·x ≤ d`. -/
-private def directLe (K : Known V) (c : Form V) (d : Int) : Bool :=
+def directLe (K : Known V) (c : Form V) (d : Int) : Bool :=
   let n := normalize c
   (n.isEmpty && decide (0 ≤ d)) ||
   match K.leForm[n]? with

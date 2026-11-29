@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesDriverSummaries
-import Verification.Programs.TolerantFramesStepLinkSound
+module
+
+public import Verification.Programs.TolerantFramesDriverSummaries
+public import Verification.Programs.TolerantFramesStepLinkSound
+
+@[expose] public section
 
 /-! # Summary tables of accepted steps -/
 namespace Verification.TolerantFrames

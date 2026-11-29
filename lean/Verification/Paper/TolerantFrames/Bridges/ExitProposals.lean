@@ -1,6 +1,10 @@
-import Verification.Source.Synthesis.ExitProposals
-import Verification.Paper.TolerantFrames.CommandComposition
-import Verification.Paper.TolerantFrames.CommandLoops
+module
+
+public import Verification.Source.Synthesis.ExitProposals
+public import Verification.Paper.TolerantFrames.CommandComposition
+public import Verification.Paper.TolerantFrames.CommandLoops
+
+@[expose] public section
 
 /-! # Proposed exit summaries: soundness for runs
 

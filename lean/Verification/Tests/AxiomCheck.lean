@@ -1,392 +1,394 @@
-import Verification.Programs.ArgumentPathTracking
-import Verification.Programs.ArgumentRegionCertificates
-import Verification.Programs.ArgumentRegionFresh
-import Verification.Programs.ArgumentRegionGraph
-import Verification.Programs.BranchRefinement
-import Verification.Programs.CallableObjects
-import Verification.Programs.CellClaims
-import Verification.Programs.CertificateProducer
-import Verification.Programs.CodeConditions
-import Verification.Programs.ComputedKey
-import Verification.Programs.ControlFlow
-import Verification.Programs.DebugText
-import Verification.Programs.DirectObligation
-import Verification.Programs.DirectProof
-import Verification.Programs.ExpressionClaims
-import Verification.Programs.ExpressionEffects
-import Verification.Programs.FrameChecks
-import Verification.Programs.GraphCode
-import Verification.Programs.HeapExpressionRules
-import Verification.Programs.IndexWrites
-import Verification.Programs.JsonTraversal
-import Verification.Programs.LocalConfinement
-import Verification.Programs.ObjectMerge
-import Verification.Programs.OperatorTyping
-import Verification.Programs.Parametricity
-import Verification.Programs.PointClaims
-import Verification.Programs.ProgramCertificates
-import Verification.Programs.ProgramTyping
-import Verification.Programs.PromiseCalls
-import Verification.Programs.RestCalls
-import Verification.Programs.SinglePass
-import Verification.Programs.SinglePass.GraphSafety
-import Verification.Programs.SinglePassClose
-import Verification.Programs.SinglePassDiagnosis
-import Verification.Programs.SinglePassStats
-import Verification.Programs.TolerantFramesComposeEdges
-import Verification.Programs.TolerantFramesComposeRunSound
-import Verification.Programs.TolerantFramesComposeShape
-import Verification.Programs.TolerantFramesComposeYields
-import Verification.Programs.TolerantFramesConfined
-import Verification.Programs.TolerantFramesDelta
-import Verification.Programs.TolerantFramesDriverChecks
-import Verification.Programs.TolerantFramesDriverEntry
-import Verification.Programs.TolerantFramesDriverExitGrowth
-import Verification.Programs.TolerantFramesDriverExitTrace
-import Verification.Programs.TolerantFramesDriverExits
-import Verification.Programs.TolerantFramesDriverHeads
-import Verification.Programs.TolerantFramesDriverHeadsFuel
-import Verification.Programs.TolerantFramesDriverNames
-import Verification.Programs.TolerantFramesDriverReached
-import Verification.Programs.TolerantFramesDriverRecords
-import Verification.Programs.TolerantFramesDriverSettle
-import Verification.Programs.TolerantFramesDriverSettleEntry
-import Verification.Programs.TolerantFramesDriverSetup
-import Verification.Programs.TolerantFramesDriverSummaries
-import Verification.Programs.TolerantFramesDriverVisit
-import Verification.Programs.TolerantFramesDriverVisitRest
-import Verification.Programs.TolerantFramesDriverWalk
-import Verification.Programs.TolerantFramesEdge
-import Verification.Programs.TolerantFramesEntry
-import Verification.Programs.TolerantFramesExitAux
-import Verification.Programs.TolerantFramesExitChecks
-import Verification.Programs.TolerantFramesExitDelivers
-import Verification.Programs.TolerantFramesExitExecution
-import Verification.Programs.TolerantFramesExitFresh
-import Verification.Programs.TolerantFramesExitHeadChecks
-import Verification.Programs.TolerantFramesExitHeadExtraction
-import Verification.Programs.TolerantFramesExitNonHeadExtraction
-import Verification.Programs.TolerantFramesExitRecords
-import Verification.Programs.TolerantFramesExitStart
-import Verification.Programs.TolerantFramesExitStructural
-import Verification.Programs.TolerantFramesExitTypeChecks
-import Verification.Programs.TolerantFramesExitTyped
-import Verification.Programs.TolerantFramesExitTypes
-import Verification.Programs.TolerantFramesExitVacuity
-import Verification.Programs.TolerantFramesExitWidths
-import Verification.Programs.TolerantFramesExitYieldCache
-import Verification.Programs.TolerantFramesExitsYield
-import Verification.Programs.TolerantFramesFootprint
-import Verification.Programs.TolerantFramesGuarantee
-import Verification.Programs.TolerantFramesGuaranteeRuns
-import Verification.Programs.TolerantFramesGuaranteeTarget
-import Verification.Programs.TolerantFramesGuaranteeWalk
-import Verification.Programs.TolerantFramesInvocation
-import Verification.Programs.TolerantFramesMapNames
-import Verification.Programs.TolerantFramesMaterialize
-import Verification.Programs.TolerantFramesMerge
-import Verification.Programs.TolerantFramesMergeBelow
-import Verification.Programs.TolerantFramesMergeChecked
-import Verification.Programs.TolerantFramesMergeEntailed
-import Verification.Programs.TolerantFramesMergeExits
-import Verification.Programs.TolerantFramesMergeGraph
-import Verification.Programs.TolerantFramesMergeGuarded
-import Verification.Programs.TolerantFramesMergeHead
-import Verification.Programs.TolerantFramesMergeHolds
-import Verification.Programs.TolerantFramesMergeJoin
-import Verification.Programs.TolerantFramesMergeMeet
-import Verification.Programs.TolerantFramesMergeMirror
-import Verification.Programs.TolerantFramesMergeNames
-import Verification.Programs.TolerantFramesMergeNear
-import Verification.Programs.TolerantFramesMergeNearRounds
-import Verification.Programs.TolerantFramesMergeWritten
-import Verification.Programs.TolerantFramesNamed
-import Verification.Programs.TolerantFramesNodeAsserted
-import Verification.Programs.TolerantFramesNodeAsserts
-import Verification.Programs.TolerantFramesNodeBound
-import Verification.Programs.TolerantFramesNodeCallFresh
-import Verification.Programs.TolerantFramesNodeEdges
-import Verification.Programs.TolerantFramesNodeExitTrace
-import Verification.Programs.TolerantFramesNodeGoals
-import Verification.Programs.TolerantFramesNodeJoined
-import Verification.Programs.TolerantFramesNodeLabels
-import Verification.Programs.TolerantFramesNodePromise
-import Verification.Programs.TolerantFramesNodeRefined
-import Verification.Programs.TolerantFramesNodeReturns
-import Verification.Programs.TolerantFramesNodeSound
-import Verification.Programs.TolerantFramesNodeWalk
-import Verification.Programs.TolerantFramesNodeYieldChecks
-import Verification.Programs.TolerantFramesNodeYielded
-import Verification.Programs.TolerantFramesNodeYields
-import Verification.Programs.TolerantFramesRegionalAlignment
-import Verification.Programs.TolerantFramesRegionalFacts
-import Verification.Programs.TolerantFramesRegionalHeld
-import Verification.Programs.TolerantFramesRegionalInputs
-import Verification.Programs.TolerantFramesRegionalNode
-import Verification.Programs.TolerantFramesRegionalReadback
-import Verification.Programs.TolerantFramesRegionalRecorded
-import Verification.Programs.TolerantFramesRegionalRuns
-import Verification.Programs.TolerantFramesRegionalTyping
-import Verification.Programs.TolerantFramesRunSound
-import Verification.Programs.TolerantFramesSelect
-import Verification.Programs.TolerantFramesSinglePassSound
-import Verification.Programs.TolerantFramesState
-import Verification.Programs.TolerantFramesStepLink
-import Verification.Programs.TolerantFramesStepLinkReturns
-import Verification.Programs.TolerantFramesStepLinkSound
-import Verification.Programs.TolerantFramesStepSummaries
-import Verification.Programs.TolerantFramesSteps
-import Verification.Programs.TolerantFramesStore
-import Verification.Programs.TolerantFramesStoreOpsBelow
-import Verification.Programs.TolerantFramesStoreOpsBelowNames
-import Verification.Programs.TolerantFramesStoreOpsDrop
-import Verification.Programs.TolerantFramesStoreOpsEdge
-import Verification.Programs.TolerantFramesStoreOpsNames
-import Verification.Programs.TolerantFramesVisitSummaries
-import Verification.Programs.TolerantFramesWalkExtends
-import Verification.Programs.TolerantFramesWalkJoined
-import Verification.Programs.TolerantFramesWalkReassign
-import Verification.Programs.TolerantFramesWalkReassignCall
-import Verification.Programs.TolerantFramesWalkReassignChecks
-import Verification.Programs.TolerantFramesWalkReassignNodes
-import Verification.Programs.TolerantFramesWalkReassignSelect
-import Verification.Programs.TolerantFramesWalkReassignStep
-import Verification.Programs.TolerantFramesWalkReassignWalk
-import Verification.Programs.TolerantFramesWrites
-import Verification.Programs.TypingBasics
-import Verification.Programs.VariadicTyping
-import Verification.Programs.WorkTable
-import Verification.Semantics.AdmissibleCells
-import Verification.Semantics.AllocationWorlds
-import Verification.Semantics.ApartSupport
-import Verification.Semantics.ArgumentContracts
-import Verification.Semantics.ArgumentSpineRegions
-import Verification.Semantics.ArithmeticRules
-import Verification.Semantics.AssertionScopes
-import Verification.Semantics.Bindings
-import Verification.Semantics.Calculus
-import Verification.Semantics.CallArguments
-import Verification.Semantics.CallEffects
-import Verification.Semantics.CanonicalLists
-import Verification.Semantics.ClosedFootprints
-import Verification.Semantics.ComponentTags
-import Verification.Semantics.Confinement
-import Verification.Semantics.ContractExits
-import Verification.Semantics.EffectSignatures
-import Verification.Semantics.ElementWrites
-import Verification.Semantics.ExceptionalPosts
-import Verification.Semantics.ExitComposition
-import Verification.Semantics.ExitConjunction
-import Verification.Semantics.ExitPosts
-import Verification.Semantics.ExitRenaming
-import Verification.Semantics.ExitSchemas
-import Verification.Semantics.ExitScopes
-import Verification.Semantics.ExitSummaries
-import Verification.Semantics.ExitWorlds
-import Verification.Semantics.FootprintJoin
-import Verification.Semantics.FootprintNatives
-import Verification.Semantics.FootprintProvenance
-import Verification.Semantics.FootprintRebase
-import Verification.Semantics.FootprintStability
-import Verification.Semantics.Footprints
-import Verification.Semantics.ForgetActuals
-import Verification.Semantics.FormulaScopes
-import Verification.Semantics.HeapAtoms
-import Verification.Semantics.HeapFacts
-import Verification.Semantics.HeapKnowledge
-import Verification.Semantics.HeapLinks
-import Verification.Semantics.HeapObservations
-import Verification.Semantics.HeapSeparation
-import Verification.Semantics.Heaps
-import Verification.Semantics.IndexFacts
-import Verification.Semantics.IndexNumbers
-import Verification.Semantics.IndexedStates
-import Verification.Semantics.Kinds
-import Verification.Semantics.KindsAllocation
-import Verification.Semantics.KindsCalls
-import Verification.Semantics.KindsCapabilities
-import Verification.Semantics.KindsEffects
-import Verification.Semantics.KindsNatives
-import Verification.Semantics.KindsWrites
-import Verification.Semantics.KnowledgeExpand
-import Verification.Semantics.KnowledgeNormal
-import Verification.Semantics.Linear
-import Verification.Semantics.LinkClasses
-import Verification.Semantics.ObjectCoherence
-import Verification.Semantics.OperationResults
-import Verification.Semantics.OperationWorlds
-import Verification.Semantics.Partitions
-import Verification.Semantics.PointerEquality
-import Verification.Semantics.Purity
-import Verification.Semantics.Reach.Runs
-import Verification.Semantics.Reach.Scoped
-import Verification.Semantics.Reach.Steps
-import Verification.Semantics.Reach.Values
-import Verification.Semantics.RegionBounds
-import Verification.Semantics.Rules
-import Verification.Semantics.SafeIntegers
-import Verification.Semantics.SafeUnder
-import Verification.Semantics.SafeRet
-import Verification.Semantics.Safety
-import Verification.Semantics.SeparationEvidence
-import Verification.Semantics.SeparationNormal
-import Verification.Semantics.SpineRegions
-import Verification.Semantics.StepRelations
-import Verification.Semantics.StorageRoles
-import Verification.Semantics.StringPostconditions
-import Verification.Semantics.Support
-import Verification.Semantics.Survival
-import Verification.Semantics.SurvivalSeparation
-import Verification.Semantics.Tower
-import Verification.Semantics.TwoStateFormulas
-import Verification.Semantics.ValueSets
-import Verification.Semantics.ViewConversion
-import Verification.Semantics.ViewFormats
-import Verification.Semantics.ViewSpines
-import Verification.Semantics.Worlds
-import Verification.Source.BindingPlan
-import Verification.Source.Claims.Diagnostics
-import Verification.Source.Claims.Elaboration
-import Verification.Source.Claims.FragmentFront
-import Verification.Source.Claims.GraphAssertions
-import Verification.Source.Claims.HeadDiagnosis
-import Verification.Source.Claims.HeadInference
-import Verification.Source.Claims.Imports
-import Verification.Source.Claims.InterfaceRows
-import Verification.Source.Claims.Json
-import Verification.Source.Claims.LoweredModules
-import Verification.Source.Claims.MemberSettle
-import Verification.Source.Claims.ModuleInterfaces
-import Verification.Source.Claims.PassProposals
-import Verification.Source.Claims.PassUnit
-import Verification.Source.Claims.PassUnitCodes
-import Verification.Source.Claims.PassUnitCross
-import Verification.Source.Claims.PassUnitFile
-import Verification.Source.Claims.PassUnitHeadline
-import Verification.Source.Claims.PassUnitInferred
-import Verification.Source.Claims.PassUnitInit
-import Verification.Source.Claims.PassUnitInterfaces
-import Verification.Source.Claims.PassUnitLink
-import Verification.Source.Claims.PassUnitMember
-import Verification.Source.Claims.PassUnitMemberRun
-import Verification.Source.Claims.PassUnitModules
-import Verification.Source.Claims.PassUnitObligations
-import Verification.Source.Claims.PassUnitPlans
-import Verification.Source.Claims.PassUnitRealize
-import Verification.Source.Claims.PassUnitRun
-import Verification.Source.Claims.PassUnitSafe
-import Verification.Source.Claims.PassUnitSignatures
-import Verification.Source.Claims.PassUnitVerdict
-import Verification.Source.Claims.PassUnitWrapper
-import Verification.Source.Claims.Plans
-import Verification.Source.Claims.Preparation
-import Verification.Source.Claims.RegionInference
-import Verification.Source.Claims.Schemes
-import Verification.Source.Claims.Sites
-import Verification.Source.Claims.TypeComparison
-import Verification.Source.Claims.Wire
-import Verification.Source.EffectCodec
-import Verification.Source.EffectJson
-import Verification.Source.Equations.Annotations
-import Verification.Source.Equations.ClaimWire
-import Verification.Source.Equations.Core
-import Verification.Source.Equations.Declarations
-import Verification.Source.Equations.Finishing
-import Verification.Source.Equations.Instances
-import Verification.Source.Equations.Interning
-import Verification.Source.Equations.Lowering
-import Verification.Source.Equations.Source
-import Verification.Source.Equations.State
-import Verification.Source.Equations.Store
-import Verification.Source.Equations.Trees
-import Verification.Source.ExecutionRoots
-import Verification.Source.ExpressionPlan
-import Verification.Source.FlowGraph
-import Verification.Source.FlowJson
-import Verification.Source.Fragment
-import Verification.Source.FragmentTypes
-import Verification.Source.GroupProjection
-import Verification.Source.LabelStore
-import Verification.Source.Lowering
-import Verification.Source.Lowering.Atoms
-import Verification.Source.Lowering.Bindings
-import Verification.Source.Lowering.Callbacks
-import Verification.Source.Lowering.ClosureSetup
-import Verification.Source.Lowering.Closures
-import Verification.Source.Lowering.Compact
-import Verification.Source.Lowering.Control
-import Verification.Source.Lowering.Execution
-import Verification.Source.Lowering.Expression
-import Verification.Source.Lowering.Flow
-import Verification.Source.Lowering.Observations
-import Verification.Source.Lowering.Operands
-import Verification.Source.Lowering.Plans
-import Verification.Source.Lowering.State
-import Verification.Source.Lowering.Types
-import Verification.Source.ReplayCodec
-import Verification.Source.ReplayEffectCodec
-import Verification.Source.ReplayText
-import Verification.Source.RequestCli
-import Verification.Source.RequestJson
-import Verification.Source.ResolutionCapabilities
-import Verification.Source.ResolutionWire
-import Verification.Source.RuleExport
-import Verification.Source.SliceWire
-import Verification.Source.SourceClaims
-import Verification.Source.SourceFacts
-import Verification.Source.SourceRequests
-import Verification.Source.SourceResolution
-import Verification.Source.SourceTypes
-import Verification.Source.Synthesis
-import Verification.Source.Synthesis.ExitProposals
-import Verification.Source.WorkerWire
-import Verification.Tests.BaseWorldControls
-import Verification.Tests.ConfinementControls
-import Verification.Tests.EffectCodecControls
-import Verification.Tests.ExecutionModelTests
-import Verification.Tests.FootprintControls
-import Verification.Tests.LinkControls
-import Verification.Tests.SelectionControls
-import Verification.Tests.SeparationControls
-import Verification.Tests.StableKeyControls
-import Verification.Tests.WireTextControls
-import Verification.Types.CallableConjunctions
-import Verification.Types.CellUnion
-import Verification.Types.Claim
-import Verification.Types.ClauseSelection
-import Verification.Types.Decode
-import Verification.Types.EquationCertificates
-import Verification.Types.EquationCongruence
-import Verification.Types.EquationDomains
-import Verification.Types.EquationFamilies
-import Verification.Types.EquationGraphs
-import Verification.Types.EquationJson
-import Verification.Types.EquationMeets
-import Verification.Types.EquationSubstitution
-import Verification.Types.EquationSupport
-import Verification.Types.EquationValidator
-import Verification.Types.GraphRows
-import Verification.Types.ListEquality
-import Verification.Types.MethodMembers
-import Verification.Types.NativePromiseSeparation
-import Verification.Types.PairFamilies
-import Verification.Types.PositiveCertificates
-import Verification.Types.PositiveGraphs
-import Verification.Types.PositiveNormalization
-import Verification.Types.PositiveRules
-import Verification.Types.ProtoFree
-import Verification.Types.QualifiedGraphs
-import Verification.Types.QualifiedTemplateEmbedding
-import Verification.Types.ReferenceConjunctions
-import Verification.Types.ResolutionDescriptors
-import Verification.Types.SchemeInstances
-import Verification.Types.SelectionPreservation
-import Verification.Types.StoreMaps
-import Verification.Types.StoreMapsBuiltins
-import Verification.Types.StoreMapsCheck
-import Verification.Types.Types
-import Lean.Util.CollectAxioms
-import Lean.Elab.Command
+module
+
+import all Verification.Programs.ArgumentPathTracking
+import all Verification.Programs.ArgumentRegionCertificates
+import all Verification.Programs.ArgumentRegionFresh
+import all Verification.Programs.ArgumentRegionGraph
+import all Verification.Programs.BranchRefinement
+import all Verification.Programs.CallableObjects
+import all Verification.Programs.CellClaims
+import all Verification.Programs.CertificateProducer
+import all Verification.Programs.CodeConditions
+import all Verification.Programs.ComputedKey
+import all Verification.Programs.ControlFlow
+import all Verification.Programs.DebugText
+import all Verification.Programs.DirectObligation
+import all Verification.Programs.DirectProof
+import all Verification.Programs.ExpressionClaims
+import all Verification.Programs.ExpressionEffects
+import all Verification.Programs.FrameChecks
+import all Verification.Programs.GraphCode
+import all Verification.Programs.HeapExpressionRules
+import all Verification.Programs.IndexWrites
+import all Verification.Programs.JsonTraversal
+import all Verification.Programs.LocalConfinement
+import all Verification.Programs.ObjectMerge
+import all Verification.Programs.OperatorTyping
+import all Verification.Programs.Parametricity
+import all Verification.Programs.PointClaims
+import all Verification.Programs.ProgramCertificates
+import all Verification.Programs.ProgramTyping
+import all Verification.Programs.PromiseCalls
+import all Verification.Programs.RestCalls
+import all Verification.Programs.SinglePass
+import all Verification.Programs.SinglePass.GraphSafety
+import all Verification.Programs.SinglePassClose
+import all Verification.Programs.SinglePassDiagnosis
+import all Verification.Programs.SinglePassStats
+import all Verification.Programs.TolerantFramesComposeEdges
+import all Verification.Programs.TolerantFramesComposeRunSound
+import all Verification.Programs.TolerantFramesComposeShape
+import all Verification.Programs.TolerantFramesComposeYields
+import all Verification.Programs.TolerantFramesConfined
+import all Verification.Programs.TolerantFramesDelta
+import all Verification.Programs.TolerantFramesDriverChecks
+import all Verification.Programs.TolerantFramesDriverEntry
+import all Verification.Programs.TolerantFramesDriverExitGrowth
+import all Verification.Programs.TolerantFramesDriverExitTrace
+import all Verification.Programs.TolerantFramesDriverExits
+import all Verification.Programs.TolerantFramesDriverHeads
+import all Verification.Programs.TolerantFramesDriverHeadsFuel
+import all Verification.Programs.TolerantFramesDriverNames
+import all Verification.Programs.TolerantFramesDriverReached
+import all Verification.Programs.TolerantFramesDriverRecords
+import all Verification.Programs.TolerantFramesDriverSettle
+import all Verification.Programs.TolerantFramesDriverSettleEntry
+import all Verification.Programs.TolerantFramesDriverSetup
+import all Verification.Programs.TolerantFramesDriverSummaries
+import all Verification.Programs.TolerantFramesDriverVisit
+import all Verification.Programs.TolerantFramesDriverVisitRest
+import all Verification.Programs.TolerantFramesDriverWalk
+import all Verification.Programs.TolerantFramesEdge
+import all Verification.Programs.TolerantFramesEntry
+import all Verification.Programs.TolerantFramesExitAux
+import all Verification.Programs.TolerantFramesExitChecks
+import all Verification.Programs.TolerantFramesExitDelivers
+import all Verification.Programs.TolerantFramesExitExecution
+import all Verification.Programs.TolerantFramesExitFresh
+import all Verification.Programs.TolerantFramesExitHeadChecks
+import all Verification.Programs.TolerantFramesExitHeadExtraction
+import all Verification.Programs.TolerantFramesExitNonHeadExtraction
+import all Verification.Programs.TolerantFramesExitRecords
+import all Verification.Programs.TolerantFramesExitStart
+import all Verification.Programs.TolerantFramesExitStructural
+import all Verification.Programs.TolerantFramesExitTypeChecks
+import all Verification.Programs.TolerantFramesExitTyped
+import all Verification.Programs.TolerantFramesExitTypes
+import all Verification.Programs.TolerantFramesExitVacuity
+import all Verification.Programs.TolerantFramesExitWidths
+import all Verification.Programs.TolerantFramesExitYieldCache
+import all Verification.Programs.TolerantFramesExitsYield
+import all Verification.Programs.TolerantFramesFootprint
+import all Verification.Programs.TolerantFramesGuarantee
+import all Verification.Programs.TolerantFramesGuaranteeRuns
+import all Verification.Programs.TolerantFramesGuaranteeTarget
+import all Verification.Programs.TolerantFramesGuaranteeWalk
+import all Verification.Programs.TolerantFramesInvocation
+import all Verification.Programs.TolerantFramesMapNames
+import all Verification.Programs.TolerantFramesMaterialize
+import all Verification.Programs.TolerantFramesMerge
+import all Verification.Programs.TolerantFramesMergeBelow
+import all Verification.Programs.TolerantFramesMergeChecked
+import all Verification.Programs.TolerantFramesMergeEntailed
+import all Verification.Programs.TolerantFramesMergeExits
+import all Verification.Programs.TolerantFramesMergeGraph
+import all Verification.Programs.TolerantFramesMergeGuarded
+import all Verification.Programs.TolerantFramesMergeHead
+import all Verification.Programs.TolerantFramesMergeHolds
+import all Verification.Programs.TolerantFramesMergeJoin
+import all Verification.Programs.TolerantFramesMergeMeet
+import all Verification.Programs.TolerantFramesMergeMirror
+import all Verification.Programs.TolerantFramesMergeNames
+import all Verification.Programs.TolerantFramesMergeNear
+import all Verification.Programs.TolerantFramesMergeNearRounds
+import all Verification.Programs.TolerantFramesMergeWritten
+import all Verification.Programs.TolerantFramesNamed
+import all Verification.Programs.TolerantFramesNodeAsserted
+import all Verification.Programs.TolerantFramesNodeAsserts
+import all Verification.Programs.TolerantFramesNodeBound
+import all Verification.Programs.TolerantFramesNodeCallFresh
+import all Verification.Programs.TolerantFramesNodeEdges
+import all Verification.Programs.TolerantFramesNodeExitTrace
+import all Verification.Programs.TolerantFramesNodeGoals
+import all Verification.Programs.TolerantFramesNodeJoined
+import all Verification.Programs.TolerantFramesNodeLabels
+import all Verification.Programs.TolerantFramesNodePromise
+import all Verification.Programs.TolerantFramesNodeRefined
+import all Verification.Programs.TolerantFramesNodeReturns
+import all Verification.Programs.TolerantFramesNodeSound
+import all Verification.Programs.TolerantFramesNodeWalk
+import all Verification.Programs.TolerantFramesNodeYieldChecks
+import all Verification.Programs.TolerantFramesNodeYielded
+import all Verification.Programs.TolerantFramesNodeYields
+import all Verification.Programs.TolerantFramesRegionalAlignment
+import all Verification.Programs.TolerantFramesRegionalFacts
+import all Verification.Programs.TolerantFramesRegionalHeld
+import all Verification.Programs.TolerantFramesRegionalInputs
+import all Verification.Programs.TolerantFramesRegionalNode
+import all Verification.Programs.TolerantFramesRegionalReadback
+import all Verification.Programs.TolerantFramesRegionalRecorded
+import all Verification.Programs.TolerantFramesRegionalRuns
+import all Verification.Programs.TolerantFramesRegionalTyping
+import all Verification.Programs.TolerantFramesRunSound
+import all Verification.Programs.TolerantFramesSelect
+import all Verification.Programs.TolerantFramesSinglePassSound
+import all Verification.Programs.TolerantFramesState
+import all Verification.Programs.TolerantFramesStepLink
+import all Verification.Programs.TolerantFramesStepLinkReturns
+import all Verification.Programs.TolerantFramesStepLinkSound
+import all Verification.Programs.TolerantFramesStepSummaries
+import all Verification.Programs.TolerantFramesSteps
+import all Verification.Programs.TolerantFramesStore
+import all Verification.Programs.TolerantFramesStoreOpsBelow
+import all Verification.Programs.TolerantFramesStoreOpsBelowNames
+import all Verification.Programs.TolerantFramesStoreOpsDrop
+import all Verification.Programs.TolerantFramesStoreOpsEdge
+import all Verification.Programs.TolerantFramesStoreOpsNames
+import all Verification.Programs.TolerantFramesVisitSummaries
+import all Verification.Programs.TolerantFramesWalkExtends
+import all Verification.Programs.TolerantFramesWalkJoined
+import all Verification.Programs.TolerantFramesWalkReassign
+import all Verification.Programs.TolerantFramesWalkReassignCall
+import all Verification.Programs.TolerantFramesWalkReassignChecks
+import all Verification.Programs.TolerantFramesWalkReassignNodes
+import all Verification.Programs.TolerantFramesWalkReassignSelect
+import all Verification.Programs.TolerantFramesWalkReassignStep
+import all Verification.Programs.TolerantFramesWalkReassignWalk
+import all Verification.Programs.TolerantFramesWrites
+import all Verification.Programs.TypingBasics
+import all Verification.Programs.VariadicTyping
+import all Verification.Programs.WorkTable
+import all Verification.Semantics.AdmissibleCells
+import all Verification.Semantics.AllocationWorlds
+import all Verification.Semantics.ApartSupport
+import all Verification.Semantics.ArgumentContracts
+import all Verification.Semantics.ArgumentSpineRegions
+import all Verification.Semantics.ArithmeticRules
+import all Verification.Semantics.AssertionScopes
+import all Verification.Semantics.Bindings
+import all Verification.Semantics.Calculus
+import all Verification.Semantics.CallArguments
+import all Verification.Semantics.CallEffects
+import all Verification.Semantics.CanonicalLists
+import all Verification.Semantics.ClosedFootprints
+import all Verification.Semantics.ComponentTags
+import all Verification.Semantics.Confinement
+import all Verification.Semantics.ContractExits
+import all Verification.Semantics.EffectSignatures
+import all Verification.Semantics.ElementWrites
+import all Verification.Semantics.ExceptionalPosts
+import all Verification.Semantics.ExitComposition
+import all Verification.Semantics.ExitConjunction
+import all Verification.Semantics.ExitPosts
+import all Verification.Semantics.ExitRenaming
+import all Verification.Semantics.ExitSchemas
+import all Verification.Semantics.ExitScopes
+import all Verification.Semantics.ExitSummaries
+import all Verification.Semantics.ExitWorlds
+import all Verification.Semantics.FootprintJoin
+import all Verification.Semantics.FootprintNatives
+import all Verification.Semantics.FootprintProvenance
+import all Verification.Semantics.FootprintRebase
+import all Verification.Semantics.FootprintStability
+import all Verification.Semantics.Footprints
+import all Verification.Semantics.ForgetActuals
+import all Verification.Semantics.FormulaScopes
+import all Verification.Semantics.HeapAtoms
+import all Verification.Semantics.HeapFacts
+import all Verification.Semantics.HeapKnowledge
+import all Verification.Semantics.HeapLinks
+import all Verification.Semantics.HeapObservations
+import all Verification.Semantics.HeapSeparation
+import all Verification.Semantics.Heaps
+import all Verification.Semantics.IndexFacts
+import all Verification.Semantics.IndexNumbers
+import all Verification.Semantics.IndexedStates
+import all Verification.Semantics.Kinds
+import all Verification.Semantics.KindsAllocation
+import all Verification.Semantics.KindsCalls
+import all Verification.Semantics.KindsCapabilities
+import all Verification.Semantics.KindsEffects
+import all Verification.Semantics.KindsNatives
+import all Verification.Semantics.KindsWrites
+import all Verification.Semantics.KnowledgeExpand
+import all Verification.Semantics.KnowledgeNormal
+import all Verification.Semantics.Linear
+import all Verification.Semantics.LinkClasses
+import all Verification.Semantics.ObjectCoherence
+import all Verification.Semantics.OperationResults
+import all Verification.Semantics.OperationWorlds
+import all Verification.Semantics.Partitions
+import all Verification.Semantics.PointerEquality
+import all Verification.Semantics.Purity
+import all Verification.Semantics.Reach.Runs
+import all Verification.Semantics.Reach.Scoped
+import all Verification.Semantics.Reach.Steps
+import all Verification.Semantics.Reach.Values
+import all Verification.Semantics.RegionBounds
+import all Verification.Semantics.Rules
+import all Verification.Semantics.SafeIntegers
+import all Verification.Semantics.SafeUnder
+import all Verification.Semantics.SafeRet
+import all Verification.Semantics.Safety
+import all Verification.Semantics.SeparationEvidence
+import all Verification.Semantics.SeparationNormal
+import all Verification.Semantics.SpineRegions
+import all Verification.Semantics.StepRelations
+import all Verification.Semantics.StorageRoles
+import all Verification.Semantics.StringPostconditions
+import all Verification.Semantics.Support
+import all Verification.Semantics.Survival
+import all Verification.Semantics.SurvivalSeparation
+import all Verification.Semantics.Tower
+import all Verification.Semantics.TwoStateFormulas
+import all Verification.Semantics.ValueSets
+import all Verification.Semantics.ViewConversion
+import all Verification.Semantics.ViewFormats
+import all Verification.Semantics.ViewSpines
+import all Verification.Semantics.Worlds
+import all Verification.Source.BindingPlan
+import all Verification.Source.Claims.Diagnostics
+import all Verification.Source.Claims.Elaboration
+import all Verification.Source.Claims.FragmentFront
+import all Verification.Source.Claims.GraphAssertions
+import all Verification.Source.Claims.HeadDiagnosis
+import all Verification.Source.Claims.HeadInference
+import all Verification.Source.Claims.Imports
+import all Verification.Source.Claims.InterfaceRows
+import all Verification.Source.Claims.Json
+import all Verification.Source.Claims.LoweredModules
+import all Verification.Source.Claims.MemberSettle
+import all Verification.Source.Claims.ModuleInterfaces
+import all Verification.Source.Claims.PassProposals
+import all Verification.Source.Claims.PassUnit
+import all Verification.Source.Claims.PassUnitCodes
+import all Verification.Source.Claims.PassUnitCross
+import all Verification.Source.Claims.PassUnitFile
+import all Verification.Source.Claims.PassUnitHeadline
+import all Verification.Source.Claims.PassUnitInferred
+import all Verification.Source.Claims.PassUnitInit
+import all Verification.Source.Claims.PassUnitInterfaces
+import all Verification.Source.Claims.PassUnitLink
+import all Verification.Source.Claims.PassUnitMember
+import all Verification.Source.Claims.PassUnitMemberRun
+import all Verification.Source.Claims.PassUnitModules
+import all Verification.Source.Claims.PassUnitObligations
+import all Verification.Source.Claims.PassUnitPlans
+import all Verification.Source.Claims.PassUnitRealize
+import all Verification.Source.Claims.PassUnitRun
+import all Verification.Source.Claims.PassUnitSafe
+import all Verification.Source.Claims.PassUnitSignatures
+import all Verification.Source.Claims.PassUnitVerdict
+import all Verification.Source.Claims.PassUnitWrapper
+import all Verification.Source.Claims.Plans
+import all Verification.Source.Claims.Preparation
+import all Verification.Source.Claims.RegionInference
+import all Verification.Source.Claims.Schemes
+import all Verification.Source.Claims.Sites
+import all Verification.Source.Claims.TypeComparison
+import all Verification.Source.Claims.Wire
+import all Verification.Source.EffectCodec
+import all Verification.Source.EffectJson
+import all Verification.Source.Equations.Annotations
+import all Verification.Source.Equations.ClaimWire
+import all Verification.Source.Equations.Core
+import all Verification.Source.Equations.Declarations
+import all Verification.Source.Equations.Finishing
+import all Verification.Source.Equations.Instances
+import all Verification.Source.Equations.Interning
+import all Verification.Source.Equations.Lowering
+import all Verification.Source.Equations.Source
+import all Verification.Source.Equations.State
+import all Verification.Source.Equations.Store
+import all Verification.Source.Equations.Trees
+import all Verification.Source.ExecutionRoots
+import all Verification.Source.ExpressionPlan
+import all Verification.Source.FlowGraph
+import all Verification.Source.FlowJson
+import all Verification.Source.Fragment
+import all Verification.Source.FragmentTypes
+import all Verification.Source.GroupProjection
+import all Verification.Source.LabelStore
+import all Verification.Source.Lowering
+import all Verification.Source.Lowering.Atoms
+import all Verification.Source.Lowering.Bindings
+import all Verification.Source.Lowering.Callbacks
+import all Verification.Source.Lowering.ClosureSetup
+import all Verification.Source.Lowering.Closures
+import all Verification.Source.Lowering.Compact
+import all Verification.Source.Lowering.Control
+import all Verification.Source.Lowering.Execution
+import all Verification.Source.Lowering.Expression
+import all Verification.Source.Lowering.Flow
+import all Verification.Source.Lowering.Observations
+import all Verification.Source.Lowering.Operands
+import all Verification.Source.Lowering.Plans
+import all Verification.Source.Lowering.State
+import all Verification.Source.Lowering.Types
+import all Verification.Source.ReplayCodec
+import all Verification.Source.ReplayEffectCodec
+import all Verification.Source.ReplayText
+import all Verification.Source.RequestCli
+import all Verification.Source.RequestJson
+import all Verification.Source.ResolutionCapabilities
+import all Verification.Source.ResolutionWire
+import all Verification.Source.RuleExport
+import all Verification.Source.SliceWire
+import all Verification.Source.SourceClaims
+import all Verification.Source.SourceFacts
+import all Verification.Source.SourceRequests
+import all Verification.Source.SourceResolution
+import all Verification.Source.SourceTypes
+import all Verification.Source.Synthesis
+import all Verification.Source.Synthesis.ExitProposals
+import all Verification.Source.WorkerWire
+import all Verification.Tests.BaseWorldControls
+import all Verification.Tests.ConfinementControls
+import all Verification.Tests.EffectCodecControls
+import all Verification.Tests.ExecutionModelTests
+import all Verification.Tests.FootprintControls
+import all Verification.Tests.LinkControls
+import all Verification.Tests.SelectionControls
+import all Verification.Tests.SeparationControls
+import all Verification.Tests.StableKeyControls
+import all Verification.Tests.WireTextControls
+import all Verification.Types.CallableConjunctions
+import all Verification.Types.CellUnion
+import all Verification.Types.Claim
+import all Verification.Types.ClauseSelection
+import all Verification.Types.Decode
+import all Verification.Types.EquationCertificates
+import all Verification.Types.EquationCongruence
+import all Verification.Types.EquationDomains
+import all Verification.Types.EquationFamilies
+import all Verification.Types.EquationGraphs
+import all Verification.Types.EquationJson
+import all Verification.Types.EquationMeets
+import all Verification.Types.EquationSubstitution
+import all Verification.Types.EquationSupport
+import all Verification.Types.EquationValidator
+import all Verification.Types.GraphRows
+import all Verification.Types.ListEquality
+import all Verification.Types.MethodMembers
+import all Verification.Types.NativePromiseSeparation
+import all Verification.Types.PairFamilies
+import all Verification.Types.PositiveCertificates
+import all Verification.Types.PositiveGraphs
+import all Verification.Types.PositiveNormalization
+import all Verification.Types.PositiveRules
+import all Verification.Types.ProtoFree
+import all Verification.Types.QualifiedGraphs
+import all Verification.Types.QualifiedTemplateEmbedding
+import all Verification.Types.ReferenceConjunctions
+import all Verification.Types.ResolutionDescriptors
+import all Verification.Types.SchemeInstances
+import all Verification.Types.SelectionPreservation
+import all Verification.Types.StoreMaps
+import all Verification.Types.StoreMapsBuiltins
+import all Verification.Types.StoreMapsCheck
+import all Verification.Types.Types
+meta import Lean.Util.CollectAxioms
+meta import Lean.Elab.Command
 
 /-!
 The implementation and the shared model rest on Lean's standard axioms

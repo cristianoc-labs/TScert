@@ -1,7 +1,11 @@
-import Verification.Paper.EffectLanguage.Rules
-import Verification.Semantics.ClosedFootprints
-import Verification.Semantics.Confinement
-import Verification.Semantics.SurvivalSeparation
+module
+
+public import Verification.Paper.EffectLanguage.Rules
+public import Verification.Semantics.ClosedFootprints
+public import Verification.Semantics.Confinement
+public import Verification.Semantics.SurvivalSeparation
+
+@[expose] public section
 
 /-! # An idealised model of the paper's effects
 

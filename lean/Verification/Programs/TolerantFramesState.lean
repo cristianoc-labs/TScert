@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesNamed
+module
+
+public import Verification.Programs.TolerantFramesNamed
+
+@[expose] public section
 
 /-! # Tolerant frames: the pass's named state
 

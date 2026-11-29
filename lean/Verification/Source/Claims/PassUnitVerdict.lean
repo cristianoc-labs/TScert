@@ -1,5 +1,9 @@
-import Verification.Source.Claims.PassUnitMemberRun
-import Verification.Source.Claims.PassUnitInterfaces
+module
+
+public import Verification.Source.Claims.PassUnitMemberRun
+public import Verification.Source.Claims.PassUnitInterfaces
+
+@[expose] public section
 
 /-! # The single pass's unit theorem: the command's verdict
 

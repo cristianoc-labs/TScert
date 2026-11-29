@@ -1,6 +1,10 @@
-import Verification.Semantics.ExitConjunction
-import Verification.Semantics.AssertionScopes
-import Verification.Semantics.RegionBounds
+module
+
+public import Verification.Semantics.ExitConjunction
+public import Verification.Semantics.AssertionScopes
+public import Verification.Semantics.RegionBounds
+
+@[expose] public section
 
 /-! # Binding: a schema at a call that saves its first actuals
 

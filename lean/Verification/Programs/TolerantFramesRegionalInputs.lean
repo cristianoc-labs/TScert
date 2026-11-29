@@ -1,5 +1,9 @@
-import Verification.Programs.SinglePass
-import Verification.Programs.TolerantFramesDriverSummaries
+module
+
+public import Verification.Programs.SinglePass
+public import Verification.Programs.TolerantFramesDriverSummaries
+
+@[expose] public section
 
 /-! # Regional incoming tables along a visit -/
 namespace Verification.TolerantFrames

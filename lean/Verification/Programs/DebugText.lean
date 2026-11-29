@@ -1,8 +1,12 @@
-import Verification.Programs.ControlFlow
-import Verification.Semantics.HeapKnowledge
-import Verification.Semantics.HeapFacts
-import Verification.Semantics.HeapLinks
-import Verification.Semantics.HeapSeparation
+module
+
+public import Verification.Programs.ControlFlow
+public import Verification.Semantics.HeapKnowledge
+public import Verification.Semantics.HeapFacts
+public import Verification.Semantics.HeapLinks
+public import Verification.Semantics.HeapSeparation
+
+@[expose] public section
 
 /-!
 # Debug text

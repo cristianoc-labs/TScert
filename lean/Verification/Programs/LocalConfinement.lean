@@ -1,8 +1,12 @@
-import Verification.Semantics.Confinement
-import Verification.Programs.PromiseCalls
-import Verification.Programs.Parametricity
-import Verification.Programs.GraphCode
-import Verification.Programs.CertificateProducer
+module
+
+public import Verification.Semantics.Confinement
+public import Verification.Programs.PromiseCalls
+public import Verification.Programs.Parametricity
+public import Verification.Programs.GraphCode
+public import Verification.Programs.CertificateProducer
+
+@[expose] public section
 
 /-! # Checked local-object confinement
 
@@ -1431,8 +1435,8 @@ theorem checkNode_sound_normal {G : NormalGraph ι} {images : InstanceImageCheck
           · simp only [hun, ↓reduceIte]; exact hShiftUnreach hun
           · simp only [hun, Bool.false_eq_true, ↓reduceIte]; exact hEmpty
       · simp only [hfobj, Bool.false_eq_true, ↓reduceIte]
-        by_cases harr : (node.expression matches .arrLit _) = true
-        · simp only [harr, ↓reduceIte]
+        split
+        · rename_i harr
           by_cases halloc : conf.allocPriv.contains l = true
           · simp only [halloc, ↓reduceIte]
             cases hex : node.expression with
@@ -1449,8 +1453,7 @@ theorem checkNode_sound_normal {G : NormalGraph ι} {images : InstanceImageCheck
             by_cases hun : freeSlotsNotIn c.context.length 0 pre.holders node.expression = true
             · simp only [hun, ↓reduceIte]; exact hShiftUnreach hun
             · simp only [hun, Bool.false_eq_true, ↓reduceIte]; exact hEmpty
-        · simp only [harr, Bool.false_eq_true, ↓reduceIte]
-          by_cases hun : freeSlotsNotIn c.context.length 0 pre.holders node.expression = true
+        · by_cases hun : freeSlotsNotIn c.context.length 0 pre.holders node.expression = true
           · simp only [hun, ↓reduceIte]; exact hShiftUnreach hun
           · simp only [hun, Bool.false_eq_true, ↓reduceIte]
             by_cases hinert : inertTy G c.type = true
@@ -1608,13 +1611,13 @@ end Check
 section Propose
 variable {ι : Type} [DecidableEq ι]
 
-private def listInter (a b : List Nat) : List Nat :=
+def listInter (a b : List Nat) : List Nat :=
   a.filter b.contains
 
-private def listUnion (a b : List Nat) : List Nat :=
+def listUnion (a b : List Nat) : List Nat :=
   b.foldl (fun acc x => if acc.contains x then acc else x :: acc) a
 
-private def mapOut (post : NodeConf) (srcWidth : Nat) (pushed : Bool) (mapping : Mapping) (dstWidth : Nat) : NodeConf :=
+def mapOut (post : NodeConf) (srcWidth : Nat) (pushed : Bool) (mapping : Mapping) (dstWidth : Nat) : NodeConf :=
   let idx := fun i => if pushed then i else i + 1
   let slots := List.range dstWidth
   { owned := slots.filter fun j => post.owned.contains (idx (slot mapping j))
@@ -1624,7 +1627,7 @@ private def mapOut (post : NodeConf) (srcWidth : Nat) (pushed : Bool) (mapping :
       let src := idx (slot mapping j)
       src >= srcWidth + 1 || post.holders.contains src }
 
-private def mergeConf (a b : NodeConf) : NodeConf :=
+def mergeConf (a b : NodeConf) : NodeConf :=
   { owned := listInter a.owned b.owned
     ownedArr := listInter a.ownedArr b.ownedArr
     ownedSpines := listInter a.ownedSpines b.ownedSpines
@@ -1632,7 +1635,7 @@ private def mergeConf (a b : NodeConf) : NodeConf :=
 
 /-- Untrusted heuristic for whether a call at `node.expression` is likely to
 have a confined normal frame, read from the callee's signature type in `c.context`. -/
-private def callLikelyConfined (G : NormalGraph ι) (c : PointClaim ι) (node : Node) (pre : NodeConf) : Bool :=
+def callLikelyConfined (G : NormalGraph ι) (c : PointClaim ι) (node : Node) (pre : NodeConf) : Bool :=
   match node.expression with
   | .invoke (.var fi) _ _ =>
       match c.context[fi]? with
@@ -1649,7 +1652,7 @@ private def callLikelyConfined (G : NormalGraph ι) (c : PointClaim ι) (node : 
   | _ => false
 
 /-- Untrusted per-node post-state mirror of `nodePostN` for fixed-point proposal. -/
-private def proposePostN (G : NormalGraph ι) (node : Node) (c : PointClaim ι)
+def proposePostN (G : NormalGraph ι) (node : Node) (c : PointClaim ι)
     (pre : NodeConf) (allocIntoPriv : Bool) : NodeConf × Bool :=
   let width := c.context.length
   let sh := pre.shift
@@ -1704,7 +1707,7 @@ changed since its last visit (`dirty`), since its post-state, its escape and
 the merges it makes are functions of that entry and merging the same out
 again changes nothing. The escape is that of every reached node at its final
 entry (`esc`). The program and claims are read as arrays. -/
-private def runFixedPoint (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι))
+def runFixedPoint (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι))
     (start : Nat) (allocPriv : List Nat) : Array NodeConf × Bool := Id.run do
   let nodes := P.toArray
   let cls := claims.toArray

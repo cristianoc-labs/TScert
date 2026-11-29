@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesDriverVisitRest
+module
+
+public import Verification.Programs.TolerantFramesDriverVisitRest
+
+@[expose] public section
 
 /-! # Tolerant frames: a visit's entry and step states, well-formed and below the counter
 

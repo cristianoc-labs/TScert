@@ -1,4 +1,8 @@
-import Verification.Semantics.ArgumentSpineRegions
+module
+
+public import Verification.Semantics.ArgumentSpineRegions
+
+@[expose] public section
 
 /-! # Indexed states, admissible transitions and the modality
 

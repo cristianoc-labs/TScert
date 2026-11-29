@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesComposeRunSound
+module
+
+public import Verification.Programs.TolerantFramesComposeRunSound
+
+@[expose] public section
 
 /-! # Tolerant frames: the visit's footprint check read as `BoundChecked`
 

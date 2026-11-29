@@ -1,5 +1,9 @@
-import Verification.Programs.CallableObjects
-import Verification.Types.PositiveCertificates
+module
+
+public import Verification.Programs.CallableObjects
+public import Verification.Types.PositiveCertificates
+
+@[expose] public section
 
 /-!
 # Allocation from parts

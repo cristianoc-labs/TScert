@@ -1,4 +1,8 @@
-import Verification.Semantics.IndexFacts
+module
+
+public import Verification.Semantics.IndexFacts
+
+@[expose] public section
 
 /-! **Relational composition** (the note "Tolerant frames", rule Call;
 ARITHMETIC.md, "Two-state postconditions"): the linear facts after a step,

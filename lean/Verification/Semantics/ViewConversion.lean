@@ -1,4 +1,10 @@
-import Verification.Semantics.Worlds
+module
+
+public import Verification.Semantics.Worlds
+meta import Verification.Semantics.Worlds
+
+@[expose] public section
+
 /-!
 # The conversion of a typed array's format
 

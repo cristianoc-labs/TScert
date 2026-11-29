@@ -1,4 +1,8 @@
-import Verification.Semantics.ExitSummaries
+module
+
+public import Verification.Semantics.ExitSummaries
+
+@[expose] public section
 
 /-! # Frame checks
 

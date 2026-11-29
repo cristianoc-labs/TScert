@@ -1,4 +1,8 @@
-import Verification.Types.PositiveNormalization
+module
+
+public import Verification.Types.PositiveNormalization
+
+@[expose] public section
 
 /-! Normalize each body of a guarded recursive graph without unfolding cycles
 or allocating new labels. A label names a whole positive formula; normalized
@@ -1592,8 +1596,8 @@ theorem mixedMeaning_noValues (G : NormalGraph ι) (η : MixedAssignment ι) (S 
       obtain ⟨c, hc, hcv⟩ := hv
       have hplain : G.plain i = true := by simp [NormalGraph.plain, NormalGraph.params, hp, hq, hm]
       have hr : c ∈ G.rows i := by simpa [NormalGraph.clauses, hplain] using hc
-      have ht := List.all_eq_true.mp (show (G.rows i).all
-        (fun c => match c with | .pack .. => true | _ => false) = true by simpa [hp, hq, hm, (show (ParameterKind.arguments == ParameterKind.value) = false from rfl)] using hk) c hr
+      simp [hp, hq, hm] at hk
+      have ht := hk c hr
       cases c <;> simp_all [rowSem, semWithArgs]
 
 /-- A type of a valued sort (a value or spine type) cannot contribute

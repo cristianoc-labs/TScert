@@ -1,5 +1,11 @@
-import Verification.Source.Claims.PassUnitLink
-import Verification.Semantics.ComponentTags
+module
+
+public import Verification.Source.Claims.PassUnitLink
+public import Verification.Semantics.ComponentTags
+import all Verification.Source.SourceRequests
+import all Verification.Source.Claims.FragmentFront
+
+@[expose] public section
 
 /-! # The single pass's unit theorem: realizing a file's interfaces
 

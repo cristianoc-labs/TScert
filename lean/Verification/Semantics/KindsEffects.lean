@@ -1,4 +1,9 @@
-import Verification.Semantics.KindsCalls
+module
+
+public import Verification.Semantics.KindsCalls
+
+@[expose] public section
+
 /-!
 # The gate: a callback's allocation, then a write meeting two signatures
 
