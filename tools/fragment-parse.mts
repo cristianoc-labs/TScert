@@ -29,7 +29,7 @@ import type { DeclarationIdentity, ResolutionSlots, TypeDefinition, TypeTerm, Va
 import type { StatedFrame } from "./type-graph.mts";
 import { withConditions } from "./type-graph.mts";
 import { deepPartMap, mapDocument, mapFunctionParts } from "./fragment-parts.mts";
-import { computedAlias, computedForm, isTransformingMappedNode, optionalTerm, resolutionSlots, restPositions, restRefusal, restTerm, REST_PACK_BOUND, REST_PACK_VALUE, statedResult, substitute, typeTerm, visitType, mapTypeParts, type MappedMember, type TermScope } from "./type-term.mts";
+import { computedAlias, computedForm, isTransformingMappedNode, literalDefaultName, optionalTerm, resolutionSlots, restPositions, restRefusal, restTerm, REST_PACK_BOUND, REST_PACK_VALUE, statedResult, substitute, typeTerm, visitType, mapTypeParts, type MappedMember, type TermScope } from "./type-term.mts";
 import type { Ast, Expr, FunctionAst, ModuleAst, Stmt, TypeParamAst } from "./fragment.mts";
 import type { Span } from "./span.mts";
 import { requireWellFormedText, wellFormedTextRefusal } from "./wire-strings.mts";
@@ -52,7 +52,7 @@ import { asyncCompleteName, asyncReturnName, awaitName, enumMembersTerm, forInNa
 import { isDispatchMethod } from "./regexp.mts";
 import { canvasGetters, canvasSetters, domSetters } from "./library-types.mts";
 import type { GuardUndefined, TagValue } from "./host-families.mts";
-import { type ClassRecord, type EnumInfo, type EnumMember, SPREAD_POSITION, isTagSymbol, callableAssign, forInEntryReads, inKey, readOf, shadowName, shadowingLocals, typeParameterMentioned, writesName, writtenElement, callTarget } from "./fragment-support.mts";
+import { type ClassRecord, type EnumInfo, type EnumMember, SPREAD_POSITION, isTagSymbol, callableAssign, forInEntryReads, inKey, readOf, shadowName, shadowingLocals, skipParentheses, typeParameterMentioned, writesName, writtenElement, callTarget } from "./fragment-support.mts";
 import * as classes from "./fragment-classes.mts";
 import * as expressions from "./fragment-expressions.mts";
 import * as statements from "./fragment-statements.mts";
@@ -1037,7 +1037,7 @@ export class Gate {
    * required positions written as one. The body sees the fresh array at
    * that bound, the elements every instance's list has; the parameter types
    * nothing else, since the collected array is no value of it. */
-  moduleRestType(p: ParameterDeclaration, node: FunctionDeclaration): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+  moduleRestType(p: ParameterDeclaration, node: FunctionDeclaration | ArrowFunction | FunctionExpression): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
     const name = p.type && ts.isTypeReferenceNode(p.type) && ts.isIdentifier(p.type.typeName) &&
       !p.type.typeArguments ? p.type.typeName.text : null;
     const own = node.typeParameters?.find(tp => tp.name.text === name);
@@ -1222,6 +1222,7 @@ export class Gate {
   /* --------------------------------------------------------- functions -- */
 
   functionDecl: typeof statements.functionDecl = statements.functionDecl;
+  functionConstDecl: typeof statements.functionConstDecl = statements.functionConstDecl;
   overloadedDecl: typeof statements.overloadedDecl = statements.overloadedDecl;
 
   guardOf: typeof guards.guardOf = guards.guardOf;
@@ -1311,9 +1312,60 @@ function failingAsTool<T>(file: string, run: () => T): T {
 type ModuleLeftOut = { init: string | null; functions: ReadonlyMap<string, string> };
 const noneLeftOut: ModuleLeftOut = { init: null, functions: new Map() };
 
+/** Whether `node` references a lexical `this` outside any nested function or
+ * method that binds its own `this`. */
+function readsOuterThis(node: Node): boolean {
+  if (ts.isTypeNode(node)) return false;
+  if (node.kind === ts.SyntaxKind.ThisKeyword) return true;
+  if (
+    ts.isFunctionExpression(node) ||
+    ts.isFunctionDeclaration(node) ||
+    ts.isMethodDeclaration(node) ||
+    ts.isGetAccessorDeclaration(node) ||
+    ts.isSetAccessorDeclaration(node) ||
+    ts.isConstructorDeclaration(node)
+  )
+    return false;
+  return !!node.forEachChild((c) => readsOuterThis(c) || undefined);
+}
+
+/** A top-level `const` declarator initialized by an arrow function or function
+ * expression with written parameter and result annotations (matching
+ * `declaration-graph.mts`), eligible to be lowered and certified as a module
+ * function in `lowerModule`: evaluating it runs no code, its binding is
+ * immutable, and an arrow function does not read module-level `this`. */
+type CertifiableConstFunction = {
+  decl: ts.VariableDeclaration;
+  name: Identifier;
+  fn: ArrowFunction | FunctionExpression;
+};
+
+function certifiableConstFunctionStmt(s: Statement): CertifiableConstFunction[] | null {
+  if (!ts.isVariableStatement(s)) return null;
+  if (s.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) return null;
+  if (!(s.declarationList.flags & ts.NodeFlags.Const)) return null;
+  const out: CertifiableConstFunction[] = [];
+  for (const d of s.declarationList.declarations) {
+    if (!ts.isIdentifier(d.name) || d.type || !d.initializer) return null;
+    const init = skipParentheses(d.initializer);
+    if (!ts.isArrowFunction(init) && !ts.isFunctionExpression(init)) return null;
+    if (init.asteriskToken || !init.type) return null;
+    if (!init.parameters.every((p) => !!p.type || literalDefaultName(p) !== null)) return null;
+    if (ts.isArrowFunction(init)) {
+      if (init.parameters.some((p) => !!p.initializer && readsOuterThis(p.initializer)) || readsOuterThis(init.body))
+        return null;
+    } else if (init.name && init.name.text !== d.name.text) {
+      return null;
+    }
+    out.push({ decl: d, name: d.name, fn: init });
+  }
+  return out.length > 0 ? out : null;
+}
+
 /** The top-level statement of `absolute` a gate refusal is located in: a
- * function declaration, by its name; another statement of the module's
- * top-level code; or another place (a declaration, an import, no place). */
+ * function declaration (or certifiable `const` function binding), by its name;
+ * another statement of the module's top-level code; or another place (a
+ * declaration, an import, no place). */
 function refusedPlace(absolute: string, tsconfigPath: string | undefined, refusal: string):
     { kind: "function"; name: string } | { kind: "init" } | { kind: "other" } {
   const at = /\(line (\d+), col (\d+)\)$/.exec(refusal);
@@ -1327,6 +1379,12 @@ function refusedPlace(absolute: string, tsconfigPath: string | undefined, refusa
   if (!s || isImport(s) || isTypeAlias(s) || ts.isInterfaceDeclaration(s) || ts.isExportDeclaration(s) ||
       ts.isModuleDeclaration(s)) return { kind: "other" };
   if (ts.isFunctionDeclaration(s)) return s.name && s.body ? { kind: "function", name: s.name.text } : { kind: "other" };
+  const constFns = certifiableConstFunctionStmt(s);
+  if (constFns) {
+    const hit = constFns.find((c) => before(file.getLineAndCharacterOfPosition(c.decl.getStart(file))) &&
+      !before(file.getLineAndCharacterOfPosition(c.decl.end))) ?? (constFns.length === 1 ? constFns[0] : undefined);
+    if (hit) return { kind: "function", name: hit.name.text };
+  }
   return { kind: "init" };
 }
 
@@ -1599,6 +1657,13 @@ function lowerFile(file: string, carriesContext: boolean,
     (omittedSteps.has(s.getStart(source)) || (running && ts.isVariableStatement(s) &&
       !!(s.declarationList.flags & ts.NodeFlags.Const) &&
       !s.declarationList.declarations.every(d => unchangeable(d.initializer))));
+  // In an imported module (`location !== null`), top-level `const` bindings
+  // initialized to function literals with written signatures are lowered and
+  // certified as module functions rather than part of `init`.
+  const moduleConstFunctions = (s: Statement): CertifiableConstFunction[] | null =>
+    location !== null ? certifiableConstFunctionStmt(s) : null;
+  const omittedConstFunctions = (s: Statement): CertifiableConstFunction[] =>
+    (moduleConstFunctions(s) ?? []).filter((c) => moduleLeftOut.functions.has(c.name.text));
   // The initialization's statements: every top-level statement but the
   // declarations that run nothing and the imports.
   const isInitStatement = (s: Statement): boolean =>
@@ -1606,7 +1671,8 @@ function lowerFile(file: string, carriesContext: boolean,
       (ts.isExportDeclaration(s) && !!s.moduleSpecifier) ||
       ts.isEmptyStatement(s) || ((ts.isClassDeclaration(s) || ts.isVariableStatement(s)) && ambient(s)) ||
       (ts.isEnumDeclaration(s) && !!s.modifiers?.some(m => m.kind === ts.SyntaxKind.DeclareKeyword ||
-        m.kind === ts.SyntaxKind.ConstKeyword)));
+        m.kind === ts.SyntaxKind.ConstKeyword)) ||
+      moduleConstFunctions(s) !== null);
   // The import bindings no code but omitted code mentions.
   const unread = (): string[] => {
     if (omitted.size === 0) return [];
@@ -1626,7 +1692,20 @@ function lowerFile(file: string, carriesContext: boolean,
   };
   const scanOne = (s: Statement, find: (node: Node) => void): void => {
     if (isOmitted(s)) s.forEachChild((c) => { if (c !== s.body) find(c); });
-    else if (!stepLeftOut(s)) find(s);
+    else if (omittedConstFunctions(s).length > 0) {
+      const skippedBodies = new Set<Node>(omittedConstFunctions(s).map((c) => c.fn.body));
+      const walk = (n: Node): void => {
+        if (skippedBodies.has(n)) return;
+        find(n);
+      };
+      const visit = (n: Node): void => {
+        if (skippedBodies.has(n)) return;
+        const hits = omittedConstFunctions(s).some((c) => c.decl === n || c.fn === n);
+        if (hits || ts.isVariableStatement(n) || ts.isVariableDeclarationList(n)) n.forEachChild(visit);
+        else walk(n);
+      };
+      visit(s);
+    } else if (!stepLeftOut(s)) find(s);
   };
   const scan = (find: (node: Node) => void): void => {
     for (const s of source.statements) scanOne(s, find);
@@ -1635,7 +1714,9 @@ function lowerFile(file: string, carriesContext: boolean,
   const members = namespaceMembers(source, checker, (node, message) => gate.fail(node, message), scan);
   // The code no run reads: each omitted function's body and each statement left out.
   const omittedSpans = (): Span[] => source.statements.flatMap((s): Span[] =>
-    isOmitted(s) ? (s.body ? [gate.span(s.body)] : []) : stepLeftOut(s) ? [gate.span(s)] : []);
+    isOmitted(s) ? (s.body ? [gate.span(s.body)] : [])
+      : omittedConstFunctions(s).length > 0 ? omittedConstFunctions(s).map((c) => gate.span(c.fn.body))
+      : stepLeftOut(s) ? [gate.span(s)] : []);
   // The names code the lowering leaves out mentions, each omitted function
   // whole, its parameters and defaults included, and each statement left
   // out: a module binding among them is not known by every mention
@@ -1645,7 +1726,10 @@ function lowerFile(file: string, carriesContext: boolean,
     if (ts.isIdentifier(n)) omittedMentions.add(n.text);
     n.forEachChild(mentionedIn);
   };
-  for (const s of source.statements) if (isOmitted(s) || stepLeftOut(s)) mentionedIn(s);
+  for (const s of source.statements) {
+    if (isOmitted(s) || stepLeftOut(s)) mentionedIn(s);
+    else for (const c of omittedConstFunctions(s)) mentionedIn(c.decl);
+  }
   gate.namespaceUses = memberUses(members, source);
   const memberNodes = [...gate.namespaceUses.values()].map(({ use }) => use.node);
   // Each `undefined` the file reads, decided by what TypeScript binds it to.
@@ -1664,6 +1748,7 @@ function lowerFile(file: string, carriesContext: boolean,
   const interfaceNodes: InterfaceDeclaration[] = [];
   const classNodes: ClassDeclaration[] = [];
   const fnNodes: FunctionDeclaration[] = [];
+  const fnConstNodes: CertifiableConstFunction[] = [];
   const importNodes: ImportDeclaration[] = [];
   const reexportNodes: Statement[] = [];
   const enumNodes: ts.EnumDeclaration[] = [];
@@ -1776,6 +1861,15 @@ function lowerFile(file: string, carriesContext: boolean,
       }
     }
     else if (ts.isVariableStatement(s)) {
+      const constFns = moduleConstFunctions(s);
+      if (constFns !== null) {
+        for (const c of constFns) {
+          if (moduleLeftOut.functions.has(c.name.text)) {
+            if (!ambientNames.some((n) => n.text === c.name.text)) ambientNames.push(c.name);
+          } else fnConstNodes.push(c);
+        }
+        continue;
+      }
       // A module constant is read by functions at its annotation. A module
       // `let` the module does not export is a module cell (SOURCE-ELABORATION.md,
       // "Module cells"): an early binding of the module's scope, whatever
@@ -1833,7 +1927,9 @@ function lowerFile(file: string, carriesContext: boolean,
   // functions when imported declarations become certifiable.
   gate.strict = prologue.strict || importNodes.length > 0 || reexportNodes.length > 0 ||
     interfaceNodes.some(node => node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) ||
-    source.statements.some(fn => ts.isFunctionDeclaration(fn) && fn.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword));
+    source.statements.some(st =>
+      (ts.isFunctionDeclaration(st) || ts.isVariableStatement(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) &&
+      st.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword));
   let declarations: Ast["declarations"] = { roots: [], definitions: [], values: [], symbols: [], applications: [] };
   const statable = (node: TypeAliasDeclaration): boolean => {
     const params = node.typeParameters;
@@ -2661,6 +2757,9 @@ function lowerFile(file: string, carriesContext: boolean,
   const leftOut = (s: FunctionDeclaration, reason: string): void => {
     absent.push({ name: s.name?.text ?? "", namePos: s.name ? gate.span(s.name) : gate.span(s), reason });
   };
+  const leftOutConst = (c: CertifiableConstFunction, reason: string): void => {
+    absent.push({ name: c.name.text, namePos: gate.span(c.name), reason });
+  };
   // An imported module whose top-level code is left out binds none of the
   // names that code binds: each is absent, and a function reading one is
   // left out with it.
@@ -2668,6 +2767,10 @@ function lowerFile(file: string, carriesContext: boolean,
     const node = source.statements.find((st) => isOmitted(st) && st.name.text === name);
     if (node && ts.isFunctionDeclaration(node) && node.name)
       absent.push({ name, namePos: gate.span(node.name), reason });
+    else {
+      const constFn = source.statements.flatMap(omittedConstFunctions).find((c) => c.name.text === name);
+      if (constFn) absent.push({ name, namePos: gate.span(constFn.name), reason });
+    }
   }
   if (initRefused !== null) {
     const reason = `the module's top-level code is left out: ${initRefused}`;
@@ -2708,31 +2811,43 @@ function lowerFile(file: string, carriesContext: boolean,
     const overloads = overloadsOf.get(s);
     return overloads ? gate.overloadedDecl(s, overloads) : [gate.functionDecl(s)];
   };
-  const initial = location === null ? grouped.map((s) => ({ s, fns: lowerDecl(s) }))
-    : grouped.flatMap((s) => {
+  type LoweredUnit = { scan: Node; leaveOut: (reason: string) => void; fns: FunctionAst[] };
+  const initialDecls: LoweredUnit[] = location === null
+    ? grouped.map((s) => ({ scan: s, leaveOut: (r) => leftOut(s, r), fns: lowerDecl(s) }))
+    : grouped.flatMap((s): LoweredUnit[] => {
       try {
-        return [{ s, fns: lowerDecl(s) }];
+        return [{ scan: s, leaveOut: (r) => leftOut(s, r), fns: lowerDecl(s) }];
       } catch (error) {
         passToolFailure(error);
         leftOut(s, messageOf(error));
         return [];
       }
     });
+  const initialConsts: LoweredUnit[] = fnConstNodes.flatMap((c): LoweredUnit[] => {
+    try {
+      return [{ scan: c.fn, leaveOut: (r) => leftOutConst(c, r), fns: [gate.functionConstDecl(c.decl, c.name, c.fn)] }];
+    } catch (error) {
+      passToolFailure(error);
+      leftOutConst(c, messageOf(error));
+      return [];
+    }
+  });
+  const initial: LoweredUnit[] = [...initialDecls, ...initialConsts];
   // A function left out is no binding of the module's run: a kept function
   // reading one is left out with it, until no kept function reads one.
   const absentNames = (): Set<string> => new Set(absent.flatMap((a) => a.name ? [a.name] : []));
   const local = (id: Identifier): string => gate.local(id);
   const firstNames = absentNames();
-  let lowered = initial.filter(({ s }) => {
-    const read = readOf(s, firstNames, local);
-    if (read) leftOut(s, gate.refusal(read, `a read of ${read.text}, a function of its module left out`));
+  let lowered = initial.filter(({ scan, leaveOut }) => {
+    const read = readOf(scan, firstNames, local);
+    if (read) leaveOut(gate.refusal(read, `a read of ${read.text}, a function of its module left out`));
     return !read;
   });
   for (let changed = lowered.length < initial.length; changed;) {
     const names = absentNames();
-    const kept = lowered.filter(({ s }) => {
-      const read = readOf(s, names, local);
-      if (read) leftOut(s, gate.refusal(read, `a read of ${read.text}, a function of its module left out`));
+    const kept = lowered.filter(({ scan, leaveOut }) => {
+      const read = readOf(scan, names, local);
+      if (read) leaveOut(gate.refusal(read, `a read of ${read.text}, a function of its module left out`));
       return !read;
     });
     changed = kept.length < lowered.length;

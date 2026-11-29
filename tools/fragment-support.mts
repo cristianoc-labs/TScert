@@ -512,7 +512,7 @@ export function writtenElement(node: ts.ElementAccessExpression | ts.PropertyAcc
 /** Whether a function's type parameter is named anywhere in it but at
  * `except`: its signature, its body, a nested function's (one declaring a
  * type parameter of the same name hides it there). */
-export function typeParameterMentioned(node: FunctionDeclaration, parameter: TypeParameterDeclaration,
+export function typeParameterMentioned(node: Node, parameter: TypeParameterDeclaration,
     except: Node): Modifies<{ values: "any"; spines: "grow" }, boolean> {
   const name = parameter.name.text;
   const visit = (n: Node): boolean => {

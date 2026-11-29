@@ -167,7 +167,7 @@ def ImporterCode.mentions (code : ImporterCode) (start : Option (List String)) (
   let mut active := roots
   let mut pending := active
   let mut mentions : Std.HashSet String := {}
-  let mut init := roots.contains "init"
+  let mut init := start.isNone || roots.contains "init" || roots.contains ":init"
   let mut addedInit := false
   for _ in [0:code.functions.length + 2] do
     if init && !addedInit then

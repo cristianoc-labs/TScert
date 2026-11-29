@@ -5332,4 +5332,10 @@ export const cases: Case[] = [
   positive("array-spread-union-spine", "spreading a union of dense array or tuple spines (`Field[] | never[]` and `[string] | string[]`) into an array literal verifies across every arm"),
   negative("invalid-array-spread-union-sparse", "spreading a union containing a sparse `string[]` arm into `string[]` puts `undefined` into the array and throws `TypeError` under Node",
     /source expression obligation at \[406,420\)/),
+  positive("mutual-recursion-map-footprint", "simultaneous group footprint inference (`PassProposals.proposeGroup`) establishes `{value: keep, spine: keep}` for mutually recursive unannotated functions so `v.map(decodeNode)` produces a dense array"),
+  negative("invalid-mutual-recursion-map-pop-param", "mutually recursive functions popping the mapped array cannot establish a spine-preserving footprint and leave a hole at index 1 under Node",
+    /source expression obligation at \[487,510\): evidence search failed: no derivation of its node-typing claim/),
+  { ...positive("certified-const-arrow-value-import", "exported `const` function literals with written signatures (stated `Modifies<{}>` and unannotated) are lowered and certified as module functions in `lowerModule` (including beside a refused `init`) and read by both functions and `init` (`ImporterCode.mentions`)"), project: "pipeline/imports-project" },
+  { ...negative("invalid-certified-const-arrow-pop-value-import", "an exported `const` arrow falsely claiming `Modifies<{}>` while popping its argument fails module certification, so `map` falls back to sparse and leaves a hole at index 1 under Node",
+    /source expression obligation at \[395,438\): evidence search failed: no derivation of its node-typing claim/), project: "pipeline/imports-project" },
 ];

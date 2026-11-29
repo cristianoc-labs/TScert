@@ -686,96 +686,6 @@ function's footprint keep/keep. -/
     { name := f.name, summary := got.summary, resultFootprint := R, returnAlias := got.returnAlias },
     drops)
 
-/-- **A mutually recursive group's proposal by the pass**: every ordinary
-non-async, non-control member of `group` proposed together by the same bounded
-fixpoint search `proposeOne` uses for a self-recursive function. Each non-written
-member starts at `keepAll` on both exits; in each round every member is
-established against the group's current assumptions, and each non-written member
-is widened by `ClassSummary.choice` until every member's established summary is
-within its assumption. Any member whose establishment fails widens to `top`; if
-a member fails at `top` or the bound `25 * members.length` is reached without
-converging, every unestablished member falls back to `none`. -/
-@[nospecialize] def proposeGroup {σ : Type} (fr : Front) (controls : List String) (force : List String)
-    (prior : List StandIn) (found : List StandIn)
-    (planOf : List StandIn → String → StateM σ (Except String FilePlans)) (group : List Nat) :
-    StateM (RoundState σ) (List (String × Option StandIn) × List (String × SettledDrops)) := do
-  let members : List (Nat × Fragment.Fn) := group.filterMap fun j =>
-    match fr.units[j]? with
-    | some (g, _, none) => if g.async || controls.contains g.name then none else some (j, g)
-    | _ => none
-  let cycleNames := members.map (·.2.name)
-  let declared : List (String × Option SourceElaboration.ClassSummary) := fr.units.filterMap fun (g, _, c) =>
-    if c.isNone && !controls.contains g.name then some (g.name, written g) else none
-  let reads (current : List StandIn) : List StandIn :=
-    (found.filter (!cycleNames.contains ·.name)) ++ current ++ declared.filterMap fun (nm, w) =>
-      if cycleNames.contains nm || found.any (·.name == nm) then none
-      else match prior.find? (·.name == nm), w with
-        | some p, _ => some p
-        | none, some S => some { name := nm, summary := S }
-        | none, none => some { name := nm }
-  let establish (j : Nat) (g : Fragment.Fn) (current : List StandIn) :
-      StateM (RoundState σ) (Option Established × SettledDrops) := do
-    let inputs := reads current
-    let state ← get
-    let previous := state.answers.getD j []
-    if let some (_, answer, drops) := previous.find? (·.1 == inputs) then return (answer, drops)
-    let (planned, planning) := (planOf inputs g.name).run state.planning
-    let (answer, drops) : Option Established × SettledDrops := SinglePass.work "propose: establish" (fr.nameItem g.name) fun _ =>
-      match planned.toOption with
-      | none => (none, ([], []))
-      | some fp =>
-        match (List.range fp.fr.units.length).find? fun k => match fp.fr.units[k]? with
-          | some (u, _, none) => u.name == g.name && u.namePos == g.namePos
-          | _ => false with
-        | none => (none, ([], []))
-        | some k => settledInterface fp proposalDepth k
-    set (σ := RoundState σ) { state with answers := state.answers.insert j ((inputs, answer, drops) :: previous), planning }
-    return (answer, drops)
-  let topSummary : SourceElaboration.ClassSummary := .ofFormat .top false
-  let mut assumed : List (String × SourceElaboration.ClassSummary) := members.map fun (_, g) =>
-    (g.name, (written g).getD (.ofFormat keepAll true))
-  let mut lastDrops : List (String × SettledDrops) := []
-  for _ in List.range (25 * members.length) do
-    let current : List StandIn := assumed.map fun (nm, S) => { name := nm, summary := S }
-    let mut round : List (Fragment.Fn × SourceElaboration.ClassSummary × Option Established) := []
-    let mut drops : List (String × SettledDrops) := []
-    for (j, g) in members do
-      let curS := (assumed.lookup g.name).getD topSummary
-      let canReturnFn := (resultWithFootprint fr.d.types g.ret keepAll).isOk
-      let (got, d) ← match written g with
-        | some S =>
-          if !canReturnFn then pure (some { summary := S, result := .top, visits := 0 }, ([], []))
-          else
-            let (e, d) ← establish j g current
-            pure (e.map fun e => { e with summary := S }, d)
-        | none => establish j g current
-      round := round ++ [(g, curS, got)]
-      drops := drops ++ [(g.name, d)]
-    lastDrops := drops
-    let allOk := round.all fun (g, curS, got) =>
-      match got with
-      | some e => (written g).isSome || e.summary.within curS
-      | none => false
-    if allOk then
-      let results := round.map fun (g, curS, got) =>
-        match got with
-        | some e =>
-          let R := if force.contains "results" then keepAll else e.result
-          let R := if (resultWithFootprint fr.d.types g.ret R).isOk then R else .top
-          (g.name, some ({ name := g.name, summary := curS, resultFootprint := R, returnAlias := e.returnAlias } : StandIn))
-        | none => (g.name, none)
-      return (results, lastDrops)
-    let nextAssumed := round.map fun (g, curS, got) =>
-      match written g with
-      | some S => (g.name, S)
-      | none => match got with
-        | some e => (g.name, if e.summary.within curS then curS else curS.choice e.summary)
-        | none => (g.name, topSummary)
-    if nextAssumed == assumed then
-      return (members.map fun (_, g) => (g.name, none), lastDrops)
-    assumed := nextAssumed
-  return (members.map fun (_, g) => (g.name, none), lastDrops)
-
 /-- Postorder over a finite graph with at most `size` vertices and
 `size²` edges. A completed dependency terminates that path. -/
 def postorder (size : Nat) (edges : Nat → List Nat) (roots : List Nat)
@@ -798,52 +708,180 @@ def postorder (size : Nat) (edges : Nat → List Nat) (roots : List Nat)
 def calleesFirst (fr : Front) (wanted : List Nat) : List Nat :=
   postorder fr.edgeTable.size fr.edges wanted.reverse
 
+/-- **A mutually recursive group's proposals by the pass**: solves all eligible
+members of a multi-function group simultaneously by bounded fixed-point
+iteration over `ClassSummary`. Unwritten members start at both exits keeping
+everything (`keepAll`, `onThrow := true`), written members stay fixed at their
+written summary, and any member whose own pass returns nothing drops to `top`
+so its peers can still settle. Each round plans the group once (`planOf`) and
+widens every member's assumption by `ClassSummary.choice` until every member's
+established summary is within its assumption (`ClassSummary.within`). -/
+@[nospecialize] def proposeGroup {σ : Type} (fr : Front) (controls : List String) (force : List String) (prior : List StandIn)
+    (found : List StandIn) (planOf : List StandIn → String → StateM σ (Except String FilePlans))
+    (grp : List Nat) (members : List (Nat × Fragment.Fn)) :
+    StateM (RoundState σ) (List (String × Option StandIn × SettledDrops)) := do
+  let groupNames : List String := grp.filterMap fun j => match fr.units[j]? with
+    | some (g, _, none) => some g.name
+    | _ => none
+  let declared : List (String × Option SourceElaboration.ClassSummary) := fr.units.filterMap fun (g, _, c) =>
+    if c.isNone && !controls.contains g.name then some (g.name, written g) else none
+  let reads := fun (own : List (String × StandIn)) => (found.filter (!groupNames.contains ·.name)) ++ declared.filterMap fun (nm, w) =>
+    if groupNames.contains nm then
+      match own.lookup nm, w with
+      | some s, _ => some s
+      | none, some S => some { name := nm, summary := S }
+      | none, none => some { name := nm }
+    else if found.any (·.name == nm) then none
+    else match prior.find? (·.name == nm), w with
+      | some p, _ => some p
+      | none, some S => some { name := nm, summary := S }
+      | none, none => some { name := nm }
+  let establishAll (own : List (String × StandIn)) (targets : List (Nat × Fragment.Fn)) :
+      StateM (RoundState σ) (List (Nat × Fragment.Fn × Option Established × SettledDrops)) := do
+    let inputs := reads own
+    let mut state ← get
+    let mut cached : List (Nat × Option Established × SettledDrops) := []
+    let mut missing : List (Nat × Fragment.Fn) := []
+    for (j, g) in targets do
+      let previous := state.answers.getD j []
+      match previous.find? (·.1 == inputs) with
+      | some (_, ans, drops) => cached := cached ++ [(j, ans, drops)]
+      | none => missing := missing ++ [(j, g)]
+    if let some (_, lead) := missing.head? then
+      let (planned, planning) := (planOf inputs lead.name).run state.planning
+      state := { state with planning }
+      for (j, g) in missing do
+        let (answer, drops) : Option Established × SettledDrops := SinglePass.work "propose: establish" (fr.nameItem g.name) fun _ =>
+          match planned.toOption with
+          | none => (none, ([], []))
+          | some fp =>
+            match (List.range fp.fr.units.length).find? fun u => match fp.fr.units[u]? with
+              | some (h, _, none) => h.name == g.name && h.namePos == g.namePos
+              | _ => false with
+            | none => (none, ([], []))
+            | some u => settledInterface fp proposalDepth u
+        let previous := state.answers.getD j []
+        state := { state with answers := state.answers.insert j ((inputs, answer, drops) :: previous) }
+        cached := cached ++ [(j, answer, drops)]
+      set (σ := RoundState σ) state
+    return targets.map fun (j, g) =>
+      match cached.find? (·.1 == j) with
+      | some (_, ans, drops) => (j, g, ans, drops)
+      | none => (j, g, none, ([], []))
+  let toStandIn (g : Fragment.Fn) (summary : SourceElaboration.ClassSummary) (got : Established) : StandIn :=
+    let R := if force.contains "results" then keepAll else got.result
+    let R := if (resultWithFootprint fr.d.types g.ret R).isOk then R else .top
+    { name := g.name, summary, resultFootprint := R, returnAlias := got.returnAlias }
+  let fixed : List (Nat × Fragment.Fn × SourceElaboration.ClassSummary) := members.filterMap fun (j, g) =>
+    (written g).map (j, g, ·)
+  let unwritten : List (Nat × Fragment.Fn) := members.filter fun (_, g) => (written g).isNone
+  let mut active : List (Nat × Fragment.Fn × SourceElaboration.ClassSummary) :=
+    unwritten.map fun (j, g) => (j, g, .ofFormat keepAll true)
+  let mut failed : List (Nat × Fragment.Fn) := []
+  let mut lastDrops : Std.HashMap String SettledDrops := {}
+  let mut settled : List (String × Option StandIn × SettledDrops) := []
+  let mut converged := active.isEmpty
+  let maxRounds := min (24 * unwritten.length + 1) 60
+  for _ in List.range maxRounds do
+    if converged || active.isEmpty then break
+    let own := (fixed ++ active).map fun (_, g, s) => (g.name, { name := g.name, summary := s })
+    let results ← establishAll own (active.map fun (j, g, _) => (j, g))
+    for (_, g, _, drops) in results do
+      lastDrops := lastDrops.insert g.name drops
+    let mut droppedAny := false
+    let mut nextActive : List (Nat × Fragment.Fn × SourceElaboration.ClassSummary) := []
+    let mut allWithin := true
+    for ((j, g, assumed), (_, _, got, _)) in active.zip results do
+      match got with
+      | none =>
+        failed := failed ++ [(j, g)]
+        droppedAny := true
+      | some est =>
+        if !est.summary.within assumed then allWithin := false
+        nextActive := nextActive ++ [(j, g, assumed.choice est.summary)]
+    if droppedAny then
+      active := active.filter fun (j, _, _) => !failed.any (·.1 == j)
+    else if allWithin then
+      settled := (active.zip results).map fun ((_, g, assumed), (_, _, got, drops)) =>
+        match got with
+        | some est => (g.name, some (toStandIn g assumed est), drops)
+        | none => (g.name, none, drops)
+      converged := true
+    else
+      active := nextActive
+  if !converged then
+    for (_, g, _) in active do
+      settled := settled ++ [(g.name, none, lastDrops.getD g.name ([], []))]
+  for (_, g) in failed do
+    settled := settled ++ [(g.name, none, lastDrops.getD g.name ([], []))]
+  -- Written members keep their written summary; establish returned-function
+  -- footprints where their return type admits one.
+  let finalOwn : List (String × StandIn) :=
+    (fixed.map fun (_, g, s) => (g.name, { name := g.name, summary := s })) ++
+    settled.filterMap fun (nm, opt, _) => opt.map (nm, ·)
+  let fixedNeedFn := fixed.filter fun (_, g, _) => (resultWithFootprint fr.d.types g.ret keepAll).isOk
+  let fixedGot ← if fixedNeedFn.isEmpty then pure []
+    else establishAll finalOwn (fixedNeedFn.map fun (j, g, _) => (j, g))
+  let mut fixedOut : List (String × Option StandIn × SettledDrops) := []
+  for (j, g, s) in fixed do
+    match fixedGot.find? (·.1 == j) with
+    | some (_, _, some est, drops) => fixedOut := fixedOut ++ [(g.name, some (toStandIn g s est), drops)]
+    | some (_, _, none, drops) => fixedOut := fixedOut ++ [(g.name, some { name := g.name, summary := s }, drops)]
+    | none => fixedOut := fixedOut ++ [(g.name, some { name := g.name, summary := s }, ([], []))]
+  let allOut := fixedOut ++ settled
+  return members.map fun (_, g) =>
+    match allOut.find? (·.1 == g.name) with
+    | some entry => entry
+    | none => (g.name, none, ([], []))
+
 /-- **The declarations' proposals by the pass**: each function a wanted
 unit reaches, callees first (`calleesFirst`; async functions `top` by the
 language, stand-ins at their controls' footprints), proposed by
-`proposeOne` (or `proposeGroup` for a mutually recursive group of two or more
-functions, once its last member in `order` is reached so every callee outside
-the group is already proposed); a function `known` names taken as known
-(`none`: nothing proposed, read at its written effect or `top`). Every function
-proposed and known, with its proposal and the settled drops recorded during
-proposal. -/
+`proposeOne` (or `proposeGroup` for a mutually recursive group, solved
+together once every external callee in `order` has been proposed); a function
+`known` names taken as known (`none`: nothing proposed, read at its written
+effect or `top`). Every function proposed and known, with its proposal and
+the settled drops recorded during proposal. -/
 @[nospecialize] def proposals {σ : Type} (fr : Front) (order : List Nat) (standIns : StandIns) (force : List String) (prior : List StandIn)
     (planOf : List StandIn → String → StateM σ (Except String FilePlans)) (known : List (String × Option StandIn) := []) :
     StateM (RoundState σ) (List (String × Option StandIn) × Std.HashMap String SettledDrops) := do
   let controls := standIns.functions.map (·.name)
   let mut out : List (String × Option StandIn) := []
   let mut dropped : Std.HashMap String SettledDrops := {}
-  for (i, idx) in order.zipIdx do
+  let eligible (idx : Nat) : Option (Nat × Fragment.Fn) :=
+    match fr.units[idx]? with
+    | some (g, _, none) =>
+      if g.async || controls.contains g.name || known.any (·.1 == g.name) then none else some (idx, g)
+    | _ => none
+  for (i, pos) in order.zipIdx do
     let some (f, _, none) := fr.units[i]? | continue
     if f.async || controls.contains f.name || out.any (·.1 == f.name) then continue
     if let some (_, k) := known.find? (·.1 == f.name) then
       out := out ++ [(f.name, k)]
       continue
-    let group := fr.group i
-    let groupMembers := group.filterMap fun j => match fr.units[j]? with
-      | some (g, _, none) => if g.async || controls.contains g.name then none else some g.name
-      | _ => none
-    let eligibleGroup := group.length > 1 && groupMembers.length > 1 &&
-      groupMembers.eraseDups.length == groupMembers.length &&
-      groupMembers.all fun nm => !known.any (·.1 == nm) && !out.any (·.1 == nm)
-    if eligibleGroup then
-      -- Wait until the last member of this SCC in `order` so every dependency
-      -- outside the SCC has already been proposed.
-      if (order.drop (idx + 1)).any fun j => group.contains j then continue
+    let grp := fr.group i
+    if grp.length > 1 then
+      -- Defer a mutually recursive group until its last eligible member in
+      -- `order`, so every external callee of every member is in `found`.
+      let later := order.drop (pos + 1)
+      if later.any fun j => grp.contains j && (eligible j).isSome then continue
+      let mut members : List (Nat × Fragment.Fn) := []
+      for j in grp do
+        if let some (j, g) := eligible j then
+          if !out.any (·.1 == g.name) && !members.any (·.2.name == g.name) then
+            members := members ++ [(j, g)]
       let found := out.filterMap (·.2)
-      let (groupOut, groupDrops) ← proposeGroup fr controls force prior found planOf group
-      for (nm, d) in groupDrops do
-        if !d.1.isEmpty || !d.2.isEmpty then
-          dropped := dropped.insert nm d
-      for (nm, got) in groupOut do
-        if !out.any (·.1 == nm) then
-          out := out ++ [(nm, got)]
-      continue
-    let found := out.filterMap (·.2)
-    let (got, drops) ← proposeOne fr controls force prior found planOf i f
-    if !drops.1.isEmpty || !drops.2.isEmpty then
-      dropped := dropped.insert f.name drops
-    out := out ++ [(f.name, got)]
+      let results ← proposeGroup fr controls force prior found planOf grp members
+      for (nm, got, drops) in results do
+        if !drops.1.isEmpty || !drops.2.isEmpty then
+          dropped := dropped.insert nm drops
+        out := out ++ [(nm, got)]
+    else
+      let found := out.filterMap (·.2)
+      let (got, drops) ← proposeOne fr controls force prior found planOf i f
+      if !drops.1.isEmpty || !drops.2.isEmpty then
+        dropped := dropped.insert f.name drops
+      out := out ++ [(f.name, got)]
   return (out, dropped)
 
 end PassProposals

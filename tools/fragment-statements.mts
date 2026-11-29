@@ -6,7 +6,7 @@
  * its binding: a call through a field reads the field's annotation, which
  * states no effect (SOURCE-ELABORATION.md, calls through a location). */
 import * as ts from "typescript/unstable/ast";
-import type { Expression, FunctionDeclaration, Node, Statement } from "typescript/unstable/ast";
+import type { ArrowFunction, Expression, FunctionDeclaration, FunctionExpression, Identifier, Node, Statement, VariableDeclaration } from "typescript/unstable/ast";
 import type { BindingAst, Expr, FunctionAst, FunctionParamAst, Guard, LoopInvariant, PatternAst, PatternElemAst, PatternPropAst, Stmt } from "./fragment.mts";
 import type { Span } from "./span.mts";
 import type { DeclarationIdentity, GuardTag, IndexFact, TypeTerm } from "./declaration-types.mts";
@@ -16,7 +16,7 @@ import { GENERATOR, UNCLOSABLE, booleanForm, booleanReturn, bindingScope, firstO
 import type { Gate } from "./fragment-parse.mts";
 import { guardResult } from "./fragment-guards.mts";
 import { literalDefaultName } from "./type-term.mts";
-import { clauseCurrentRoots, clauseParameterName, clauseRoots, elaborateRequires, ensuresTags, indexFactPositions, loopBindings, loopInvariantTags, parameterKept, plainParameter,
+import { clauseCurrentRoots, clauseParameterName, clauseRoots, closureRequiresTags, elaborateRequires, ensuresTags, indexFactPositions, loopBindings, loopInvariantTags, parameterKept, plainParameter,
   requiresTags, type ClauseParameter } from "./bound-annotations.mts";
 import { namesView } from "./library-types.mts";
 import { aliasMeaning, clauseParameterWithRecords, definitionKey, elaboratePreconditionWithRecords, recordShape } from "./named-record.mts";
@@ -2239,6 +2239,217 @@ export function functionDecl(this: Gate, node: FunctionDeclaration, signature: F
       ensures,
       completion: isAsync ? "async" : "sync",
       body: isAsync ? gate.asyncCompletion(node.body, body) : body,
+      strict: gate.strict,
+    };
+  } finally {
+    gate.leaveTypeParams();
+    gate.strict = outerStrict;
+    gate.receiverMode = outerReceiverMode;
+    gate.asyncBody = outerAsync;
+    gate.guardBody = outerGuard;
+  }
+}
+
+/** A top-level `const` bound to a function literal with written parameter and
+ * result annotations, lowered as a module function of an imported module
+ * (`lowerModule`): its binding is immutable, evaluating the literal runs no
+ * code, and its signature and `@requires` tags match `declaration-graph.mts`. */
+export function functionConstDecl(
+  this: Gate,
+  _decl: VariableDeclaration,
+  name: Identifier,
+  fn: ArrowFunction | FunctionExpression,
+): FunctionAst {
+  const gate: Gate = this;
+  if (name.text === "undefined")
+    gate.fail(name, "shadowing undefined is outside the fragment");
+  if (fn.asteriskToken) gate.fail(fn, GENERATOR);
+  const isAsync = !!fn.modifiers?.some(
+    (modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword,
+  );
+  const bodyBlock = ts.isBlock(fn.body) ? fn.body : null;
+  const prologue = bodyBlock
+    ? gate.useStrict(bodyBlock.statements)
+    : { strict: false, skip: new Set<Statement>() };
+  if (
+    prologue.strict &&
+    fn.parameters.some(
+      (p) => p.initializer || p.dotDotDotToken || !ts.isIdentifier(p.name),
+    )
+  )
+    gate.fail(fn, '"use strict" beside non-simple parameters');
+  const outerStrict = gate.strict;
+  gate.strict = outerStrict || prologue.strict;
+  const head = fn.parameters[0];
+  const receiverParam =
+    !ts.isArrowFunction(fn) &&
+    !!head &&
+    ts.isIdentifier(head.name) &&
+    head.name.text === "this";
+  if (
+    receiverParam &&
+    (!head.type || head.questionToken || head.dotDotDotToken)
+  )
+    gate.fail(head, "a receiver needs a required type annotation");
+  const outerReceiverMode = gate.receiverMode;
+  const outerAsync = gate.asyncBody;
+  const outerGuard = gate.guardBody;
+  gate.receiverMode = receiverParam
+    ? gate.strict
+      ? "strict"
+      : "sloppy"
+    : null;
+  const typeParams = gate.enterTypeParams(fn.typeParameters, undefined, true);
+  try {
+    gate.asyncBody = isAsync;
+    if (
+      typeParams.some((p) => p.resolution) &&
+      gate.statedResult(fn.type, fn).stated
+    )
+      gate.fail(
+        fn.type ?? fn,
+        "`Modifies` on a resolution-qualified declaration is outside the fragment: such a unit claims no footprint",
+      );
+    const { retType, guard, stated, parameterTypes } = gate.headerTypes(
+      (): FunctionHeader => {
+        const guard = gate.guardOf(fn);
+        const written = gate.statedResult(fn.type, fn);
+        const retType = guard
+          ? guardResult(guard)
+          : gate.typeOf(written.result, fn);
+        const parameterTypes: TypeTerm[] = fn.parameters.map((p): TypeTerm =>
+          p.dotDotDotToken
+            ? gate.moduleRestType(p, fn)
+            : p.questionToken || p.initializer
+              ? gate.optionalTypeOf(p.type, p)
+              : gate.typeOf(p.type, p),
+        );
+        return { retType, guard, stated: written.stated, parameterTypes };
+      },
+    );
+    gate.guardBody = guard !== null;
+    const names = new Set<string>();
+    const bindings: Stmt[] = [];
+    const bound = new Map<string, [PatternAst, Expr | null]>();
+    const params = fn.parameters.map((p, i): FunctionParamAst => {
+      if (ts.isIdentifier(p.name) && p.name.text === "undefined")
+        gate.fail(p, "shadowing undefined is outside the fragment");
+      if (
+        !p.questionToken &&
+        !p.initializer &&
+        !p.dotDotDotToken &&
+        fn.parameters.indexOf(p) > firstOptional(fn.parameters)
+      )
+        gate.fail(p, "a required parameter cannot follow an optional one");
+      if (p.dotDotDotToken) {
+        if (p.questionToken) gate.fail(p, "a rest parameter is not optional");
+        if (p !== fn.parameters[fn.parameters.length - 1])
+          gate.fail(p, "a rest parameter must be the last one");
+        if (!ts.isIdentifier(p.name))
+          gate.fail(p, "a rest parameter pattern is outside the fragment");
+      }
+      if (ts.isIdentifier(p.name) && !p.initializer) {
+        names.add(p.name.text);
+        return {
+          name: gate.local(p.name),
+          pos: gate.span(p.name),
+          type:
+            parameterTypes[i] ?? gate.fail(p, "missing parameter contract"),
+          ...(p.dotDotDotToken ? { rest: true as const } : {}),
+        };
+      }
+      const hidden = parameterName(i);
+      const at = gate.span(p.name);
+      const target = gate.pattern(p.name, names);
+      const default_ = p.initializer ? gate.expr(p.initializer) : null;
+      bound.set(hidden, [target, default_]);
+      bindings.push(
+        ...gate.parameterBinding(
+          p,
+          fn,
+          gate.span(p),
+          target,
+          default_,
+          hidden,
+          ts.isIdentifier(p.name) && (p.type || literalDefaultName(p))
+            ? gate.typeOf(p.type, p)
+            : null,
+        ),
+      );
+      return {
+        name: hidden,
+        pos: at,
+        type: parameterTypes[i] ?? gate.fail(p, "missing parameter contract"),
+      };
+    });
+    gate.initializedBefore(
+      fn,
+      params.map((p): [PatternAst, Expr | null] =>
+        bound.get(p.name) ?? [{ k: "name", name: p.name, pos: p.pos }, null],
+      ),
+    );
+    const clauses = closureRequiresTags(fn);
+    let requires: IndexFact[] = [];
+    if (clauses.length > 0) {
+      if (isAsync)
+        gate.fail(fn, "a precondition (`@requires`) on an async function");
+      if (fn.parameters.some((p) => !clauseParameterName(p)))
+        gate.fail(
+          fn,
+          "a precondition (`@requires`) on a function whose parameters are not named, or one with a rest parameter",
+        );
+      const elaborated = precondition(
+        gate,
+        clauses,
+        fn.parameters.map((p, i) => ({
+          name: ts.isIdentifier(p.name) ? p.name.text : "",
+          type: parameterTypes[i],
+        })),
+        !!receiverParam,
+      );
+      if (typeof elaborated === "string") gate.fail(fn, elaborated);
+      else requires = elaborated;
+    }
+    let body: Stmt[];
+    if (ts.isBlock(fn.body)) {
+      const stmts = [
+        ...bindings,
+        ...this.statements(
+          fn.body.statements.filter((s) => !prologue.skip.has(s)),
+        ),
+      ];
+      body = isAsync ? gate.asyncCompletion(fn.body, stmts) : stmts;
+    } else {
+      const arrow = ts.isArrowFunction(fn)
+        ? gate.span(fn.equalsGreaterThanToken)
+        : null;
+      const keyword = fn.modifiers?.find(
+        (m) => m.kind === ts.SyntaxKind.AsyncKeyword,
+      );
+      const e =
+        isAsync && arrow && keyword
+          ? gate.intrinsic(asyncReturnName, arrow, gate.span(keyword), [
+              gate.expr(fn.body),
+            ])
+          : gate.expr(fn.body);
+      const retStmt: Stmt =
+        guard && !isAsync && arrow && booleanForm(e)
+          ? booleanReturn(gate.span(fn.body), e, arrow[0])
+          : { k: "return", pos: gate.span(fn.body), e };
+      body = [...bindings, retStmt];
+    }
+    return {
+      name: name.text,
+      namePos: gate.span(name),
+      typeParams,
+      params,
+      retType,
+      guard,
+      stated: stated === null ? null : statedExits(stated),
+      requires,
+      ensures: [],
+      completion: isAsync ? "async" : "sync",
+      body,
       strict: gate.strict,
     };
   } finally {
