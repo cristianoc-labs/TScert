@@ -14,7 +14,7 @@ import type { Span } from "./span.mts";
 import { nameOf, isTypeAlias, namedAccess, unparenthesized } from "./syntax.mts";
 import { asyncReturnName, elementAtName, hasPropertyName, literalTerm, ordinaryHasInstanceName } from "./intrinsics.mts";
 import { guardResult } from "./fragment-guards.mts";
-import { FUNCTION_TO_STRING, GENERATOR, HAS_INSTANCE, booleanForm, booleanReturn, TAG_WRITE, INSTANCE_STATIC, type ObjectPart, SPREAD_POSITION, STATIC_INIT_CLASS, STATIC_INIT_CLOSURE, bindingScope, callableAssign, classKey, completes, firstOptional, inKey, literalExpr, parameterName, propertyKeyText, prototypeName, elementBracket, wrappedMemberCallee, WRAPPED_MEMBER_CALL, skipParentheses, staticFieldOf, staticMethodOf, staticName, fileClasses, TYPEOF_SHAPES } from "./fragment-support.mts";
+import { FUNCTION_TO_STRING, GENERATOR, HAS_INSTANCE, booleanForm, booleanReturn, TAG_WRITE, INSTANCE_STATIC, type ObjectPart, STATIC_INIT_CLASS, STATIC_INIT_CLOSURE, bindingScope, callableAssign, classKey, completes, firstOptional, inKey, literalExpr, parameterName, propertyKeyText, prototypeName, elementBracket, wrappedMemberCallee, WRAPPED_MEMBER_CALL, skipParentheses, staticFieldOf, staticMethodOf, staticName, fileClasses, TYPEOF_SHAPES } from "./fragment-support.mts";
 import { closureRequiresTags, plainParameter } from "./bound-annotations.mts";
 import { precondition } from "./fragment-statements.mts";
 import type { Gate } from "./fragment-parse.mts";
@@ -342,8 +342,7 @@ export function expr(this: Gate, node: Expression): Modifies<{ values: "any"; sp
     if (node.elements.length === 1 && only && ts.isSpreadElement(only)) {
       const kind = gate.iterations.get(gate.span(only.expression).join(":"));
       if (kind?.startsWith("client")) {
-        if (gate.hoist?.spread !== only) gate.fail(only, SPREAD_POSITION);
-        return gate.collect(only.expression);
+        return gate.collect(only.expression, gate.hoist?.spread !== only);
       }
     }
     if (node.elements.some((e) => ts.isOmittedExpression(e)))

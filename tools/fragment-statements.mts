@@ -12,7 +12,7 @@ import type { Span } from "./span.mts";
 import type { DeclarationIdentity, GuardTag, IndexFact, TypeTerm } from "./declaration-types.mts";
 import { statedExits, type StatedFrame } from "./type-graph.mts";
 import { assertionFailureName, asyncCompleteName, asyncReturnName, forInName, iterateForInName, iterateName } from "./intrinsics.mts";
-import { GENERATOR, UNCLOSABLE, booleanForm, booleanReturn, bindingScope, firstOptional, capturesLoopLet, continueBlock, continueLabel, continueTarget, type Loop, forInEntryReads, labeledTarget, statementLabel, freeOffsets, iterationLabel, jumpTarget, nameSlot, namesRead, parameterName, patternNames, skipParentheses, switchLabel, TYPEOF_SHAPES } from "./fragment-support.mts";
+import { GENERATOR, SPREAD_POSITION, UNCLOSABLE, booleanForm, booleanReturn, bindingScope, firstOptional, capturesLoopLet, continueBlock, continueLabel, continueTarget, type Loop, forInEntryReads, labeledTarget, statementLabel, freeOffsets, iterationLabel, jumpTarget, nameSlot, namesRead, parameterName, patternNames, skipParentheses, switchLabel, TYPEOF_SHAPES } from "./fragment-support.mts";
 import type { Gate } from "./fragment-parse.mts";
 import { guardResult } from "./fragment-guards.mts";
 import { literalDefaultName } from "./type-term.mts";
@@ -210,15 +210,50 @@ export function closeStatements(this: Gate, iteratorAt: () => Modifies<{ values:
   ];
 }
 
-/** A spread of a program's iterable, `...e`, collected into a fresh array
- * before the statement it is in (`hoist`): the steps of `protocolForOf`,
- * closing nothing (a spread steps until done), each value pushed onto the
- * array, which the spread then stands for. */
-export function collect(this: Gate, operand: Expression): Modifies<{ values: "any"; spines: "grow" }, Expr> {
+/** Whether `node` contains an `await` expression outside nested functions. */
+const containsAwait = (node: Node): boolean => {
+  if (ts.isAwaitExpression(node)) return true;
+  if (ts.isFunctionLikeDeclaration(node) || ts.isClassLikeDeclaration(node)) return false;
+  return !!node.forEachChild((c) => containsAwait(c) || undefined);
+};
+
+/** The innermost statement or expression-bodied arrow enclosing `node`, for
+ * allocating claim sites of an inline protocol collection. */
+const inlineSiteHost = (node: Node): Node => {
+  for (let at: Node | undefined = node.parent; at; at = at.parent) {
+    if (ts.isArrowFunction(at) && !ts.isBlock(at.body)) return at.body;
+    if (ts.isStatement(at) && !ts.isBlock(at)) return at;
+  }
+  return node;
+};
+
+/** A spread of a program's iterable, `...e`, collected into a fresh array:
+ * hoisted before the statement it is in when it is the statement's first
+ * evaluation able to run code (`!inline`), or evaluated in place inside an
+ * immediately invoked zero-argument arrow function (`inline`), preserving
+ * JavaScript evaluation order in branches, logical operators and after
+ * earlier operands. */
+export function collect(this: Gate, operand: Expression, inline: boolean = false): Modifies<{ values: "any"; spines: "grow" }, Expr> {
   const gate: Gate = this;
-  const hoist = gate.hoist;
-  if (!hoist) throw Error("internal: a spread collected outside its statement");
-  const site = hoist.site;
+  if (inline && containsAwait(operand)) gate.fail(operand, SPREAD_POSITION);
+  const host = inline ? inlineSiteHost(operand) : null;
+  let site: { entry(): Modifies<{ values: "any"; spines: "grow" }, number>; span(): Modifies<{ values: "any"; spines: "grow" }, Span> };
+  if (!inline) {
+    const hoist = gate.hoist;
+    if (!hoist) throw Error("internal: a spread collected outside its statement");
+    site = hoist.site;
+  } else if (host && gate.hoist && gate.hoist.stmt === host) {
+    site = gate.hoist.site;
+  } else {
+    const key = host ?? operand;
+    const existing = gate.inlineSites.get(key);
+    if (existing) site = existing;
+    else {
+      const created = gate.sites(key);
+      gate.inlineSites.set(key, created);
+      site = created;
+    }
+  }
   const tag = `${operand.getStart(gate.file)}`;
   const items = `%items@${tag}`;
   const start = gate.protocolStart(gate.expr(operand), site, tag, operand);
@@ -229,14 +264,34 @@ export function collect(this: Gate, operand: Expression): Modifies<{ values: "an
     const e = site.entry();
     return { k: "break", pos: [e, e + 1], label: null };
   };
-  gate.hoisted.push(
+  const stmts: Stmt[] = [
     { k: "const", pos: [e0, e0 + 1], bindings: [
       { early: false, name: items, namePos: itemsAt, annot: null, init: { k: "arrayLit", pos: itemsAt, elems: [] } },
       ...start.bindings] },
     { k: "while", pos: [eLoop, eLoop + 1], update: [], invariant: null,
       cond: { k: "lit", pos: site.span(), lit: { a: "booleanlit", v: "true" } },
-      body: gate.collectStep(start.next, `%result@${tag}`, items, leave, site) });
-  return { k: "id", pos: site.span(), name: items };
+      body: gate.collectStep(start.next, `%result@${tag}`, items, leave, site) },
+  ];
+  if (!inline) {
+    gate.hoisted.push(...stmts);
+    return { k: "id", pos: site.span(), name: items };
+  }
+  const eRet = site.entry();
+  const retValAt = site.span();
+  const eBody = site.entry();
+  const lamAt = site.span();
+  const callAt = site.span();
+  return {
+    k: "apply", pos: callAt, args: [],
+    callee: {
+      k: "lambda", pos: lamAt, typeParams: [], receiver: null, params: [],
+      result: null, guard: null, stated: null, requires: [], completion: "sync",
+      body: {
+        k: "blockBody", pos: [eBody, eBody + 1],
+        body: [...stmts, { k: "return", pos: [eRet, eRet + 1], e: { k: "id", pos: retValAt, name: items } }],
+      },
+    },
+  };
 }
 
 /** The spread of a program's iterable the statement `s` runs, where the

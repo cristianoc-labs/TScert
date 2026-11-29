@@ -4900,14 +4900,62 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
   | .invoke .. => exprCall env e exp
   | .ifBody _ c t f =>
     let (_, e1) ← expr env c
-    let (A, e2) ← expr (← refine e1 c true) t exp
-    let fExp := match exp, f, A with
-      | none, .arrayLit _ [] _, some A => some A
-      | _, _, _ => exp
-    let (B, e3) ← expr (← refine e1 c false) f fExp
-    let A ← match exp, t, B with
-      | none, .arrayLit _ [] _, some B => fit B t A
-      | _, _, _ => pure A
+    let et ← refine e1 c true
+    let ef ← refine e1 c false
+    let wC ← get
+    let (A, e2) ← expr et t exp
+    let wT ← get
+    let (B, e3) ← expr ef f exp
+    -- Without an outer expected type, when neither arm is within the other,
+    -- offer the sibling arm's type as contextual expectation to a fresh or
+    -- call arm (`cond ? xs.map(...) : fallback()` or `cond ? fallback() : []`)
+    -- so invariant mutable fields and array spines agree when one arm can
+    -- construct directly at the other's contract.
+    let (A, e2, B, e3) ← match exp, A, B with
+      | none, some A0, some B0 => do
+        let T ← StateT.lift table
+        let G := SourceTypes.graph T
+        let canAccept (target : Ty Tree) (arm : Expr) : Bool :=
+          let hasArray := target.any fun l => (spineOf G [l]).isSome
+          let hasObj := target.any fun l => match PositiveRules.expand G [l] with
+            | [.refs ..] | [.dict ..] => true
+            | _ => false
+          match arm with
+          | .arrayLit .. => hasArray
+          | .alloc .. | .build .. => hasObj
+          | .invoke .. | .call .. | .construct .. | .ifBody .. | .coalesce .. | .logical .. =>
+            hasArray || hasObj
+          | _ => false
+        if within T A0 B0 || within T B0 A0 then
+          pure (some A0, e2, some B0, e3)
+        else
+          let wAfter ← get
+          let tryF : W (Option (Ty Tree × Env)) :=
+            if !canAccept A0 f then pure none else do
+              set wT
+              let (B', e3') ← expr ef f (some A0)
+              let T' ← StateT.lift table
+              match B' with
+              | some B1 => if within T' B1 A0 then pure (some (B1, e3')) else pure none
+              | none => pure none
+          match ← tryF with
+          | some (B1, e3') => pure (some A0, e2, some B1, e3')
+          | none =>
+            if !canAccept B0 t then do
+              set wAfter
+              pure (some A0, e2, some B0, e3)
+            else do
+              set wC
+              let (A', e2') ← expr et t (some B0)
+              let T' ← StateT.lift table
+              match A' with
+              | some A1 =>
+                if within T' A1 B0 then
+                  let (B'', e3'') ← expr ef f none
+                  pure (some A1, e2', B'', e3'')
+                else do set wAfter; pure (some A0, e2, some B0, e3)
+              | none => do set wAfter; pure (some A0, e2, some B0, e3)
+      | _, _, _ => pure (A, e2, B, e3)
     let r ← attempt e do joinTy (← need A "the true arm") (← need B "the false arm")
     return (r, (join (some e2) (some e3)).getD e2)
 
@@ -6092,12 +6140,15 @@ partial def walkLambda (env : Env) (e : Expr) (sig : Option (CallEffects.Arrow (
       let plain := { a with arguments := qs, result := R, effect := { a.effect with promise := none } }
       let offered := if a.arguments.length != qs.length then
         [plain, a, { a with arguments := a.arguments.take qs.length }] else [plain, a]
-      -- A named guard offers its written promise at the requested longer
-      -- row (expression_closures.ml:396-399,433-450). Each interior is
-      -- walked under that row's leading parameters, with a Boolean body.
+      -- A named guard offers its written promise at a requested longer guard
+      -- row, and its plain Boolean form at a requested longer non-guard row
+      -- (e.g. `xs.findIndex(isFoo)`). Each interior is walked under that
+      -- row's leading parameters, with a Boolean body.
       let extra := ((← get).offers.filter (·.1 == e.span)).filterMap fun (_, r) =>
         if r.effect.promise == a.effect.promise then
           some { r with result := a.result, effect := a.effect }
+        else if r.effect.promise.isNone then
+          some { r with result := R, effect := { a.effect with promise := none } }
         else none
       let offered := offered ++ extra.filter (!offered.contains ·)
       if !rowInterior && !extra.isEmpty && !rest && defaults.isEmpty then

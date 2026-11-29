@@ -1139,16 +1139,21 @@ export const globalsOverlay: readonly GlobalEntry[] = [
   // it gets from the fresh map, whose prototype is the untampered
   // `Map.prototype`. It reads `m` and allocates. An undefined argument
   // returns the empty map before looking up `set` or obtaining an iterator.
+  // A further form admits an array of pairs or the host view at one entry
+  // type, including a host map with an empty-array fallback.
   ...["new (): Map<any, any>;", "new <K, V>(entries?: readonly (readonly [K, V])[] | null): Map<K, V>;",
     "new <K, V>(iterable?: Iterable<readonly [K, V]> | null): Map<K, V>;"]
     .map((signature): GlobalEntry => ({ host: transparent("an array of pairs, which no node list is"), trust: withinB("ECMA-262 sec-map-iterable", "top"), global: "Map", signature, effect: emptyEffect,
       forms: (library, view) => {
+        const pairArray = readonlyArray({ k: "tuple", presence: "dense", readonly: true, required: [binder("K"), binder("V")],
+          optional: [], rest: null, span: at });
         const pairs: Stated = { binders: ["K", "V"],
-          params: [optional(readonlyArray({ k: "tuple", presence: "dense", readonly: true, required: [binder("K"), binder("V")],
-            optional: [], rest: null, span: at }))],
+          params: [optional(pairArray)],
           result: library("Map", [binder("K"), binder("V")]) };
         return signature.includes("Iterable") ? [pairs, { binders: ["K", "V"], params: [view("Map", [binder("K"), binder("V")])],
           result: library("Map", [binder("K"), binder("V")]) }, { binders: ["K", "V"], params: [optional(view("Map", [binder("K"), binder("V")]))],
+          result: library("Map", [binder("K"), binder("V")]) }, { binders: ["K", "V"],
+          params: [optional({ k: "union", parts: [pairArray, view("Map", [binder("K"), binder("V")])], span: at })],
           result: library("Map", [binder("K"), binder("V")]) }] : [pairs];
       } })),
   // `new Date()` is now; `new Date(v)` converts a number or a string without

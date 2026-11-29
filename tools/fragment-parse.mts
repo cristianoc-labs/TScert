@@ -52,7 +52,7 @@ import { asyncCompleteName, asyncReturnName, awaitName, enumMembersTerm, forInNa
 import { isDispatchMethod } from "./regexp.mts";
 import { canvasGetters, canvasSetters, domSetters } from "./library-types.mts";
 import type { GuardUndefined, TagValue } from "./host-families.mts";
-import { type ClassRecord, type EnumInfo, type EnumMember, SPREAD_POSITION, isTagSymbol, callableAssign, forInEntryReads, inKey, readOf, shadowName, shadowingLocals, skipParentheses, typeParameterMentioned, writesName, writtenElement, callTarget } from "./fragment-support.mts";
+import { type ClassRecord, type EnumInfo, type EnumMember, isTagSymbol, callableAssign, forInEntryReads, inKey, readOf, shadowName, shadowingLocals, skipParentheses, typeParameterMentioned, writesName, writtenElement, callTarget } from "./fragment-support.mts";
 import * as classes from "./fragment-classes.mts";
 import * as expressions from "./fragment-expressions.mts";
 import * as statements from "./fragment-statements.mts";
@@ -339,6 +339,10 @@ export class Gate {
    * the claim sites the lowering takes from the statement. */
   hoist: { stmt: Statement; spread: ts.SpreadElement | null;
     site: { entry(): Modifies<{ values: "any"; spines: "grow" }, number>; span(): Modifies<{ values: "any"; spines: "grow" }, Span> } } | null = null;
+  /** Claim site allocators for inline protocol collections outside a hoisted
+   * statement (expression-bodied arrows, module top-level, etc.), keyed by
+   * the enclosing node. */
+  readonly inlineSites: Map<Node, { entry(): Modifies<{ values: "any"; spines: "grow" }, number>; span(): Modifies<{ values: "any"; spines: "grow" }, Span> }> = new Map();
   /** The statements a lowering runs before the statement being lowered. */
   hoisted: Stmt[] = [];
   /** The array pattern rest targets TypeScript types as a slice, by span. */
@@ -670,8 +674,7 @@ export class Gate {
   spreadOperand(arg: ts.SpreadElement): Modifies<{ values: "any"; spines: "grow" }, Expr> {
     const intrinsic = this.iterations.get(this.span(arg.expression).join(":"));
     if (intrinsic?.startsWith("client")) {
-      if (this.hoist?.spread !== arg) this.fail(arg, SPREAD_POSITION);
-      return this.collect(arg.expression);
+      return this.collect(arg.expression, this.hoist?.spread !== arg);
     }
     const operand = this.expr(arg.expression);
     if (!intrinsic) return operand;
@@ -1307,10 +1310,44 @@ function failingAsTool<T>(file: string, run: () => T): T {
   }
 }
 
-/** What an imported module's lowering leaves out: its top-level code, with
- * the refusal of it, and each function the gate refused, with its refusal. */
-type ModuleLeftOut = { init: string | null; functions: ReadonlyMap<string, string> };
-const noneLeftOut: ModuleLeftOut = { init: null, functions: new Map() };
+/** What an imported module's lowering leaves out: its whole top-level code
+ * (`init`), or individual refused top-level statements (`initSteps`, keyed by
+ * statement start offset), and each function the gate refused. */
+type ModuleLeftOut = {
+  init: string | null;
+  initSteps: ReadonlyMap<number, string>;
+  functions: ReadonlyMap<string, string>;
+};
+const noneLeftOut: ModuleLeftOut = { init: null, initSteps: new Map(), functions: new Map() };
+
+/** Whether `e` is strictly pure literal data (running no code and reading no
+ * external or mutable bindings): primitives, unary numeric literals,
+ * parentheses/`satisfies`/`as const`, arrays without spreads or holes, plain
+ * object literals with static keys, or reads of earlier kept pure constants. */
+function pureLiteralData(e: Expression, keptNames: ReadonlySet<string>): boolean {
+  let x: Expression = e;
+  while (ts.isParenthesizedExpression(x) || ts.isSatisfiesExpression(x)) x = x.expression;
+  if (ts.isAsExpression(x)) {
+    return ts.isTypeReferenceNode(x.type) && ts.isIdentifier(x.type.typeName) && x.type.typeName.text === "const" &&
+      pureLiteralData(x.expression, keptNames);
+  }
+  if (ts.isStringLiteral(x) || ts.isNoSubstitutionTemplateLiteral(x) || ts.isNumericLiteral(x) ||
+      ts.isBigIntLiteral(x) || x.kind === ts.SyntaxKind.TrueKeyword ||
+      x.kind === ts.SyntaxKind.FalseKeyword || x.kind === ts.SyntaxKind.NullKeyword)
+    return true;
+  if (ts.isPrefixUnaryExpression(x) &&
+      (x.operator === ts.SyntaxKind.MinusToken || x.operator === ts.SyntaxKind.PlusToken))
+    return ts.isNumericLiteral(x.operand) || ts.isBigIntLiteral(x.operand);
+  if (ts.isIdentifier(x)) return keptNames.has(x.text);
+  if (ts.isArrayLiteralExpression(x))
+    return x.elements.every((el) => !ts.isSpreadElement(el) && !ts.isOmittedExpression(el) && pureLiteralData(el, keptNames));
+  if (ts.isObjectLiteralExpression(x)) {
+    return x.properties.every((prop) => ts.isPropertyAssignment(prop) &&
+      (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name) || ts.isNumericLiteral(prop.name)) &&
+      pureLiteralData(prop.initializer, keptNames));
+  }
+  return false;
+}
 
 /** Whether `node` references a lexical `this` outside any nested function or
  * method that binds its own `this`. */
@@ -1367,7 +1404,7 @@ function certifiableConstFunctionStmt(s: Statement): CertifiableConstFunction[] 
  * another statement of the module's top-level code; or another place (a
  * declaration, an import, no place). */
 function refusedPlace(absolute: string, tsconfigPath: string | undefined, refusal: string):
-    { kind: "function"; name: string } | { kind: "init" } | { kind: "other" } {
+    { kind: "function"; name: string } | { kind: "init"; start: number } | { kind: "other" } {
   const at = /\(line (\d+), col (\d+)\)$/.exec(refusal);
   if (!at) return { kind: "other" };
   const line = Number(at[1]) - 1, col = Number(at[2]) - 1;
@@ -1385,7 +1422,7 @@ function refusedPlace(absolute: string, tsconfigPath: string | undefined, refusa
       !before(file.getLineAndCharacterOfPosition(c.decl.end))) ?? (constFns.length === 1 ? constFns[0] : undefined);
     if (hit) return { kind: "function", name: hit.name.text };
   }
-  return { kind: "init" };
+  return { kind: "init", start: s.getStart(file) };
 }
 
 /** The lowering of an imported module as a run of that module alone lowers
@@ -1426,8 +1463,12 @@ export function lowerModule(request: ModuleRequest): LoweredModule<ModuleAst> {
         release(null);
         if (place.kind === "function" && !leftOut.functions.has(place.name))
           leftOut = { ...leftOut, functions: new Map([...leftOut.functions, [place.name, refusal]]) };
-        else if (place.kind === "init" && leftOut.init === null) leftOut = { ...leftOut, init: refusal };
-        else return { refused: first };
+        else if (place.kind === "init" && leftOut.init === null) {
+          if (!leftOut.initSteps.has(place.start))
+            leftOut = { ...leftOut, initSteps: new Map([...leftOut.initSteps, [place.start, refusal]]) };
+          else
+            leftOut = { ...leftOut, init: refusal };
+        } else return { refused: first };
       }
     }
   } catch (error) {
@@ -1646,17 +1687,6 @@ function lowerFile(file: string, carriesContext: boolean,
       while (x && ts.isParenthesizedExpression(x)) x = x.expression;
       return ts.isIdentifier(d.name) && functionValue(x) && written(x);
     });
-  // Whether an omitted statement runs code: a step of unknown effect.
-  const running = source.statements.some(s => omittedSteps.has(s.getStart(source)) && !functionConstant(s));
-  // A statement left out: an omitted statement, or, once one runs code, a module constant whose value a step may
-  // change.
-  // An imported module whose top-level code the gate refused
-  // (`initRefused`) has every statement of its initialization left out.
-  const stepLeftOut = (s: Statement): boolean => (initRefused !== null && isInitStatement(s)) ||
-    omittedSteps.size > 0 && isInitStatement(s) &&
-    (omittedSteps.has(s.getStart(source)) || (running && ts.isVariableStatement(s) &&
-      !!(s.declarationList.flags & ts.NodeFlags.Const) &&
-      !s.declarationList.declarations.every(d => unchangeable(d.initializer))));
   // In an imported module (`location !== null`), top-level `const` bindings
   // initialized to function literals with written signatures are lowered and
   // certified as module functions rather than part of `init`.
@@ -1673,6 +1703,124 @@ function lowerFile(file: string, carriesContext: boolean,
       (ts.isEnumDeclaration(s) && !!s.modifiers?.some(m => m.kind === ts.SyntaxKind.DeclareKeyword ||
         m.kind === ts.SyntaxKind.ConstKeyword)) ||
       moduleConstFunctions(s) !== null);
+  // In an imported module where specific top-level statements were refused
+  // (`moduleLeftOut.initSteps`), every init statement up to and including the
+  // last refused one is omitted; pure literal `const` statements strictly after
+  // all refused statements, never written and never mentioned by any omitted
+  // statement or transitively omitted function, are kept so functions reading
+  // only them remain certifiable.
+  const moduleInitLeftOut = new Map<Statement, string>();
+  if (location !== null && initRefused === null && moduleLeftOut.initSteps.size > 0) {
+    let lastOmitted = -1;
+    let defaultReason = "";
+    for (const [start, reason] of moduleLeftOut.initSteps) {
+      if (start > lastOmitted) lastOmitted = start;
+      if (!defaultReason) defaultReason = reason;
+    }
+    const initStatements = source.statements.filter(isInitStatement);
+    const bindingsOfStmt = (s: Statement): string[] => {
+      const out: string[] = [];
+      const add = (name: ts.BindingName): void => {
+        if (ts.isIdentifier(name)) out.push(name.text);
+        else for (const el of name.elements) if (ts.isBindingElement(el) && el.name) add(el.name);
+      };
+      if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) add(d.name);
+      else if ((ts.isClassDeclaration(s) || ts.isEnumDeclaration(s)) && s.name) out.push(s.name.text);
+      return out;
+    };
+    const mentionsOf = (n: Node): Set<string> => {
+      const ids = new Set<string>();
+      const walk = (x: Node): void => {
+        if (ts.isTypeNode(x)) return;
+        if (ts.isIdentifier(x)) ids.add(x.text);
+        x.forEachChild(walk);
+      };
+      walk(n);
+      return ids;
+    };
+    // Initial pass: keep only pure literal `const` statements strictly after `lastOmitted`.
+    let keptStmts: Statement[] = [];
+    const keptNames = new Set<string>();
+    for (const s of initStatements) {
+      const start = s.getStart(source);
+      const explicitReason = moduleLeftOut.initSteps.get(start);
+      if (explicitReason !== undefined || start <= lastOmitted) {
+        moduleInitLeftOut.set(s, explicitReason ?? defaultReason);
+        continue;
+      }
+      if (ts.isVariableStatement(s) && !!(s.declarationList.flags & ts.NodeFlags.Const) &&
+          s.declarationList.declarations.every((d) => ts.isIdentifier(d.name) && !!d.initializer &&
+            !writesName(source, d.name.text) && pureLiteralData(d.initializer, keptNames))) {
+        keptStmts.push(s);
+        for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name)) keptNames.add(d.name.text);
+      } else {
+        moduleInitLeftOut.set(s, defaultReason);
+      }
+    }
+    // Fixpoint: drop any kept constant mentioned by an omitted init statement
+    // or by any function that is omitted (directly or transitively through
+    // reading an omitted binding), or that reads a newly dropped constant.
+    for (let changed = true; changed;) {
+      changed = false;
+      const omittedNames = new Set<string>(moduleLeftOut.functions.keys());
+      for (const s of moduleInitLeftOut.keys()) for (const n of bindingsOfStmt(s)) omittedNames.add(n);
+      // Transitively find functions mentioning any omitted name.
+      const omittedFnNodes = new Set<Node>();
+      for (let fnChanged = true; fnChanged;) {
+        fnChanged = false;
+        for (const s of source.statements) {
+          if (ts.isFunctionDeclaration(s) && s.name && s.body && !omittedFnNodes.has(s)) {
+            if (omittedNames.has(s.name.text) || [...mentionsOf(s)].some((id) => omittedNames.has(id))) {
+              omittedFnNodes.add(s);
+              omittedNames.add(s.name.text);
+              fnChanged = true;
+            }
+          } else {
+            for (const c of moduleConstFunctions(s) ?? []) {
+              if (!omittedFnNodes.has(c.decl) &&
+                  (omittedNames.has(c.name.text) || [...mentionsOf(c.fn)].some((id) => omittedNames.has(id)))) {
+                omittedFnNodes.add(c.decl);
+                omittedNames.add(c.name.text);
+                fnChanged = true;
+              }
+            }
+          }
+        }
+      }
+      const tainted = new Set<string>();
+      for (const s of moduleInitLeftOut.keys()) for (const id of mentionsOf(s)) tainted.add(id);
+      for (const fn of omittedFnNodes) for (const id of mentionsOf(fn)) tainted.add(id);
+      const nextKept: Statement[] = [];
+      const nextKeptNames = new Set<string>();
+      for (const s of keptStmts) {
+        const names = bindingsOfStmt(s);
+        const ok = !names.some((n) => tainted.has(n)) &&
+          ts.isVariableStatement(s) &&
+          s.declarationList.declarations.every((d) => !!d.initializer && pureLiteralData(d.initializer, nextKeptNames));
+        if (ok) {
+          nextKept.push(s);
+          for (const n of names) nextKeptNames.add(n);
+        } else {
+          moduleInitLeftOut.set(s, defaultReason);
+          changed = true;
+        }
+      }
+      keptStmts = nextKept;
+    }
+  }
+  // Whether an omitted statement runs code: a step of unknown effect.
+  const running = source.statements.some(s => omittedSteps.has(s.getStart(source)) && !functionConstant(s));
+  // A statement left out: an omitted statement, or, once one runs code, a module constant whose value a step may
+  // change.
+  // An imported module whose top-level code the gate refused
+  // (`initRefused`) has every statement of its initialization left out; one
+  // with `initSteps` omits every statement in `moduleInitLeftOut`.
+  const stepLeftOut = (s: Statement): boolean => (initRefused !== null && isInitStatement(s)) ||
+    moduleInitLeftOut.has(s) ||
+    omittedSteps.size > 0 && isInitStatement(s) &&
+    (omittedSteps.has(s.getStart(source)) || (running && ts.isVariableStatement(s) &&
+      !!(s.declarationList.flags & ts.NodeFlags.Const) &&
+      !s.declarationList.declarations.every(d => unchangeable(d.initializer))));
   // The import bindings no code but omitted code mentions.
   const unread = (): string[] => {
     if (omitted.size === 0) return [];
@@ -2783,15 +2931,17 @@ function lowerFile(file: string, carriesContext: boolean,
       if (constFn) absent.push({ name, namePos: gate.span(constFn.name), reason });
     }
   }
-  if (initRefused !== null) {
-    const reason = `the module's top-level code is left out: ${initRefused}`;
-    const bindsIn = (name: ts.BindingName): void => {
+  if (initRefused !== null || moduleInitLeftOut.size > 0) {
+    const bindsIn = (name: ts.BindingName, reason: string): void => {
       if (ts.isIdentifier(name)) absent.push({ name: name.text, namePos: gate.span(name), reason });
-      else for (const e of name.elements) if (ts.isBindingElement(e) && e.name) bindsIn(e.name);
+      else for (const e of name.elements) if (ts.isBindingElement(e) && e.name) bindsIn(e.name, reason);
     };
     for (const s of source.statements) {
       if (!isInitStatement(s)) continue;
-      if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) bindsIn(d.name);
+      const stepReason = initRefused ?? moduleInitLeftOut.get(s);
+      if (stepReason === undefined) continue;
+      const reason = `the module's top-level code is left out: ${stepReason}`;
+      if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) bindsIn(d.name, reason);
       else if ((ts.isClassDeclaration(s) || ts.isEnumDeclaration(s)) && s.name)
         absent.push({ name: s.name.text, namePos: gate.span(s.name), reason });
       else if (ts.isExportAssignment(s)) absent.push({ name: "default", namePos: gate.span(s), reason });
