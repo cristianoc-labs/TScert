@@ -30,8 +30,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Corpus and per-stage limits used for the v0.94 release measurement.
-  CENSUS_CORPUS: "ae20a6c6b62705b42d9e049c6fc90f0bad10b8ed"
+  # Pinned tools/ corpus and per-stage limits.
+  CENSUS_CORPUS: "d18fb6d5c1339101ed26e802a8c5f6ae9ada41fb"
   TSCERT_STEP_LIMIT: "1800"
   TSCERT_STAGE_MEMORY: "4"
   TSCERT_STORE_BUDGET: "3G"
@@ -107,11 +107,10 @@ jobs:
       - name: Restore executable bits
         run: chmod +x lean/.lake/build/bin/verifier pipeline/runner/_build/stage-runner
 
-      - name: Prepare the release corpus
+      - name: Prepare the pinned corpus
         run: |
           git fetch --no-tags --depth=1 origin "$CENSUS_CORPUS"
           git worktree add --detach "$RUNNER_TEMP/census-corpus" "$CENSUS_CORPUS"
-          node dev/prepare-v094-census.mts "$RUNNER_TEMP/census-corpus"
 
       - name: Census shard ${{ matrix.shard }}/${{ env.CENSUS_SHARDS }}
         run: |
@@ -155,11 +154,10 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/census/shards
 
-      - name: Prepare the release corpus for refusal snippets
+      - name: Prepare the pinned corpus for refusal snippets
         run: |
           git fetch --no-tags --depth=1 origin "$CENSUS_CORPUS"
           git worktree add --detach "$RUNNER_TEMP/census-corpus" "$CENSUS_CORPUS"
-          node dev/prepare-v094-census.mts "$RUNNER_TEMP/census-corpus"
           mkdir -p "$RUNNER_TEMP/census/tools"
           cp -R "$RUNNER_TEMP/census-corpus/tools" "$RUNNER_TEMP/census/tools/tools"
 
@@ -214,7 +212,7 @@ jobs:
           {
             echo "### Census of \`${GITHUB_SHA:0:9}\`${BASE:+ since \`$BASE\`}"
             echo
-            echo "v0.94 corpus \`${CENSUS_CORPUS:0:9}\` with translated effect annotations and limits of ${TSCERT_STEP_LIMIT}s and ${TSCERT_STAGE_MEMORY} GiB per stage."
+            echo "Pinned tools/ corpus \`${CENSUS_CORPUS:0:9}\` with limits of ${TSCERT_STEP_LIMIT}s and ${TSCERT_STAGE_MEMORY} GiB per stage."
             echo
             echo '```'
             cat "$CENSUS/headline.txt"
@@ -243,7 +241,7 @@ jobs:
             echo "<title>Census $short</title>"
             echo '<style>body{font:14px/1.45 system-ui,sans-serif;margin:24px auto;max-width:1100px;padding:0 16px}pre{overflow-x:auto;background:#f6f8fa;padding:12px}</style>'
             echo "<h1>Census of tools/ at <a href=\"https://github.com/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}\">$short</a></h1>"
-            echo "<p>Corpus <a href=\"https://github.com/${GITHUB_REPOSITORY}/commit/${CENSUS_CORPUS}\">${CENSUS_CORPUS:0:9}</a> with translated effect annotations and limits of ${TSCERT_STEP_LIMIT}s and ${TSCERT_STAGE_MEMORY} GiB per stage.</p>"
+            echo "<p>Pinned tools/ corpus <a href=\"https://github.com/${GITHUB_REPOSITORY}/commit/${CENSUS_CORPUS}\">${CENSUS_CORPUS:0:9}</a> with limits of ${TSCERT_STEP_LIMIT}s and ${TSCERT_STAGE_MEMORY} GiB per stage.</p>"
             echo "<p><a href=\"../history.tsv\">every census</a> · <a href=\"https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\">the run</a>, with the record and the refusals ranked as artifacts</p>"
             echo "<h2>Movement${BASE:+ since $BASE}</h2><pre>"; escape "$CENSUS/movement.txt"; echo '</pre>'
             echo '<h2>Report</h2><pre>'; escape "$CENSUS/report.txt"; echo '</pre>'
