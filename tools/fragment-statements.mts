@@ -2262,10 +2262,16 @@ export function functionDecl(this: Gate, node: FunctionDeclaration, signature: F
     // alike (`writtenImport`).
     let ensures: IndexFact[] = [];
     if (signature === node && ts.isSourceFile(node.parent)) {
-      const contract = typeInvariants(gate,
-        isAsync ? [] : node.parameters.map((p, i) => plainParameter(p)
-          ? { type: parameterTypes[i], kept: parameterKept(p, node.body) } : { type: undefined, kept: false }),
-        !!receiverParam, isAsync ? undefined : retType);
+      const invParams: { type: TypeTerm | undefined; kept: boolean }[] = [];
+      if (!isAsync) {
+        for (let i = 0; i < node.parameters.length; i++) {
+          const p = node.parameters[i];
+          if (p !== undefined && plainParameter(p))
+            invParams.push({ type: parameterTypes[i], kept: parameterKept(p, node.body) });
+          else invParams.push({ type: undefined, kept: false });
+        }
+      }
+      const contract = typeInvariants(gate, invParams, !!receiverParam, isAsync ? undefined : retType);
       if (typeof contract === "string") gate.fail(node, contract);
       else {
         requires = [...requires, ...contract.pre];
@@ -2538,7 +2544,8 @@ export function postcondition(gate: Gate, clauses: readonly string[], requires: 
     parameters: readonly { name: string; type: TypeTerm | undefined; kept: boolean }[],
     receiver: boolean, result: TypeTerm | undefined): IndexFact[] | string {
   if (parameters.some(p => p.name === "result")) return "a postcondition (`@ensures`) reserves the name result";
-  const roots = clauses.flatMap(clauseCurrentRoots);
+  const roots: string[] = [];
+  for (const clause of clauses) roots.push(...clauseCurrentRoots(clause));
   for (const p of parameters)
     if (roots.includes(p.name) && !p.kept)
       return `a postcondition (\`@ensures\`) names reassigned parameter or nonplain parameter ${p.name}; entry values require an unchanged plain parameter binding`;
@@ -2546,13 +2553,14 @@ export function postcondition(gate: Gate, clauses: readonly string[], requires: 
     ...parameters.map(({ name, type }, i) => ({ ...clauseParameter(gate, name, receiver ? i + 1 : i + 2, type),
       entry: receiver ? i : i + 1 }))];
   const elaborated = elaborateRequires(clauses, named, requires);
-  return "refused" in elaborated ? `a postcondition (\`@ensures\`): ${elaborated.refused}` : elaborated.facts;
+  return elaborated.refused !== undefined ? `a postcondition (\`@ensures\`): ${elaborated.refused}` : elaborated.facts;
 }
 
 /** The call position of a parameter of a function-like declaration: `0` a
  * declared `this`, the receiver; `i + 1` the `i`-th other parameter. */
 function callPosition(f: ts.FunctionLikeDeclaration, p: ts.ParameterDeclaration): number {
-  const declaresThis = f.parameters[0] !== undefined && ts.isIdentifier(f.parameters[0].name) && f.parameters[0].name.text === "this";
+  const first = f.parameters[0];
+  const declaresThis = first !== undefined && ts.isIdentifier(first.name) && first.name.text === "this";
   return f.parameters.indexOf(p) + (declaresThis ? 0 : 1);
 }
 
@@ -2565,7 +2573,9 @@ function callPosition(f: ts.FunctionLikeDeclaration, p: ts.ParameterDeclaration)
 function loopInvariant(gate: Gate, loop: ts.Statement): LoopInvariant | null {
   const clauses = loopInvariantTags(gate.file, loop);
   if (clauses.length === 0) return null;
-  const names = [...new Set(clauses.flatMap(clauseRoots))];
+  const namesSet = new Set<string>();
+  for (const clause of clauses) for (const root of clauseRoots(clause)) namesSet.add(root);
+  const names = [...namesSet];
   const bindings = loopBindings(loop, names);
   const params = names.map((name, i): ClauseParameter => {
     const id = bindings.get(name);
@@ -2591,7 +2601,7 @@ function loopInvariant(gate: Gate, loop: ts.Statement): LoopInvariant | null {
     return { ...clauseParameter(gate, name, i, type), ...(entry === undefined ? {} : { entry }) };
   });
   const elaborated = elaborateRequires(clauses, params);
-  if ("refused" in elaborated) gate.fail(loop, `a loop invariant (\`@invariant\`): ${elaborated.refused}`);
+  if (elaborated.refused !== undefined) gate.fail(loop, `a loop invariant (\`@invariant\`): ${elaborated.refused}`);
   // Each position names its binding as the fragment does: a local shadowing
   // an enclosing binding by its own name (`shadowName`).
   return { names: names.map((name) => {
@@ -2626,7 +2636,7 @@ export function typeInvariants(gate: Gate, params: readonly { type: TypeTerm | u
     const out: IndexFact[] = [];
     for (const { declaration, clauses, through } of named) {
       const elaborated = elaborateRequires(clauses, [clauseParameter(gate, "this", position, through)]);
-      if ("refused" in elaborated)
+      if (elaborated.refused !== undefined)
         return `a type invariant (\`@invariant\`) of ${declaration.name}: ${elaborated.refused}`;
       // A fact two named invariants state alike is stated once.
       for (const f of elaborated.facts)
@@ -2708,7 +2718,7 @@ function invariantsNamed(gate: Gate, t: TypeTerm, depth: number = 0): NamedInvar
   const stated = gate.invariants.get(definitionKey(target));
   if (stated !== undefined) {
     const representation = stated.representation;
-    if (representation !== null && "refused" in representation) return representation.refused;
+    if (representation !== null && representation.refused !== undefined) return representation.refused;
     if (representation !== null && !representable(gate, representation))
       return `the representation ${representation.name} of ${target.name} (\`@representation\`) is not a record type or an intersection of record types`;
     own.push({ declaration: stated.declaration, clauses: stated.clauses,

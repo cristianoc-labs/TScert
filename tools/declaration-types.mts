@@ -6,6 +6,14 @@ import type { ArrayPresence, ViewFormat } from "./type-graph.mts";
  * stated at a point follows from them. This module has no runtime dependencies,
  * so importing its types does not pull the compiler into a reader's project. */
 import type { Span } from "./span.mts";
+/** A JSON-shaped value whose object fields may be absent (`undefined`), which
+ * `canonicalText` omits. */
+export type CanonicalValue =
+  | null | boolean | number | string | undefined
+  | readonly CanonicalValue[]
+  | { readonly [key: string]: CanonicalValue };
+/** A plain JSON-shaped record whose fields are `CanonicalValue`s. */
+export type CanonicalObject = { readonly [key: string]: CanonicalValue };
 /** A closed footprint (`Footprints.Closed`): the change a call may make, on
  * normal return, to the locations of its entry heap holding a value and to
  * those holding a spine, an array's or a view spine. `keep` changes nothing,
@@ -113,7 +121,7 @@ export type CallEffect = {
   readonly promise: CallPromise | null;
   readonly requires: ElementKinds | null;
   readonly pre: readonly IndexFact[];
-};
+} & CanonicalObject;
 /** What a typed array's element write keeps (`CallEffects.ElementWrite`):
  * every location holding no spine and every spine's length (`"spines"`);
  * besides, for an element assignment `b[i] = v` (`"assign"`), the write of
@@ -178,22 +186,31 @@ export type IndexShift = {
 export type BodyVariable =
   | "index"
   | "elem"
-  | { offset: { delta: number } }
-  | { readonly project: { readonly kind: LinearTerm["kind"]; readonly path: readonly string[] } }
+  | { offset: { delta: number }; project?: never; parallel?: never; free?: never }
+  | { readonly project: { readonly kind: LinearTerm["kind"]; readonly path: readonly string[] };
+      readonly offset?: never; readonly parallel?: never; readonly free?: never }
   | { readonly parallel: { readonly slot: number; readonly path: readonly string[]; readonly shift: IndexShift;
-      readonly kind: LinearTerm["kind"]; readonly elemPath: readonly string[] } }
-  | { readonly free: { readonly t: LinearTerm } };
+      readonly kind: LinearTerm["kind"]; readonly elemPath: readonly string[] };
+      readonly offset?: never; readonly project?: never; readonly free?: never }
+  | { readonly free: { readonly t: LinearTerm };
+      readonly offset?: never; readonly project?: never; readonly parallel?: never };
 /** The target of an element guard in a quantified fact's body (`HeapKnowledge.ElemTarget`). */
 export type ElemTarget =
-  | { readonly self: { readonly path: readonly string[] } }
-  | { readonly parallel: { readonly slot: number; readonly path: readonly string[]; readonly shift: IndexShift; readonly elemPath: readonly string[] } };
+  | { readonly self: { readonly path: readonly string[] }; readonly parallel?: never }
+  | { readonly parallel: { readonly slot: number; readonly path: readonly string[]; readonly shift: IndexShift; readonly elemPath: readonly string[] };
+      readonly self?: never };
 /** A clause of a quantified fact's body, optionally under element guards. */
 export type BodyFact =
-  | { readonly guarded: { readonly target: ElemTarget; readonly tag: GuardTag; readonly body: BodyFact } }
-  | { readonly bodyEither: { readonly left: BodyFact; readonly right: BodyFact } }
-  | { readonly either: { readonly left: BodyFact; readonly right: BodyFact } }
-  | { readonly le: { readonly form: readonly (readonly [BodyVariable, Integer])[]; readonly bound: Integer } }
-  | { readonly ne: { readonly form: readonly (readonly [BodyVariable, Integer])[]; readonly bound: Integer } };
+  | { readonly guarded: { readonly target: ElemTarget; readonly tag: GuardTag; readonly body: BodyFact };
+      readonly bodyEither?: never; readonly either?: never; readonly le?: never; readonly ne?: never }
+  | { readonly bodyEither: { readonly left: BodyFact; readonly right: BodyFact };
+      readonly guarded?: never; readonly either?: never; readonly le?: never; readonly ne?: never }
+  | { readonly either: { readonly left: BodyFact; readonly right: BodyFact };
+      readonly guarded?: never; readonly bodyEither?: never; readonly le?: never; readonly ne?: never }
+  | { readonly le: { readonly form: readonly (readonly [BodyVariable, Integer])[]; readonly bound: Integer };
+      readonly guarded?: never; readonly bodyEither?: never; readonly either?: never; readonly ne?: never }
+  | { readonly ne: { readonly form: readonly (readonly [BodyVariable, Integer])[]; readonly bound: Integer };
+      readonly guarded?: never; readonly bodyEither?: never; readonly either?: never; readonly le?: never };
 /** The value a guard compares a path's read with (`HeapKnowledge.GuardTag`). */
 export type GuardTag = "null" | "undefined" | "true" | "false" | "notNull" | "notUndefined" | "notTrue" | "notFalse";
 /** A linear fact (`Linear.Fact`): `Σ c·t ≤ bound` or `≠ bound`, each term a

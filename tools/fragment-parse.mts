@@ -447,7 +447,7 @@ export class Gate {
    * declaration graph read, by `definitionKey`: each one's clauses and the
    * declaration its `@representation` names (`DeclarationObservations.invariant`). */
   readonly invariants: Map<string, { declaration: DeclarationIdentity; clauses: readonly string[];
-    representation: DeclarationIdentity | null | { refused: string } }> = new Map();
+    representation: (DeclarationIdentity & { refused?: never }) | null | { refused: string } }> = new Map();
   /** The global `Object`s of `Object.assign` calls, which no global value
    * stands for: each is the intrinsic or refused, by span. */
   readonly assignObjects: Set<string> = new Set();

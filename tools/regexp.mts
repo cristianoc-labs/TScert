@@ -241,8 +241,10 @@ export function dispatchIntrinsic(method: DispatchMethod, keys: RegExpKeys):
   const signature = (effect: Effect): Signature => ({ k: "function", effect, receiver: null,
     params: [atom("string"), record([methodField({ symbol: key }, memberParams, memberResult, effect), ...mark]),
       ...rest], rest: null, result, span });
+  const parts: TypeTerm[] = [];
+  for (const f of closedFootprints) parts.push(signature(footprintEffect(f)));
   return { name: dispatchName(method), typeParams: [{ name: "X", bound: null, resolution: null }],
-    type: { k: "intersection", parts: closedFootprints.map((f) => signature(footprintEffect(f))), span } };
+    type: { k: "intersection", parts, span } };
 }
 
 /** The standard library's regex interfaces, as an annotation or a contextual

@@ -391,7 +391,7 @@ export function elaboratePreconditionWithRecords(records: NamedRecords | null, c
   const named = parameters.map(({ name, type }, i): ClauseParameter =>
     ({ ...clauseParameterWithRecords(records, name, receiver ? i : i + 1, type), entry: receiver ? i : i + 1 }));
   const elaborated = elaborateRequires(clauses, named);
-  if ("refused" in elaborated) return `a precondition (\`@requires\`): ${elaborated.refused}`;
+  if (elaborated.refused !== undefined) return `a precondition (\`@requires\`): ${elaborated.refused}`;
   if (!receiver && elaborated.facts.some(f => indexFactPositions(f).includes(0)))
     return "a precondition (`@requires`) names the receiver, which the function does not declare";
   return elaborated.facts;

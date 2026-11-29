@@ -307,11 +307,16 @@ export function classStmt(this: Gate, node: ClassDeclaration): Modifies<{ values
     if (!base)
       gate.fail(t, "a class extends a class declared earlier in the file, or the standard `Error`; one from a library, an ambient declaration or a value is outside the fragment");
   }
-  const uses = fileClasses(gate.file).flatMap((subclass) =>
-    (subclass.heritageClauses ?? []).filter((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)
-      .flatMap((clause) => clause.types.filter((type) =>
-        ts.isIdentifier(type.expression) && type.expression.text === name.text)
-        .map((type) => ({ subclass, args: type.typeArguments ?? [] }))));
+  const uses: { subclass: ts.ClassDeclaration; args: readonly ts.TypeNode[] }[] = [];
+  for (const subclass of fileClasses(gate.file)) {
+    for (const clause of subclass.heritageClauses ?? []) {
+      if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue;
+      for (const type of clause.types) {
+        if (ts.isIdentifier(type.expression) && type.expression.text === name.text)
+          uses.push({ subclass, args: type.typeArguments ?? [] });
+      }
+    }
+  }
   const binders = (node.typeParameters ?? []).map((tp) => tp.name.text);
   const instantiateBase = binders.length > 0 && uses.some(({ subclass, args }) =>
     !identityHeritage(subclass, args, binders));
@@ -321,7 +326,8 @@ export function classStmt(this: Gate, node: ClassDeclaration): Modifies<{ values
   if (!declared) return gate.fail(node, "a class declaration has no instance type");
   // The declaring unit owns a separate row for each class parameter, shared
   // along identity heritage. A class's source spelling is local to it.
-  const shared = base && identityHeritage(node, heritage?.types[0]?.typeArguments ?? [],
+  const heritageArgs: readonly ts.TypeNode[] = heritage?.types[0]?.typeArguments ?? [];
+  const shared = base && identityHeritage(node, heritageArgs,
     base.binders.map((binder) => binder.source)) ? base.binders : [];
   const position = gate.span(name)[0];
   const typeParams = gate.enterTypeParams(node.typeParameters, (parameter) => {

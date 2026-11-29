@@ -196,8 +196,16 @@ function double(bits: string): string {
 /** A set of literals of one kind: none, the kind, the kind but some, or
  * some. */
 function literals<T>(kind: string, set: LitSet<T>, text: (x: T) => string): string | null {
-  if ("these" in set) return set.these.length === 0 ? null : set.these.map(text).join(" | ");
-  return set.allBut.length === 0 ? kind : `${kind} but ${set.allBut.map(text).join(", ")}`;
+  if (set.these !== undefined) {
+    if (set.these.length === 0) return null;
+    const out: string[] = [];
+    for (const x of set.these) out.push(text(x));
+    return out.join(" | ");
+  }
+  if (set.allBut.length === 0) return kind;
+  const out: string[] = [];
+  for (const x of set.allBut) out.push(text(x));
+  return `${kind} but ${out.join(", ")}`;
 }
 
 /** A tag test's text. */
@@ -217,8 +225,8 @@ function tagText(t: Tag): string {
  * one admitting every value of all its kinds but a few, as the value but
  * those. */
 export function valueSet(v: ValueSet): string {
-  const full = <T,>(set: LitSet<T>): boolean => "allBut" in set && set.allBut.length === 0;
-  const none = <T,>(set: LitSet<T>): boolean => "these" in set && set.these.length === 0;
+  const full = <T,>(set: LitSet<T>): boolean => set.allBut !== undefined && set.allBut.length === 0;
+  const none = <T,>(set: LitSet<T>): boolean => set.these !== undefined && set.these.length === 0;
   const parts: [string, "all" | "none" | string][] = [
     ["null", v.nul ? "all" : "none"], ["undefined", v.undef ? "all" : "none"],
     ["boolean", v.tru && v.fls ? "all" : v.tru ? "true" : v.fls ? "false" : "none"],

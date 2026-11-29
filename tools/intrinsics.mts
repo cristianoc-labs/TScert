@@ -456,9 +456,12 @@ export const freezeName = (keys: readonly string[]): string => `${freezePrefix}$
 export function freezeIntrinsic(name: string):
     { name: string; typeParams: SourceTypeParameter<TypeTerm>[]; type: Signature } {
   const written: unknown = JSON.parse(name.slice(freezePrefix.length, -1));
-  if (!Array.isArray(written) || !written.every((k): k is string => typeof k === "string"))
-    throw Error(`no freeze intrinsic ${name}`);
-  const keys: readonly string[] = written;
+  if (!Array.isArray(written)) throw Error(`no freeze intrinsic ${name}`);
+  const keys: string[] = [];
+  for (const k of written) {
+    if (typeof k !== "string") throw Error(`no freeze intrinsic ${name}`);
+    keys.push(k);
+  }
   const typeParams = keys.map((_, i): SourceTypeParameter<TypeTerm> => ({ name: `A${i}`, bound: null, resolution: null }));
   const record = (): TypeTerm => ({ k: "object", stringIndex: null, calls: [], span,
     fields: keys.map((key, i) => ({ name: key, optional: false, readonly: true, type: { k: "binder", name: `A${i}`, span }, span })) });

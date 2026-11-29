@@ -115,17 +115,19 @@ export function emptyObject(span: Span): Modifies<{ values: "any"; spines: "grow
     .map(name => ({ k: "atom", name, span })) };
 }
 
-const EMPTY_OBJECT_ATOMS = new Set(["boolean", "number", "string", "bigint", "symbol", "object"]);
-
 /** Whether `term` is the empty-object union `{}` (`emptyObject`). */
 export function isEmptyObject(term: TypeTerm): Modifies<{}, boolean> {
   if (term.k !== "union" || term.parts.length !== 6) return false;
-  const names = new Set<string>();
-  for (const part of term.parts) {
-    if (part.k !== "atom" || !EMPTY_OBJECT_ATOMS.has(part.name)) return false;
-    names.add(part.name);
+  let seen = 0;
+  for (let i = 0; i < term.parts.length; i++) {
+    const part = term.parts[i];
+    if (!part || part.k !== "atom") return false;
+    const bit = part.name === "boolean" ? 1 : part.name === "number" ? 2 : part.name === "string" ? 4
+      : part.name === "bigint" ? 8 : part.name === "symbol" ? 16 : part.name === "object" ? 32 : 0;
+    if (bit === 0) return false;
+    seen |= bit;
   }
-  return names.size === 6;
+  return seen === 63;
 }
 
 /** The property key a numeric literal names: `ToString` of its value, as
@@ -1612,23 +1614,21 @@ function promisedType(scope: TermScope, node: ts.TypePredicateNode): Modifies<{ 
 }
 
 type Change = "keep" | "init" | "scalar" | "extend" | "grow" | "any";
-const CHANGES: readonly string[] = ["keep", "init", "scalar", "extend", "grow", "any"];
-const isChange = (text: string | null): text is Change => text !== null && CHANGES.includes(text);
+const parseChange = (text: string | null): Modifies<{}, Change | null> =>
+  text === "keep" || text === "init" || text === "scalar" || text === "extend" || text === "grow" || text === "any" ? text : null;
 
 /** A class key's change on the locations holding a value: `extend` and
  * `grow` are `scalar` there, since a value is no spine (`Change.onValue`). */
-const onValue = (c: Change): ClosedFootprint["value"] => c === "extend" || c === "grow" ? "scalar" : c;
+const onValue = (c: Change): Modifies<{}, ClosedFootprint["value"]> => c === "extend" || c === "grow" ? "scalar" : c;
 /** A class key's change on the locations holding a spine: `init` and
  * `scalar` keep a spine. */
-const onSpine = (c: Change): ClosedFootprint["spine"] => c === "init" || c === "scalar" ? "keep" : c;
+const onSpine = (c: Change): Modifies<{}, ClosedFootprint["spine"]> => c === "init" || c === "scalar" ? "keep" : c;
 
 /** Whether a location key is one of the written form's: `cell(b)`, `R.f`,
  * `R[*]` or `R.*`, `R` a name or `this` followed by `.f` steps. */
-const locationKey = (key: string): boolean => {
-  if (/^cell\([A-Za-z_$][\w$]*\)$/.test(key)) return true;
-  const root = "(?:[A-Za-z_$][\\w$]*)";
-  return new RegExp(`^${root}(?:\\.${root})*(?:\\.${root}|\\[\\*\\]|\\.\\*)$`).test(key);
-};
+const LOCATION_KEY = /^(?:[A-Za-z_$][\w$]*)(?:\.(?:[A-Za-z_$][\w$]*))*(?:\.(?:[A-Za-z_$][\w$]*)|\[\*\]|\.\*)$/;
+const locationKey = (key: string): Modifies<{}, boolean> =>
+  /^cell\([A-Za-z_$][\w$]*\)$/.test(key) || LOCATION_KEY.test(key);
 
 /** Whether a statement's frame `P` is a type parameter in scope: a reference
  * the scope reads as a binder or as a declaration's parameter. */
@@ -1663,38 +1663,41 @@ function statementOf(scope: TermScope, written: TypeNode, at: Node | null): Modi
   let view: ClosedFootprint["spine"] | undefined;
   let onThrow = false;
   const regions: SpineRegion[] = [];
-  const seen = new Set<string>();
+  const seen: string[] = [];
   for (const member of node.members) {
     if (!ts.isPropertySignatureDeclaration(member) || member.modifiers?.length || !member.type ||
-        !(ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) || seen.has(member.name.text) ||
+        !(ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) || seen.includes(member.name.text) ||
         member.postfixToken)
       return scope.fail(member, shape);
     const key = member.name.text;
-    seen.add(key);
+    seen.push(key);
     const type = unwrap(member.type);
     const literal = ts.isLiteralTypeNode(type) ? type.literal : null;
     const text = literal && ts.isStringLiteral(literal) ? literal.text : null;
-    if (ts.isIdentifier(member.name) && key === "values" && isChange(text)) value = onValue(text);
-    else if (ts.isIdentifier(member.name) && key === "spines" && isChange(text)) spine = onSpine(text);
-    else if (ts.isIdentifier(member.name) && key === "views" && isChange(text)) view = onSpine(text);
+    const change = parseChange(text);
+    if (ts.isIdentifier(member.name) && key === "values" && change !== null) value = onValue(change);
+    else if (ts.isIdentifier(member.name) && key === "spines" && change !== null) spine = onSpine(change);
+    else if (ts.isIdentifier(member.name) && key === "views" && change !== null) view = onSpine(change);
     else if (ts.isIdentifier(member.name) && key === "onThrow" && literal?.kind === ts.SyntaxKind.TrueKeyword) onThrow = true;
     else if (ts.isStringLiteral(member.name) && locationKey(key)) {
       const classMap = ts.isTypeLiteralNode(type) && type.members.every(m =>
         ts.isPropertySignatureDeclaration(m) && ts.isIdentifier(m.name) && !m.postfixToken && m.type &&
         (m.name.text === "values" || m.name.text === "spines") && ts.isLiteralTypeNode(unwrap(m.type)) &&
-        isChange(literalText(unwrap(m.type))));
-      if (!isChange(text) && !classMap)
+        parseChange(literalText(unwrap(m.type))) !== null);
+      if (change === null && !classMap)
         return scope.fail(member, `a location key's change is one of "keep", "init", "scalar", "extend", "grow", "any", or a class map \`{ values?: c; spines?: c }\``);
-      const spine = /^([A-Za-z_$][\w$]*)(?:\.([A-Za-z_$][\w$]*))?\[\*\]$/.exec(key);
-      const field = /^([A-Za-z_$][\w$]*)((?:\.[A-Za-z_$][\w$]*)?)\.([A-Za-z_$][\w$]*|\*)$/.exec(key);
-      if (spine?.[1] !== undefined && text === "any")
-        regions.push({ position: regionPosition(scope, member, spine[1], at), path: spine[2] === undefined ? [] : [spine[2]],
+      const spineMatch = /^([A-Za-z_$][\w$]*)(?:\.([A-Za-z_$][\w$]*))?\[\*\]$/.exec(key);
+      const fieldMatch = /^([A-Za-z_$][\w$]*)((?:\.[A-Za-z_$][\w$]*)?)\.([A-Za-z_$][\w$]*|\*)$/.exec(key);
+      const spineRoot = spineMatch?.[1], spineField = spineMatch?.[2];
+      const fieldRoot = fieldMatch?.[1], fieldMid = fieldMatch?.[2], fieldLeaf = fieldMatch?.[3];
+      if (spineRoot !== undefined && text === "any")
+        regions.push({ position: regionPosition(scope, member, spineRoot, at), path: spineField === undefined ? [] : [spineField],
           key: "[]", change: "any" });
-      else if (spine) return scope.fail(member, `a spine region "${key}" is stated at "any": its spine and cells may change arbitrarily`);
-      else if (field?.[1] !== undefined && field[2] !== undefined && field[3] !== undefined && isChange(text))
-        regions.push({ position: regionPosition(scope, member, field[1], at), path: field[2] === "" ? [] : [field[2].slice(1)],
-          key: field[3] === "*" ? null : field[3], change: text });
-      else if (field) return scope.fail(member, `a field region "${key}" is stated at a change: a class map at a field region is outside the fragment`);
+      else if (spineMatch) return scope.fail(member, `a spine region "${key}" is stated at "any": its spine and cells may change arbitrarily`);
+      else if (fieldRoot !== undefined && fieldMid !== undefined && fieldLeaf !== undefined && change !== null)
+        regions.push({ position: regionPosition(scope, member, fieldRoot, at), path: fieldMid === "" ? [] : [fieldMid.slice(1)],
+          key: fieldLeaf === "*" ? null : fieldLeaf, change });
+      else if (fieldMatch) return scope.fail(member, `a field region "${key}" is stated at a change: a class map at a field region is outside the fragment`);
       else return scope.fail(member, `the location key "${key}" names regions no source statement reaches yet: a frame states \`values\`, \`spines\`, \`views\`, \`onThrow\`, a parameter's spine region \`"x[*]"\` or \`"x.f[*]"\`, and a parameter's field region \`"x.g"\`, \`"x.*"\`, \`"x.f.g"\` or \`"x.f.*"\``);
     } else if (ts.isIdentifier(member.name) && (key === "value" || key === "store"))
       return scope.fail(member, `\`${key}\` is no key of a frame: the class keys are \`values\`, \`spines\` and \`views\`, and a module cell is written \`"cell(${key})"\``);
@@ -1719,11 +1722,12 @@ function regionPosition(scope: TermScope, member: Node, root: string, at: Node |
   if (!param) return scope.fail(member, `a spine region's root \`${root}\` is a parameter of the declaration`);
   if (param.initializer || param.dotDotDotToken)
     return scope.fail(member, `a spine region's root \`${root}\` is a parameter without a default and no rest parameter: its value in the body is the call's`);
-  const receiver = params[0] !== undefined && ts.isIdentifier(params[0].name) && params[0].name.text === "this";
+  const first = params[0];
+  const receiver = first !== undefined && ts.isIdentifier(first.name) && first.name.text === "this";
   return receiver ? index : index + 1;
 }
 
-const literalText = (node: TypeNode): string | null =>
+const literalText = (node: TypeNode): Modifies<{}, string | null> =>
   ts.isLiteralTypeNode(node) && ts.isStringLiteral(node.literal) ? node.literal.text : null;
 
 /** A type predicate's plain result, its effect and its promise's type: `x
@@ -2238,7 +2242,7 @@ export function classInstance(scope: TermScope, node: ts.ClassDeclaration, span:
       const asyncGeneric = !!node.typeParameters?.length &&
         member.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword) === true;
       const unknownRest: TypeTerm = { k: "atom", name: "unknown", span: memberSpan };
-      const extended = variadicMethods && !ambient && !!member.body && !asyncGeneric &&
+      const extended: FunctionTerm[] = variadicMethods && !ambient && !!member.body && !asyncGeneric &&
           !member.parameters.some(p => !!p.dotDotDotToken || !!p.initializer) &&
           bound.length === 1 && first && first.rest === null
         ? [first, { ...first, rest: unknownRest }]

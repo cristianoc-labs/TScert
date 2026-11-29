@@ -33,7 +33,7 @@ interface Sequent {
 }
 
 /** A set of literals: these, or every literal but these. */
-export type LitSet<T> = { these: T[] } | { allBut: T[] };
+export type LitSet<T> = { these: T[]; allBut?: never } | { allBut: T[]; these?: never };
 /** What a fact states of a runtime slot (for a cell, of the named field of
  * the object it holds; for a value, of the slot itself): a set of values, one
  * component per kind of value; an object is in it when it meets every one of
@@ -51,13 +51,14 @@ function litSet<T>(v: Json | undefined, item: (x: Json) => T): LitSet<T> {
   const r = isParsedObject(v) && "these" in v ? record(v,["these"]).these : record(v,["allBut"]).allBut;
   const xs = record(r,["xs"]).xs;
   if (!Array.isArray(xs)) throw Error("invalid literal set");
-  const items = xs.map(item);
+  const items: T[] = [];
+  for (const x of xs) items.push(item(x));
   return isParsedObject(v) && "these" in v ? { these: items } : { allBut: items };
 }
 function decodePropertyKey(f: Json | undefined): PropertyKey {
   return typeof f === "string" ? f : { symbol: nat(record(f,["symbol"]).symbol) };
 }
-function valueSet(v: Json): ValueSet {
+function valueSet(v: Json | undefined): ValueSet {
   const f = record(v,["nul","undef","tru","fls","sym","arr","num","str","big","obj","ownKeys"]);
   const flag = (x: Json | undefined): boolean => {
     if (typeof x !== "boolean") throw Error("invalid value set flag");
@@ -224,29 +225,29 @@ export interface LeftOutCandidate {
 
 /** What every record carries, whatever the failure was. */
 interface Common {
-  phase: Phase;
-  outcome: DiagnosticOutcome;
+  readonly phase: Phase;
+  readonly outcome: DiagnosticOutcome;
   /** The proof budget the search was given. */
-  fuel: number;
+  readonly fuel: number;
   /** The store's labels the record mentions, projected onto a finite table:
    * the document's rows, which `decodeGraph` checks. */
-  types: Json;
+  readonly types: Json;
   /**
    * A source-like spelling of each row of `types` that stands for an
    * application, `Promise<number | R>`, by row, in row order. Such a label is
    * shown by its name; a named row with no clauses is past the projection's
    * depth bound, an opaque reference. Absent when no row is named.
    */
-  names?: [number, string][];
+  readonly names?: [number, string][];
   /**
    * The result type the request asked for. Absent from a closure expression
    * claim, which is produced without a request and so has none — not an
    * omission to paper over.
    */
-  requiredResult?: Labels;
+  readonly requiredResult?: Labels;
   /** The facts proposed at statement entries that the check of the refused
    * graph left out. Absent from a record no graph check makes. */
-  candidatesLeftOut?: LeftOutCandidate[];
+  readonly candidatesLeftOut?: LeftOutCandidate[];
   /** Attached by the report writer, not by the verifier. */
   input?: {
     file: string;
@@ -275,15 +276,15 @@ export interface StepPreconditions {
 
 /** A node of the certificate graph could not be typed. */
 interface NodeTyping extends Common {
-  kind: "node-typing";
-  id: string;
-  source: DiagnosticNode;
-  sequent: Sequent;
+  readonly kind: "node-typing";
+  readonly id: string;
+  readonly source: DiagnosticNode;
+  readonly sequent: Sequent;
   /** On a step refused for having no derivation whose preconditions do
    * not all hold. */
-  preconditions?: StepPreconditions;
+  readonly preconditions?: StepPreconditions;
   /** On a return refused for its postcondition. */
-  postcondition?: ReturnFacts;
+  readonly postcondition?: ReturnFacts;
 }
 
 /** What an edge into a statement entry or an asserted target is refused
@@ -315,14 +316,14 @@ export interface ReturnFacts {
 
 /** An edge's destination was not justified by what its source carries. */
 interface EdgeCoverage extends Common {
-  kind: "edge-coverage";
-  id: string;
-  edgeIndex: number;
-  source: DiagnosticNode;
-  destination: DiagnosticNode;
-  transfer: DiagnosticTransfer;
+  readonly kind: "edge-coverage";
+  readonly id: string;
+  readonly edgeIndex: number;
+  readonly source: DiagnosticNode;
+  readonly destination: DiagnosticNode;
+  readonly transfer: DiagnosticTransfer;
   /** On an edge refused for facts its target requires. */
-  edgeFacts?: EdgeFacts;
+  readonly edgeFacts?: EdgeFacts;
 }
 
 /**
@@ -332,10 +333,10 @@ interface EdgeCoverage extends Common {
  * ExpressionClaims.lean beside `failureDiagnostic` in RequestJson.lean.
  */
 interface ExpressionClaimFailure extends Common {
-  kind: "expression-claim";
-  id: string;
-  sourceMap: SourceMapEntry;
-  sequent: Sequent;
+  readonly kind: "expression-claim";
+  readonly id: string;
+  readonly sourceMap: SourceMapEntry;
+  readonly sequent: Sequent;
 }
 
 /** `actual ≤ expected` between two ground types at a source span: a call of
@@ -351,25 +352,25 @@ interface DirectJudgment {
 /** A check stopped on a judgment that is not an ordinary graph sequent: a
  * generic value's instance outside its bound. Its source place is mandatory. */
 interface DirectObligationFailure extends Common {
-  kind: "direct-obligation";
-  id: string;
-  sourceMap: SourceMapEntry;
-  judgment: DirectJudgment;
+  readonly kind: "direct-obligation";
+  readonly id: string;
+  readonly sourceMap: SourceMapEntry;
+  readonly judgment: DirectJudgment;
 }
 
 /** Source conversion stopped before a semantic judgment existed. This is a
  * located refusal, never a sequent and never a failed proof. */
 interface SourceRefusal extends Common {
-  kind: "source-refusal";
-  id: string;
-  sourceMap: SourceMapEntry;
-  reason: string;
+  readonly kind: "source-refusal";
+  readonly id: string;
+  readonly sourceMap: SourceMapEntry;
+  readonly reason: string;
 }
 
 /** Something was produced and then rejected by the independent check. */
 interface ProductionFailure extends Common {
-  kind: "production-failure";
-  failure: string;
+  readonly kind: "production-failure";
+  readonly failure: string;
 }
 
 export type ObligationDiagnostic =
@@ -400,7 +401,7 @@ const PREFIX = "obligation-diagnostic: ";
 
 /** A parsed object: the record is read from `JSON.parse`'s data. */
 type Fields = { [key: string]: Json };
-function record(v: Json | undefined, required: string[], optional: string[] = []): Fields {
+function record(v: Json | undefined, required: readonly string[], optional: readonly string[] = []): Fields {
   if (!isParsedObject(v) || !hasExactly(v, required, optional)) throw Error("invalid diagnostic fields");
   return v;
 }
@@ -484,9 +485,17 @@ function knowledge(v: Json | undefined): HeapKnowledge | null {
   const elems: HeapKnowledge["elems"] = [];
   for (const atom of k.elems) {
     const a = record(atom,["slot","pred","cond","negated"]);
-    if (typeof a.negated !== "boolean") throw Error("invalid elements fact");
+    const negated = a.negated;
+    if (typeof negated !== "boolean") throw Error("invalid elements fact");
     const pred = elemPred(a.pred);
-    elems.push({ slot: nat(a.slot), pred, negated: a.negated, ...(a.cond === null ? {} : { cond: nat(a.cond) }) });
+    if (a.cond === null) {
+      const item: HeapKnowledge["elems"][number] = { slot: nat(a.slot), pred, negated };
+      elems.push(item);
+    } else {
+      const cond: number | undefined = nat(a.cond);
+      const item: HeapKnowledge["elems"][number] = { slot: nat(a.slot), pred, negated, cond };
+      elems.push(item);
+    }
   }
   if (!Array.isArray(k.indices)) throw Error("invalid index facts");
   const indices: HeapKnowledge["indices"] = [];
@@ -498,14 +507,17 @@ function knowledge(v: Json | undefined): HeapKnowledge | null {
  * holds under where it has one. */
 function indexAtom(atom: Json | undefined): HeapKnowledge["indices"][number] {
   const a = record(atom,["fact","cond","negated"]);
-  if (typeof a.negated !== "boolean") throw Error("invalid index fact");
+  const negated = a.negated;
+  if (typeof negated !== "boolean") throw Error("invalid index fact");
   const fact = indexFact(a.fact);
-  return { fact, negated: a.negated, ...(a.cond === null ? {} : { cond: nat(a.cond) }) };
+  if (a.cond === null) return { fact, negated };
+  const cond: number | undefined = nat(a.cond);
+  return { fact, negated, cond };
 }
 
 /** An elements predicate (`CallEffects.ElemPred`): the kinds it admits. */
 function elemPred(v: Json | undefined): ElemKind[] {
-  const p = record(v,[...ELEM_KINDS]);
+  const p = record(v, ELEM_KINDS);
   const pred: ElemKind[] = [];
   for (const kind of ELEM_KINDS) {
     const holds = p[kind];
@@ -525,7 +537,8 @@ function stepPreconditions(v: Json | undefined): StepPreconditions {
     if (typeof x !== "boolean") throw Error("invalid entailment flag");
     return x;
   };
-  const signatures = c.signatures.map((entry: Json): StepPreconditions["signatures"][number] => {
+  const signatures: StepPreconditions["signatures"] = [];
+  for (const entry of c.signatures) {
     const s = record(entry,["requires","atoms"]);
     let requires: StepPreconditions["signatures"][number]["requires"] = null;
     if (s.requires !== null) {
@@ -533,12 +546,13 @@ function stepPreconditions(v: Json | undefined): StepPreconditions {
       requires = { slot: nat(r.slot), pred: elemPred(r.pred), entailed: entailed(r.entailed) };
     }
     if (!Array.isArray(s.atoms)) throw Error("invalid precondition atoms");
-    const atoms = s.atoms.map((atom: Json) => {
+    const atoms: StepPreconditions["signatures"][number]["atoms"] = [];
+    for (const atom of s.atoms) {
       const a = record(atom,["fact","entailed"]);
-      return { fact: a.fact === null ? null : indexFact(a.fact), entailed: entailed(a.entailed) };
-    });
-    return { requires, atoms };
-  });
+      atoms.push({ fact: a.fact === null ? null : indexFact(a.fact), entailed: entailed(a.entailed) });
+    }
+    signatures.push({ requires, atoms });
+  }
   const known = knowledge(c.known);
   if (known === null) throw Error("invalid known facts");
   return { step, signatures, known };
@@ -574,22 +588,27 @@ function edgeFacts(v: Json | undefined): EdgeFacts {
 function returnFacts(v: Json | undefined): ReturnFacts {
   const r = record(v,["facts","known"]);
   if (!Array.isArray(r.facts)) throw Error("invalid postcondition facts");
-  const facts = r.facts.map((entry: Json) => {
+  const facts: ReturnFacts["facts"] = [];
+  for (const entry of r.facts) {
     const a = record(entry,["fact","entailed"]);
-    if (typeof a.entailed !== "boolean") throw Error("invalid entailment flag");
-    return { fact: a.fact === null ? null : indexFact(a.fact), entailed: a.entailed };
-  });
+    const entailed = a.entailed;
+    if (typeof entailed !== "boolean") throw Error("invalid entailment flag");
+    const fact: IndexFact | null = a.fact === null ? null : indexFact(a.fact);
+    facts.push({ fact, entailed });
+  }
   return { facts, known: present(r.known) };
 }
 
 /** The candidates the search left out (RequestJson.lean, `failureDiagnostic`). */
 function leftOut(v: Json | undefined): LeftOutCandidate[] {
   if (!Array.isArray(v)) throw Error("invalid candidates left out");
-  return v.map((entry) => {
+  const out: LeftOutCandidate[] = [];
+  for (const entry of v) {
     const d = record(entry,["label","sourceMap","edgeFrom","edgeSourceMap","fact"]);
-    return { label: nat(d.label), sourceMap: sourceMap(d.sourceMap), edgeFrom: nat(d.edgeFrom),
-      edgeSourceMap: sourceMap(d.edgeSourceMap), fact: indexAtom(d.fact) };
-  });
+    out.push({ label: nat(d.label), sourceMap: sourceMap(d.sourceMap), edgeFrom: nat(d.edgeFrom),
+      edgeSourceMap: sourceMap(d.edgeSourceMap), fact: indexAtom(d.fact) });
+  }
+  return out;
 }
 
 /** An index fact of a knowledge (`HeapKnowledge.IndexFact`), decoded field
@@ -612,7 +631,7 @@ function indexFact(f: Json | undefined): IndexFact {
   }
   if ("apart" in f) {
     const r = record(record(f,["apart"]).apart,["slot","path","other","otherPath"]);
-    const fields = (p: Json): string[] => {
+    const fields = (p: Json | undefined): string[] => {
       if (!Array.isArray(p) || !p.every((x: Json) => typeof x === "string")) throw Error("a region separation's path");
       return p.filter((x: Json): x is string => typeof x === "string");
     };
@@ -624,7 +643,7 @@ function indexFact(f: Json | undefined): IndexFact {
   }
   if ("spineApart" in f) {
     const r = record(record(f,["spineApart"]).spineApart,["slot","path","other","otherPath"]);
-    const fields = (p: Json): string[] => {
+    const fields = (p: Json | undefined): string[] => {
       if (!Array.isArray(p) || !p.every((x: Json) => typeof x === "string")) throw Error("a spine separation's path");
       return p.filter((x: Json): x is string => typeof x === "string");
     };
@@ -632,7 +651,7 @@ function indexFact(f: Json | undefined): IndexFact {
   }
   if ("elemSpineApart" in f) {
     const r = record(record(f,["elemSpineApart"]).elemSpineApart,["slot","path","other","otherPath"]);
-    const fields = (p: Json): string[] => {
+    const fields = (p: Json | undefined): string[] => {
       if (!Array.isArray(p) || !p.every((x: Json) => typeof x === "string")) throw Error("an element-spine separation's path");
       return p.filter((x: Json): x is string => typeof x === "string");
     };
@@ -656,12 +675,12 @@ function indexFact(f: Json | undefined): IndexFact {
     if (typeof r.field !== "string") throw Error("a fieldRead's field");
     return { fieldRead: { value: nat(r.value), object: nat(r.object), field: r.field } };
   }
-  if ("every" in f || "atIndex" in f) {
-    const strs = (v: Json): string[] => {
+  if (Object.hasOwn(f, "every") || Object.hasOwn(f, "atIndex")) {
+    const strs = (v: Json | undefined): string[] => {
       if (!Array.isArray(v) || !v.every((x: Json) => typeof x === "string")) throw Error("a quantified path");
       return v.filter((x: Json): x is string => typeof x === "string");
     };
-    const bodyTarget = (t: Json): BodyTarget => {
+    const bodyTarget = (t: Json | undefined): BodyTarget => {
       if (typeof t === "object" && t !== null && !Array.isArray(t) && "self" in t) {
         const s = record(record(t,["self"]).self,["path"]);
         return { self: { path: strs(s.path) } };
@@ -669,7 +688,7 @@ function indexFact(f: Json | undefined): IndexFact {
       const p = record(record(t,["parallel"]).parallel,["slot","path","shift","elemPath"]);
       return { parallel: { slot: nat(p.slot), path: strs(p.path), shift: indexShift(p.shift), elemPath: strs(p.elemPath) } };
     };
-    const bodyFormula = (b: Json): BodyFormula => {
+    const bodyFormula = (b: Json | undefined): BodyFormula => {
       if (typeof b === "object" && b !== null && !Array.isArray(b) && "guarded" in b) {
         const g = record(record(b,["guarded"]).guarded,["target","tag","body"]);
         if (g.tag !== "null" && g.tag !== "undefined" && g.tag !== "true" && g.tag !== "false" &&
@@ -690,18 +709,18 @@ function indexFact(f: Json | undefined): IndexFact {
         if (typeof x === "object" && x !== null && !Array.isArray(x) && "offset" in x) return { offset: { delta: nat(record(record(x,["offset"]).offset,["delta"]).delta) } };
         if (typeof x === "object" && x !== null && !Array.isArray(x) && "project" in x) {
           const p = record(record(x,["project"]).project,["kind","path"]);
-          return { project: linearTerm({ kind: p.kind, path: p.path, slot: 0 }) };
+          return { project: linearTerm({ kind: p.kind ?? null, path: p.path ?? null, slot: 0 }) };
         }
         if (typeof x === "object" && x !== null && !Array.isArray(x) && "parallel" in x) {
           const p = record(record(x,["parallel"]).parallel,["slot","path","shift","kind","elemPath"]);
-          const k = linearTerm({ kind: p.kind, path: p.elemPath, slot: 0 }).kind;
+          const k = linearTerm({ kind: p.kind ?? null, path: p.elemPath ?? null, slot: 0 }).kind;
           return { parallel: { slot: nat(p.slot), path: strs(p.path), shift: indexShift(p.shift), kind: k, elemPath: strs(p.elemPath) } };
         }
         return linearTerm(record(record(x,["free"]).free,["t"]).t);
       });
       return { form, bound, ne };
     };
-    if ("every" in f) {
+    if (Object.hasOwn(f, "every")) {
       const e = record(record(f,["every"]).every,["slot","path","start","stop","body"]);
       const path = e.path;
       if (!Array.isArray(path) || !path.every((x: Json) => typeof x === "string")) throw Error("a quantified fact's path");
@@ -710,7 +729,8 @@ function indexFact(f: Json | undefined): IndexFact {
         const b = record(v, ["base", "offset"]);
         return { base: b.base === null ? null : linearTerm(b.base), offset: integer(b.offset) };
       };
-      const body = e.body.map(bodyFormula);
+      const body: BodyFormula[] = [];
+      for (const item of e.body) body.push(bodyFormula(item));
       return { every: { slot: nat(e.slot), path: path.filter((x: Json): x is string => typeof x === "string"),
         start: indexBound(e.start), stop: indexBound(e.stop), body } };
     }
@@ -724,7 +744,7 @@ function indexFact(f: Json | undefined): IndexFact {
       index: indexShift(e.index), guard: e.guard, body: bodyFormula(e.body) } };
   }
   if ("index" in f) fact = { index: { slot: nat(record(record(f,["index"]).index,["slot"]).slot) } };
-  else if ("length" in f) {
+  else if (Object.hasOwn(f, "length")) {
     const l = record(record(f,["length"]).length,["array","length"]);
     fact = { length: { array: nat(l.array), length: nat(l.length) } };
   } else if ("bound" in f) {
@@ -778,10 +798,11 @@ function linearForm<V>(stated: Json | undefined, variable: (x: Json | undefined)
   const body = record(le ? F.le : F.ne, ["form","bound"]);
   if (!Array.isArray(body.form)) throw Error("a linear fact's form and bound");
   const bound = integer(body.bound);
-  const form = body.form.map((t: Json): [V, Integer] => {
+  const form: [V, Integer][] = [];
+  for (const t of body.form) {
     if (!Array.isArray(t) || t.length !== 2) throw Error("a linear fact's term");
-    return [variable(t[0]), integer(t[1])];
-  });
+    form.push([variable(t[0]), integer(t[1])]);
+  }
   return { form, bound, ne: !le };
 }
 

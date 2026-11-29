@@ -136,7 +136,10 @@ function codeTerms(c: CallCode): Term[] {
 function slotNamer(links: HeapKnowledge["links"], binding: (slot: number) => string, width: number): (slot: number) => string {
   const name = (slot: number, seen: ReadonlySet<number>): string => {
     if (slot < width) return binding(slot);
-    const link = links.find((l) => l.value === slot && l.cell !== slot && !seen.has(l.cell));
+    let link: HeapKnowledge["links"][number] | undefined;
+    for (const l of links) {
+      if (l.value === slot && l.cell !== slot && !seen.has(l.cell)) { link = l; break; }
+    }
     if (link === undefined) return "slot " + slot;
     const cell = name(link.cell, new Set([...seen, slot]));
     const field = typeof link.field === "string" ? link.field : `[Symbol ${link.field.symbol}]`;
@@ -157,7 +160,9 @@ function isCell(table: Table, labels: JsonRead): boolean {
   const record = atoms[0];
   if (!isJsonObject(record) || record["a"] !== "record") return false;
   const fields = record["fields"];
-  return isJsonList(fields) && fields.length === 1 && isJsonObject(fields[0]) && fields[0]["name"] === "value";
+  if (!isJsonList(fields) || fields.length !== 1) return false;
+  const first = fields[0];
+  return isJsonObject(first) && first["name"] === "value";
 }
 
 /** The facts of a knowledge but its links (which name its slots), each
@@ -179,12 +184,17 @@ const conjunction = (facts: readonly string[]): string =>
  * slots. */
 function preconditionsText(pre: StepPreconditions, binding: (slot: number) => string, width: number): string {
   const named = slotNamer(pre.known.links, binding, width);
-  const missing = pre.signatures.map((sig) => [
-    ...(sig.requires !== null && !sig.requires.entailed
-      ? [`every element of ${named(sig.requires.slot)} is ${sig.requires.pred.join(" | ")}`] : []),
-    ...sig.atoms.filter((a) => !a.entailed).map((a) =>
-      a.fact === null ? "a fact over a position the call holds no slot for" : indexFact(a.fact, named) ?? "true"),
-  ]).filter((m) => m.length > 0);
+  const missing: string[][] = [];
+  for (const sig of pre.signatures) {
+    const parts: string[] = [];
+    if (sig.requires !== null && !sig.requires.entailed)
+      parts.push(`every element of ${named(sig.requires.slot)} is ${sig.requires.pred.join(" | ")}`);
+    for (const a of sig.atoms) {
+      if (!a.entailed)
+        parts.push(a.fact === null ? "a fact over a position the call holds no slot for" : indexFact(a.fact, named) ?? "true");
+    }
+    if (parts.length > 0) missing.push(parts);
+  }
   const subject = pre.step === "write" ? "This write" :
     pre.signatures.length > 1 ? "A signature of the callee" : "The callee";
   const requirement = missing.map((m) =>
@@ -222,8 +232,11 @@ function edgeFactsText(facts: EdgeFacts, from: string, binding: (slot: number) =
  * then the return's facts. */
 function postconditionText(post: ReturnFacts, binding: (slot: number) => string, width: number): string | undefined {
   const named = slotNamer(post.known.links, (slot) => (slot === 0 ? "result" : binding(slot - 1)), width + 1);
-  const lacking = post.facts.filter((f) => !f.entailed).map((f) =>
-    f.fact === null ? "a fact over an input whose entry value no slot holds" : indexFact(f.fact, named) ?? "true");
+  const lacking: string[] = [];
+  for (const f of post.facts) {
+    if (!f.entailed)
+      lacking.push(f.fact === null ? "a fact over an input whose entry value no slot holds" : indexFact(f.fact, named) ?? "true");
+  }
   if (lacking.length === 0) return undefined;
   const known = factsText(post.known, named);
   return `This return does not establish ${conjunction(lacking)} of the postcondition. ` +
@@ -333,10 +346,11 @@ export function presentObligation(ob: ObligationDiagnostic, source: string): Obl
         inContext(s) ? [`${binding(s)}: ${recordType(ob, q.context[s])}`] : []);
       // A step whose preconditions do not all hold: those requirements and
       // the facts known over its operands, then its operands' claims.
-      if (ob.kind === "node-typing" && ob.preconditions !== undefined)
+      const pre = ob.kind === "node-typing" ? ob.preconditions : undefined;
+      if (pre !== undefined)
         return {
           summary: `No rule derives this ${form}${op} at ${recordType(ob, q.type)}. ` +
-            preconditionsText(ob.preconditions, binding, q.context.length) +
+            preconditionsText(pre, binding, q.context.length) +
             (operands.length ? ` Its operands' claims: ${operands.join(", ")}.` : ""),
           searchOutcome: searched,
         };

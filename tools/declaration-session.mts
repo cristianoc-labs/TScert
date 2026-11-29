@@ -196,7 +196,7 @@ export const moduleProject = (named: string, root: string): string =>
 export function moduleProjectText(api: API, named: string, root: string): string {
   const names = fieldOf(api.parseConfigFile(named), "fileNames");
   const declarations = Array.isArray(names)
-    ? names.filter((n): n is string => typeof n === "string" && n.endsWith(".d.ts")).map((n) => resolve(dirname(named), n))
+    ? names.filter((n: unknown): n is string => typeof n === "string" && n.endsWith(".d.ts")).map((n) => resolve(dirname(named), n))
     : [];
   return JSON.stringify({ extends: named, files: [root, ...declarations], include: [root, ...declarations] });
 }

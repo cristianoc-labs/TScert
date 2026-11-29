@@ -945,7 +945,7 @@ export interface DeclarationObservations {
    * states none; the refusal's message where its tags name no one
    * declaration). */
   invariant?: (declaration: DeclarationIdentity, clauses: readonly string[],
-    representation: DeclarationIdentity | null | { refused: string }) => void;
+    representation: (DeclarationIdentity & { refused?: never }) | null | { refused: string }) => void;
   /** Told each import binding of a listed guard of the compiler API's family
    * (HOST-FAMILIES.md, "Calls"): its local name, its entry, the domain its
    * declared parameter states, the field a node guard tests (the family's

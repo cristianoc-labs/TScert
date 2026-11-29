@@ -3119,6 +3119,68 @@ computed-key reads against `Object.prototype` in `shapeError`.
   shallow census (`type-graph.mts` 7/7 functions verified, 0 omitted `any`
   functions).
 
+### Own-key checks, disjoint union arms, and dense loops across front-end decoders and elaborators
+
+Several decoders, formatters, and elaborators in `tools/` avoid prototype-key
+`in` checks, open-record union reads, sparse `map` results, and mutable-object
+re-reads across effectful calls:
+
+- **Own-key checks on `JsonObject` (`tools/diagnostic.mts`):** `indexFact`
+  tests `Object.hasOwn(f, "every")` and `Object.hasOwn(f, "length")` rather
+  than `"every" in f` or `"length" in f`, which the fragment refuses because
+  arrays inherit `every` and `length` from `Array.prototype`. Internal
+  decoders accept `Json | undefined`, collect decoded lists with `for..of`
+  loops, capture narrowed fields (`negated`, `entailed`) before calls, and
+  mark `Common` and diagnostic record fields `readonly` (leaving `input`
+  writable) (`diagnostic.mts`: 22/23 functions + `init` verified).
+- **Disjoint union arms (`tools/declaration-types.mts`, `tools/diagnostic.mts`,
+  `tools/fact-text.mts`, `tools/bound-annotations.mts`,
+  `tools/named-record.mts`, `tools/fragment-statements.mts`,
+  `tools/fragment-parse.mts`, `tools/declaration-graph.mts`,
+  `pipeline/verify-source.mts`, `dev/paper-annotations.mts`):** `LitSet`,
+  `BodyVariable`, `ElemTarget`, `BodyFact`, `elaborateRequires`'s result, and
+  `representation` exclude competing arm keys with `?: never` and discriminate
+  by `!== undefined`, allowing structural narrowing without extra assertions.
+- **Bound-annotation elaboration (`tools/bound-annotations.mts`):**
+  `ClauseError` precedes `Parser` so module initialization resolves the class;
+  `Parser.at` carries its `: number` annotation; `Parser.booleanPrimary` maps
+  negated comparison operators directly rather than indexing a plain object
+  with a dynamic string; `Parser.guard` and `Parser.elemGuard` capture the
+  token value before `this.isOp`; `compareAtoms` uses `const MAX_SAFE =
+  9007199254740991` instead of `Number.MAX_SAFE_INTEGER`; `elaborateRequires`
+  reads `ClauseError`'s own `message` via `Object.getOwnPropertyDescriptor`,
+  builds arrays with explicit `for..of` / `unshift` loops rather than
+  `map`/`reduceRight`, and constructs `LinearTerm` updates explicitly without
+  object spread (`bound-annotations.mts`: 26/27 functions + `init` verified).
+- **Pure effect comparison and type-term helpers (`tools/declaration-types.mts`,
+  `tools/type-graph.mts`, `tools/type-term.mts`):** `CallEffect` intersects
+  `CanonicalObject`, `sameEffect` states `Modifies<{}, boolean>`,
+  `effectError` is a module function declaration, and `frameEffect` compares
+  exact-write preconditions through `effectText`. In `tools/type-term.mts`,
+  `isEmptyObject` tracks seen primitive atoms with a 6-bit mask,
+  `statementOf` collects seen keys in an array, uses pure `parseChange` /
+  `onValue` / `onSpine` / `locationKey` (with a regex literal) / `literalText`,
+  captures match groups before `regionPosition`, and `classInstance` annotates
+  `extended: FunctionTerm[]` (`named-record.mts` 16/17 verified;
+  `type-term.mts` `isEmptyObject`, `regionPosition`, `statementOf`, and all
+  `same*` functions verified).
+- **Dense loops and local captures (`tools/diagnostic-view.mts`,
+  `tools/fact-text.mts`, `tools/regexp.mts`, `tools/library-types.mts`,
+  `tools/intrinsics.mts`, `tools/declaration-session.mts`,
+  `tools/fragment-statements.mts`, `tools/fragment-classes.mts`):**
+  `diagnostic-view.mts` replaces `.find`/`.map` with `for..of` loops and
+  captures `fields[0]` and `ob.preconditions` before calls (12/12 + `init`
+  verified); `fact-text.mts#literals` and `regexp.mts#dispatchIntrinsic`
+  collect dense arrays via `for..of` (`regexp.mts` 12/12 + `init` verified);
+  `library-types.mts` iterates explicit `TypeDefinition[]` roots and literal
+  typed-array entries (3/3 + `init` verified); `intrinsics.mts#freezeIntrinsic`
+  validates string keys with a `for..of` loop;
+  `declaration-session.mts#moduleProjectText` annotates `(n: unknown): n is
+  string`; `fragment-statements.mts` uses `for..of` loops in `postcondition`,
+  `loopInvariant`, and `functionDecl` and captures `f.parameters[0]` in
+  `callPosition`; `fragment-classes.mts#classStmt` collects heritage uses with
+  explicit `readonly ts.TypeNode[]` loops (`classStmt` verified).
+
 ## Constructs avoided
 
 Constructs TScert's code once used, refused because sound support is not

@@ -3,7 +3,7 @@
  * A row and a label list both denote unions. Contracts within one clause are
  * simultaneous requirements (including all arrows of an overload).
  */
-import type { CallEffect, CallPromise, Change, ClosedFootprint, ElementKind, ElementKinds, ElementWrite, ExactElementWrite, Exits, ExitSchema, Formula, Frame, IndexFact, LinearTerm, OperationPost, PropertyKey, Selector, TransportSchema, WitnessSeq } from "./declaration-types.mts";
+import type { CallEffect, CallPromise, CanonicalValue, Change, ClosedFootprint, ElementKind, ElementKinds, ElementWrite, ExactElementWrite, Exits, ExitSchema, Formula, Frame, IndexFact, LinearTerm, OperationPost, PropertyKey, Selector, TransportSchema, WitnessSeq } from "./declaration-types.mts";
 import { requireWellFormed } from "./wire-strings.mts";
 import {
   hasExactly,
@@ -188,7 +188,9 @@ const receiverSpineEntry: Frame[number] = { region: { field: { x: 0, key: "[]" }
 export const frameEffect = (stated: Frame, options?: EffectOptions): Modifies<{}, CallEffect> => {
   const elementWrite = options?.elementWrite ?? null;
   const pre = options?.pre ?? [];
-  if (isExactWrite(elementWrite) && !exactWritePre(elementWrite).every(f => pre.some(g => canonicalText(g) === canonicalText(f))))
+  const emptyExits: Exits<ExitSchema> = { normal: exitSchema([]), exceptional: exitSchema([]) };
+  if (isExactWrite(elementWrite) && !exactWritePre(elementWrite).every(f => pre.some(g =>
+      effectText(effect(emptyExits, { pre: [g] })) === effectText(effect(emptyExits, { pre: [f] })))))
     throw Error(`an exact element write '${elementWrite}' states its range among its preconditions`);
   const receiver: Frame = options?.receiverFields
     ? [{ region: { fields: { x: 0 } }, change: "any" }]
@@ -241,12 +243,6 @@ export const withConditions = (e: CallEffect, pre: readonly IndexFact[], ensures
   const posted = withPosts(e, "normal", ensures.map(f => factPost("after", 0, f)));
   return effect(posted.exits, { promise: posted.promise, requires: posted.requires, pre: [...posted.pre, ...pre] });
 };
-/** A JSON-shaped value whose object fields may be absent (`undefined`), which
- * `canonicalText` omits. */
-type CanonicalValue =
-  | null | boolean | number | string | undefined
-  | readonly CanonicalValue[]
-  | { readonly [key: string]: CanonicalValue };
 function isCanonicalList(v: CanonicalValue): v is Modifies<{}, readonly CanonicalValue[]> {
   return Array.isArray(v);
 }
@@ -292,7 +288,7 @@ export function canonicalText(v: CanonicalValue): Modifies<{}, string> {
  * (`canonicalText`): type identity and the comparison of effects read it. */
 export const effectText = (e: CallEffect): Modifies<{}, string> => canonicalText(e);
 /** **Whether two effects are the same**: the same text (`effectText`). */
-export const sameEffect = (a: CallEffect, b: CallEffect): boolean => effectText(a) === effectText(b);
+export const sameEffect = (a: CallEffect, b: CallEffect): Modifies<{}, boolean> => effectText(a) === effectText(b);
 /** Heap preservation: no location may change, no promise. */
 export const emptyEffect: CallEffect = footprintEffect(emptyFootprint);
 /** An ordinary arrow's effect: every location may change, no promise. */
@@ -520,10 +516,12 @@ function shapeError(shape: Shape, v: JsonRead, at: string, depth: number): Modif
   return typeof v === "string" && shape.names.includes(v) ? null : `${at}: one of ${shape.names.join(", ")}`;
 }
 /** The first place a value differs from the serialized effect, or `null`. */
-export const effectError = (v: JsonRead): Modifies<{}, string | null> => shapeError(ref("effect"), v, "effect", nestingLimit);
+export function effectError(v: JsonRead): Modifies<{}, string | null> {
+  return shapeError(ref("effect"), v, "effect", nestingLimit);
+}
 /** **The effect a value states**, or `undefined` where it is not exactly the
  * serialized effect (`effectError`). */
-export function decodeCallEffect(v: JsonRead): Modifies<{ values: "any"; spines: "grow" }, CallEffect | undefined> {
+export function decodeCallEffect(v: JsonRead): Modifies<{}, CallEffect | undefined> {
   if (effectError(v) !== null) return undefined;
   return v as CallEffect; // asserted: effectError checked the value field by field against the effect's grammar
 }

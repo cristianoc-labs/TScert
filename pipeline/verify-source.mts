@@ -1172,23 +1172,23 @@ function factOf(f: StatedFact): IndexFact {
       { terms: [FactTerm, Integer][]; offset: Integer } => ({ terms: form(sh.terms, term), offset: sh.offset });
   const variable = (v: BodyVariable): FactVariable => {
     if (v === "index" || v === "elem") return v;
-    if ("offset" in v) return { offset: { delta: v.offset.delta } };
-    if ("project" in v) return { project: { kind: v.project.kind, slot: 0, path: [...v.project.path] } };
-    if ("parallel" in v)
+    if (v.offset !== undefined) return { offset: { delta: v.offset.delta } };
+    if (v.project !== undefined) return { project: { kind: v.project.kind, slot: 0, path: [...v.project.path] } };
+    if (v.parallel !== undefined)
       return { parallel: { slot: v.parallel.slot, path: [...v.parallel.path], shift: shiftOf(v.parallel.shift),
         kind: v.parallel.kind, elemPath: [...v.parallel.elemPath] } };
     return term(v.free.t);
   };
   const body = (b: BodyFact): BodyFormula => {
-    if ("guarded" in b) {
+    if (b.guarded !== undefined) {
       const t = b.guarded.target;
-      const target = "self" in t ? { self: { path: [...t.self.path] } }
+      const target = t.self !== undefined ? { self: { path: [...t.self.path] } }
         : { parallel: { slot: t.parallel.slot, path: [...t.parallel.path], shift: shiftOf(t.parallel.shift), elemPath: [...t.parallel.elemPath] } };
       return { guarded: { target, tag: b.guarded.tag, body: body(b.guarded.body) } };
     }
-    if ("bodyEither" in b) return { either: { left: body(b.bodyEither.left), right: body(b.bodyEither.right) } };
-    if ("either" in b) return { either: { left: body(b.either.left), right: body(b.either.right) } };
-    return "le" in b ? { form: form(b.le.form, variable), bound: b.le.bound, ne: false } : { form: form(b.ne.form, variable), bound: b.ne.bound, ne: true };
+    if (b.bodyEither !== undefined) return { either: { left: body(b.bodyEither.left), right: body(b.bodyEither.right) } };
+    if (b.either !== undefined) return { either: { left: body(b.either.left), right: body(b.either.right) } };
+    return b.le !== undefined ? { form: form(b.le.form, variable), bound: b.le.bound, ne: false } : { form: form(b.ne.form, variable), bound: b.ne.bound, ne: true };
   };
   if ("linear" in f) {
     const fact = f.linear.fact;

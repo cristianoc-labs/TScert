@@ -3222,8 +3222,8 @@ function remapIndexBound(b: IndexBound, map: (s: number) => number | null): Inde
   return nb === null ? null : { base: nb, offset: b.offset };
 }
 function remapBodyVariable(v: BodyVariable, map: (s: number) => number | null): BodyVariable | null {
-  if (typeof v === "string" || "offset" in v || "project" in v) return v;
-  if ("free" in v) {
+  if (typeof v === "string" || v.offset !== undefined || v.project !== undefined) return v;
+  if (v.free !== undefined) {
     const nt = remapLinearTerm(v.free.t, map);
     return nt === null ? null : { free: { t: nt } };
   }
@@ -3232,23 +3232,23 @@ function remapBodyVariable(v: BodyVariable, map: (s: number) => number | null): 
   return s === null || sh === null ? null : { parallel: { ...v.parallel, slot: s, shift: sh } };
 }
 function remapElemTarget(t: ElemTarget, map: (s: number) => number | null): ElemTarget | null {
-  if ("self" in t) return t;
+  if (t.self !== undefined) return t;
   const s = map(t.parallel.slot);
   const sh = remapIndexShift(t.parallel.shift, map);
   return s === null || sh === null ? null : { parallel: { ...t.parallel, slot: s, shift: sh } };
 }
 function remapBodyFact(b: BodyFact, map: (s: number) => number | null): BodyFact | null {
-  if ("guarded" in b) {
+  if (b.guarded !== undefined) {
     const nt = remapElemTarget(b.guarded.target, map);
     const nb = remapBodyFact(b.guarded.body, map);
     return nt === null || nb === null ? null : { guarded: { target: nt, tag: b.guarded.tag, body: nb } };
   }
-  if ("bodyEither" in b) {
+  if (b.bodyEither !== undefined) {
     const l = remapBodyFact(b.bodyEither.left, map);
     const r = remapBodyFact(b.bodyEither.right, map);
     return l === null || r === null ? null : { bodyEither: { left: l, right: r } };
   }
-  if ("either" in b) {
+  if (b.either !== undefined) {
     const l = remapBodyFact(b.either.left, map);
     const r = remapBodyFact(b.either.right, map);
     return l === null || r === null ? null : { either: { left: l, right: r } };
@@ -3262,7 +3262,7 @@ function remapBodyFact(b: BodyFact, map: (s: number) => number | null): BodyFact
     }
     return out;
   };
-  if ("le" in b) {
+  if (b.le !== undefined) {
     const form = mapForm(b.le.form);
     return form === null ? null : { le: { form, bound: b.le.bound } };
   }

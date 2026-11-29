@@ -671,9 +671,18 @@ export const statedDefinitions: readonly TypeDefinition[] = (() => {
   const add = (d: TypeDefinition): void => {
     if (all.has(d)) return;
     all.add(d);
-    namedDefinitions(d).forEach(add);
+    for (const next of namedDefinitions(d)) add(next);
   };
-  [...Object.values(definitions), ...viewDefinitions].forEach(add);
+  const roots: readonly TypeDefinition[] = [
+    definitions.bytes, definitions.buffer, definitions.arrayBuffer, definitions.privateArrayBuffer,
+    definitions.dataView, definitions.privateDataView, definitions.bigIntStats, definitions.dirent,
+    definitions.textDecoder, definitions.url, definitions.segmenter, definitions.segments,
+    definitions.textMetrics, definitions.canvasContext, definitions.canvas, definitions.element,
+    definitions.document, definitions.navigator, definitions.computedStyle, definitions.inlineStyle,
+    definitions.htmlElement, definitions.dateTimeFormat,
+  ];
+  for (const d of roots) add(d);
+  for (const d of viewDefinitions) add(d);
   return [...all];
 })();
 const typesTrust: void = checkStatedTrust(statedDefinitions, typeMemberTrust);
@@ -704,9 +713,15 @@ export const typesOverlay: readonly TypeEntry[] = [
     { origin: node, heading: "interface Uint8Array extends RelativeIndexable<number> {" }] },
   // The standard library's `Uint16Array`, `Int32Array` and `Float64Array`,
   // as it declares them in parts: views of bytes, each at its own type.
-  ...([["Uint16Array", uint16Definition], ["Int32Array", int32Definition], ["Float64Array", float64Definition]] as const).map(([name, definition]): TypeEntry => ({ name, definition, view: "bytes", parts: [
-    { origin: library, heading: `interface ${name}<TArrayBuffer extends ArrayBufferLike = ArrayBufferLike> {` },
-    { origin: library, heading: `interface ${name}<TArrayBuffer extends ArrayBufferLike> {` }] })),
+  { name: "Uint16Array", definition: uint16Definition, view: "bytes", parts: [
+    { origin: library, heading: "interface Uint16Array<TArrayBuffer extends ArrayBufferLike = ArrayBufferLike> {" },
+    { origin: library, heading: "interface Uint16Array<TArrayBuffer extends ArrayBufferLike> {" }] },
+  { name: "Int32Array", definition: int32Definition, view: "bytes", parts: [
+    { origin: library, heading: "interface Int32Array<TArrayBuffer extends ArrayBufferLike = ArrayBufferLike> {" },
+    { origin: library, heading: "interface Int32Array<TArrayBuffer extends ArrayBufferLike> {" }] },
+  { name: "Float64Array", definition: float64Definition, view: "bytes", parts: [
+    { origin: library, heading: "interface Float64Array<TArrayBuffer extends ArrayBufferLike = ArrayBufferLike> {" },
+    { origin: library, heading: "interface Float64Array<TArrayBuffer extends ArrayBufferLike> {" }] },
   { name: "Buffer", definition: bufferDefinition, view: "bytes", parts: [
     { origin: node, heading: "interface Buffer<TArrayBuffer extends ArrayBufferLike = ArrayBufferLike> extends Uint8Array<TArrayBuffer> {" },
     { origin: node, heading: "interface Buffer {" }] },
