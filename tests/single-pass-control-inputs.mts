@@ -79,8 +79,8 @@ export const forcedProposals: readonly ForcedProposal[] = [
   { file: "returntype-guard", unit: "isName@125", force: "start-facts", positive: true },
   // An object default proposed at a type its literal `{}` does not meet.
   { file: "blocker-census-options-default", unit: "config@148", force: "objects", positive: true, at: /expression at node \d+: Verification\.Tm\.makeAt/ },
-  // An element read typed without its missing arm, refused at the read.
-  { file: "native-length-literal", unit: "order@440", force: "elements", positive: true, at: /expression at node \d+: Verification\.Tm\.elemAt/ },
+  // An unbounded element read typed without its missing arm, refused at the read.
+  { file: "computed-alias", unit: "concrete@793", force: "elements", positive: true, at: /expression at node \d+: Verification\.Tm\.elemAt/ },
   // An optional field's read proposed without `undefined`: refused at the read.
   { file: "blocker-census-options-default", unit: "config@148", force: "optional-reads", positive: true,
     at: /expression at node \d+: Verification\.Tm\.readAt/ },

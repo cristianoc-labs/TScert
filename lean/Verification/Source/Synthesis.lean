@@ -6591,7 +6591,7 @@ partial def stmts (env : Option Env) (ss : List Stmt) : W (Option Env) := do
         | .lambda _ _ [] _ _ false (some _) _ none _ _ _ => true
         | _ => false
     | _ => []
-  if env.isNone || earlyClosures.isEmpty || (← get).force.contains "literals" then
+  if env.isNone || earlyClosures.isEmpty || (← get).force.contains "literals" || (← get).force.contains "early" then
     return ← walkOnce []
   let w0 ← get
   let mut earlyEffs : List (Span × CallEffects.Effect) :=
