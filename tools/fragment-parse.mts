@@ -86,18 +86,19 @@ export const parserOpenings = (): number => openings;
  * needs the same project (and the same compiler process) the gate used.
  */
 function projectFor(absolute: string, rootedIn?: string): Project {
-  if (!compiler) {
-    const created = openFrontEndCompiler(dirname(absolute), contents);
+  let active = compiler;
+  if (!active) {
+    active = openFrontEndCompiler(dirname(absolute), contents);
     openings++;
-    compiler = created;
+    compiler = active;
   }
   // A module lowered on its own is read in the named project rooted at it
   // (`moduleProject`), opened by its configuration alone: opening the module
   // as a document would load the named project, every file of it.
   if (rootedIn !== undefined) {
     const named = resolve(rootedIn), config = moduleProject(named, absolute);
-    contents.set(config, moduleProjectText(compiler, named, absolute));
-    const project = compiler.updateSnapshot({ openProjects: [config] }).getProject(config);
+    contents.set(config, moduleProjectText(active, named, absolute));
+    const project = active.updateSnapshot({ openProjects: [config] }).getProject(config);
     if (!project) throw new Error(`the compiler did not open ${absolute}`);
     opened.add(absolute);
     return project;
@@ -111,10 +112,10 @@ function projectFor(absolute: string, rootedIn?: string): Project {
   // it. Release that open document first, then reopen it from our current
   // snapshot bytes; otherwise a changed source can receive a stale tree.
   if (changed)
-    compiler.updateSnapshot({ closeFiles: [absolute], fileChanges: { changed: [absolute] } });
+    active.updateSnapshot({ closeFiles: [absolute], fileChanges: { changed: [absolute] } });
   const snapshot = changed
-    ? compiler.updateSnapshot({ openFiles: [absolute], fileChanges: { changed: [absolute] } })
-    : compiler.updateSnapshot({ openFiles: [absolute] });
+    ? active.updateSnapshot({ openFiles: [absolute], fileChanges: { changed: [absolute] } })
+    : active.updateSnapshot({ openFiles: [absolute] });
   opened.add(absolute);
   const project = snapshot.getDefaultProjectForFile(absolute);
   if (!project) throw new Error(`the compiler did not open ${absolute}`);

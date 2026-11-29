@@ -2111,7 +2111,9 @@ export function overloadedDecl(this: Gate, node: FunctionDeclaration, overloads:
     if (gate.statedResult(o.type, o).stated)
       gate.fail(o.type ?? o, "a statement (`Modifies`) on an overloaded declaration is outside the fragment");
   }
-  return overloads.map(o => gate.functionDecl(node, o));
+  const out: FunctionAst[] = [];
+  for (const o of overloads) out.push(gate.functionDecl(node, o));
+  return out;
 }
 
 export function functionDecl(this: Gate, node: FunctionDeclaration, signature: FunctionDeclaration = node): FunctionAst {

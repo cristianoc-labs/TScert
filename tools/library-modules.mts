@@ -174,7 +174,7 @@ const assertEntries: ModuleEntry[] = [
     // (\`expectedException\`, Node 26.13.0's lib/assert.js): it passes
     // storage it allocates to a function argument.
     ...assertEntry([member], `function ${member}(block: () => unknown, error: AssertPredicate, message?: string | Error): void;`,
-      { trust: { ...withinB(`Node.js assert.${member}; lib/assert.js expectedException`, "top"), passesOwnAllocations: true }, stated: { binders: [], params: [block, atom("unknown"), message], result: atom("void") } })]),
+      { trust: withinB(`Node.js assert.${member}; lib/assert.js expectedException`, "top", true), stated: { binders: [], params: [block, atom("unknown"), message], result: atom("void") } })]),
   // `ifError(v)` returns where `v` is `null` or `undefined`, and throws
   // otherwise.
   ...assertEntry(["ifError"], "function ifError(value: unknown): asserts value is null | undefined;",

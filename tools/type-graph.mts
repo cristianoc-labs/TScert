@@ -22,13 +22,15 @@ export type ArrayPresence = "dense" | "readable" | "sparse";
  * sets"): lexicographic by Unicode code point, as Lean's `String` order
  * is. JavaScript's `<` compares UTF-16 code
  * units, which orders a code point past U+FFFF below one in U+E000–U+FFFF. */
-export function codePointLess(a: string, b: string): boolean {
-  const xs = [...a], ys = [...b];
-  for (let i = 0; i < Math.min(xs.length, ys.length); i++) {
-    const x = xs[i]?.codePointAt(0) ?? 0, y = ys[i]?.codePointAt(0) ?? 0;
+export function codePointLess(a: string, b: string): Modifies<{}, boolean> {
+  let i = 0, j = 0;
+  while (i < a.length && j < b.length) {
+    const x = a.codePointAt(i) ?? 0, y = b.codePointAt(j) ?? 0;
     if (x !== y) return x < y;
+    i += x > 0xffff ? 2 : 1;
+    j += y > 0xffff ? 2 : 1;
   }
-  return xs.length < ys.length;
+  return i >= a.length && j < b.length;
 }
 export function isArrayPresence(value: unknown): value is Modifies<{}, ArrayPresence> {
   return value === "dense" || value === "readable" || value === "sparse";
@@ -239,17 +241,52 @@ export const withConditions = (e: CallEffect, pre: readonly IndexFact[], ensures
   const posted = withPosts(e, "normal", ensures.map(f => factPost("after", 0, f)));
   return effect(posted.exits, { promise: posted.promise, requires: posted.requires, pre: [...posted.pre, ...pre] });
 };
+/** A JSON-shaped value whose object fields may be absent (`undefined`), which
+ * `canonicalText` omits. */
+type CanonicalValue =
+  | null | boolean | number | string | undefined
+  | readonly CanonicalValue[]
+  | { readonly [key: string]: CanonicalValue };
+function isCanonicalList(v: CanonicalValue): v is Modifies<{}, readonly CanonicalValue[]> {
+  return Array.isArray(v);
+}
+function isCanonicalObject(v: CanonicalValue): v is Modifies<{}, { readonly [key: string]: CanonicalValue }> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
 /** **A value's canonical text**: JSON with every object's keys in code point
  * order and every list in its order, absent fields left out; Lean writes a
  * document's objects in the same key order. */
-export function canonicalText(v: unknown): Modifies<{}, string> {
-  if (Array.isArray(v)) return `[${v.map(canonicalText).join(",")}]`;
-  if (typeof v === "object" && v !== null) {
-    const entries = Object.entries(v).filter(([, x]) => x !== undefined).sort(([a], [b]) => codePointLess(a, b) ? -1 : a === b ? 0 : 1);
-    return `{${entries.map(([k, x]) => `${JSON.stringify(k)}:${canonicalText(x)}`).join(",")}}`;
+export function canonicalText(v: CanonicalValue): Modifies<{}, string> {
+  if (isCanonicalList(v)) {
+    let out = "[";
+    for (let i = 0; i < v.length; i++) out += `${i === 0 ? "" : ","}${canonicalText(v[i])}`;
+    return `${out}]`;
   }
-  const text = JSON.stringify(v);
-  return text === undefined ? "null" : text;
+  if (isCanonicalObject(v)) {
+    const entries = Object.entries(v);
+    let out = "{", first = true, prev: string | null = null;
+    for (let count = 0; count < entries.length; count++) {
+      let bestKey: string | null = null, bestVal: CanonicalValue = undefined;
+      for (let i = 0; i < entries.length; i++) {
+        const pair = entries[i];
+        if (!pair) continue;
+        const k = pair[0], x = pair[1];
+        if (x === undefined) continue;
+        if (prev !== null && !codePointLess(prev, k)) continue;
+        if (bestKey === null || codePointLess(k, bestKey)) {
+          bestKey = k;
+          bestVal = x;
+        }
+      }
+      if (bestKey === null) break;
+      out += `${first ? "" : ","}${JSON.stringify(bestKey)}:${canonicalText(bestVal)}`;
+      first = false;
+      prev = bestKey;
+    }
+    return `${out}}`;
+  }
+  if (v === undefined) return "null";
+  return JSON.stringify(v);
 }
 /** **An effect's text**, the one serialization of an effect's syntax
  * (`canonicalText`): type identity and the comparison of effects read it. */
@@ -271,92 +308,114 @@ export const promiseEffect = (asserts: boolean, param: number): Modifies<{}, Cal
  * union of objects of one field each and of names, or a named shape. */
 type Shape =
   | "nat" | "int" | "bool" | "string" | "true" | "bits" | "decimal"
-  | { readonly list: Shape } | { readonly pair: readonly [Shape, Shape] } | { readonly nullable: Shape }
-  | { readonly record: { readonly [field: string]: Shape }; readonly optional?: { readonly [field: string]: Shape } }
-  | { readonly union: { readonly [tag: string]: Shape }; readonly names?: readonly string[] }
-  | { readonly names: readonly string[] }
-  | { readonly ref: string };
+  | { readonly k: "list"; readonly list: Shape }
+  | { readonly k: "pair"; readonly pair: readonly [Shape, Shape] }
+  | { readonly k: "nullable"; readonly nullable: Shape }
+  | { readonly k: "record"; readonly record: readonly [string, Shape][]; readonly optional?: readonly [string, Shape][] }
+  | { readonly k: "union"; readonly union: readonly [string, Shape][]; readonly names?: readonly string[] }
+  | { readonly k: "names"; readonly names: readonly string[] }
+  | { readonly k: "ref"; readonly ref: string };
+const list = (item: Shape): Shape => ({ k: "list", list: item });
+const pair = (first: Shape, second: Shape): Shape => ({ k: "pair", pair: [first, second] });
+const nullable = (item: Shape): Shape => ({ k: "nullable", nullable: item });
+const record = (fields: { readonly [field: string]: Shape }, optional?: { readonly [field: string]: Shape }): Shape =>
+  optional ? { k: "record", record: Object.entries(fields), optional: Object.entries(optional) }
+    : { k: "record", record: Object.entries(fields) };
+const union = (variants: { readonly [tag: string]: Shape }, tags?: readonly string[]): Shape =>
+  tags ? { k: "union", union: Object.entries(variants), names: tags }
+    : { k: "union", union: Object.entries(variants) };
+const names = (tags: readonly string[]): Shape => ({ k: "names", names: tags });
+const ref = (name: string): Shape => ({ k: "ref", ref: name });
+const lookupShape = (table: readonly [string, Shape][], key: string): Modifies<{}, Shape | undefined> => {
+  for (let i = 0; i < table.length; i++) {
+    const entry = table[i];
+    if (entry && entry[0] === key) return entry[1];
+  }
+  return undefined;
+};
 /** The kinds an elements predicate lists, each at most once, in this order. */
 const elementKindOrder: readonly ElementKind[] =
   ["null", "undefined", "boolean", "number", "string", "bigint", "symbol", "object"];
-const strings: Shape = { list: "string" };
-const kindShape: Shape = { union: { bitMask: { record: { mask: "nat" } } }, names: ["value", "length", "view", "strLength"] };
-const termShape: Shape = { record: { kind: kindShape, slot: "nat", path: strings },
-  optional: { atEntry: "true" } };
-const linear = (v: Shape): Shape => ({ union: { le: { record: { form: { list: { pair: [v, "int"] } }, bound: "int" } },
-  ne: { record: { form: { list: { pair: [v, "int"] } }, bound: "int" } } } });
+const strings: Shape = list("string");
+const kindShape: Shape = union({ bitMask: record({ mask: "nat" }) }, ["value", "length", "view", "strLength"]);
+const termShape: Shape = record({ kind: kindShape, slot: "nat", path: strings }, { atEntry: "true" });
+const linear = (v: Shape): Shape => union({
+  le: record({ form: list(pair(v, "int")), bound: "int" }),
+  ne: record({ form: list(pair(v, "int")), bound: "int" }),
+});
 const grammar: { readonly [name: string]: Shape } = {
-  selector: { record: { value: "bool", array: "bool", view: "bool" } },
-  symbolKey: { record: { symbol: "nat" } },
-  region: { union: {
-    field: { record: { x: "nat", key: { ref: "keyOf" } } }, fields: { record: { x: "nat" } }, cells: { record: { x: "nat" } },
-    cls: { ref: "selector" }, path: { record: { x: "nat", fields: strings, key: { ref: "keyOf" } } },
-    pathFields: { record: { x: "nat", fields: strings } }, pathCells: { record: { x: "nat", fields: strings } },
-    spine: { record: { x: "nat", fields: strings } },
-    elemSpines: { record: { x: "nat", fields: strings } } }, names: ["all"] },
-  frame: { list: { record: { region: { ref: "region" }, change: { names: ["keep", "init", "scalar", "extend", "grow", "any"] } } } },
-  path: { record: { root: "nat", fields: strings } },
-  literal: { union: { num: { record: { bits: "bits" } }, str: { record: { value: "string" } },
-    bigint: { record: { value: "decimal" } }, sym: { record: { id: "nat" } } }, names: ["null", "undefined", "true", "false"] },
-  witness: { union: { path: { ref: "path" }, literal: { ref: "literal" } } },
-  seq: { union: { fixed: { record: { xs: { list: { ref: "witness" } } } }, restFrom: { record: { first: "nat" } },
-    append: { record: { left: { ref: "seq" }, right: { ref: "seq" } } } } },
-  transport: { record: { shift: "nat", overrides: { list: { pair: ["nat", { ref: "witness" }] } }, boxed: "bool",
-    stable: { list: "nat" } } },
-  stepVar: { union: { before: { record: { t: termShape } }, after: { record: { t: termShape } } } },
-  indexShift: { record: { terms: { list: { pair: [termShape, "int"] } }, offset: "int" } },
-  bodyVariable: { union: { offset: { record: { delta: "nat" } },
-    project: { record: { kind: kindShape, path: strings } },
-    parallel: { record: { slot: "nat", path: strings, shift: { ref: "indexShift" }, kind: kindShape, elemPath: strings } },
-    free: { record: { t: termShape } } }, names: ["index", "elem"] },
-  elemTarget: { union: { self: { record: { path: strings } },
-    parallel: { record: { slot: "nat", path: strings, shift: { ref: "indexShift" }, elemPath: strings } } } },
-  clause: { union: { guarded: { record: { target: { ref: "elemTarget" }, tag: { names: ["null", "undefined", "true", "false"] }, body: { ref: "clause" } } },
-    bodyEither: { record: { left: { ref: "clause" }, right: { ref: "clause" } } },
-    either: { record: { left: { ref: "clause" }, right: { ref: "clause" } } },
-    le: { record: { form: { list: { pair: [{ ref: "bodyVariable" }, "int"] } }, bound: "int" } },
-    ne: { record: { form: { list: { pair: [{ ref: "bodyVariable" }, "int"] } }, bound: "int" } } } },
-  indexBound: { record: { base: { nullable: termShape }, offset: "int" } },
-  fact: { union: {
-    index: { record: { slot: "nat" } }, length: { record: { array: "nat", length: "nat" } },
-    bound: { record: { array: "nat", index: "nat", strict: "bool" } }, int: { record: { slot: "nat" } },
-    pastSafe: { record: { slot: "nat" } }, linear: { record: { fact: linear(termShape) } },
-    either: { record: { left: { ref: "fact" }, right: { ref: "fact" } } },
-    guarded: { record: { slot: "nat", path: strings, tag: { names: ["null", "undefined", "true", "false", "notNull", "notUndefined", "notTrue", "notFalse"] }, body: { ref: "fact" } } },
-    element: { record: { value: "nat", array: "nat", index: { ref: "indexShift" } } },
-    fieldRead: { record: { value: "nat", object: "nat", field: "string" } },
-    every: { record: { slot: "nat", path: strings, start: { ref: "indexBound" }, stop: { ref: "indexBound" }, body: { list: { ref: "clause" } } } },
-    atIndex: { record: { slot: "nat", path: strings, index: { ref: "indexShift" },
-      guard: { nullable: { names: ["null", "undefined", "true", "false"] } }, body: { ref: "clause" } } },
-    apart: { record: { slot: "nat", path: strings, other: "nat", otherPath: strings } },
-    same: { record: { slot: "nat", other: "nat" } },
-    spineApart: { record: { slot: "nat", path: strings, other: "nat", otherPath: strings } },
-    elemSpineApart: { record: { slot: "nat", path: strings, other: "nat", otherPath: strings } } } },
-  kinds: { list: { names: elementKindOrder } },
-  post: { union: {
-    arith: { record: { op: { names: ["add", "sub", "mul", "div", "pow", "xor", "rem", "bitAnd", "bitOr", "shl", "shr", "ushr",
-      "lt", "le", "gt", "ge", "eq", "looseEq"] }, left: { ref: "witness" }, right: { ref: "witness" }, result: { ref: "path" } } },
-    stringLength: { record: { string: { ref: "path" }, result: { ref: "path" } } },
-    stringRead: { record: { string: { ref: "path" }, index: { ref: "witness" }, result: { ref: "path" } } },
-    lengthsKept: { record: { x: "nat", exit: "nat" } }, boundedWrite: { record: { x: "nat", i: "nat", exit: "nat" } },
-    push: { record: { x: "nat", exit: "nat", args: { ref: "seq" } } },
-    fact: { record: { phase: { names: ["before", "after"] }, lift: "nat", fact: { ref: "fact" } } },
-    freshSpine: { record: { x: "nat" } }, freshObject: { record: { x: "nat" } }, freshRegion: { record: { x: "nat" } },
-    elementsWhen: { record: { x: "nat", value: { ref: "literal" }, y: "nat", predicate: { ref: "kinds" } } },
-    spineExtends: { record: { x: "nat" } },
-    shallowCopy: { record: { x: "nat", exit: "nat" } },
-    viewWrite: { record: { x: "nat", i: "nat", v: "nat", format: { nullable: { names: ["uint8", "uint16", "int32", "float64"] } } } } } },
-  formula: { union: {
-    transition: { record: { effect: { ref: "frame" } } }, operation: { record: { post: { ref: "post" } } },
-    linear: { record: { fact: linear({ ref: "stepVar" }) } }, defined: { record: { v: { ref: "stepVar" } } },
-    transport: { ref: "transport" }, and: { record: { left: { ref: "formula" }, right: { ref: "formula" } } } },
-    names: ["truth", "falsity"] },
-  exit: { record: { frame: { ref: "frame" }, ensures: { list: { ref: "formula" } } } },
-  exits: { record: { normal: { ref: "exit" }, exceptional: { ref: "exit" } } },
-  promise: { union: { guards: { record: { param: "nat" } }, asserts: { record: { param: "nat" } } } },
-  effect: { record: { exits: { ref: "exits" }, promise: { nullable: { ref: "promise" } },
-    requires: { nullable: { ref: "kinds" } }, pre: { list: { ref: "fact" } } } },
+  selector: record({ value: "bool", array: "bool", view: "bool" }),
+  symbolKey: record({ symbol: "nat" }),
+  region: union({
+    field: record({ x: "nat", key: ref("keyOf") }), fields: record({ x: "nat" }), cells: record({ x: "nat" }),
+    cls: ref("selector"), path: record({ x: "nat", fields: strings, key: ref("keyOf") }),
+    pathFields: record({ x: "nat", fields: strings }), pathCells: record({ x: "nat", fields: strings }),
+    spine: record({ x: "nat", fields: strings }),
+    elemSpines: record({ x: "nat", fields: strings }) }, ["all"]),
+  frame: list(record({ region: ref("region"), change: names(["keep", "init", "scalar", "extend", "grow", "any"]) })),
+  path: record({ root: "nat", fields: strings }),
+  literal: union({ num: record({ bits: "bits" }), str: record({ value: "string" }),
+    bigint: record({ value: "decimal" }), sym: record({ id: "nat" }) }, ["null", "undefined", "true", "false"]),
+  witness: union({ path: ref("path"), literal: ref("literal") }),
+  seq: union({ fixed: record({ xs: list(ref("witness")) }), restFrom: record({ first: "nat" }),
+    append: record({ left: ref("seq"), right: ref("seq") }) }),
+  transport: record({ shift: "nat", overrides: list(pair("nat", ref("witness"))), boxed: "bool",
+    stable: list("nat") }),
+  stepVar: union({ before: record({ t: termShape }), after: record({ t: termShape }) }),
+  indexShift: record({ terms: list(pair(termShape, "int")), offset: "int" }),
+  bodyVariable: union({ offset: record({ delta: "nat" }),
+    project: record({ kind: kindShape, path: strings }),
+    parallel: record({ slot: "nat", path: strings, shift: ref("indexShift"), kind: kindShape, elemPath: strings }),
+    free: record({ t: termShape }) }, ["index", "elem"]),
+  elemTarget: union({ self: record({ path: strings }),
+    parallel: record({ slot: "nat", path: strings, shift: ref("indexShift"), elemPath: strings }) }),
+  clause: union({ guarded: record({ target: ref("elemTarget"), tag: names(["null", "undefined", "true", "false"]), body: ref("clause") }),
+    bodyEither: record({ left: ref("clause"), right: ref("clause") }),
+    either: record({ left: ref("clause"), right: ref("clause") }),
+    le: record({ form: list(pair(ref("bodyVariable"), "int")), bound: "int" }),
+    ne: record({ form: list(pair(ref("bodyVariable"), "int")), bound: "int" }) }),
+  indexBound: record({ base: nullable(termShape), offset: "int" }),
+  fact: union({
+    index: record({ slot: "nat" }), length: record({ array: "nat", length: "nat" }),
+    bound: record({ array: "nat", index: "nat", strict: "bool" }), int: record({ slot: "nat" }),
+    pastSafe: record({ slot: "nat" }), linear: record({ fact: linear(termShape) }),
+    either: record({ left: ref("fact"), right: ref("fact") }),
+    guarded: record({ slot: "nat", path: strings, tag: names(["null", "undefined", "true", "false", "notNull", "notUndefined", "notTrue", "notFalse"]), body: ref("fact") }),
+    element: record({ value: "nat", array: "nat", index: ref("indexShift") }),
+    fieldRead: record({ value: "nat", object: "nat", field: "string" }),
+    every: record({ slot: "nat", path: strings, start: ref("indexBound"), stop: ref("indexBound"), body: list(ref("clause")) }),
+    atIndex: record({ slot: "nat", path: strings, index: ref("indexShift"),
+      guard: nullable(names(["null", "undefined", "true", "false"])), body: ref("clause") }),
+    apart: record({ slot: "nat", path: strings, other: "nat", otherPath: strings }),
+    same: record({ slot: "nat", other: "nat" }),
+    spineApart: record({ slot: "nat", path: strings, other: "nat", otherPath: strings }),
+    elemSpineApart: record({ slot: "nat", path: strings, other: "nat", otherPath: strings }) }),
+  kinds: list(names(elementKindOrder)),
+  post: union({
+    arith: record({ op: names(["add", "sub", "mul", "div", "pow", "xor", "rem", "bitAnd", "bitOr", "shl", "shr", "ushr",
+      "lt", "le", "gt", "ge", "eq", "looseEq"]), left: ref("witness"), right: ref("witness"), result: ref("path") }),
+    stringLength: record({ string: ref("path"), result: ref("path") }),
+    stringRead: record({ string: ref("path"), index: ref("witness"), result: ref("path") }),
+    lengthsKept: record({ x: "nat", exit: "nat" }), boundedWrite: record({ x: "nat", i: "nat", exit: "nat" }),
+    push: record({ x: "nat", exit: "nat", args: ref("seq") }),
+    fact: record({ phase: names(["before", "after"]), lift: "nat", fact: ref("fact") }),
+    freshSpine: record({ x: "nat" }), freshObject: record({ x: "nat" }), freshRegion: record({ x: "nat" }),
+    elementsWhen: record({ x: "nat", value: ref("literal"), y: "nat", predicate: ref("kinds") }),
+    spineExtends: record({ x: "nat" }),
+    shallowCopy: record({ x: "nat", exit: "nat" }),
+    viewWrite: record({ x: "nat", i: "nat", v: "nat", format: nullable(names(["uint8", "uint16", "int32", "float64"])) }) }),
+  formula: union({
+    transition: record({ effect: ref("frame") }), operation: record({ post: ref("post") }),
+    linear: record({ fact: linear(ref("stepVar")) }), defined: record({ v: ref("stepVar") }),
+    transport: ref("transport"), and: record({ left: ref("formula"), right: ref("formula") }) },
+    ["truth", "falsity"]),
+  exit: record({ frame: ref("frame"), ensures: list(ref("formula")) }),
+  exits: record({ normal: ref("exit"), exceptional: ref("exit") }),
+  promise: union({ guards: record({ param: "nat" }), asserts: record({ param: "nat" }) }),
+  effect: record({ exits: ref("exits"), promise: nullable(ref("promise")),
+    requires: nullable(ref("kinds")), pre: list(ref("fact")) }),
 };
+const grammarEntries: readonly [string, Shape][] = Object.entries(grammar);
 /** The recursive shapes: each layer of one takes a unit of the nesting
  * limit, along every path (`EffectCodec.nestingLimit`). */
 const recursiveShapes: readonly string[] = ["region", "seq", "clause", "fact", "formula"];
@@ -385,10 +444,9 @@ function shapeError(shape: Shape, v: JsonRead, at: string, depth: number): Modif
   if (shape === "bool") return typeof v === "boolean" ? null : `${at}: a Boolean`;
   if (shape === "string") return typeof v === "string" ? null : `${at}: a string`;
   if (shape === "true") return v === true ? null : `${at}: true`;
-  if ("ref" in shape) {
-    if (shape.ref === "keyOf") return typeof v === "string" ? null : shapeError({ ref: "symbolKey" }, v, at, depth);
-    if (!Object.hasOwn(grammar, shape.ref)) return `${at}: no shape ${shape.ref}`;
-    const named = grammar[shape.ref];
+  if (shape.k === "ref") {
+    if (shape.ref === "keyOf") return typeof v === "string" ? null : shapeError(ref("symbolKey"), v, at, depth);
+    const named = lookupShape(grammarEntries, shape.ref);
     if (named === undefined) return `${at}: no shape ${shape.ref}`;
     const recursive = recursiveShapes.includes(shape.ref);
     if (recursive && depth <= 0) return `${at}: nested beyond the limit`;
@@ -397,47 +455,72 @@ function shapeError(shape: Shape, v: JsonRead, at: string, depth: number): Modif
     const order = v.map(k => elementKindOrder.findIndex(o => o === k));
     return order.every((i, n) => n === 0 || (order[n - 1] ?? -1) < i) ? null : `${at}: kinds in their order, each once`;
   }
-  if ("list" in shape) {
+  if (shape.k === "list") {
     if (!isJsonList(v)) return `${at}: a list`;
     for (let i = 0; i < v.length; i++) { const e = shapeError(shape.list, v[i], `${at}[${i}]`, depth); if (e !== null) return e; }
     return null;
   }
-  if ("pair" in shape) {
+  if (shape.k === "pair") {
     if (!isJsonList(v) || v.length !== 2) return `${at}: a pair`;
     return shapeError(shape.pair[0], v[0], `${at}[0]`, depth) ?? shapeError(shape.pair[1], v[1], `${at}[1]`, depth);
   }
-  if ("nullable" in shape) return v === null ? null : shapeError(shape.nullable, v, at, depth);
-  if ("record" in shape) {
+  if (shape.k === "nullable") return v === null ? null : shapeError(shape.nullable, v, at, depth);
+  if (shape.k === "record") {
     if (!isJsonObject(v)) return `${at}: an object`;
-    const optional = shape.optional ?? {};
-    for (const k of Object.keys(v))
-      if (!Object.hasOwn(shape.record, k) && !Object.hasOwn(optional, k)) return `${at}/${k}: a field no effect has`;
-    for (const [k, s] of Object.entries(shape.record)) {
-      if (!Object.hasOwn(v, k)) return `${at}/${k}: a required field is missing`;
-      const e = shapeError(s, v[k], `${at}/${k}`, depth);
+    const entries = Object.entries(v);
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      if (!entry) continue;
+      const k = entry[0];
+      let allowed = false;
+      for (let j = 0; j < shape.record.length; j++) if (shape.record[j]?.[0] === k) { allowed = true; break; }
+      if (!allowed && shape.optional)
+        for (let j = 0; j < shape.optional.length; j++) if (shape.optional[j]?.[0] === k) { allowed = true; break; }
+      if (!allowed) return `${at}/${k}: a field no effect has`;
+    }
+    for (let i = 0; i < shape.record.length; i++) {
+      const req = shape.record[i];
+      if (!req) continue;
+      const k = req[0], s = req[1];
+      let found = false, value: JsonRead = undefined;
+      for (let j = 0; j < entries.length; j++) {
+        const entry = entries[j];
+        if (entry && entry[0] === k) { found = true; value = entry[1]; break; }
+      }
+      if (!found) return `${at}/${k}: a required field is missing`;
+      const e = shapeError(s, value, `${at}/${k}`, depth);
       if (e !== null) return e;
     }
-    for (const [k, s] of Object.entries(optional)) {
-      if (!Object.hasOwn(v, k)) continue;
-      const e = shapeError(s, v[k], `${at}/${k}`, depth);
-      if (e !== null) return e;
-    }
+    if (shape.optional)
+      for (let i = 0; i < shape.optional.length; i++) {
+        const opt = shape.optional[i];
+        if (!opt) continue;
+        const k = opt[0], s = opt[1];
+        let found = false, value: JsonRead = undefined;
+        for (let j = 0; j < entries.length; j++) {
+          const entry = entries[j];
+          if (entry && entry[0] === k) { found = true; value = entry[1]; break; }
+        }
+        if (!found) continue;
+        const e = shapeError(s, value, `${at}/${k}`, depth);
+        if (e !== null) return e;
+      }
     return null;
   }
-  if ("union" in shape) {
+  if (shape.k === "union") {
     if (typeof v === "string") return shape.names?.includes(v) ? null : `${at}: '${v}' is no constructor`;
     if (!isJsonObject(v)) return `${at}: a constructor`;
-    const tags = Object.keys(v);
-    const tag = tags[0];
-    if (tags.length !== 1 || tag === undefined) return `${at}: a constructor is an object of one field`;
-    if (!Object.hasOwn(shape.union, tag)) return `${at}/${tag}: no constructor`;
-    const s = shape.union[tag];
-    return s === undefined ? `${at}/${tag}: no constructor` : shapeError(s, v[tag], `${at}/${tag}`, depth);
+    const entries = Object.entries(v);
+    const first = entries[0];
+    if (entries.length !== 1 || first === undefined) return `${at}: a constructor is an object of one field`;
+    const [tag, payload] = first;
+    const s = lookupShape(shape.union, tag);
+    return s === undefined ? `${at}/${tag}: no constructor` : shapeError(s, payload, `${at}/${tag}`, depth);
   }
   return typeof v === "string" && shape.names.includes(v) ? null : `${at}: one of ${shape.names.join(", ")}`;
 }
 /** The first place a value differs from the serialized effect, or `null`. */
-export const effectError = (v: JsonRead): Modifies<{}, string | null> => shapeError({ ref: "effect" }, v, "effect", nestingLimit);
+export const effectError = (v: JsonRead): Modifies<{}, string | null> => shapeError(ref("effect"), v, "effect", nestingLimit);
 /** **The effect a value states**, or `undefined` where it is not exactly the
  * serialized effect (`effectError`). */
 export function decodeCallEffect(v: JsonRead): Modifies<{ values: "any"; spines: "grow" }, CallEffect | undefined> {

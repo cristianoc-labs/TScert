@@ -3045,6 +3045,80 @@ The five had none ("unbound name contents", `opened`, `SUPPRESSION`,
   `fragment-parse.mts`; `reasonAt` and `findIn` of `unchecked.mts`;
   `heldSnapshots` and `query` of `client-prototype.mts`.
 
+### Built-in trust construction and field checking
+
+`withinB` in `tools/builtin-trust.mts` takes an optional
+`passesOwnAllocations` flag, `storesOther` constructs its `BuiltinTrust`
+literal directly, and `tools/library-modules.mts` passes the flag to
+`withinB` rather than spreading a readonly `BuiltinTrust` record.
+`checkTrust` accepts `TrustInput | undefined` (each trust field optional
+at `unknown`) and reads its five fields directly, printing non-primitive
+invalid values via `typeof` rather than `String(unknown)`. `statedMethods`
+iterates intersection parts with `for..of` and formats `{ symbol }`
+property keys explicitly.
+
+- **Repair:** avoids spreading an all-readonly object into an object literal,
+  removes the `as Record<string, unknown>` cast and computed-key read in
+  `checkTrust`, and avoids calling `String` on `{ symbol }` keys or
+  `unknown` values.
+- **Behaviour:** `withinB` and `storesOther` produce identical
+  `BuiltinTrust` records; `checkTrust` checks the same five fields with the
+  same refusal messages for missing fields and primitive values;
+  `statedMethods` collects the same methods and effects. Verified by
+  `tests/builtin-trust.mts` and shallow census (`builtin-trust.mts` 3/3,
+  `library-modules.mts` 2/2 + `init`).
+
+### Dense collection loops in the front end
+
+`decodeFlowDocument` (`tools/source-flow.mts`), `overloadedDecl`
+(`tools/fragment-statements.mts`), and `check` (`tools/unchecked.mts`)
+collect results of unrestricted or stateful callbacks (`span`,
+`flowAction`, `text`, `gate.functionDecl`, `path.relative`) into a fresh
+array with `for` / `for..of` loops rather than `Array.prototype.map`.
+
+- **Repair:** an unrestricted `map` callback can shrink its receiver and
+  produce a sparse array; explicit loops build dense arrays directly.
+- **Behaviour:** for dense inputs whose callbacks do not mutate the input
+  array, the same elements are produced in the same order. Verified by
+  shallow census (`source-flow.mts#decodeFlowDocument`,
+  `fragment-statements.mts#overloadedDecl`, `unchecked.mts` 13/13).
+
+### Local captures and concrete compiler types in declaration and parser paths
+
+`extractTypeParamProposal` in `tools/declaration-graph.mts` annotates
+`resolvedSig` with `Signature | undefined` instead of
+`ReturnType<Checker["getResolvedSignature"]>`, which is outside the
+fragment's type syntax. `globalNamespace` captures `entry.intrinsic` into
+a local constant before calls (`context.define`, `spanOf`) that can mutate
+mutable fields. `projectFor` in `tools/fragment-parse.mts` holds the active
+compiler handle in a local variable `active` across `resolve` and
+`moduleProject` calls so the module-level `compiler` cell's mutability does
+not lose the non-null narrowing.
+
+- **Behaviour:** type annotations erase; local captures read the same
+  properties before the subsequent calls and pass identical handles.
+  Verified by shallow census (`declaration-graph.mts` gate cleared, `init`
+  accepted, `globalNamespace` verified).
+
+### Pure canonical serialization and discriminated effect grammar
+
+In `tools/type-graph.mts`, `codePointLess` iterates UTF-16 code units with
+`codePointAt` without allocating spread arrays, establishing
+`Modifies<{}, boolean>`. `canonicalText` accepts `CanonicalValue`, tests
+arrays and objects via `isCanonicalList` and `isCanonicalObject` (eliminating
+the contextual `any` parameter from `Object.entries(unknown)`), and builds
+key-ordered JSON with indexed loops, establishing `Modifies<{}, string>`.
+The module-private `Shape` union carries a `k` tag and stores record and
+union tables as `readonly [string, Shape][]` looked up with `lookupShape`,
+removing `"ref" in shape` checks on undiscriminated object unions and
+computed-key reads against `Object.prototype` in `shapeError`.
+
+- **Behaviour:** `codePointLess` compares the same Unicode code points,
+  `canonicalText` produces the same code-point-sorted JSON text, and
+  `shapeError` checks the same serialized effect grammar. Verified by
+  shallow census (`type-graph.mts` 7/7 functions verified, 0 omitted `any`
+  functions).
+
 ## Constructs avoided
 
 Constructs TScert's code once used, refused because sound support is not

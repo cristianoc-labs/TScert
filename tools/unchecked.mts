@@ -464,7 +464,9 @@ function check(config: string, part: number, parts: number, inputs: ReplacedInpu
       const [first] = [...base.program.getSyntacticDiagnostics(name), ...base.program.getSemanticDiagnostics(name)];
       if (first) throw new Error(`the external declaration ${name} does not check: ${first.text}`);
     }
-  const files = [...roots].map((file) => path.relative(".", file)).sort();
+  const files: string[] = [];
+  for (const file of roots) files.push(path.relative(".", file));
+  files.sort();
   const found = files.filter((_, i) => i % parts === part).flatMap((file) => {
     const source = project.program.getSourceFile(path.resolve(file));
     if (!source) throw new Error(`the compiler produced no tree for ${file}`);

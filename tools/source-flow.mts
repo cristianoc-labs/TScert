@@ -736,7 +736,8 @@ export function decodeFlowDocument(value: Json): FlowDocument {
     const ownerSpan = span(graph.owner);
     const prologue =
       graph.prologue === null ? null : bindingPlan(graph.prologue);
-    const bodySpans = array(graph.bodySpans).map(span);
+    const bodySpans: Span[] = [];
+    for (const rawSpan of array(graph.bodySpans)) bodySpans.push(span(rawSpan));
     const cells = scope(graph.cells);
     const owner = ownerSpan.join(":");
     if (owners.has(owner)) invalid("duplicate graph owner");
@@ -748,7 +749,9 @@ export function decodeFlowDocument(value: Json): FlowDocument {
       return index;
     };
     const entry = edge(graph.entry);
-    const decodedNodes = nodes.map((rawNode, id): FlowNode => {
+    const decodedNodes: FlowNode[] = [];
+    for (let id = 0; id < nodes.length; id++) {
+      const rawNode = nodes[id];
       const node = object(rawNode);
       exact(node, [
         "id",
@@ -767,15 +770,14 @@ export function decodeFlowDocument(value: Json): FlowDocument {
       const nodeScope = scope(node.scope);
       const decodedBindingPlan =
         node.bindingPlan === null ? null : bindingPlan(node.bindingPlan);
-      const executions = array(node.executions).map(
-        (rawExecution): SourceExecution => {
-          const execution = object(rawExecution);
-          exact(execution, ["source", "plan"]);
-          const source = span(execution.source);
-          const decodedPlan = planOf(execution.plan);
-          return { source, plan: decodedPlan };
-        },
-      );
+      const executions: SourceExecution[] = [];
+      for (const rawExecution of array(node.executions)) {
+        const execution = object(rawExecution);
+        exact(execution, ["source", "plan"]);
+        const source = span(execution.source);
+        const decodedPlan = planOf(execution.plan);
+        executions.push({ source, plan: decodedPlan });
+      }
       let handler: FlowHandler | null = null;
       if (node.handler !== null) {
         const h = object(node.handler);
@@ -786,7 +788,7 @@ export function decodeFlowDocument(value: Json): FlowDocument {
         handler = { target, scope: handlerScope, binding: handlerBinding };
       }
       const action = flowAction(node.action, edge);
-      return {
+      decodedNodes.push({
         id: nodeId,
         point,
         source,
@@ -795,13 +797,15 @@ export function decodeFlowDocument(value: Json): FlowDocument {
         action,
         executions,
         bindingPlan: decodedBindingPlan,
-      };
-    });
+      });
+    }
+    const moduleReads: string[] = [];
+    for (const rawRead of array(graph.moduleReads)) moduleReads.push(text(rawRead));
     document.push({
       owner: ownerSpan,
       prologue,
       bodySpans,
-      moduleReads: array(graph.moduleReads).map(text),
+      moduleReads,
       cells,
       entry,
       nodes: decodedNodes,

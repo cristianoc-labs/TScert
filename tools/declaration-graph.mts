@@ -5,7 +5,7 @@
  * declaration reached into a source equation, or refuses a form the fragment
  * cannot state; a refusal never drops a declaration. */
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { DiagnosticCategory, ElementFlags, SignatureKind, SymbolFlags, TypeFlags, TypePredicateKind, isIntersectionType, isNumberLiteralType, isStringLiteralType, isTupleType, isTypeParameter, isTypeReference, isUnionType, type Checker, type DocumentIdentifier, type Program, type Project, type Symbol as CompilerSymbol, type Type } from "typescript/unstable/sync";
+import { DiagnosticCategory, ElementFlags, SignatureKind, SymbolFlags, TypeFlags, TypePredicateKind, isIntersectionType, isNumberLiteralType, isStringLiteralType, isTupleType, isTypeParameter, isTypeReference, isUnionType, type Checker, type DocumentIdentifier, type Program, type Project, type Signature, type Symbol as CompilerSymbol, type Type } from "typescript/unstable/sync";
 import * as ts from "typescript/unstable/ast";
 import type { ClassDeclaration, ExportDeclaration, FunctionDeclaration, Identifier, ImportDeclaration, InterfaceDeclaration, Node, SourceFile, TypeAliasDeclaration, TypeNode } from "typescript/unstable/ast";
 // declaration-types.mts declares the declaration document this module writes, which the Fragment carries and Lean's EquationLowering reads.
@@ -5085,7 +5085,7 @@ export function collectDeclarations(file: string, options: DeclarationOptions = 
     };
     const extractTypeParamProposal = (
       fnNode: ts.FunctionDeclaration | ts.MethodSignatureDeclaration,
-      resolvedSig: ReturnType<Checker["getResolvedSignature"]>,
+      resolvedSig: Signature | undefined,
     ): Map<string, Type> => {
       const found = new Map<string, Type>();
       if (!resolvedSig) return found;
@@ -6471,10 +6471,11 @@ function globalNamespace(checker: Checker, name: string, uses: readonly Identifi
       const text = resolved.getText(resolved.getSourceFile()).trim();
       const entry = globalEntry(context.overlay, name, access.name.text, signature => signature === text,
         declarationOrigin(resolved.getSourceFile(), context.libraryFile));
-      if (!entry?.intrinsic)
+      if (!entry || !entry.intrinsic)
         throw declarationError(spanOf(call), `${what} is not in the reviewed overlay of library globals: ${reviewedText(text)}`);
+      const intrinsic = entry.intrinsic;
       for (const definition of entry.definitions ?? []) context.define(definition);
-      context.intrinsic(spanOf(call), entry.intrinsic);
+      context.intrinsic(spanOf(call), intrinsic);
       continue;
     }
     if (!ts.isPropertyAccessExpression(access) || access.expression !== use || access.questionDotToken ||
