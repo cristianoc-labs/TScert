@@ -639,7 +639,7 @@ async function census(args: string[]): Promise<void> {
   for (const file of chosen) {
     const m = models(file);
     for (const fn of m.functions.keys()) if (!functions || functions.includes(fn)) add(file, fn);
-    if (!functions && m.hasInit) add(file, initOmission);
+    if (!functions && (m.hasInit || m.functions.size === 0)) add(file, initOmission);
   }
   const runs = new Map<string, FileRun>();
   const omissions = new Map<string, Map<string, OwnResult>>();

@@ -3696,4 +3696,10 @@ for (const [file, call] of [
   assert.throws(() => runExample(negative("invalid-optional-never-ternary-narrowing"),
     "badSameEntry({ guards: { param: 1 } }, { returns: { param: 1 } })"),
     /TypeError/, "invalid-optional-never-ternary-narrowing: unchecked b.guards!.param throws TypeError on returns arm");
+  assert.deepEqual(runNode(ofKind("export-default-expr", ["positive"]), 'console.log(JSON.stringify([api.run("a"), api.run("b")]));'),
+    { stdout: "[11,12]", status: 0, signal: null }, "export-default-expr: module runs init and export default in strict mode");
+  assert.notEqual(runNode(negative("invalid-export-default-expr"), "").status, 0,
+    "invalid-export-default-expr: unsafe expression in export default throws at module load");
+  assert.notEqual(runNode(negative("invalid-export-default-tdz"), "").status, 0,
+    "invalid-export-default-tdz: export default reading later const through callee throws ReferenceError at module load");
 }

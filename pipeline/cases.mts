@@ -5364,4 +5364,9 @@ export const cases: Case[] = [
   positive("aliased-in-dict-narrowing", "a `const` holding `\"k\" in o` narrows a recursive dictionary whose index union is not in canonical label order and a record with an optional field"),
   negative("invalid-aliased-in-dict-narrowing", "reading an optional field on the `false` branch of a `const` holding `\"a\" in box` is refused (under Node `bad({})` throws `TypeError`)",
     /closure expression claim at \[303,336\): evidence search failed/),
+  positive("export-default-expr", "an `export default expr;` statement runs its expression in module initialization order, makes the module strict, and preserves earlier unannotated `const` bindings (such as `satisfies` tables)"),
+  negative("invalid-export-default-expr", "an unsafe expression in `export default expr;` is checked in module initialization and refused (throws `TypeError` at module load under Node)",
+    /source expression obligation at \[69,77\): evidence search failed: no derivation of its cast claim/),
+  negative("invalid-export-default-tdz", "calling a function in `export default expr;` before a later top-level `const` it reads runs is refused by initialization-order checking (throws `ReferenceError` at module load under Node)",
+    /a module function this step reaches reads 'late' before its declaration runs/),
 ];

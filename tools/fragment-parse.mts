@@ -1841,6 +1841,10 @@ function lowerFile(file: string, carriesContext: boolean,
     // `;` is nothing, at the top level as in a body.
     else if (ts.isEmptyStatement(s)) continue;
     else if (ts.isExpressionStatement(s)) initNodes.push(s);
+    // `export default expr;` evaluates `expr` in statement order and binds
+    // the module's default export to its value (ECMA-262 §16.2.3).
+    // CommonJS `export = expr;` (`isExportEquals`) stays outside the fragment.
+    else if (ts.isExportAssignment(s) && !s.isExportEquals) initNodes.push(s);
     // `declare const x: T` runs nothing: the value is assumed at its
     // annotation, like an imported constant's. `declare const k: unique
     // symbol` names a symbol instead, whose declaration is the identity
@@ -1928,8 +1932,9 @@ function lowerFile(file: string, carriesContext: boolean,
   gate.strict = prologue.strict || importNodes.length > 0 || reexportNodes.length > 0 ||
     interfaceNodes.some(node => node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) ||
     source.statements.some(st =>
-      (ts.isFunctionDeclaration(st) || ts.isVariableStatement(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) &&
-      st.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword));
+      (ts.isExportAssignment(st) && !st.isExportEquals) ||
+      ((ts.isFunctionDeclaration(st) || ts.isVariableStatement(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) &&
+        st.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)));
   let declarations: Ast["declarations"] = { roots: [], definitions: [], values: [], symbols: [], applications: [] };
   const statable = (node: TypeAliasDeclaration): boolean => {
     const params = node.typeParameters;
@@ -2863,8 +2868,10 @@ function lowerFile(file: string, carriesContext: boolean,
   // Every enum's members must have values, whether or not it runs.
   for (const e of enumNodes) gate.enumMembers(e.name.text);
   gate.markEarly(initNodes, new Map());
-  const init = initNodes.flatMap((s) => ts.isClassDeclaration(s) ? [gate.classStmt(s)]
-    : ts.isEnumDeclaration(s) ? gate.enumStmt(s) : [gate.stmt(s)]);
+  const init = initNodes.flatMap((s): Stmt[] => ts.isClassDeclaration(s) ? [gate.classStmt(s)]
+    : ts.isEnumDeclaration(s) ? gate.enumStmt(s)
+    : ts.isExportAssignment(s) ? [{ k: "effect", pos: gate.span(s), e: gate.expr(s.expression) }]
+    : [gate.stmt(s)]);
   // The module's top-level code runs as written: its read of a function left
   // out refuses the module.
   const leftNames = absentNames();
