@@ -5361,4 +5361,7 @@ export const cases: Case[] = [
   negative("invalid-module-init-early-const-order", "calling a top-level `const` closure before the later `const` it reads runs is refused by initialization-order checking and throws `ReferenceError` under Node", /a module function this step reaches reads 'inner' before its declaration runs/),
   positive("optional-never-ternary-narrowing", "discriminated union arms distinguished by an object field vs `field?: never` narrow in a ternary via `presentSlice`"),
   negative("invalid-optional-never-ternary-narrowing", "reading `b.guards!.param` without testing `b.guards !== undefined` is refused and throws `TypeError` under Node"),
+  positive("aliased-in-dict-narrowing", "a `const` holding `\"k\" in o` narrows a recursive dictionary whose index union is not in canonical label order and a record with an optional field"),
+  negative("invalid-aliased-in-dict-narrowing", "reading an optional field on the `false` branch of a `const` holding `\"a\" in box` is refused (under Node `bad({})` throws `TypeError`)",
+    /closure expression claim at \[303,336\): evidence search failed/),
 ];

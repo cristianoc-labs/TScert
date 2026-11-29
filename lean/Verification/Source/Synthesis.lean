@@ -456,10 +456,10 @@ def slice (A : Ty Tree) (tag : Tag) (q : Bool) (literalOperand : Bool := false) 
           continue
       | [.dict fs [] vs ix os ms bs cells st] =>
         if (fs.lookup k).isNone && (vs.lookup k).isNone && !os.any (·.key == k) then
-          if let .str _ := k then
-            if !ix.isEmpty then
-              out := out ++ (← prim (.dict fs [] (vs ++ [(k, norm (ix.flatMap (·.2)))]) ix os ms bs cells st)).toArray
-              continue
+          let added := BranchRefinement.presentViews k ix
+          if !added.isEmpty then
+            out := out ++ (← prim (.dict fs [] (vs ++ added) ix os ms bs cells st)).toArray
+            continue
       | _ => pure ()
     if let some S := one then
       match PositiveRules.expand G [a], tag with

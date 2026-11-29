@@ -1781,6 +1781,15 @@ where
       if tag == .isArray && q && arrays != sliced && BranchRefinement.arraySlice G A arrays then
         pure [{ conditional := true, target := i, type := arrays, evidence := some {} }]
       else
+      -- `k in x` holding: a claimed type strictly promoting `k` to present on
+      -- `sliced` (`presentKey`, `promotes`), excluding `sliced` itself and
+      -- supertypes already weaker than `sliced` without promotion. Checked
+      -- before `setSlice`, which `sliced` itself satisfies.
+      let decided := fun (_ : Unit) => decided () <|> (pool.filter fun B => !B.isEmpty &&
+        BranchRefinement.presentKey tag q (BranchRefinement.promotes G sliced B) &&
+        !(expand G sliced).all fun c => (expand G B).any fun d => BranchRefinement.weaker d c).foldl (fun best B => match best with
+          | some b => if B.length < b.length then some B else best
+          | none => some B) none
       -- A tag set the test splits: a claimed type holding the elements it
       -- leaves.
       let decided := fun (_ : Unit) => decided () <|> (pool.filter fun B => !B.isEmpty &&
