@@ -373,7 +373,10 @@ def keptBy {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
   let emptyQ : Footprints.SepQuery := ⟨fun _ _ => false⟩
   let typeQ : Footprints.SepQuery := if anyBound then typeRegionQuery G Γ else emptyQ
   let combine := fun (q : Footprints.SepQuery) => (⟨fun r s => q.disjoint r s || typeQ.disjoint r s⟩ : Footprints.SepQuery)
-  let baseQ : Footprints.SepQuery := if anyBound then combine (Footprints.knowledgeQuery k) else emptyQ
+  let ctx? : Option Footprints.KeepsUnderCtx := if anyBound then some (Footprints.KeepsUnderCtx.ofKnowledge k) else none
+  let baseQ : Footprints.SepQuery := match ctx? with
+    | some ctx => combine ctx.baseQ
+    | none => emptyQ
   -- Precompute alias neighborhoods once per `keptBy` call instead of scanning
   -- `k.links` inside `keepsPair` for every fact and bound entry.
   let mut aliasMap : Std.HashMap Nat (List Nat) := {}
@@ -387,7 +390,6 @@ def keptBy {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
     (ce, reach)
   let keeps := fun (q : Footprints.SepQuery) (S : Footprints.Footprint) => !prepared.isEmpty && prepared.all fun (ce, reach) =>
     S.all (keepsPair q sameSlot ce.fresh ce.bound ce.otherwise reach ce.modChange ce.fieldsChange)
-  let mut qUnderCache : List (List (Nat × GuardTag) × Footprints.SepQuery) := []
   let mut idxRev : List IndexAtom := []
   for a in k.indices do
     if !a.fact.envOnly then
@@ -401,15 +403,11 @@ def keptBy {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
               S.map fun (r, ch) => if r == .elemSpines s p && ch == .keep then (r, .extend) else (r, ch)
             else S
           | _ => S
-        let q ←
-          if !anyBound || gs.isEmpty then pure baseQ
-          else match qUnderCache.find? (·.1 == gs) with
-            | some (_, cached) => pure cached
-            | none =>
-              let q' := combine (Footprints.knowledgeQueryUnder k gs)
-              qUnderCache := (gs, q') :: qUnderCache
-              pure q'
-        if keeps q S then idxRev := a :: idxRev
+        if keeps baseQ S then idxRev := a :: idxRev
+        else if !gs.isEmpty then
+          match ctx?.bind (·.queryByGs[gs]?) with
+          | some tq => if keeps (combine tq.get) S then idxRev := a :: idxRev
+          | none => pure ()
   let idx := idxRev.reverse
   let cells := k.cells.filter fun f => keeps baseQ [(Footprints.Region.field f.slot f.field, .keep)]
   -- A read link `y = x.f` holds while the field location of `x` at `f`
@@ -593,8 +591,10 @@ def postBase {ι : Type} [DecidableEq ι] {G : NormalGraph ι} {images : Instanc
       ((l.cell == s && l.value == x) || (l.cell == x && l.value == s))
     let add := fun (add : Knowledge) => r.map fun out =>
       let newCells := add.cells.filter (!out.cells.contains ·)
-      let newIndices := add.indices.filter (!out.indices.contains ·)
-      let newLinks := add.links.filter (!out.links.contains ·)
+      let outIdx := Std.HashSet.ofList out.indices
+      let newIndices := add.indices.filter (!outIdx.contains ·)
+      let outLinks := Std.HashSet.ofList out.links
+      let newLinks := add.links.filter (!outLinks.contains ·)
       { out with cells := out.cells ++ newCells, indices := out.indices ++ newIndices,
                  links := out.links ++ newLinks }
     match u.bounds.find? (fun b => aliases (slotOf u d b.callback)) with

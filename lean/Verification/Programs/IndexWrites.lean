@@ -4318,9 +4318,17 @@ slot guard `(s, tag)`): for each guard `(s, tag)` under which the entry facts
 entail `a.length <= i`, compose `lengthGrowth a 1` with `linearUnderGuard s tag k`
 and re-guard each resulting linear fact by `(s, tag)`. -/
 def guardedWriteCarried (a i : Nat) (first : Nat → String → Bool) (k : Knowledge) : List IndexAtom :=
-  (guardedLinearGuards k).flatMap fun (s, tag) =>
-    let fs := linearUnderGuard s tag k
-    if entailsKnown (fs.map fun F => { fact := .linear F }) (.le [(Term.length a, 1), (Term.value i, -1)] 0) then
+  let guards := guardedLinearGuards k
+  if guards.isEmpty then [] else
+  let uncond := unconditionalLinear k.indices
+  let K0 := Linear.Known.build uncond []
+  guards.flatMap fun (s, tag) =>
+    let extra := k.indices.filterMap fun atom => match atom.cond, atom.fact with
+      | none, .guarded s' [] tag' (.linear F) => if s' == s && tag' == tag then some F else none
+      | _, _ => none
+    let K := extra.foldl Linear.Known.add K0
+    if K.entails (.le [(Term.length a, 1), (Term.value i, -1)] 0) then
+      let fs := uncond ++ extra
       (compose (keptOf (Changes.ofClosed ⟨.any, .grow, .grow⟩) first) fs
         ((lengthGrowth a 1).join (growth (grownOf (Changes.ofClosed ⟨.any, .grow, .grow⟩) first) fs))).map
         fun F => { fact := .guarded s [] tag (.linear F) }
@@ -4337,9 +4345,8 @@ def atLengthAtoms [DecidableEq ι] (G : NormalGraph ι) (j : Sequent ι) (k : Kn
     ((if termDefined k.indices (Term.length a) then
         [{ fact := .linear (.le [(Term.value i, 1), (Term.length a, -1)] (-1)) }] else []) ++
     (if (ExpressionEffects.elemWriteStep G j.context j.term).isSome then
-      (let carried := writeCarried a (HeapExpressionRules.stableFirst G j.context) k
-       if !carried.isEmpty && entailsKnown k.indices (.le [(Term.length a, 1), (Term.value i, -1)] 0) then
-         carried else []) ++
+      (if entailsKnown k.indices (.le [(Term.length a, 1), (Term.value i, -1)] 0) then
+         writeCarried a (HeapExpressionRules.stableFirst G j.context) k else []) ++
       guardedWriteCarried a i (HeapExpressionRules.stableFirst G j.context) k
     else []))
 
@@ -4387,9 +4394,8 @@ theorem atLengthAtoms_sound [DecidableEq ι] {G : NormalGraph ι} {images : Inst
   -- `write-append`: the composition with the length one longer (unconditional and guarded).
   have happ : SafePost (excOf G) (meaning G j.type)
       (fun h' _ => IndexHolds ε (if (ExpressionEffects.elemWriteStep G j.context j.term).isSome then
-        (let carried := writeCarried a (HeapExpressionRules.stableFirst G j.context) k
-         if !carried.isEmpty && entailsKnown k.indices (.le [(Term.length a, 1), (Term.value i, -1)] 0) then
-           carried else []) ++
+        (if entailsKnown k.indices (.le [(Term.length a, 1), (Term.value i, -1)] 0) then
+           writeCarried a (HeapExpressionRules.stableFirst G j.context) k else []) ++
         guardedWriteCarried a i (HeapExpressionRules.stableFirst G j.context) k else []) ρ h')
       n W h (instantiate 0 ρ j.term) := by
     by_cases hws : (ExpressionEffects.elemWriteStep G j.context j.term).isSome = true
@@ -4417,62 +4423,68 @@ theorem atLengthAtoms_sound [DecidableEq ι] {G : NormalGraph ι} {images : Inst
         simp
       intro atom hm _
       rcases List.mem_append.mp hm with hm | hm
-      · dsimp only at hm
-        split at hm
-        · rename_i hcond
-          obtain ⟨-, hent⟩ := Bool.and_eq_true_iff.mp hcond
+      · split at hm
+        · rename_i hent
           have hR := hR_of (entailsKnown_sound hk.2.2.2.2.2 hent)
           obtain ⟨F, hF, rfl⟩ := List.mem_map.mp hm
           exact compose_holds (unconditionalLinear_holds hk.2.2.2.2.2) (keptOf_sound hch hfirst)
             (StepRelation.join_holds hR (growth_holds (grownOf_sound hch hfirst))) F hF
         · cases hm
-      · unfold guardedWriteCarried at hm
-        obtain ⟨⟨gs, tag⟩, -, hm⟩ := List.mem_flatMap.mp hm
-        dsimp only at hm
+      · simp only [guardedWriteCarried] at hm
         split at hm
-        · rename_i hent
-          obtain ⟨F, hF, rfl⟩ := List.mem_map.mp hm
-          refine ⟨ρ gs, rfl, ?_⟩
-          by_cases htg : tag.holds (ρ gs)
-          · exact .inl htg
-          · have hfs : ∀ G' ∈ linearUnderGuard gs tag k,
-                (∀ t ∈ G'.vars, (termValue ε ρ h t).isSome = true) ∧ Linear.Fact.Holds (termValuation ε ρ h) G' := by
-              intro G' hG'
-              rcases List.mem_append.mp hG' with hG' | hG'
-              · exact unconditionalLinear_holds hk.2.2.2.2.2 G' hG'
-              · obtain ⟨a', ha', hmap⟩ := List.mem_filterMap.mp hG'
-                cases hcd' : a'.cond with
-                | some _ => simp [hcd'] at hmap
-                | none =>
-                  cases hft' : a'.fact with
-                  | guarded s' p' tag' B' =>
-                    cases p' with
-                    | cons _ _ => simp [hcd', hft'] at hmap
-                    | nil =>
-                      cases B' with
-                      | linear F' =>
-                        simp only [hcd', hft', Bool.and_eq_true, beq_iff_eq] at hmap
-                        split at hmap
-                        · rename_i heq
-                          cases hmap
-                          obtain ⟨rfl, rfl⟩ := heq
-                          have haH := hk.2.2.2.2.2 a' ha' (by simp [hcd'])
-                          rw [hft'] at haH
-                          obtain ⟨v', hv', hor'⟩ := haH
-                          simp only [readGuard, Option.some.injEq] at hv'
-                          subst hv'
-                          exact hor'.resolve_left htg
-                        · cases hmap
-                      | _ => simp [hcd', hft'] at hmap
-                  | _ => simp [hcd', hft'] at hmap
-            have hfsAtoms : IndexHolds ε ((linearUnderGuard gs tag k).map fun F' => { fact := .linear F' }) ρ h := by
-              intro a' ha' _
-              obtain ⟨G', hG', rfl⟩ := List.mem_map.mp ha'
-              exact hfs G' hG'
-            have hR := hR_of (entailsKnown_sound hfsAtoms hent)
-            exact .inr (compose_holds hfs (keptOf_sound hch hfirst)
-              (StepRelation.join_holds hR (growth_holds (grownOf_sound hch hfirst))) F hF)
         · cases hm
+        · obtain ⟨⟨gs, tag⟩, -, hm⟩ := List.mem_flatMap.mp hm
+          dsimp only at hm
+          split at hm
+          · rename_i hent
+            obtain ⟨F, hF, rfl⟩ := List.mem_map.mp hm
+            refine ⟨ρ gs, rfl, ?_⟩
+            by_cases htg : tag.holds (ρ gs)
+            · exact .inl htg
+            · have hfs : ∀ G' ∈ linearUnderGuard gs tag k,
+                  (∀ t ∈ G'.vars, (termValue ε ρ h t).isSome = true) ∧ Linear.Fact.Holds (termValuation ε ρ h) G' := by
+                intro G' hG'
+                rcases List.mem_append.mp hG' with hG' | hG'
+                · exact unconditionalLinear_holds hk.2.2.2.2.2 G' hG'
+                · obtain ⟨a', ha', hmap⟩ := List.mem_filterMap.mp hG'
+                  cases hcd' : a'.cond with
+                  | some _ => simp [hcd'] at hmap
+                  | none =>
+                    cases hft' : a'.fact with
+                    | guarded s' p' tag' B' =>
+                      cases p' with
+                      | cons _ _ => simp [hcd', hft'] at hmap
+                      | nil =>
+                        cases B' with
+                        | linear F' =>
+                          simp only [hcd', hft', Bool.and_eq_true, beq_iff_eq] at hmap
+                          split at hmap
+                          · rename_i heq
+                            cases hmap
+                            obtain ⟨rfl, rfl⟩ := heq
+                            have haH := hk.2.2.2.2.2 a' ha' (by simp [hcd'])
+                            rw [hft'] at haH
+                            obtain ⟨v', hv', hor'⟩ := haH
+                            simp only [readGuard, Option.some.injEq] at hv'
+                            subst hv'
+                            exact hor'.resolve_left htg
+                          · cases hmap
+                        | _ => simp [hcd', hft'] at hmap
+                    | _ => simp [hcd', hft'] at hmap
+              have hK0 : (Linear.Known.build (unconditionalLinear k.indices) []).Holds (termValuation ε ρ h) :=
+                Linear.Known.build_holds (fun G' hG' => (hfs G' (List.mem_append_left _ hG')).2) (by simp)
+              have hK : ((k.indices.filterMap fun atom => match atom.cond, atom.fact with
+                  | none, .guarded s' [] tag' (.linear F) => if s' == gs && tag' == tag then some F else none
+                  | _, _ => none).foldl Linear.Known.add (Linear.Known.build (unconditionalLinear k.indices) [])).Holds
+                  (termValuation ε ρ h) := by
+                intro G' hG'
+                rcases Linear.Known.mem_foldl_add hG' with h0 | h1
+                · exact hK0 G' h0
+                · exact (hfs G' (List.mem_append_right _ h1)).2
+              have hR := hR_of (Linear.Known.entails_sound hK hent)
+              exact .inr (compose_holds hfs (keptOf_sound hch hfirst)
+                (StepRelation.join_holds hR (growth_holds (grownOf_sound hch hfirst))) F hF)
+          · cases hm
     · rw [ite_eq_right hws]
       exact weaken (fun _ _ _ => indexHolds_nil _ _) hst
   refine weaken (fun h' _ hq => ?_) (safePost_and hst happ)
@@ -6025,13 +6037,15 @@ where `bounded k a i true`. -/
 @[nospecialize] def overwriteAtoms [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
     (k : Knowledge) (a i v : Nat) : List IndexAtom :=
   { fact := .element v a (.ofSlot i) } ::
-    let vals := HeapExpressionRules.valuesAt G Γ k
-    let nonNum := HeapExpressionRules.nonNumberSlot G Γ v ||
-      (match vals v with | some R => R.num == ValueSets.Lit.none | none => false)
-    let isView := fun s p => nonNum && HeapExpressionRules.viewPathOf G Γ s p
-    let K := knownOf k.indices
-    let inBounds := bounded k a i true
-    k.indices.flatMap fun atom => everyOverwrittenList isView vals K k a i v atom inBounds
+    if !k.indices.any (fun atom => match atom.fact with | .every .. => true | _ => false) then []
+    else
+      let vals := HeapExpressionRules.valuesAt G Γ k
+      let nonNum := HeapExpressionRules.nonNumberSlot G Γ v ||
+        (match vals v with | some R => R.num == ValueSets.Lit.none | none => false)
+      let isView := fun s p => nonNum && HeapExpressionRules.viewPathOf G Γ s p
+      let K := knownOf k.indices
+      let inBounds := bounded k a i true
+      k.indices.flatMap fun atom => everyOverwrittenList isView vals K k a i v atom inBounds
 
 /-- A term or a read through an element value that `bodyClauseOtherOk` admits
 is kept by the write. -/
@@ -7914,15 +7928,17 @@ theorem boundedOverwrite_sound [DecidableEq ι] {G : NormalGraph ι} {images : I
               by simp [IndexShift.eval_ofSlot, hki], hidxLt, ?_, ?_⟩
             · intro l' hl'; rw [hlsIdx] at hl'; cases hl'; exact hcell'
             · intro hno; rw [hlsIdx] at hno; cases hno
-          · obtain ⟨src, hmem, hsel⟩ := List.mem_flatMap.mp hatom
-            have hcond' : ∀ c, src.cond = some c → tagHolds .truthy (ρ c) = !src.negated := by
-              intro c hc
-              have hceq := everyOverwrittenList_cond hsel
-              rw [← hceq.1] at hc
-              rw [← hceq.2]
-              exact hcond c hc
-            exact (everyOverwrittenList_holds hib.toElementWriteHeap (fun _ => hib) hisView hvals
-              (knownOf_holds hk.2.2.2.2.2) hk hh hρ hs hki hsel (hk.2.2.2.2.2 src hmem hcond')).1
+          · split at hatom
+            · cases hatom
+            · obtain ⟨src, hmem, hsel⟩ := List.mem_flatMap.mp hatom
+              have hcond' : ∀ c, src.cond = some c → tagHolds .truthy (ρ c) = !src.negated := by
+                intro c hc
+                have hceq := everyOverwrittenList_cond hsel
+                rw [← hceq.1] at hc
+                rw [← hceq.2]
+                exact hcond c hc
+              exact (everyOverwrittenList_holds hib.toElementWriteHeap (fun _ => hib) hisView hvals
+                (knownOf_holds hk.2.2.2.2.2) hk hh hρ hs hki hsel (hk.2.2.2.2.2 src hmem hcond')).1
         · -- Case 2: hole or append (`elemLoc ls b = none`)
           rw [hidx] at hi'; cases hi'
           have hsp' : ((h ++ [ρ v]).set s (.arr (placeAt ls idx h.length)))[s]? = some (.arr (placeAt ls idx h.length)) :=
@@ -7973,15 +7989,17 @@ theorem boundedOverwrite_sound [DecidableEq ι] {G : NormalGraph ι} {images : I
               rw [hidx] at hidx0; cases hidx0
               have hidxLt : idx < ls.length := by simp at hlt0; omega
               exact { hew with idxLt := hidxLt, lenEq := by rw [placeAt_length]; omega }
-            obtain ⟨src, hmem, hsel⟩ := List.mem_flatMap.mp hatom
-            have hcond' : ∀ c, src.cond = some c → tagHolds .truthy (ρ c) = !src.negated := by
-              intro c hc
-              have hceq := everyOverwrittenList_cond hsel
-              rw [← hceq.1] at hc
-              rw [← hceq.2]
-              exact hcond c hc
-            exact (everyOverwrittenList_holds hew hib hisView hvals (knownOf_holds hk.2.2.2.2.2) hk hh hρ hs hki hsel
-              (hk.2.2.2.2.2 src hmem hcond')).1
+            split at hatom
+            · cases hatom
+            · obtain ⟨src, hmem, hsel⟩ := List.mem_flatMap.mp hatom
+              have hcond' : ∀ c, src.cond = some c → tagHolds .truthy (ρ c) = !src.negated := by
+                intro c hc
+                have hceq := everyOverwrittenList_cond hsel
+                rw [← hceq.1] at hc
+                rw [← hceq.2]
+                exact hcond c hc
+              exact (everyOverwrittenList_holds hew hib hisView hvals (knownOf_holds hk.2.2.2.2.2) hk hh hρ hs hki hsel
+                (hk.2.2.2.2.2 src hmem hcond')).1
     · cases htypes
   · cases htypes
 
