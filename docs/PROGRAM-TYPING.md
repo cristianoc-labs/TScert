@@ -1632,7 +1632,10 @@ $`q_{\mathit{op}}`$ `IndexNumbers.boundAnswer`; proved:
 `doubleOrder_denotes`, against `Float.Model`. The write's evidence is
 `boundedWrite` (`Checker.boundedWrites`, `IndexWrites.boundedWriteCheck`;
 proved: `IndexWrites.boundedWrite_safe`, through `setElem_spine_safe`), its
-output `ordinaryOutput`, its footprint check `elemWriteWithin`.
+output `ordinaryOutput`, its footprint check `elemWriteWithin`. A read of a
+non-sparse array at an index bounded strictly below its length uses
+`boundedRead` (`Checker.boundedWrites`, `IndexWrites.boundedReadCheck`;
+proved: `IndexWrites.boundedRead_sound`, through `IndexWrites.boundedRead_safe`).
 
 The cases `index-write-guard`, `index-write-guard-loop` and
 `bounds-pattern-write-at-length-refused` (a read at the written index, and

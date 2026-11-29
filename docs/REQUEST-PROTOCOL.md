@@ -719,8 +719,8 @@ inductive's constructors and a rule added there extends the protocol;
   at a dictionary type the typing rule `allocDict`, a literal allocated at a
   dictionary with no own-key bound, naming neither the prototype key nor
   the spine key; `merge`, an allocation from parts, whose two premises type
-  the accumulator and the source
-  ([allocation from parts](PROGRAM-TYPING.md#allocation-from-parts));
+  the accumulator and the source, with subtype proofs `subs` for copied
+  fields ([allocation from parts](PROGRAM-TYPING.md#allocation-from-parts));
   `makeKey`, whose two premises type the key and the initializer
   ([at a computed key](PROGRAM-TYPING.md#allocation-at-a-computed-key));
   `read`, `write`; `readOptional` with `element` and `undef`; `readDict`
@@ -944,7 +944,13 @@ selects one of the checked `StepEvidence` constructors:
   proof; the code descriptor is part of the requested term, so changing it
   invalidates the evidence;
 - `written`, with `receiver`, `value`, `contents` and `proof`: the written
-  value's value set, or `null` where it is not a known primitive.
+  value's value set, or `null` where it is not a known primitive;
+- `boundedWrite`, with `receiver`, `index`, `value` and `sub`: a write into
+  the spine of the array in `receiver` at an index bounded by its length,
+  with `sub` taking the value's type to the element type;
+- `boundedRead`, with `receiver`, `index` and `sub`: a read of the spine of
+  the non-sparse array in `receiver` at an index bounded strictly below its
+  length, with `sub` taking the element type to the claimed type.
 
 ### Promise facts
 

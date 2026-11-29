@@ -59,7 +59,7 @@ HasTyWith  (Programs/ProgramTyping.lean)
   bindMember {Γ : List (Ty ι)} {F O : Ty ι} {i : Nat} {k : PropKey} {m : MethodMembers.Sig (Ty ι)} {L : List (Arrow (Ty ι))} {S : List (RestArrow (Ty ι))} : Γ[i]? = some O → memberOf G O k = some m → Represents G F (.arrs L S) → (∀ q ∈ L, ∃ c ∈ m.calls, CoveredCallUsing G images q c) → (∀ s ∈ S, ∃ c ∈ m.rests, CoveredRestUsing G images s c) → (∀ T ∈ m.receivers, ∃ p, PositiveCertificates.checkUsing G images O T p = true) → HasTyWith G images subtyping Γ (.letE (.readAt k (.var i)) (.makeAt (.bound (.var 0) (.var (i + 1)) []) [] [])) F
   bindScheme {Γ : List (Ty ι)} {F O : Ty ι} {i : Nat} {k : PropKey} {m : MethodMembers.Sig (Ty ι)} : Γ[i]? = some O → memberOf G O k = some m → F ∈ m.schemes → expand G F = [] → HasTyWith G images subtyping Γ (.letE (.readAt k (.var i)) (.makeAt (.bound (.var 0) (.var (i + 1)) []) [] [])) F
   throw : SourceValues G A → HasTyWith G images subtyping Γ a A → HasTyWith G images subtyping Γ (.throw a) B
-  merge {d : List PropKey} {a b : Tm} {A B R : Ty ι} : HasTyWith G images subtyping Γ a A → HasTyWith G images subtyping Γ b B → ObjectMerge.MergeOk G d A B R = true → HasTyWith G images subtyping Γ (.merge d a b) R
+  merge {d : List PropKey} {a b : Tm} {A B R : Ty ι} {subs : List (Ty ι × Ty ι × PositiveCertificates.SubtypeChoices ι)} : HasTyWith G images subtyping Γ a A → HasTyWith G images subtyping Γ b B → (∀ e ∈ subs, subtyping.check e.1 e.2.1 e.2.2 = true) → ObjectMerge.MergeOkWith (ObjectMerge.subIn (subs.map fun e => (e.1, e.2.1))) G d A B R = true → HasTyWith G images subtyping Γ (.merge d a b) R
   makeKey {k a : Tm} {K A R : Ty ι} : HasTyWith G images subtyping Γ k K → HasTyWith G images subtyping Γ a A → ComputedKey.KeyedOk G K A R = true → Payload G (.stored .field) A → HasTyWith G images subtyping Γ (.makeKey k a) R
   sub : HasTyWith G images subtyping Γ t A → subtyping.check A B cert = true → HasTyWith G images subtyping Γ t B
 
@@ -122,7 +122,7 @@ Rule  (Programs/ProgramCertificates.lean)
   constructRest (fixed : Nat) (spreads : List Bool) (rest : Ty ι)
   sub (proof : PositiveCertificates.SubtypeChoices ι)
   throw
-  merge
+  merge (subs : List (Ty ι × Ty ι × PositiveCertificates.SubtypeChoices ι) := [])
   makeKey
   lenView (slot : Nat)
   readSummary (index : Nat)
@@ -149,3 +149,4 @@ StepEvidence  (Programs/HeapExpressionRules.lean)
   allocated (proof : ProgramCertificates.Evidence ι)
   written (receiver value : Nat) (contents : Option ValueSets.ValueSet) (proof : ProgramCertificates.Evidence ι)
   boundedWrite (receiver index value : Nat) (sub : PositiveCertificates.SubtypeChoices ι)
+  boundedRead (receiver index : Nat) (sub : PositiveCertificates.SubtypeChoices ι)
