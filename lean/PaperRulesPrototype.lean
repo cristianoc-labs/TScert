@@ -22,6 +22,7 @@ callback parameters and their bounds. -/
 module
 
 public import Verification.Source.RequestCli
+public import Verification.Programs.TolerantFramesSelect
 
 @[expose] public section
 
@@ -135,6 +136,13 @@ structure Unit where
   /-- The unit's nodes as the pass gives them: expression, context width,
   source span. -/
   sites : List SinglePass.LayerSite := []
+  /-- Precomputed index of `.writeAt` sites matching `denseWrites`, keyed by
+  context width `w` (set once in `layerOf`). -/
+  denseWriteSites : Std.HashMap Nat (Array Tm) := {}
+  /-- Precomputed index of `.invoke (.var _)` sites whose span is in `calls`
+  or `unannotatedCalls`, keyed by context width `w`, with `QCall` pre-resolved
+  (set once in `layerOf`). -/
+  invokeSites : Std.HashMap Nat (Array (Tm × Option QCall)) := {}
   params : Nat
   /-- The number of the graph's inputs, set when the pass supplies it. -/
   inputs : Nat := 0
@@ -349,26 +357,43 @@ def onlyLowerElemLengthBody : BodyClause → Bool
   | .guarded _ _ b => onlyLowerElemLengthBody b
   | .either A B => onlyLowerElemLengthBody A && onlyLowerElemLengthBody B
 
+def stripGuards (gs : List (Nat × GuardTag)) : IndexFact → List (Nat × GuardTag) × IndexFact
+  | .guarded s [] t B => stripGuards ((s, t) :: gs) B
+  | F => (gs, F)
+
 /-- The facts of the call's entry that every effect of `effs` keeps, past
 the call's result. The effects are the components of one call's effect
 (its union), or of several calls the layer cannot tell apart: the facts
 every one keeps survive. -/
 def keptBy {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
-    (effs : List CallEff) (stable : Nat → String → Bool) (k : Knowledge) : Knowledge :=
+    (effs : List CallEff) (stable : Nat → String → Bool) (k : Knowledge) : Knowledge := Id.run do
   let c : Footprints.ReadContext :=
     { (Footprints.ReadContext.ofFirst stable) with arrayPath := HeapExpressionRules.arrayPathOf G Γ }
-  let typeQ := typeRegionQuery G Γ
+  let anyBound := effs.any fun ce => !ce.bound.isEmpty
+  let emptyQ : Footprints.SepQuery := ⟨fun _ _ => false⟩
+  let typeQ : Footprints.SepQuery := if anyBound then typeRegionQuery G Γ else emptyQ
   let combine := fun (q : Footprints.SepQuery) => (⟨fun r s => q.disjoint r s || typeQ.disjoint r s⟩ : Footprints.SepQuery)
-  let baseQ := combine (Footprints.knowledgeQuery k)
-  let sameSlot := fun (x y : Nat) => x == y || (HeapLinks.aliases k.links x).contains y
-  let prepared := effs.map fun c => (c, inReach (reachPairs k c.roots))
-  let keeps := fun (q : Footprints.SepQuery) (S : Footprints.Footprint) => !prepared.isEmpty && prepared.all fun (c, reach) =>
-    S.all (keepsPair q sameSlot c.fresh c.bound c.otherwise reach c.modChange c.fieldsChange)
-  let rec keepsFact (gs : List (Nat × GuardTag)) : IndexFact → Bool
-    | .guarded s [] t B => keepsFact ((s, t) :: gs) B
-    | F =>
-      let q := if gs.isEmpty then baseQ else combine (Footprints.knowledgeQueryUnder k gs)
+  let baseQ : Footprints.SepQuery := if anyBound then combine (Footprints.knowledgeQuery k) else emptyQ
+  -- Precompute alias neighborhoods once per `keptBy` call instead of scanning
+  -- `k.links` inside `keepsPair` for every fact and bound entry.
+  let mut aliasMap : Std.HashMap Nat (List Nat) := {}
+  for l in k.links do
+    if l.alias then
+      if !aliasMap.contains l.cell then aliasMap := aliasMap.insert l.cell (HeapLinks.aliases k.links l.cell)
+      if !aliasMap.contains l.value then aliasMap := aliasMap.insert l.value (HeapLinks.aliases k.links l.value)
+  let sameSlot := fun (x y : Nat) => x == y || (aliasMap.getD x []).contains y
+  let prepared := effs.map fun ce =>
+    let reach := if ce.roots.isEmpty then (fun _ => false) else inReach (reachPairs k ce.roots)
+    (ce, reach)
+  let keeps := fun (q : Footprints.SepQuery) (S : Footprints.Footprint) => !prepared.isEmpty && prepared.all fun (ce, reach) =>
+    S.all (keepsPair q sameSlot ce.fresh ce.bound ce.otherwise reach ce.modChange ce.fieldsChange)
+  let mut qUnderCache : List (List (Nat × GuardTag) × Footprints.SepQuery) := []
+  let mut idxRev : List IndexAtom := []
+  for a in k.indices do
+    if !a.fact.envOnly then
+      let (gs, F) := stripGuards [] a.fact
       match F.support? c with
+      | none => pure ()
       | some S =>
         let S := match F with
           | .every s p _ _ body =>
@@ -376,16 +401,23 @@ def keptBy {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
               S.map fun (r, ch) => if r == .elemSpines s p && ch == .keep then (r, .extend) else (r, ch)
             else S
           | _ => S
-        keeps q S
-      | none => false
-  let idx := k.indices.filter fun a => !a.fact.envOnly && keepsFact [] a.fact
+        let q ←
+          if !anyBound || gs.isEmpty then pure baseQ
+          else match qUnderCache.find? (·.1 == gs) with
+            | some (_, cached) => pure cached
+            | none =>
+              let q' := combine (Footprints.knowledgeQueryUnder k gs)
+              qUnderCache := (gs, q') :: qUnderCache
+              pure q'
+        if keeps q S then idxRev := a :: idxRev
+  let idx := idxRev.reverse
   let cells := k.cells.filter fun f => keeps baseQ [(Footprints.Region.field f.slot f.field, .keep)]
   -- A read link `y = x.f` holds while the field location of `x` at `f`
   -- keeps its contents: its support is that location at `keep`. An alias
   -- link reads no heap, and the ordinary output keeps it.
   let links := k.links.filter fun l => !l.alias && keeps baseQ [(Footprints.Region.path l.cell [] l.field, .keep)]
-  { cells := HeapFacts.shift cells, indices := HeapKnowledge.shiftIndices idx,
-    links := links.map fun l => { l with cell := l.cell + 1, value := l.value + 1 } }
+  let shiftedLinks := links.map fun l => { l with cell := l.cell + 1, value := l.value + 1 }
+  return { cells := HeapFacts.shift cells, indices := HeapKnowledge.shiftIndices idx, links := shiftedLinks }
 
 /-- The reach entries of an effect's entries, at slots. -/
 def reachRoots (es : List (Nat × Key × Footprints.Change)) : List (Nat × List AccPath) :=
@@ -502,53 +534,106 @@ def callbackPreCheckOk {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (u : Un
             kU.links (kU.indices ++ extraIndices) (chk.facts.map fun F => ⟨F.toNow, none, false⟩) (some combined)
     | _ => true
 
-/-- The layer's step: the ordinary checker's output, certifying any required
-in-bounds `Dense` writes (`u.denseWrites`) via `ExpressionEffects.denseWriteStep`,
-discharging any `@callbackRequires` obligations (`u.callbackPreChecks`), and at
-a call of a bounded callback parameter or annotated callee adding the facts the
-rules keep to it. -/
-def run {ι : Type} [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G} (u : Unit)
+/-- Precompute per-width indices over `sites` once per unit in `layerOf`. -/
+def prepareUnit (u : Unit) (inputs : Nat) (sites : List SinglePass.LayerSite) : Unit :=
+  let u := { u with inputs, sites }
+  let missingDenseSite := hasMissingDenseSite u
+  let denseWriteSites : Std.HashMap Nat (Array Tm) :=
+    if u.denseWrites.isEmpty then {}
+    else sites.foldl (init := {}) fun m (t, w, sp) =>
+      match t with
+      | .writeAt .. =>
+        if sp.any (u.denseWrites.contains ·) then
+          m.insert w ((m.getD w #[]).push t)
+        else m
+      | _ => m
+  let invokeSites : Std.HashMap Nat (Array (Tm × Option QCall)) :=
+    if u.calls.isEmpty then {}
+    else
+      let callMap : Std.HashMap (Nat × Nat) QCall :=
+        u.calls.foldl (init := {}) fun m c => m.insert c.span c
+      let unannSet : Std.HashSet (Nat × Nat) :=
+        u.unannotatedCalls.foldl (init := {}) fun s p => s.insert p
+      sites.foldl (init := {}) fun m (t, w, sp) =>
+        match t, sp with
+        | .invoke (.var _) _ _, some p =>
+          match callMap.get? p with
+          | some qc => m.insert w ((m.getD w #[]).push (t, some qc))
+          | none =>
+            if unannSet.contains p then m.insert w ((m.getD w #[]).push (t, none))
+            else m
+        | _, _ => m
+  { u with missingDenseSite, denseWriteSites, invokeSites }
+
+/-- Common post-base rule logic shared by `run` and `selectStep`: checks
+`denseWrites` and adds kept facts on annotated/bounded invokes, avoiding
+`base.normal` on non-call / non-write terms (and reusing `basePres?` when
+`ordinaryStepFused` already computed it) and deduplicating added facts
+against `out` so sequential calls never blow up store size. -/
+def postBase {ι : Type} [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G} (u : Unit)
     (base : Checker G images) (j : Sequent ι) (k : Knowledge) (e : StepEvidence ι) (codes : CodeEntry ι → Bool)
-    (sums : List (ReadSummary ι)) : CheckResult ι Knowledge :=
-  if u.missingDenseSite || !callbackPreCheckOk G u j k then failure else
-  let r := base.run j k e codes sums
-  if base.normal j k e codes sums == .empty then r else
+    (sums : List (ReadSummary ι)) (basePres? : Option Bool) (r : CheckResult ι Knowledge) : CheckResult ι Knowledge :=
+  if r.value.isNone then r else
+  let basePres : Thunk Bool := Thunk.mk fun _ => match basePres? with
+    | some b => b
+    | none => base.normal j k e codes sums == .empty
   match j.term with
   | .writeAt .. =>
-    let isDenseSite := !u.denseWrites.isEmpty && u.sites.any fun (t, w, sp) =>
-      t == j.term && w == j.context.length && sp.any (u.denseWrites.contains ·)
-    if isDenseSite && !ExpressionEffects.denseWriteStep G j.context k j.term then failure else r
+    if u.denseWrites.isEmpty then r else
+    let isDenseSite := (u.denseWriteSites.getD j.context.length #[]).any (· == j.term)
+    if !isDenseSite then r else
+    if basePres.get then r else
+    if !ExpressionEffects.denseWriteStep G j.context k j.term then failure else r
   | .invoke (.var s) _ args =>
+    if u.bounds.isEmpty && u.calls.isEmpty then r else
+    if basePres.get then r else
     let d := j.context.length
     -- The callee is the parameter's slot or a copy of it (an alias link).
     let aliases := fun (x : Nat) => x == s || k.links.any fun l => l.alias &&
       ((l.cell == s && l.value == x) || (l.cell == x && l.value == s))
     let add := fun (add : Knowledge) => r.map fun out =>
-      { out with cells := out.cells ++ add.cells, indices := out.indices ++ add.indices,
-                 links := (out.links ++ add.links).eraseDups }
+      let newCells := add.cells.filter (!out.cells.contains ·)
+      let newIndices := add.indices.filter (!out.indices.contains ·)
+      let newLinks := add.links.filter (!out.links.contains ·)
+      { out with cells := out.cells ++ newCells, indices := out.indices ++ newIndices,
+                 links := out.links ++ newLinks }
     match u.bounds.find? (fun b => aliases (slotOf u d b.callback)) with
     | some b => add (kept G j.context u b (stableFirst G j.context) d k)
     | none =>
-      if isExactWriteCallee G j.context s then r else
-      let spans := u.sites.filterMap fun (t, w, sp) =>
-        if t == j.term && w == d then
-          match sp with
-          | some p => if u.calls.any (·.span == p) || u.unannotatedCalls.contains p then some (some p) else none
-          | none => none
-        else none
-      let effs := spans.map fun sp => sp.bind fun sp => (u.calls.find? (·.span == sp)).bind (atCall u d · args)
+      if u.calls.isEmpty || isExactWriteCallee G j.context s then r else
+      let matches_ := (u.invokeSites.getD d #[]).filter fun (t, _) => t == j.term
+      if matches_.isEmpty then r else
+      let effs := matches_.toList.map fun (_, qc) => qc.bind (atCall u d · args)
       match (effs.mapM id).map List.flatten with
       | some (c :: cs) => add (keptBy G j.context (c :: cs) (stableFirst G j.context) k)
       | _ => r
   | _ => r
+
+/-- The layer's step over `Checker.ordinary`: uses `PromiseCalls.ordinaryStepFused`
+for `.ordinary p` steps (evaluating `checkTreeUsing`, `requiresTree`, `normal`,
+and all `ensures` lists at most once), then applies `postBase` for `denseWrites`
+and kept facts on bounded/annotated calls. -/
+def runOrdinary {ι : Type} [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G} (u : Unit)
+    (j : Sequent ι) (k : Knowledge) (e : StepEvidence ι) (codes : CodeEntry ι → Bool)
+    (sums : List (ReadSummary ι)) : CheckResult ι Knowledge :=
+  if u.missingDenseSite || !callbackPreCheckOk G u j k then failure else
+  let base := Checker.ordinary G images
+  match e with
+  | .ordinary p =>
+    let kPre := Thunk.mk fun _ => HeapKnowledge.unguardedByTypes G j.context k
+    let (selRes, derivOk, _, basePres) := PromiseCalls.ordinaryStepFused G images j k kPre p codes sums
+    if !derivOk then failure else
+    postBase u base j k e codes sums (some basePres) selRes
+  | _ =>
+    postBase u base j k e codes sums none (base.run j k e codes sums)
 
 /-- **The assumption the prototype rests on**: the facts the layer keeps
 at a call of a bounded callback parameter survive the call. Its premise is
 the layer's run, which decides "allocated in the body" from the
 allocation's separation fact and the bound from the side file. -/
 axiom paperKeptFactsSurvive {ι : Type} [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G}
-    (u : Unit) (base : Checker G images) :
-    ∀ {j k e out codes sums}, (run u base j k e codes sums).value = some out →
+    (u : Unit) :
+    ∀ {j k e out codes sums}, (runOrdinary (G := G) (images := images) u j k e codes sums).value = some out →
       CodesSound G codes → SummariesSound G images sums → ∀ {ε ρ n W h},
       EnvOk G j.context ρ n W → HeapKnowledge.Holds k ε ρ h →
       WorldAdm W → HeapOk n W h → RefsOk W (instantiate 0 ρ j.term) → RootsOk W ρ →
@@ -556,40 +641,42 @@ axiom paperKeptFactsSurvive {ι : Type} [DecidableEq ι] {G : NormalGraph ι} {i
         (fun h' v => HeapKnowledge.Holds out ε (push v ρ) h')
         n W h (instantiate 0 ρ j.term)
 
-/-- The layer's step is the ordinary checker's at every term but a call of
-a slot or a write, when every dense-write span matches a site. -/
-theorem run_eq_base {ι : Type} [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G} (u : Unit)
-    (base : Checker G images) {j : Sequent ι} {k e codes sums}
-    (hmiss : u.missingDenseSite = false)
-    (hcb : callbackPreCheckOk G u j k = true)
-    (h : (base.normal j k e codes sums == .empty) = true ∨
-      ((∀ s t args, j.term ≠ .invoke (.var s) t args) ∧ (∀ f o v, j.term ≠ .writeAt f o v))) :
-    run u base j k e codes sums = base.run j k e codes sums := by
-  unfold run
-  simp only [hmiss, hcb, Bool.not_true, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-  split
-  · rfl
-  · rename_i hne
-    have ⟨hnotI, hnotW⟩ := h.resolve_left hne
+private theorem postBase_of_pres {ι : Type} [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G}
+    (u : Unit) (base : Checker G images) {j : Sequent ι} {k e codes sums basePres? r}
+    (hp : match basePres? with | some b => b = true | none => (base.normal j k e codes sums == .empty) = true) :
+    postBase u base j k e codes sums basePres? r = r := by
+  cases basePres? <;> dsimp only at hp
+  all_goals
+    unfold postBase
+    dsimp only [Thunk.get]
     split
-    · rename_i f o v heq; exact absurd heq (hnotW f o v)
-    · rename_i s t args heq; exact absurd heq (hnotI s t args)
     · rfl
+    · split
+      · split
+        · rfl
+        · split
+          · rfl
+          · simp [hp]
+      · split
+        · rfl
+        · simp [hp]
+      · rfl
 
-/-- The layer: a checker whose `run` is the rules' step, and whose normal
-effect is the ordinary checker's wherever the ordinary checker is pure or
-at every step it leaves to that checker (including `.writeAt`, where `run`
-returns either `failure` or `base.run`). -/
+/-- The layer over `Checker.ordinary`: `run` uses `ordinaryStepFused` + `postBase`,
+and `normal` uses `ordinaryNormalFused` for `.ordinary p` steps. -/
 def layer {ι : Type} [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G} (u : Unit)
-    (base : Checker G images) : Checker G images where
-  run := run u base
-  sound := paperKeptFactsSurvive u base
+    (_base : Checker G images) : Checker G images where
+  run := runOrdinary u
+  sound := paperKeptFactsSurvive u
   normal := fun j k e codes sums =>
     if u.missingDenseSite then Footprints.Closed.top
-    else if base.normal j k e codes sums == .empty then base.normal j k e codes sums
-    else match j.term with
-      | .invoke (.var _) _ _ => Footprints.Closed.top
-      | _ => base.normal j k e codes sums
+    else
+      let bn := match e with
+        | .ordinary p => PromiseCalls.ordinaryNormalFused G images j k p codes sums
+        | _ => (Checker.ordinary G images).normal j k e codes sums
+      match j.term with
+      | .invoke (.var _) _ _ => if bn == .empty then bn else Footprints.Closed.top
+      | _ => bn
   normal_sound := by
     intro j k e out codes sums hrun hc hs ε ρ n W h henv hk hW hok hrefs hn
     split at hn
@@ -598,17 +685,60 @@ def layer {ι : Type} [DecidableEq ι] {G : NormalGraph ι} {images : InstanceIm
       have hmiss' : u.missingDenseSite = false := by cases h : u.missingDenseSite <;> simp_all
       have hcb' : callbackPreCheckOk G u j k = true := by
         cases hcb : callbackPreCheckOk G u j k
-        · simp [run, hmiss', hcb, failure] at hrun
+        · simp [runOrdinary, hmiss', hcb, failure] at hrun
         · rfl
-      split at hn
-      · rename_i hemp
-        have heq := run_eq_base u base (j := j) (k := k) (e := e) (codes := codes) (sums := sums) hmiss' hcb' (.inl hemp)
-        rw [heq] at hrun
-        exact base.normal_sound hrun hc hs henv hk hW hok hrefs hn
-      · rename_i hne
-        split at hn
-        · exact absurd hn Footprints.Closed.top_ne_empty
-        · exact absurd (by simp [hn]) hne
+      dsimp only at hn
+      cases he : e with
+      | ordinary p =>
+        subst he
+        simp only [PromiseCalls.ordinaryNormalFused_eq] at hn
+        have hbaseEmpty : (Checker.ordinary G images).normal j k (.ordinary p) codes sums = .empty := by
+          split at hn
+          · split at hn
+            · exact hn
+            · exact absurd hn Footprints.Closed.top_ne_empty
+          · exact hn
+        have hbaseBeq : ((Checker.ordinary G images).normal j k (.ordinary p) codes sums == .empty) = true := by
+          simp [hbaseEmpty]
+        unfold runOrdinary at hrun
+        simp only [hmiss', hcb', Bool.not_true, Bool.or_self, Bool.false_eq_true, ↓reduceIte] at hrun
+        rw [PromiseCalls.ordinaryStepFused_eq rfl] at hrun
+        dsimp only at hrun
+        have hokTree : TolerantFrames.passTreeOk G images k codes sums (.ordinary p) = true := by
+          unfold TolerantFrames.passTreeOk TolerantFrames.passTree StepEvidence.proof?
+          cases ht : checkTreeUsing G images p codes sums <;> cases hr : PromiseCalls.requiresTree G images k codes sums p <;>
+            simp_all [failure]
+        have hderiv : (if checkTreeUsing G images p codes sums = true then true
+            else PromiseCalls.requiresTree G images k codes sums p) = true := by
+          cases ht : checkTreeUsing G images p codes sums <;> cases hr : PromiseCalls.requiresTree G images k codes sums p <;>
+            simp_all [failure]
+        simp only [hderiv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hrun
+        rw [postBase_of_pres u (Checker.ordinary G images) hbaseBeq] at hrun
+        have hpass : ((TolerantFrames.passOrdinary G images).run j k (.ordinary p) codes sums).value = some out :=
+          TolerantFrames.select_run hokTree hrun
+        have hnormPass : (TolerantFrames.passOrdinary G images).normal j k (.ordinary p) codes sums = .empty := by
+          have heq := congrFun (congrFun (congrFun (congrFun (congrFun
+            (TolerantFrames.passRunChecker_normal (.ordinary (G := G) (images := images))) j) k) (.ordinary p)) codes) sums
+          simpa [TolerantFrames.passRunChecker, SinglePass.PassChecker.checker] using heq.trans hbaseEmpty
+        exact (TolerantFrames.passOrdinary G images).normal_sound hpass hc hs henv hk hW hok hrefs hnormPass
+      | _ =>
+        have hbaseEmpty : (Checker.ordinary G images).normal j k e codes sums = .empty := by
+          subst he
+          dsimp only at hn
+          split at hn
+          · split at hn
+            · exact hn
+            · exact absurd hn Footprints.Closed.top_ne_empty
+          · exact hn
+        have hbaseBeq : ((Checker.ordinary G images).normal j k e codes sums == .empty) = true := by
+          simp [hbaseEmpty]
+        have hrunEq : runOrdinary (G := G) (images := images) u j k e codes sums =
+            postBase u (Checker.ordinary G images) j k e codes sums none ((Checker.ordinary G images).run j k e codes sums) := by
+          subst he
+          unfold runOrdinary
+          simp only [hmiss', hcb', Bool.not_true, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+        rw [hrunEq, postBase_of_pres u (Checker.ordinary G images) hbaseBeq] at hrun
+        exact (Checker.ordinary G images).normal_sound hrun hc hs henv hk hW hok hrefs hbaseEmpty
 
 /-! ## The side file -/
 
@@ -994,10 +1124,15 @@ file bounds one of its callbacks, the ordinary checker otherwise; plus
 scoped callback invariant facts (`Callback-Inv`) for non-escaping inline
 callbacks. -/
 def layerOf (units : Std.HashMap String HeapExpressionRules.PaperRules.Unit) : SinglePass.PassLayer where
+  applies := fun name => match units.get? name with
+    | some u => !u.bounds.isEmpty || !u.calls.isEmpty || !u.denseWrites.isEmpty || !u.callbackPreChecks.isEmpty
+    | none => false
   checker := fun name inputs sites _ _ _ _ _ _ base => match units.get? name with
     | some u =>
-      let u' := { u with inputs, sites }
-      HeapExpressionRules.PaperRules.layer { u' with missingDenseSite := HeapExpressionRules.PaperRules.hasMissingDenseSite u' } base
+      if u.bounds.isEmpty && u.calls.isEmpty && u.denseWrites.isEmpty && u.callbackPreChecks.isEmpty then
+        base
+      else
+        HeapExpressionRules.PaperRules.layer (HeapExpressionRules.PaperRules.prepareUnit u inputs sites) base
     | none => base
   wantsClosure := HeapExpressionRules.PaperRules.wantsClosure units
   closureFacts := HeapExpressionRules.PaperRules.closureFacts units
@@ -1223,9 +1358,10 @@ def establishModulesPaper (needs : List SourceClaimJson.ModuleNeed) (budget : Po
 `RequestCli.interfaceFile` with `layerOf` per module location. Modules with
 unsafe `paperAssume`s are refused. -/
 def interfaceFile (sideMap : Std.HashMap String (Std.HashMap String HeapExpressionRules.PaperRules.Unit))
-    (path : String) (budget : PositiveCertificates.SearchBudget) (parallel : Bool := true) : IO UInt32 := do
+    (path : String) (budget : PositiveCertificates.SearchBudget) (parallel : Bool := true)
+    (verifiedOutPath : Option String := none) : IO UInt32 := do
   let request ← RequestCli.readJson path
-  let parsed : Except String (Json × List SourceClaimJson.ModuleVerdict × List String) := do
+  let parsed : Except String (Json × List SourceClaimJson.ModuleVerdict × List String × List String) := do
     let j ← request
     fieldsExactly j ["modules", "names", "dependencies", "force", "fuel", "mode"]
     let members ← jArr j "modules"
@@ -1292,10 +1428,16 @@ def interfaceFile (sideMap : Std.HashMap String (Std.HashMap String HeapExpressi
     let (est, verdicts, notes, tables) ← establishModulesPaper
       (own.mergeSort (fun a b => a.module.location ≤ b.module.location)) budget force incoming knownFor prepare check incomingTables (parallel := parallel)
     let encoded ← SourceClaimJson.encodeInterfaces modules est tables
-    return (encoded, verdicts, notes)
+    let accepted := verdicts.filterMap fun mv => match mv.verdict with
+      | .ok deps => some (mv.unit, deps)
+      | .error _ => none
+    let okUnits := SourceClaimJson.establishedUnits accepted (incoming.map (·.2.2))
+    let verifiedMembers := verdicts.flatMap fun mv =>
+      if mv.verdict.isOk && okUnits.contains mv.unit then mv.members else []
+    return (encoded, verdicts, notes, verifiedMembers)
   match parsed with
   | .error e => RequestCli.refuse e
-  | .ok (j, verdicts, notes) =>
+  | .ok (j, verdicts, notes, verifiedMembers) =>
     if (← IO.getEnv "PAPER_TRACE").isSome then
       for mv in verdicts do
         match mv.verdict with
@@ -1303,6 +1445,19 @@ def interfaceFile (sideMap : Std.HashMap String (Std.HashMap String HeapExpressi
         | .error e => IO.eprintln s!"paper-interface refused {mv.unit}: {(e.take 300).toString}"
       for n in notes do
         IO.eprintln s!"paper-interface note: {(n.take 300).toString}"
+    if let some outPath := verifiedOutPath then
+      let mut byLoc : Std.HashMap String (List String) := {}
+      for mId in verifiedMembers do
+        if mId.startsWith "module:" then
+          let rest := (mId.drop 7).toString
+          match rest.splitOn "#" with
+          | [loc, unitPart] =>
+            let name := (unitPart.splitOn "@").headD unitPart
+            let cur := byLoc.getD loc []
+            if !cur.contains name then byLoc := byLoc.insert loc (cur ++ [name])
+          | _ => pure ()
+      let obj := Json.mkObj (byLoc.toList.map fun (loc, ns) => (loc, toJson ns))
+      IO.FS.writeFile outPath obj.compress
     match EffectCodec.document j with
     | .ok j => IO.println j.compress; return 0
     | .error e => RequestCli.refuse e
@@ -1327,6 +1482,11 @@ def main (args : List String) : IO UInt32 := do
       match Json.parse text >>= parseSideMap with
       | .error e => IO.eprintln s!"side map: {e}"; pure 2
       | .ok sideMap => interfaceFile sideMap requestPath {} (parallel := !prof)
+    | ["--module-interface", sideMapPath, requestPath, "--verified-out", verifiedOutPath] =>
+      let text ← IO.FS.readFile sideMapPath
+      match Json.parse text >>= parseSideMap with
+      | .error e => IO.eprintln s!"side map: {e}"; pure 2
+      | .ok sideMap => interfaceFile sideMap requestPath {} (parallel := !prof) (verifiedOutPath := some verifiedOutPath)
     | [side, ast, interfaces, key, depth] =>
       let some fuel := depth.toNat? | do IO.eprintln "usage: depth is a number"; pure 2
       let text ← IO.FS.readFile side

@@ -1704,6 +1704,7 @@ of its graph's inputs and its nodes' sites, over the ordinary checker: what
 `PassChecker.extended` runs; plus optional hooks for deriving scoped closure
 entry facts from the enclosing call site. -/
 structure PassLayer where
+  applies : String → Bool := fun _ => true
   checker : String → Nat → List LayerSite → ∀ {ι : Type} [DecidableEq ι] [Hashable ι] [Instantiates ι]
     (G : NormalGraph ι) (images : InstanceImageCheck G), HeapExpressionRules.Checker G images →
     HeapExpressionRules.Checker G images
@@ -1711,12 +1712,37 @@ structure PassLayer where
   closureFacts : ∀ {ι : Type} [DecidableEq ι] [Hashable ι] [Instantiates ι],
     NormalGraph ι → ClosureSite ι → List HeapKnowledge.IndexAtom := fun _ _ => []
 
-/-- The pass checker of a unit: the ordinary one, or a supplied layer over it. -/
+/-- The pass checker of a unit: the ordinary one, or a supplied layer over it
+(when `L.applies name` holds). -/
 def PassChecker.ofLayer {G : NormalGraph ι} {images : InstanceImageCheck G} (layer : Option PassLayer) (name : String)
     (inputs : Nat) (sites : List LayerSite := []) : PassChecker G images :=
   match layer with
   | none => .ordinary
-  | some L => .extended (L.checker name inputs sites G images (HeapExpressionRules.Checker.ordinary G images))
+  | some L =>
+    if L.applies name then
+      .extended (L.checker name inputs sites G images (HeapExpressionRules.Checker.ordinary G images))
+    else .ordinary
+
+/-- Whole-store selection of a writing step (`checkedStep`): uses
+`PromiseCalls.ordinaryStepFused` for `.ordinary` checker on `.ordinary p`
+evidence, proved equal to `passChecker.checker.select` by `selectWhole_eq`. -/
+@[inline] def selectWhole {G : NormalGraph ι} {images : InstanceImageCheck G}
+    (passChecker : PassChecker G images) (j : Sequent ι) (kE : Knowledge)
+    (effect : HeapExpressionRules.StepEvidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
+    ProgramCertificates.CheckResult ι Knowledge :=
+  match passChecker, effect with
+  | .ordinary, .ordinary p =>
+    (PromiseCalls.ordinaryStepFused G images j kE
+      (Thunk.mk fun _ => HeapKnowledge.unguardedByTypes G j.context kE) p codes sums).1
+  | _, _ => passChecker.checker.select j kE effect codes sums
+
+omit [Hashable ι] [Instantiates ι] in
+theorem selectWhole_eq {G : NormalGraph ι} {images : InstanceImageCheck G}
+    (passChecker : PassChecker G images) (j : Sequent ι) (kE : Knowledge)
+    (effect : HeapExpressionRules.StepEvidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
+    selectWhole passChecker j kE effect codes sums = passChecker.checker.select j kE effect codes sums := by
+  cases passChecker <;> cases effect <;> try rfl
+  exact congrArg Prod.fst (PromiseCalls.ordinaryStepFused_eq rfl)
 
 /-- **The start's written separation kept** in its given state
 (`startWritten`, `HeapSeparation.union`): each of its facts has a partner,
@@ -3124,7 +3150,7 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
         if !PromiseCalls.requiresTree G images kE codes sums p then
           return (.error s!"expression at node {l} over every fact: its derivation", stats, answers)
       let r := timedKind ("whole " ++ kindKey) fun _ =>
-        checker.select j kE effect codes sums
+        selectWhole passChecker j kE effect codes sums
       stats := { stats with rules := stats.rules + 1, fullRules := stats.fullRules + 1 }
       let some out := r.value | return (.error s!"expression at node {l} over every fact", stats, answers)
       -- With the integer facts the step's context was refined by, where
