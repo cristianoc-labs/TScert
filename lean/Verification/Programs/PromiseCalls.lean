@@ -2915,6 +2915,11 @@ theorem receiverGrows_changes {r : Tm} {h h' : Heap} (hg : CallEffects.ReceiverG
     · exact ⟨ls, hk, Nat.le_refl _, id⟩
     · cases he; exact ⟨ls', hls', hle.length_le, fun _ => hmax⟩
 
+/-- Pre-built query form of `growFirst`: callers bind `q := Footprints.knowledgeQuery k`
+once outside loops so Lean's arity flattening does not rebuild `SepIndex` per term. -/
+def growFirstQ (q : Footprints.SepQuery) (i : Nat) (s : Nat) (g : String) : Bool :=
+  q.disjoint (.field s (.str g)) (.field i arraySpineKey)
+
 /-- **The first fields a call growing the receiver slot `i`'s spine keeps**:
 each field of a slot that the one disjointness check of the call's entry
 (`knowledgeQuery`) separates from `i`'s spine field. A growth changes no
@@ -3327,9 +3332,9 @@ keeps the heap, whose output keeps every atom (`call-keep`). -/
   let c : Footprints.ReadContext := { (Footprints.ReadContext.ofFirst stable) with arrayPath }
   let Φ := callerFrame eff t
   let ctx := Footprints.KeepsUnderCtx.ofKnowledge k
-  let callQ := Thunk.mk fun _ => callQuery G Γ k
+  let typeQ := HeapExpressionRules.typeSpineQuery G Γ
   HeapKnowledge.shiftIndices (k.indices.filter fun a =>
-    !a.fact.envOnly && (a.fact.keepsUnderCtx ctx k c Φ [] || a.fact.keeps callQ.get c Φ))
+    !a.fact.envOnly && a.fact.keepsUnderCtxWith ctx typeQ c Φ [])
 
 theorem effectKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {stable : Nat → String → Bool}
     {arrayPath : Nat → List String → Bool} {eff : Effect} {t : Tm} {k : HeapKnowledge.Knowledge}
@@ -3347,13 +3352,12 @@ theorem effectKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {stable : Nat 
   · exact HeapKnowledge.indexHolds_nil _ _
   · refine HeapKnowledge.shiftIndices_holds fun a ha hcd => ?_
     obtain ⟨ha, hkeep⟩ := List.mem_filter.mp ha
-    simp only [Bool.and_eq_true, Bool.or_eq_true] at hkeep
+    simp only [Bool.and_eq_true] at hkeep
     have hF := hk.2.2.2.2.2 a ha hcd
-    rcases hkeep.2 with hku | hkq
-    · exact Footprints.IndexFact.keepsUnderCtx_sound (c := { (Footprints.ReadContext.ofFirst stable) with arrayPath }) hk hok hρ
-          (callerFrame_post hw) ⟨(Footprints.ReadContext.ofFirst_holds hst).1, harr⟩ a.fact [] (by simp) hku hF
-    · exact Footprints.IndexFact.keeps_sound hkq (callQuery_sound he hk hok hρ)
-          (callerFrame_post hw) ⟨(Footprints.ReadContext.ofFirst_holds hst).1, harr⟩ hF
+    exact Footprints.IndexFact.keepsUnderCtxWith_sound
+      (c := { (Footprints.ReadContext.ofFirst stable) with arrayPath }) hk hok hρ
+      (HeapExpressionRules.typeSpineQuery_sound he hok hρ)
+      (callerFrame_post hw) ⟨(Footprints.ReadContext.ofFirst_holds hst).1, harr⟩ a.fact [] (by simp) hkeep.2 hF
 
 /-! ### Quantified facts across a growth (ARITHMETIC.md, "Quantified clauses") -/
 
@@ -4405,8 +4409,11 @@ open HeapKnowledge in
 @[nospecialize] def appendKeptFast (G : NormalGraph ι) (Γ : List (Ty ι)) (eff : Effect) (t : Tm)
     (k : HeapKnowledge.Knowledge) : List HeapKnowledge.IndexAtom :=
   if statesExtension eff && statesAppend eff then
-    let q := callQuery G Γ k
-    let first := growFirst k t
+    let kq := Footprints.knowledgeQuery k
+    let q := kq.or (HeapExpressionRules.typeSpineQuery G Γ)
+    let first := match receiverSlot t with
+      | some i => growFirstQ kq i
+      | none => fun _ _ => false
     let dense := match t with
       | .invoke _ (.var i) [.var x] =>
         if decide (x < Γ.length) && HeapKnowledge.termDefined k.indices (.length i) then
@@ -4432,6 +4439,14 @@ private theorem growBodyKeptQ_eq {G : NormalGraph ι} {Γ : List (Ty ι)} {k : K
   unfold appendKept appendKeptFast
   split
   · dsimp only
+    have hfirst : (match receiverSlot t with
+        | some i => growFirstQ (Footprints.knowledgeQuery k) i
+        | none => fun _ _ => false) = growFirst k t := by
+      unfold growFirst growFirstQ
+      cases receiverSlot t <;> rfl
+    rw [hfirst]
+    have hq : (Footprints.knowledgeQuery k).or (HeapExpressionRules.typeSpineQuery G Γ) = callQuery G Γ k := rfl
+    rw [hq]
     congr 1; congr 1; congr 1; funext a
     unfold everyGrown everyGrownQ
     cases a.fact with
@@ -4738,8 +4753,10 @@ each other term (`growth`). -/
   | .invoke _ (.var i) args =>
     if statesExtension eff && statesAppend eff && IndexWrites.appendSlots Γ.length args then
       let pre := IndexWrites.unconditionalLinear k.indices ++ lengthFloor G Γ k.indices i
-      some ⟨IndexWrites.keptOf growChanges (growFirst k t), pre,
-        (IndexWrites.lengthGrowth i args.length).join (growth (IndexWrites.grownOf growChanges (growFirst k t)) pre)⟩
+      let q := Footprints.knowledgeQuery k
+      let first := growFirstQ q i
+      some ⟨IndexWrites.keptOf growChanges first, pre,
+        (IndexWrites.lengthGrowth i args.length).join (growth (IndexWrites.grownOf growChanges first) pre)⟩
     else none
   | _ => none
 
@@ -5011,16 +5028,23 @@ def writtenPrefixK (K : Linear.Known Term) (bCls : List Nat) (k : Knowledge) (b 
     if statesViewGrowth eff && (exactWriteOf eff).isSome then
     let i := HeapKnowledge.pick (HeapLinks.aliases k.links) (HeapKnowledge.intSlot k.indices) i
     let x := HeapKnowledge.pick (HeapLinks.aliases k.links) (HeapKnowledge.intSlot k.indices) x
-    let K := HeapKnowledge.knownOf k.indices
     let bCls := HeapLinks.aliases k.links b
-    let iIsInt := HeapKnowledge.intSlot k.indices i
-    let nexts := (HeapKnowledge.definedTerms k.indices).eraseDups.filter fun next =>
-      K.entails (.le [(.value i, 1), (next, -1)] (-1))
-    HeapKnowledge.shiftIndices (k.indices.filter (everyWrittenK K bCls iIsInt k b i x) ++
+    let matchingEvery := k.indices.filter fun a => match a.fact with
+      | .every s [] _ _ _ => s == b || bCls.contains s
+      | _ => false
+    let (keptEvery, prefixOut) :=
+      if matchingEvery.isEmpty then ([], [])
+      else
+        let K := HeapKnowledge.knownOf k.indices
+        let iIsInt := HeapKnowledge.intSlot k.indices i
+        let nexts := (HeapKnowledge.definedTerms k.indices).eraseDups.filter fun next =>
+          K.entails (.le [(.value i, 1), (next, -1)] (-1))
+        (matchingEvery.filter (everyWrittenK K bCls iIsInt k b i x),
+         matchingEvery.flatMap fun a => nexts.filterMap fun next => writtenPrefixK K bCls k b i x a next)
+    HeapKnowledge.shiftIndices (keptEvery ++
       k.indices.filter (everyParallelViewWritten G Γ k b i x) ++
       writeAtIndexAtoms k b i x ++
-      (k.indices.filter fun a => match a.fact with | .every _ [] _ _ _ => true | _ => false).flatMap fun a =>
-        nexts.filterMap fun next => writtenPrefixK K bCls k b i x a next)
+      prefixOut)
     else []
   | _ => []
 
@@ -5036,24 +5060,45 @@ private theorem writtenBodyK_eq (as : List IndexAtom) (i x : Nat) (B : BodyClaus
   funext ι _ G Γ eff t k
   unfold writeKept writeKeptFast
   split
-  · split
+  · rename_i f recv b i x
+    split
     · dsimp only
-      congr 1; congr 1
-      · congr 1; congr 1; congr 1; funext a
+      let i' := HeapKnowledge.pick (HeapLinks.aliases k.links) (HeapKnowledge.intSlot k.indices) i
+      let x' := HeapKnowledge.pick (HeapLinks.aliases k.links) (HeapKnowledge.intSlot k.indices) x
+      let bCls := HeapLinks.aliases k.links b
+      let K := HeapKnowledge.knownOf k.indices
+      let iIsInt := HeapKnowledge.intSlot k.indices i'
+      let matchPred : HeapKnowledge.IndexAtom → Bool := fun a => match a.fact with
+        | .every s [] _ _ _ => s == b || bCls.contains s
+        | _ => false
+      let matchingEvery := k.indices.filter matchPred
+      have hewEq : ∀ a, everyWrittenK K bCls iIsInt k b i' x' a = everyWritten k b i' x' a := by
+        intro a
         unfold everyWritten everyWrittenK
         cases a.fact with
         | every s p st0 st1 body =>
           cases p with
           | nil =>
-            have hw : ∀ i' x', (body.all (writtenBodyK (HeapKnowledge.knownOf k.indices) k.indices i' x')) =
-                (body.all (writtenBody k.indices i' x')) := fun i' x' =>
+            have hw : (body.all (writtenBodyK K k.indices i' x')) = (body.all (writtenBody k.indices i' x')) :=
               congrArg body.all (funext fun B => writtenBodyK_eq _ _ _ B)
             simp only [hw]; rfl
           | cons _ _ => rfl
         | _ => rfl
-      · congr 1; funext a
-        rw [List.filterMap_filter]
-        congr 1; funext next
+      have hewFalse : ∀ a, matchPred a = false → everyWritten k b i' x' a = false := by
+        intro a hm
+        unfold everyWritten
+        cases hf : a.fact with
+        | every s p st0 st1 body =>
+          cases p with
+          | nil => simp [matchPred, hf, bCls] at hm; simp [hm]
+          | cons _ _ => rfl
+        | _ => rfl
+      have hwpEq : ∀ a next,
+          (if HeapKnowledge.entailsKnown k.indices (.le [(.value i', 1), (next, -1)] (-1))
+           then writtenPrefix k b i' x' a next else none) =
+          (if K.entails (.le [(.value i', 1), (next, -1)] (-1))
+           then writtenPrefixK K bCls k b i' x' a next else none) := by
+        intro a next
         simp only [HeapKnowledge.entailsKnown]
         split
         · rename_i hent; simp only [hent, ↓reduceIte]
@@ -5062,13 +5107,138 @@ private theorem writtenBodyK_eq (as : List IndexAtom) (i x : Nat) (B : BodyClaus
           | every s p st0 st1 body =>
             cases p with
             | nil =>
-              have hw : ∀ i' x', (body.all (writtenBodyK (HeapKnowledge.knownOf k.indices) k.indices i' x')) =
-                  (body.all (writtenBody k.indices i' x')) := fun i' x' =>
+              have hw : (body.all (writtenBodyK K k.indices i' x')) = (body.all (writtenBody k.indices i' x')) :=
                 congrArg body.all (funext fun B => writtenBodyK_eq _ _ _ B)
               simp only [hw]; rfl
             | cons _ _ => rfl
           | _ => rfl
         · rename_i hent; simp [hent]
+      have hwpNone : ∀ a next, matchPred a = false → writtenPrefix k b i' x' a next = none := by
+        intro a next hm
+        unfold writtenPrefix
+        cases hf : a.fact with
+        | every s p st0 st1 body =>
+          cases p with
+          | nil => simp [matchPred, hf, bCls] at hm; simp [hm]
+          | cons _ _ => rfl
+        | _ => rfl
+      have hkeptEq : (if matchingEvery.isEmpty then [] else matchingEvery.filter (everyWrittenK K bCls iIsInt k b i' x')) =
+          k.indices.filter (everyWritten k b i' x') := by
+        cases hem : matchingEvery.isEmpty with
+        | true =>
+          simp only [↓reduceIte]
+          symm; apply List.filter_eq_nil_iff.mpr
+          intro a ha
+          have hm : matchPred a = false := by
+            cases hma : matchPred a with
+            | false => rfl
+            | true =>
+              have hmem : a ∈ matchingEvery := List.mem_filter.mpr ⟨ha, hma⟩
+              have := List.isEmpty_iff.mp hem
+              rw [this] at hmem; cases hmem
+          simp [hewFalse a hm]
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte, matchingEvery, List.filter_filter]
+          congr 1; funext a
+          cases hma : matchPred a with
+          | true => simp [hewEq a]
+          | false => simp [hewFalse a hma]
+      have hprefEq : (if matchingEvery.isEmpty then [] else
+            matchingEvery.flatMap fun a =>
+              ((HeapKnowledge.definedTerms k.indices).eraseDups.filter fun next =>
+                K.entails (.le [(.value i', 1), (next, -1)] (-1))).filterMap fun next =>
+                writtenPrefixK K bCls k b i' x' a next) =
+          (k.indices.filter fun a => match a.fact with | .every _ [] _ _ _ => true | _ => false).flatMap fun a =>
+            (HeapKnowledge.definedTerms k.indices).eraseDups.filterMap fun next =>
+              if HeapKnowledge.entailsKnown k.indices (.le [(.value i', 1), (next, -1)] (-1))
+              then writtenPrefix k b i' x' a next else none := by
+        have hinner : ∀ a,
+            ((HeapKnowledge.definedTerms k.indices).eraseDups.filter fun next =>
+              K.entails (.le [(.value i', 1), (next, -1)] (-1))).filterMap
+              (writtenPrefixK K bCls k b i' x' a) =
+            (HeapKnowledge.definedTerms k.indices).eraseDups.filterMap fun next =>
+              if HeapKnowledge.entailsKnown k.indices (.le [(.value i', 1), (next, -1)] (-1))
+              then writtenPrefix k b i' x' a next else none := by
+          intro a
+          rw [List.filterMap_filter]
+          congr 1; funext next
+          exact (hwpEq a next).symm
+        have hflat : ∀ (xs : List HeapKnowledge.IndexAtom),
+            (xs.filter matchPred).flatMap (fun a =>
+              (HeapKnowledge.definedTerms k.indices).eraseDups.filterMap fun next =>
+                if HeapKnowledge.entailsKnown k.indices (.le [(.value i', 1), (next, -1)] (-1))
+                then writtenPrefix k b i' x' a next else none) =
+            (xs.filter fun a => match a.fact with | .every _ [] _ _ _ => true | _ => false).flatMap fun a =>
+              (HeapKnowledge.definedTerms k.indices).eraseDups.filterMap fun next =>
+                if HeapKnowledge.entailsKnown k.indices (.le [(.value i', 1), (next, -1)] (-1))
+                then writtenPrefix k b i' x' a next else none := by
+          intro xs
+          induction xs with
+          | nil => rfl
+          | cons a xs ih =>
+            simp only [List.filter_cons]
+            cases hf : a.fact with
+            | every s p st0 st1 body =>
+              cases p with
+              | nil =>
+                simp only [matchPred, hf]
+                cases hb : (s == b || bCls.contains s) with
+                | true =>
+                  simp only [↓reduceIte, List.flatMap_cons]
+                  rw [ih]
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte, List.flatMap_cons]
+                  have hm : matchPred a = false := by simp only [matchPred, hf]; exact hb
+                  have hnil : ((HeapKnowledge.definedTerms k.indices).eraseDups.filterMap fun next =>
+                      if HeapKnowledge.entailsKnown k.indices (.le [(.value i', 1), (next, -1)] (-1))
+                      then writtenPrefix k b i' x' a next else none) = [] := by
+                    apply List.filterMap_eq_nil_iff.mpr
+                    intro next _
+                    split <;> simp [hwpNone a next hm]
+                  rw [hnil, List.nil_append, ih]
+              | cons _ _ =>
+                simp only [matchPred, hf, Bool.false_eq_true, ↓reduceIte]
+                exact ih
+            | _ =>
+              simp only [matchPred, hf, Bool.false_eq_true, ↓reduceIte]
+              exact ih
+        cases hem : matchingEvery.isEmpty with
+        | true =>
+          simp only [↓reduceIte]
+          rw [← hflat k.indices]
+          change [] = matchingEvery.flatMap _
+          rw [List.isEmpty_iff.mp hem]; rfl
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte]
+          rw [← hflat k.indices]
+          congr 1; funext a; exact hinner a
+      change HeapKnowledge.shiftIndices (k.indices.filter (everyWritten k b i' x') ++
+          k.indices.filter (everyParallelViewWritten G Γ k b i' x') ++ writeAtIndexAtoms k b i' x' ++
+          (k.indices.filter fun a => match a.fact with | .every _ [] _ _ _ => true | _ => false).flatMap fun a =>
+            (HeapKnowledge.definedTerms k.indices).eraseDups.filterMap fun next =>
+              if HeapKnowledge.entailsKnown k.indices (.le [(.value i', 1), (next, -1)] (-1))
+              then writtenPrefix k b i' x' a next else none) =
+        HeapKnowledge.shiftIndices
+          ((if matchingEvery.isEmpty then ([], [])
+            else (matchingEvery.filter (everyWrittenK K bCls iIsInt k b i' x'),
+              matchingEvery.flatMap fun a =>
+                ((HeapKnowledge.definedTerms k.indices).eraseDups.filter fun next =>
+                  K.entails (.le [(.value i', 1), (next, -1)] (-1))).filterMap fun next =>
+                  writtenPrefixK K bCls k b i' x' a next)).1 ++
+          k.indices.filter (everyParallelViewWritten G Γ k b i' x') ++ writeAtIndexAtoms k b i' x' ++
+          (if matchingEvery.isEmpty then ([], [])
+            else (matchingEvery.filter (everyWrittenK K bCls iIsInt k b i' x'),
+              matchingEvery.flatMap fun a =>
+                ((HeapKnowledge.definedTerms k.indices).eraseDups.filter fun next =>
+                  K.entails (.le [(.value i', 1), (next, -1)] (-1))).filterMap fun next =>
+                  writtenPrefixK K bCls k b i' x' a next)).2)
+      cases hem : matchingEvery.isEmpty with
+      | true =>
+        simp only [hem, ↓reduceIte] at hkeptEq hprefEq ⊢
+        rw [← hkeptEq, ← hprefEq]
+      | false =>
+        simp only [hem, Bool.false_eq_true, ↓reduceIte] at hkeptEq hprefEq ⊢
+        rw [← hkeptEq, ← hprefEq]
     · rfl
   · rfl
 
@@ -6311,12 +6481,26 @@ theorem callContext_holds {stable : Nat → String → Bool} {eff : Effect} {t :
   StepRelation.join_holds (callRelation_holds fun _ hF => CallEffects.Effect.callPost_ensures hF hq) (growth_holds (callGrown_sound hk0 hok hρ hq hstable))
 
 open HeapKnowledge in
+/-- Pre-built query form of `callKept`: callers bind `q` and `F` once outside
+composition loops so Lean's arity flattening does not rebuild `SepIndex` per term. -/
+def callKeptQ (stable : Nat → String → Bool) (q : Footprints.SepQuery) (F : Footprints.Footprint) (u : Term) : Option Term :=
+  if Footprints.respects q (u.support (.ofFirst stable) .keep) F then some (u.mapM' (· + 1)) else none
+
+open HeapKnowledge in
+/-- Pre-built query form of `callGrown`. -/
+def callGrownQ (stable : Nat → String → Bool) (q : Footprints.SepQuery) (F : Footprints.Footprint) (u : Term) : Option Term :=
+  if Footprints.respects q (u.support (.ofFirst stable) .grow) F then some (u.mapM' (· + 1)) else none
+
+open HeapKnowledge in
 /-- **Rule Entry's premises at a call** stating a two-state postcondition:
 `old(Σ)` the entry's unconditional linear facts, the terms its frame keeps
 (`callKept`, the note's Frame), and the relation of its postcondition and
 of the terms its frame grows (`callContext`). -/
 def callEntry (stable : Nat → String → Bool) (eff : Effect) (t : Tm) (k0 : Knowledge) : Entry :=
-  ⟨callKept stable eff t k0, IndexWrites.unconditionalLinear k0.indices, callContext stable eff t k0⟩
+  let q := Footprints.knowledgeQuery k0
+  let F := callerFrame eff t
+  let pre := IndexWrites.unconditionalLinear k0.indices
+  ⟨callKeptQ stable q F, pre, (callRelation eff t).join (growth (callGrownQ stable q F) pre)⟩
 
 open HeapKnowledge in
 /-- Rule Entry's premises hold at a call (proved): the entry's facts hold

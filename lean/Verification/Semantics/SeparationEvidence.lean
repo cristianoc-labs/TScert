@@ -956,43 +956,101 @@ private theorem slotsOfIdx_mem_iff (ls : HeapLinks.Links) (z : Nat) (p : List St
   · rintro ⟨v, hv, hy⟩; exact ⟨v, (pathViewsIdx_mem_iff ls p z v).mp hv, hy⟩
   · rintro ⟨v, hv, hy⟩; exact ⟨v, (pathViewsIdx_mem_iff ls p z v).mpr hv, hy⟩
 
-/-- Multi-field pre-indexed separation evidence built once per `SepEvidence.query`. -/
+/-- Hash-indexed pair set for `spines`, `arrays`, and `elemSpines` facts in `SepIndex`. -/
+def sitePairSet (pairs : List (List (Nat × List String) × List (Nat × List String))) :
+    Std.HashSet ((Nat × List String) × (Nat × List String)) :=
+  Std.HashSet.ofList (pairs.flatMap fun (va, vb) => va.flatMap fun a => vb.map fun b => (a, b))
+
+/-- `O(1)`-per-view-pair lookup matching `pairs.any (fun (va, vb) => sameSiteIdx am vx va && sameSiteIdx am vy vb)`. -/
+def hasSitePair (am : Std.HashMap Nat (List Nat))
+    (set : Std.HashSet ((Nat × List String) × (Nat × List String)))
+    (vx vy : List (Nat × List String)) : Bool :=
+  if set.isEmpty then false else
+  vx.any fun x =>
+    let ax := HeapLinks.aliasesOf am x.1
+    vy.any fun y =>
+      let ay := HeapLinks.aliasesOf am y.1
+      ax.any fun a1 => ay.any fun b1 => set.contains ((a1, x.2), (b1, y.2))
+
+private theorem hasSitePair_eq (am : Std.HashMap Nat (List Nat))
+    (pairs : List (List (Nat × List String) × List (Nat × List String)))
+    (vx vy : List (Nat × List String)) :
+    hasSitePair am (sitePairSet pairs) vx vy =
+      pairs.any fun (va, vb) => sameSiteIdx am vx va && sameSiteIdx am vy vb := by
+  apply Bool.eq_iff_iff.mpr
+  unfold hasSitePair
+  constructor
+  · intro h
+    split at h
+    · cases h
+    · simp only [List.any_eq_true, sitePairSet, Std.HashSet.contains_ofList, List.contains_iff_mem,
+        List.mem_flatMap, List.mem_map] at h
+      obtain ⟨x, hx, y, hy, a1, ha1, b1, hb1, ⟨va, vb⟩, hp, a, ha, b, hb, heq⟩ := h
+      simp only [Prod.mk.injEq] at heq
+      obtain ⟨rfl, rfl⟩ := heq
+      refine List.any_eq_true.mpr ⟨(va, vb), hp, ?_⟩
+      simp only [Bool.and_eq_true, sameSiteIdx, List.any_eq_true, beq_iff_eq, List.contains_iff_mem]
+      exact ⟨⟨x, hx, (a1, x.2), ha, rfl, ha1⟩, ⟨y, hy, (b1, y.2), hb, rfl, hb1⟩⟩
+  · intro h
+    simp only [List.any_eq_true, Bool.and_eq_true, sameSiteIdx, beq_iff_eq, List.contains_iff_mem] at h
+    obtain ⟨⟨va, vb⟩, hp, ⟨x, hx, a, ha, hpx, ha1⟩, ⟨y, hy, b, hb, hpy, hb1⟩⟩ := h
+    have hmem : ((a.1, x.2), (b.1, y.2)) ∈ (sitePairSet pairs) := by
+      simp only [sitePairSet, Std.HashSet.mem_ofList, List.contains_iff_mem, List.mem_flatMap, List.mem_map]
+      refine ⟨(va, vb), hp, a, ha, b, hb, ?_⟩
+      cases a; cases b; simp_all
+    have hne : (sitePairSet pairs).isEmpty = false := by
+      cases hem : (sitePairSet pairs).isEmpty with
+      | false => rfl
+      | true => exact absurd hmem (Std.HashSet.isEmpty_iff_forall_not_mem.mp hem _)
+    simp only [hne, Bool.false_eq_true, ↓reduceIte, List.any_eq_true]
+    exact ⟨x, hx, y, hy, a.1, ha1, b.1, hb1, Std.HashSet.mem_iff_contains.mp hmem⟩
+
+/-- Multi-field pre-indexed separation evidence built lazily per `SepEvidence.query`:
+each category's hash table is constructed on first query reaching that category. -/
 structure SepIndex where
   aliases : Std.HashMap Nat (List Nat)
   reads : Std.HashMap (Nat × String) (List Nat)
-  spines : List (List (Nat × List String) × List (Nat × List String))
-  arrays : List (List (Nat × List String) × List (Nat × List String))
-  elemSpines : List (List (Nat × List String) × List (Nat × List String))
-  locs : Std.HashMap PropKey (List (Nat × Option (List PropKey) × Nat))
+  hasSpines : Bool
+  spines : Thunk (Std.HashSet ((Nat × List String) × (Nat × List String)))
+  hasArrays : Bool
+  arrays : Thunk (Std.HashSet ((Nat × List String) × (Nat × List String)))
+  hasElemSpines : Bool
+  elemSpines : Thunk (Std.HashSet ((Nat × List String) × (Nat × List String)))
+  hasLocs : Bool
+  locs : Thunk (Std.HashMap (PropKey × Nat × Nat) (List (Option (List PropKey))))
 
 def SepIndex.ofEvidence (E : SepEvidence) : SepIndex :=
   let aliases := HeapLinks.aliasesMap E.links
   let reads := pathViewsReads E.links
-  let spines := E.facts.filterMap fun
+  let hasSpines := E.facts.any fun | .spines .. => true | _ => false
+  let spines := Thunk.mk fun _ => sitePairSet (E.facts.filterMap fun
     | .spines a b => some (pathViewsIdx aliases reads a.1 a.2, pathViewsIdx aliases reads b.1 b.2)
-    | _ => none
-  let arrays := E.facts.filterMap fun
+    | _ => none)
+  let hasArrays := E.facts.any fun | .arrays .. => true | _ => false
+  let arrays := Thunk.mk fun _ => sitePairSet (E.facts.filterMap fun
     | .arrays a b => some (pathViewsIdx aliases reads a.1 a.2, pathViewsIdx aliases reads b.1 b.2)
-    | _ => none
-  let elemSpines := E.facts.filterMap fun
+    | _ => none)
+  let hasElemSpines := E.facts.any fun | .elemSpines .. => true | _ => false
+  let elemSpines := Thunk.mk fun _ => sitePairSet (E.facts.filterMap fun
     | .elemSpines a b => some (pathViewsIdx aliases reads a.1 a.2, pathViewsIdx aliases reads b.1 b.2)
-    | _ => none
-  let locs : Std.HashMap PropKey (List (Nat × Option (List PropKey) × Nat)) :=
-    E.facts.foldl (fun m f => match f with
-      | .locs x F y g => m.insert g ((x, F, y) :: m.getD g [])
+    | _ => none)
+  let hasLocs := E.facts.any fun | .locs .. => true | _ => false
+  let locs : Thunk (Std.HashMap (PropKey × Nat × Nat) (List (Option (List PropKey)))) :=
+    Thunk.mk fun _ => E.facts.foldl (fun m f => match f with
+      | .locs x F y g => m.insert (g, x, y) (F :: m.getD (g, x, y) [])
       | _ => m) {}
-  { aliases, reads, spines, arrays, elemSpines, locs }
+  { aliases, reads, hasSpines, spines, hasArrays, arrays, hasElemSpines, elemSpines, hasLocs, locs }
 
-private theorem SepIndex_locs_mem (facts : List SepFact) (g : PropKey) (e : Nat × Option (List PropKey) × Nat) :
-    e ∈ (facts.foldl (fun (m : Std.HashMap PropKey (List (Nat × Option (List PropKey) × Nat))) f => match f with
-      | .locs x F y g' => m.insert g' ((x, F, y) :: m.getD g' [])
-      | _ => m) {}).getD g [] ↔
-      SepFact.locs e.1 e.2.1 e.2.2 g ∈ facts := by
-  have hgo : ∀ (xs : List SepFact) (m : Std.HashMap PropKey (List (Nat × Option (List PropKey) × Nat))),
-      e ∈ (xs.foldl (fun m f => match f with
-        | .locs x F y g' => m.insert g' ((x, F, y) :: m.getD g' [])
-        | _ => m) m).getD g [] ↔
-      SepFact.locs e.1 e.2.1 e.2.2 g ∈ xs ∨ e ∈ m.getD g [] := by
+private theorem SepIndex_locs_mem (facts : List SepFact) (g : PropKey) (x y : Nat) (F : Option (List PropKey)) :
+    F ∈ (facts.foldl (fun (m : Std.HashMap (PropKey × Nat × Nat) (List (Option (List PropKey)))) f => match f with
+      | .locs x' F' y' g' => m.insert (g', x', y') (F' :: m.getD (g', x', y') [])
+      | _ => m) {}).getD (g, x, y) [] ↔
+      SepFact.locs x F y g ∈ facts := by
+  have hgo : ∀ (xs : List SepFact) (m : Std.HashMap (PropKey × Nat × Nat) (List (Option (List PropKey)))),
+      F ∈ (xs.foldl (fun m f => match f with
+        | .locs x' F' y' g' => m.insert (g', x', y') (F' :: m.getD (g', x', y') [])
+        | _ => m) m).getD (g, x, y) [] ↔
+      SepFact.locs x F y g ∈ xs ∨ F ∈ m.getD (g, x, y) [] := by
     intro xs
     induction xs with
     | nil => intro m; simp
@@ -1003,15 +1061,15 @@ private theorem SepIndex_locs_mem (facts : List SepFact) (g : PropKey) (e : Nat 
       cases f with
       | spines _ _ | arrays _ _ | elemSpines _ _ =>
         simp
-      | locs x F y g' =>
+      | locs x' F' y' g' =>
         dsimp only
         rw [Std.HashMap.getD_insert]
-        by_cases hg : g' == g
-        · simp only [hg, ↓reduceIte, List.mem_cons]
-          have hge : g' = g := beq_iff_eq.mp hg
-          subst hge
-          rcases e with ⟨e1, e2, e3⟩
-          simp only [Prod.mk.injEq, SepFact.locs.injEq, and_true]
+        by_cases hk : (g', x', y') == (g, x, y)
+        · simp only [hk, ↓reduceIte, List.mem_cons]
+          have hke : (g', x', y') = (g, x, y) := beq_iff_eq.mp hk
+          simp only [Prod.mk.injEq] at hke
+          obtain ⟨rfl, rfl, rfl⟩ := hke
+          simp only [SepFact.locs.injEq, true_and, and_true]
           constructor
           · rintro (h | (h | h))
             · exact .inl (.inr h)
@@ -1021,8 +1079,8 @@ private theorem SepIndex_locs_mem (facts : List SepFact) (g : PropKey) (e : Nat 
             · exact .inr (.inl h)
             · exact .inl h
             · exact .inr (.inr h)
-        · simp only [hg, Bool.false_eq_true, ↓reduceIte]
-          have hne : g ≠ g' := fun h => hg (beq_iff_eq.mpr h.symm)
+        · simp only [hk]
+          have hne : (g, x, y) ≠ (g', x', y') := fun h => hk (beq_iff_eq.mpr h.symm)
           constructor
           · rintro (h | h)
             · exact .inl (.inr h)
@@ -1067,7 +1125,7 @@ private theorem SepIndex.fresh_eq (E : SepEvidence) (r s : Region) :
           exact ⟨x, (slotsOfIdx_mem_iff E.links sx.1 sx.2 x).mpr hx, y, (slotsOfIdx_mem_iff E.links sy.1 sy.2 y).mpr hy, h⟩
 
 def SepIndex.byFacts (idx : SepIndex) (r s : Region) : Bool :=
-  (if idx.spines.isEmpty then false else
+  (if !idx.hasSpines then false else
     let pair? : Option ((Nat × List String) × (Nat × List String)) :=
       match spineSite r, spineSite s with
       | some x, some y => some (x, y)
@@ -1078,42 +1136,55 @@ def SepIndex.byFacts (idx : SepIndex) (r s : Region) : Bool :=
     | some (x, y) =>
       let vx := pathViewsIdx idx.aliases idx.reads x.1 x.2
       let vy := pathViewsIdx idx.aliases idx.reads y.1 y.2
-      idx.spines.any fun (va, vb) => sameSiteIdx idx.aliases vx va && sameSiteIdx idx.aliases vy vb
+      hasSitePair idx.aliases idx.spines.get vx vy
     | none => false) ||
-  (if idx.arrays.isEmpty then false else
+  (if !idx.hasArrays then false else
     match arraySite r, arraySite s with
     | some x, some y =>
       let vx := pathViewsIdx idx.aliases idx.reads x.1 x.2
       let vy := pathViewsIdx idx.aliases idx.reads y.1 y.2
-      idx.arrays.any fun (va, vb) => sameSiteIdx idx.aliases vx va && sameSiteIdx idx.aliases vy vb
+      hasSitePair idx.aliases idx.arrays.get vx vy
     | _, _ => false) ||
-  (if idx.elemSpines.isEmpty then false else
+  (if !idx.hasElemSpines then false else
     match spineSite r, s with
     | some x, .elemSpines y q =>
       let vx := pathViewsIdx idx.aliases idx.reads x.1 x.2
       let vy := pathViewsIdx idx.aliases idx.reads y q
-      idx.elemSpines.any fun (va, vb) => sameSiteIdx idx.aliases vx va && sameSiteIdx idx.aliases vy vb
+      hasSitePair idx.aliases idx.elemSpines.get vx vy
     | _, _ => false) ||
-  (match fieldSite r, fieldSite s with
+  (if !idx.hasLocs then false else
+    match fieldSite r, fieldSite s with
     | some (sx, o), some (sy, some g') =>
-      let entries := idx.locs.getD g' []
-      if entries.isEmpty then false else
       let xs := slotsOfIdx idx.aliases idx.reads sx.1 sx.2
       let ys := slotsOfIdx idx.aliases idx.reads sy.1 sy.2
-      entries.any fun (x, F, y) =>
-        xs.contains x && (match o with | some k => HeapSeparation.covers F k | none => F.isNone) && ys.contains y
+      let lm := idx.locs.get
+      xs.any fun x => ys.any fun y =>
+        (lm.getD (g', x, y) []).any fun F =>
+          match o with | some k => HeapSeparation.covers F k | none => F.isNone
     | _, _ => false)
 
 private theorem SepIndex.byFacts_eq (E : SepEvidence) (r s : Region) :
     (SepIndex.ofEvidence E).byFacts r s = E.facts.any (E.byFact r s ·) := by
   apply Bool.eq_iff_iff.mpr
   let idx := SepIndex.ofEvidence E
-  have hes : (if idx.elemSpines.isEmpty then false else
+  let spinesL := E.facts.filterMap fun
+    | .spines a b => some (pathViewsIdx idx.aliases idx.reads a.1 a.2, pathViewsIdx idx.aliases idx.reads b.1 b.2)
+    | _ => none
+  let arraysL := E.facts.filterMap fun
+    | .arrays a b => some (pathViewsIdx idx.aliases idx.reads a.1 a.2, pathViewsIdx idx.aliases idx.reads b.1 b.2)
+    | _ => none
+  let elemSpinesL := E.facts.filterMap fun
+    | .elemSpines a b => some (pathViewsIdx idx.aliases idx.reads a.1 a.2, pathViewsIdx idx.aliases idx.reads b.1 b.2)
+    | _ => none
+  have hspSet : idx.spines.get = sitePairSet spinesL := rfl
+  have harSet : idx.arrays.get = sitePairSet arraysL := rfl
+  have hesSet : idx.elemSpines.get = sitePairSet elemSpinesL := rfl
+  have hes : (if !idx.hasElemSpines then false else
       match spineSite r, s with
       | some x, .elemSpines y q =>
         let vx := pathViewsIdx idx.aliases idx.reads x.1 x.2
         let vy := pathViewsIdx idx.aliases idx.reads y q
-        idx.elemSpines.any fun (va, vb) => sameSiteIdx idx.aliases vx va && sameSiteIdx idx.aliases vy vb
+        hasSitePair idx.aliases idx.elemSpines.get vx vy
       | _, _ => false) = true ↔ ∃ a b, SepFact.elemSpines a b ∈ E.facts ∧ E.byFact r s (.elemSpines a b) = true := by
     constructor
     · intro h
@@ -1121,6 +1192,7 @@ private theorem SepIndex.byFacts_eq (E : SepEvidence) (r s : Region) :
       · cases h
       · split at h
         · rename_i x y q hx
+          rw [hesSet, hasSitePair_eq] at h
           obtain ⟨⟨va, vb⟩, hmem, hss⟩ := List.any_eq_true.mp h
           obtain ⟨f, hf, hfm⟩ := List.mem_filterMap.mp hmem
           cases f with
@@ -1133,18 +1205,18 @@ private theorem SepIndex.byFacts_eq (E : SepEvidence) (r s : Region) :
           | spines _ _ | arrays _ _ | locs _ _ _ _ => simp at hfm
         · cases h
     · rintro ⟨a, b, hf, hb⟩
-      have hmem : (pathViewsIdx idx.aliases idx.reads a.1 a.2, pathViewsIdx idx.aliases idx.reads b.1 b.2) ∈ idx.elemSpines :=
+      have hhas : idx.hasElemSpines = true := List.any_eq_true.mpr ⟨.elemSpines a b, hf, rfl⟩
+      have hmem : (pathViewsIdx idx.aliases idx.reads a.1 a.2, pathViewsIdx idx.aliases idx.reads b.1 b.2) ∈ elemSpinesL :=
         List.mem_filterMap.mpr ⟨.elemSpines a b, hf, rfl⟩
-      have hne : idx.elemSpines.isEmpty = false := by cases h : idx.elemSpines with | nil => rw [h] at hmem; cases hmem | cons _ _ => rfl
-      simp only [hne, Bool.false_eq_true, ↓reduceIte]
       simp only [SepEvidence.byFact] at hb
       split at hb
       · rename_i x y q hx
-        simp only [hx]
+        simp only [hhas, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hx]
+        rw [hesSet, hasSitePair_eq]
         refine List.any_eq_true.mpr ⟨_, hmem, ?_⟩
         simpa [idx, SepIndex.ofEvidence, sameSiteIdx_eq E.links (pathViewsIdx_mem_iff E.links _ _) (pathViewsIdx_mem_iff E.links _ _)] using hb
       · cases hb
-  have hsp : (if idx.spines.isEmpty then false else
+  have hsp : (if !idx.hasSpines then false else
       match (match spineSite r, spineSite s with
         | some x, some y => some (x, y)
         | some x, none => (selectedSpineSite s).map (x, ·)
@@ -1153,7 +1225,7 @@ private theorem SepIndex.byFacts_eq (E : SepEvidence) (r s : Region) :
       | some (x, y) =>
         let vx := pathViewsIdx idx.aliases idx.reads x.1 x.2
         let vy := pathViewsIdx idx.aliases idx.reads y.1 y.2
-        idx.spines.any fun (va, vb) => sameSiteIdx idx.aliases vx va && sameSiteIdx idx.aliases vy vb
+        hasSitePair idx.aliases idx.spines.get vx vy
       | none => false) = true ↔ ∃ a b, SepFact.spines a b ∈ E.facts ∧ E.byFact r s (.spines a b) = true := by
     have hmatch : ∀ a b,
         (match (match spineSite r, spineSite s with
@@ -1178,6 +1250,7 @@ private theorem SepIndex.byFacts_eq (E : SepEvidence) (r s : Region) :
       · cases h
       · split at h
         · rename_i x y hpair
+          rw [hspSet, hasSitePair_eq] at h
           obtain ⟨⟨va, vb⟩, hmem, hss⟩ := List.any_eq_true.mp h
           obtain ⟨f, hf, hfm⟩ := List.mem_filterMap.mp hmem
           cases f with
@@ -1190,20 +1263,21 @@ private theorem SepIndex.byFacts_eq (E : SepEvidence) (r s : Region) :
           | arrays _ _ | elemSpines _ _ | locs _ _ _ _ => simp at hfm
         · cases h
     · rintro ⟨a, b, hf, hb⟩
-      have hmem : (pathViewsIdx idx.aliases idx.reads a.1 a.2, pathViewsIdx idx.aliases idx.reads b.1 b.2) ∈ idx.spines :=
+      have hhas : idx.hasSpines = true := List.any_eq_true.mpr ⟨.spines a b, hf, rfl⟩
+      have hmem : (pathViewsIdx idx.aliases idx.reads a.1 a.2, pathViewsIdx idx.aliases idx.reads b.1 b.2) ∈ spinesL :=
         List.mem_filterMap.mpr ⟨.spines a b, hf, rfl⟩
-      have hne : idx.spines.isEmpty = false := by cases h : idx.spines with | nil => rw [h] at hmem; cases hmem | cons _ _ => rfl
-      simp only [hne, Bool.false_eq_true, ↓reduceIte]
       rw [← hmatch a b] at hb
       split at hb
-      · exact List.any_eq_true.mpr ⟨_, hmem, hb⟩
+      · simp only [hhas, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+        rw [hspSet, hasSitePair_eq]
+        exact List.any_eq_true.mpr ⟨_, hmem, hb⟩
       · cases hb
-  have harr : (if idx.arrays.isEmpty then false else
+  have harr : (if !idx.hasArrays then false else
       match arraySite r, arraySite s with
       | some x, some y =>
         let vx := pathViewsIdx idx.aliases idx.reads x.1 x.2
         let vy := pathViewsIdx idx.aliases idx.reads y.1 y.2
-        idx.arrays.any fun (va, vb) => sameSiteIdx idx.aliases vx va && sameSiteIdx idx.aliases vy vb
+        hasSitePair idx.aliases idx.arrays.get vx vy
       | _, _ => false) = true ↔ ∃ a b, SepFact.arrays a b ∈ E.facts ∧ E.byFact r s (.arrays a b) = true := by
     constructor
     · intro h
@@ -1211,6 +1285,7 @@ private theorem SepIndex.byFacts_eq (E : SepEvidence) (r s : Region) :
       · cases h
       · split at h
         · rename_i x y hx hy
+          rw [harSet, hasSitePair_eq] at h
           obtain ⟨⟨va, vb⟩, hmem, hss⟩ := List.any_eq_true.mp h
           obtain ⟨f, hf, hfm⟩ := List.mem_filterMap.mp hmem
           cases f with
@@ -1223,55 +1298,52 @@ private theorem SepIndex.byFacts_eq (E : SepEvidence) (r s : Region) :
           | spines _ _ | elemSpines _ _ | locs _ _ _ _ => simp at hfm
         · cases h
     · rintro ⟨a, b, hf, hb⟩
-      have hmem : (pathViewsIdx idx.aliases idx.reads a.1 a.2, pathViewsIdx idx.aliases idx.reads b.1 b.2) ∈ idx.arrays :=
+      have hhas : idx.hasArrays = true := List.any_eq_true.mpr ⟨.arrays a b, hf, rfl⟩
+      have hmem : (pathViewsIdx idx.aliases idx.reads a.1 a.2, pathViewsIdx idx.aliases idx.reads b.1 b.2) ∈ arraysL :=
         List.mem_filterMap.mpr ⟨.arrays a b, hf, rfl⟩
-      have hne : idx.arrays.isEmpty = false := by cases h : idx.arrays with | nil => rw [h] at hmem; cases hmem | cons _ _ => rfl
-      simp only [hne, Bool.false_eq_true, ↓reduceIte]
       simp only [SepEvidence.byFact] at hb
       split at hb
       · rename_i x y hx hy
-        simp only [hx, hy]
+        simp only [hhas, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hx, hy]
+        rw [harSet, hasSitePair_eq]
         refine List.any_eq_true.mpr ⟨_, hmem, ?_⟩
         simpa [idx, SepIndex.ofEvidence, sameSiteIdx_eq E.links (pathViewsIdx_mem_iff E.links _ _) (pathViewsIdx_mem_iff E.links _ _)] using hb
       · cases hb
-  have hloc : (match fieldSite r, fieldSite s with
+  have hloc : (if !idx.hasLocs then false else
+      match fieldSite r, fieldSite s with
       | some (sx, o), some (sy, some g') =>
-        let entries := idx.locs.getD g' []
-        if entries.isEmpty then false else
         let xs := slotsOfIdx idx.aliases idx.reads sx.1 sx.2
         let ys := slotsOfIdx idx.aliases idx.reads sy.1 sy.2
-        entries.any fun (x, F, y) =>
-          xs.contains x && (match o with | some k => HeapSeparation.covers F k | none => F.isNone) && ys.contains y
+        let lm := idx.locs.get
+        xs.any fun x => ys.any fun y =>
+          (lm.getD (g', x, y) []).any fun F =>
+            match o with | some k => HeapSeparation.covers F k | none => F.isNone
       | _, _ => false) = true ↔ ∃ x F y g, SepFact.locs x F y g ∈ E.facts ∧ E.byFact r s (.locs x F y g) = true := by
     constructor
     · intro h
       split at h
-      · rename_i sx o sy g' hx hy
-        dsimp only at h
-        split at h
-        · cases h
-        · obtain ⟨⟨x, F, y⟩, hmem, hb⟩ := List.any_eq_true.mp h
-          have hf : SepFact.locs x F y g' ∈ E.facts := (SepIndex_locs_mem E.facts g' (x, F, y)).mp hmem
-          refine ⟨x, F, y, g', hf, ?_⟩
-          simp only [SepEvidence.byFact, hx, hy, beq_self_eq_true, Bool.and_true]
-          simp only [Bool.and_eq_true, List.contains_iff_mem] at hb ⊢
-          exact ⟨⟨(slotsOfIdx_mem_iff E.links sx.1 sx.2 x).mp hb.1.1, hb.1.2⟩,
-            (slotsOfIdx_mem_iff E.links sy.1 sy.2 y).mp hb.2⟩
       · cases h
+      · split at h
+        · rename_i sx o sy g' hx hy
+          simp only [List.any_eq_true] at h
+          obtain ⟨x, hx', y, hy', F, hmem, hcov⟩ := h
+          have hf : SepFact.locs x F y g' ∈ E.facts := (SepIndex_locs_mem E.facts g' x y F).mp hmem
+          refine ⟨x, F, y, g', hf, ?_⟩
+          simp only [SepEvidence.byFact, hx, hy, beq_self_eq_true, Bool.and_true, Bool.and_eq_true, List.contains_iff_mem]
+          exact ⟨⟨(slotsOfIdx_mem_iff E.links sx.1 sx.2 x).mp hx', hcov⟩,
+            (slotsOfIdx_mem_iff E.links sy.1 sy.2 y).mp hy'⟩
+        · cases h
     · rintro ⟨x, F, y, g, hf, hb⟩
+      have hhas : idx.hasLocs = true := List.any_eq_true.mpr ⟨.locs x F y g, hf, rfl⟩
       simp only [SepEvidence.byFact] at hb
       split at hb
       · rename_i sx o sy g' hx hy
         simp only [Bool.and_eq_true, List.contains_iff_mem, beq_iff_eq] at hb
         obtain ⟨⟨⟨hxs, hcov⟩, hys⟩, rfl⟩ := hb
-        have hmem : (x, F, y) ∈ idx.locs.getD g' [] := (SepIndex_locs_mem E.facts g' (x, F, y)).mpr hf
-        have hne2 : (idx.locs.getD g' []).isEmpty = false := by
-          cases h : idx.locs.getD g' [] with | nil => rw [h] at hmem; cases hmem | cons _ _ => rfl
-        simp only [hx, hy, hne2, Bool.false_eq_true, ↓reduceIte]
-        refine List.any_eq_true.mpr ⟨(x, F, y), hmem, ?_⟩
-        simp only [Bool.and_eq_true, List.contains_iff_mem]
-        exact ⟨⟨(slotsOfIdx_mem_iff E.links sx.1 sx.2 x).mpr hxs, hcov⟩,
-          (slotsOfIdx_mem_iff E.links sy.1 sy.2 y).mpr hys⟩
+        have hmem : F ∈ idx.locs.get.getD (g', x, y) [] := (SepIndex_locs_mem E.facts g' x y F).mpr hf
+        simp only [hhas, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hx, hy, List.any_eq_true]
+        exact ⟨x, (slotsOfIdx_mem_iff E.links sx.1 sx.2 x).mpr hxs,
+          y, (slotsOfIdx_mem_iff E.links sy.1 sy.2 y).mpr hys, F, hmem, hcov⟩
       · cases hb
   change idx.byFacts r s = true ↔ E.facts.any (E.byFact r s ·) = true
   unfold SepIndex.byFacts
@@ -1291,18 +1363,20 @@ private theorem SepIndex.byFacts_eq (E : SepEvidence) (r s : Region) :
     | locs x F y g => exact .inr (hloc.mpr ⟨x, F, y, g, hf, hb⟩)
 
 def SepEvidence.queryFast (E : SepEvidence) : SepQuery :=
-  let idx := SepIndex.ofEvidence E
+  let idx := Thunk.mk fun _ => SepIndex.ofEvidence E
   ⟨fun r s =>
     (((E.bound r).inter (E.bound s)).isEmpty || r.keysApart s) ||
-    idx.fresh E r s || idx.fresh E s r ||
-    idx.byFacts r s || idx.byFacts s r⟩
+    let i := idx.get
+    i.fresh E r s || i.fresh E s r ||
+    i.byFacts r s || i.byFacts s r⟩
 
 @[csimp] theorem SepEvidence.query_eq_fast : @SepEvidence.query = @SepEvidence.queryFast := by
   funext E
   simp only [SepEvidence.query, SepEvidence.queryFast]
   congr 1
   funext r s
-  simp only [SepIndex.fresh_eq, SepIndex.byFacts_eq]
+  have hget : (Thunk.mk fun _ => SepIndex.ofEvidence E).get = SepIndex.ofEvidence E := rfl
+  simp only [hget, SepIndex.fresh_eq, SepIndex.byFacts_eq]
   have hany : (E.facts.any fun f => E.byFact r s f || E.byFact s r f) =
       (E.facts.any (E.byFact r s ·) || E.facts.any (E.byFact s r ·)) := by
     induction E.facts with
