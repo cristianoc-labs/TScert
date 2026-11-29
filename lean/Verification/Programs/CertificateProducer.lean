@@ -1131,13 +1131,18 @@ came from a different context. No execution budget is inspected. -/
     | .arrLit inits =>
       let flags := inits.map fun a => match a with | .spread _ => true | _ => false
       if flags.any id then
-        return (A :: pool).findSearch? fun L => do
+        let direct := (A :: pool).findSearch? fun L => do
           let [.list ⟨[], [], some E, _, _⟩ []] := expand G L | none
           let es ← inits.mapM fun a => match a with
             | .spread src => pool.findSearch? fun S =>
                 if decide (SpreadsInto G S E) then recur Γ src S else none
             | a => recur Γ a E
           coerce G images aliases (.node ⟨Γ,t,L⟩ (.arrParts E flags) es) A
+        return direct.orElse fun _ =>
+          inits.findSearch? fun a => match a with
+            | .spread (.readAt _ receiver) => splitReceiver receiver
+            | .spread receiver => splitReceiver receiver
+            | _ => none
       -- Without a spread, the claimed type, or a pool type, names the tuple;
       -- each initializer is typed at its position's contract.
       return (A :: pool).findSearch? fun L => do

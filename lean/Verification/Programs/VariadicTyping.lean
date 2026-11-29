@@ -250,10 +250,11 @@ def RestSpine (G : NormalGraph ι) (S P : Ty ι) : Prop :=
       T.operands.all (tyIn G .source) = true
   | _, _ => False
 
-/-- A spine type whose elements a spread passes at `E`. -/
+/-- A spine type whose every arm is a list whose elements a spread passes at `E`. -/
 def SpreadsInto (G : NormalGraph ι) (S E : Ty ι) : Prop :=
-  match expand G S with
-  | [.list T []] =>
+  G.plainTy S = true ∧
+  ∀ c ∈ expand G S, match c with
+  | .list T [] =>
       (∀ A ∈ T.required ++ T.optional ++ T.rest.toList, ∀ i ∈ A, i ∈ E) ∧
       (T.presence ≠ .sparse ∨ ∃ i ∈ E, Represents G [i] .undef)
   | _ => False
@@ -262,7 +263,19 @@ instance [DecidableEq ι] (G : NormalGraph ι) (S P : Ty ι) : Decidable (RestSp
   unfold RestSpine; split <;> (try dsimp only [Represents]) <;> infer_instance
 
 instance [DecidableEq ι] (G : NormalGraph ι) (S E : Ty ι) : Decidable (SpreadsInto G S E) := by
-  unfold SpreadsInto; split <;> (try dsimp only [Represents]) <;> infer_instance
+  unfold SpreadsInto
+  have : ∀ c : Clause (Ty ι), Decidable (match c with
+    | .list T [] =>
+        (∀ A ∈ T.required ++ T.optional ++ T.rest.toList, ∀ i ∈ A, i ∈ E) ∧
+        (T.presence ≠ .sparse ∨ ∃ i ∈ E, Represents G [i] .undef)
+    | _ => False) := fun c => by
+      cases c with
+      | list T rest =>
+        cases rest with
+        | nil => dsimp only [Represents]; infer_instance
+        | cons _ _ => exact isFalse id
+      | _ => exact isFalse id
+  infer_instance
 
 /-- An actual as a call writes it: itself, or a spread of it. -/
 def spreadTerm (p : Bool × Tm) : Tm := if p.1 then .spread p.2 else p.2
@@ -297,24 +310,30 @@ theorem undef_of_label {G : NormalGraph ι} {E : Ty ι} {i : ι} (hi : i ∈ E)
 
 theorem spreadsInto_sound {G : NormalGraph ι} {S E : Ty ι} (h : SpreadsInto G S E) :
     RestCalls.Spreads (meaning G S) (meaning G E) := by
-  unfold SpreadsInto at h
-  split at h
-  · rename_i T hS
-    have hl := RestCalls.listT_spreads (T := tupleFams (meaning G) T) (E := meaning G E)
-      (by
-        intro i A hA
-        rw [positionFam_tupleFams] at hA
-        obtain ⟨A', hA', rfl⟩ := Option.map_eq_some_iff.mp hA
-        rintro n W v ⟨k, hk, hv⟩
-        exact ⟨k, h.1 A' (positionTy_mem hA') k hk, hv⟩)
-      (by
-        intro hs j U
-        rcases h.2 with hd | ⟨i, hi, hr⟩
-        · simp [tupleFams] at hs; simp [hs] at hd
-        · exact undef_of_label hi hr j U)
-    intro n W heap v hh hv
-    exact hl n W heap v hh ((represents_raw hS n W v) hv).1
-  · exact h.elim
+  obtain ⟨hplain, hall⟩ := h
+  intro n W heap v hh hv
+  rw [expand_sem G S hplain] at hv
+  obtain ⟨c, hc, hcv⟩ := hv
+  have hcm := hall c hc
+  cases c with
+  | list T rest =>
+    cases rest with
+    | nil =>
+      have hl := RestCalls.listT_spreads (T := tupleFams (meaning G) T) (E := meaning G E)
+        (by
+          intro i A hA
+          rw [positionFam_tupleFams] at hA
+          obtain ⟨A', hA', rfl⟩ := Option.map_eq_some_iff.mp hA
+          rintro n' W' v' ⟨k, hk, hv'⟩
+          exact ⟨k, hcm.1 A' (positionTy_mem hA') k hk, hv'⟩)
+        (by
+          intro hs j U
+          rcases hcm.2 with hd | ⟨i, hi, hr⟩
+          · simp [tupleFams] at hs; simp [hs] at hd
+          · exact undef_of_label hi hr j U)
+      exact hl n W heap v hh hcv.1.1
+    | cons _ _ => exact hcm.elim
+  | _ => exact hcm.elim
 
 /-- A prefix covering a signature's first fixed positions, then its element
 past them: its first positions are the signature's, the rest the element. -/

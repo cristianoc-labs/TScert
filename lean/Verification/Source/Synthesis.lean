@@ -5300,11 +5300,18 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
     if let some (a0, _) := candidates.head? then
       let σ0 ← if c.binders.isEmpty then pure c.seed else
         bindFrom c.seed ((a0.receiver, c.receiver) :: (a0.arguments.zip As).filterMap fun (P, A) => A.map (P, ·))
+      let lambdaBinders0 := (args.zip a0.arguments).filterMap fun (x, P) => match x, P with
+        | .lambda .., [r] => if c.binders.contains r && (σ0.lookup r).isNone then some r else none
+        | _, _ => none
+      let fromActuals0 ← StateT.lift (methodBinders args a0.arguments As lambdaBinders0)
       for ((x, P), i) in (args.zip a0.arguments).zipIdx do
         if callback x then
+          let Pc := match P with
+            | [r] => if (σ0.lookup r).isNone then (((fromActuals0.lookup r).map (·.1)).getD (substitute σ0 P)) else substitute σ0 P
+            | _ => substitute σ0 P
           let w0 ← get
           modify fun w => { w with pending := c.binders.filter fun b => (σ0.lookup b).isNone }
-          let L ← walkLambda env x (widest (substitute σ0 P)) (ctx := some (substitute σ0 P))
+          let L ← walkLambda env x (widest Pc) (ctx := some Pc)
           set w0
           if let some L := L then walked := walked ++ [(i, L)]
   -- An object or array literal at a parameter the candidates state
@@ -5337,8 +5344,13 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
     if chosen.isSome || forceCallbacks then break
     let σa ← if c.binders.isEmpty then pure c.seed else
       bindFrom c.seed ((a.receiver, c.receiver) :: (a.arguments.zip As).filterMap fun (P, A) => A.map (P, ·))
-    if c.bounds.all (fun (b, B) => (σa.lookup b).all fun A => within Tw A (substitute σa B)) &&
-        (As.zip a.arguments).all (fun (A, D) => A.all fun A => within Tw A (substitute σa D)) then
+    let σa' ← if c.binders.isEmpty || walked.isEmpty then pure σa else
+      bindFrom σa (walked.filterMap fun (i, L) => (a.arguments[i]?).map (·, L)) (receiverFirst := false)
+        (uppers := uppersOf a)
+    let actualsOk (σ : List (Tree × Ty Tree)) : Bool :=
+      c.bounds.all (fun (b, B) => (σ.lookup b).all fun A => within Tw A (substitute σ B)) &&
+      (As.zip a.arguments).all (fun (A, D) => A.all fun A => within Tw A (substitute σ D))
+    if actualsOk σa then
       if fallback.isNone then fallback := some (a, r)
       -- (where none admits a callback, the first stating each callback's
       -- promise: the rows stating a guard's written promise first, the
@@ -5349,14 +5361,13 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
             let ps (X : Ty Tree) := (ProgramTyping.callSigs Gw X).map (·.effect.promise)
             (ps L).any (·.isSome) == (ps D).any (·.isSome) && (ps D).all ((ps L).contains ·)
           | none => false) then promised := some (a, r)
-      let σa ← if c.binders.isEmpty then pure σa else
-        bindFrom σa (walked.filterMap fun (i, L) => (a.arguments[i]?).map (·, L)) (receiverFirst := false)
-          (uppers := uppersOf a)
+    if actualsOk σa' then
+      if fallback.isNone then fallback := some (a, r)
       -- With every binder it mentions the actuals and callbacks give bound.
       let bound := walked.isEmpty || c.binders.all fun b =>
-        hidden.contains b || !mentioned a b || (σa.lookup b).isSome
+        hidden.contains b || !mentioned a b || (σa'.lookup b).isSome
       if bound && walked.all fun (i, L) => match a.arguments[i]? with
-          | some D => within Tw L (substitute σa D)
+          | some D => within Tw L (substitute σa' D)
           | none => false then chosen := some (a, r)
   chosen := chosen <|> promised <|> fallback
   let some (a, rest) := chosen <|> candidates.head?
