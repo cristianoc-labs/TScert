@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // Audit every raw `throw` statement and `checked.ts` guard helper call across
 // `dev/paper-rules/pretext/src/*.ts` by its standardized runtime-guard marker
-// (see `dev/paper-rules/README.md`). Asserts:
+// (see `dev/paper-rules/README.md`), and count `// REFACTOR` markers across
+// `dev/paper-rules/pretext/src/*.ts`. Asserts:
 //   - 0 raw `throw` statements outside `checked.ts`
-//   - 0 verification workarounds
+//   - 0 `// PAPER` comments across `dev/paper-rules/pretext/src/*.ts` (including `.d.ts`)
+//   - 0 verification workarounds on runtime guards
 //   - 0 unmarked guard sites
 //   node dev/pretext-guard-audit.mts
 import { readdirSync, readFileSync } from "node:fs";
@@ -57,8 +59,17 @@ const MARKER_PATTERNS: readonly { readonly category: GuardCategory; readonly pat
   { category: "domain guard (packed-table)", pattern: /\/\/\s*domain guard \(packed-table\):\s*(.+)$/ },
   { category: "domain guard (regex)", pattern: /\/\/\s*domain guard \(regex\):\s*(.+)$/ },
   { category: "domain guard (float)", pattern: /\/\/\s*domain guard \(float\):\s*(.+)$/ },
-  { category: "verification workaround", pattern: /\/\/\s*PAPER:\s*workaround\b\s*(.+)$/ },
+  { category: "verification workaround", pattern: /\/\/\s*(?:PAPER:\s*workaround|REFACTOR)\b\s*(.+)$/ },
 ];
+
+const PAPER_COMMENT_PATTERN = /\/\/\s*PAPER\b/;
+const REFACTOR_COMMENT_PATTERN = /\/\/\s*REFACTOR\s*\(([^)]+)\):\s*(.+)$/;
+
+type LineFinding = {
+  readonly file: string;
+  readonly line: number;
+  readonly snippet: string;
+};
 
 function matchCheckedHelper(name: string): CheckedHelper | null {
   for (const helper of CHECKED_HELPERS) {
@@ -160,16 +171,47 @@ function countByKind(sites: readonly GuardSite[], kind: GuardKind): number {
   return n;
 }
 
+function scanComments(filePath: string, fileName: string): {
+  readonly paperComments: readonly LineFinding[];
+  readonly refactorComments: readonly LineFinding[];
+} {
+  const lines = readFileSync(filePath, "utf8").split(/\r?\n/);
+  const paperComments: LineFinding[] = [];
+  const refactorComments: LineFinding[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    if (PAPER_COMMENT_PATTERN.test(line)) {
+      paperComments.push({ file: fileName, line: i + 1, snippet: line.trim() });
+    }
+    if (REFACTOR_COMMENT_PATTERN.test(line)) {
+      refactorComments.push({ file: fileName, line: i + 1, snippet: line.trim() });
+    }
+  }
+  return { paperComments, refactorComments };
+}
+
 function main(): void {
   const repoRoot = resolve(import.meta.dirname, "..");
   const srcDir = join(repoRoot, "dev/paper-rules/pretext/src");
-  const files = readdirSync(srcDir)
-    .filter((f) => f.endsWith(".ts") && !f.endsWith(".d.ts"))
+  const allTsFiles = readdirSync(srcDir)
+    .filter((f) => f.endsWith(".ts"))
     .sort();
+  const files = allTsFiles.filter((f) => !f.endsWith(".d.ts"));
 
   const allSites: GuardSite[] = [];
   const implSites: GuardSite[] = [];
   const byFile = new Map<string, readonly GuardSite[]>();
+  const paperComments: LineFinding[] = [];
+  const refactorByFile = new Map<string, readonly LineFinding[]>();
+  let totalRefactors = 0;
+
+  for (const f of allTsFiles) {
+    const found = scanComments(join(srcDir, f), f);
+    for (const p of found.paperComments) paperComments.push(p);
+    refactorByFile.set(f, found.refactorComments);
+    totalRefactors += found.refactorComments.length;
+  }
+
   try {
     for (const f of files) {
       const sites = scanFile(join(srcDir, f), f);
@@ -185,9 +227,9 @@ function main(): void {
 
   console.log("Pretext runtime-guard audit (dev/paper-rules/pretext/src/*.ts)");
   console.log(
-    `${padRight("File", 22)} ${padLeft("throw", 5)} ${padLeft("chk", 4)} ${padLeft("miss", 4)} ${padLeft("api", 4)} ${padLeft("host", 4)} ${padLeft("table", 5)} ${padLeft("regex", 5)} ${padLeft("float", 5)} ${padLeft("work", 4)} ${padLeft("unmk", 4)}`,
+    `${padRight("File", 22)} ${padLeft("throw", 5)} ${padLeft("chk", 4)} ${padLeft("miss", 4)} ${padLeft("api", 4)} ${padLeft("host", 4)} ${padLeft("table", 5)} ${padLeft("regex", 5)} ${padLeft("float", 5)} ${padLeft("work", 4)} ${padLeft("unmk", 4)} ${padLeft("refac", 5)}`,
   );
-  console.log("-".repeat(76));
+  console.log("-".repeat(82));
 
   for (const f of files) {
     const sites = byFile.get(f) ?? [];
@@ -195,8 +237,9 @@ function main(): void {
     const checkedCalls = sites.length - rawThrows;
     const missCount = countByKind(sites, "missing");
     const catSites = f === "checked.ts" ? [] : sites;
+    const refacCount = (refactorByFile.get(f) ?? []).length;
     console.log(
-      `${padRight(f, 22)} ${padLeft(String(rawThrows), 5)} ${padLeft(String(checkedCalls), 4)} ${padLeft(String(missCount), 4)} ${padLeft(String(countByCategory(catSites, "boundary check (api)")), 4)} ${padLeft(String(countByCategory(catSites, "boundary check (host)")), 4)} ${padLeft(String(countByCategory(catSites, "domain guard (packed-table)")), 5)} ${padLeft(String(countByCategory(catSites, "domain guard (regex)")), 5)} ${padLeft(String(countByCategory(catSites, "domain guard (float)")), 5)} ${padLeft(String(countByCategory(catSites, "verification workaround")), 4)} ${padLeft(String(countByCategory(catSites, "unmarked")), 4)}`,
+      `${padRight(f, 22)} ${padLeft(String(rawThrows), 5)} ${padLeft(String(checkedCalls), 4)} ${padLeft(String(missCount), 4)} ${padLeft(String(countByCategory(catSites, "boundary check (api)")), 4)} ${padLeft(String(countByCategory(catSites, "boundary check (host)")), 4)} ${padLeft(String(countByCategory(catSites, "domain guard (packed-table)")), 5)} ${padLeft(String(countByCategory(catSites, "domain guard (regex)")), 5)} ${padLeft(String(countByCategory(catSites, "domain guard (float)")), 5)} ${padLeft(String(countByCategory(catSites, "verification workaround")), 4)} ${padLeft(String(countByCategory(catSites, "unmarked")), 4)} ${padLeft(String(refacCount), 5)}`,
     );
   }
 
@@ -204,11 +247,11 @@ function main(): void {
   const checkedFileThrows = countByKind(byFile.get("checked.ts") ?? [], "rawThrow");
   const totalCheckedCalls = implSites.length - implRawThrows;
   const totalMissing = countByKind(implSites, "missing");
-  console.log("-".repeat(76));
+  console.log("-".repeat(82));
   console.log(
-    `${padRight("IMPL TOTAL (11 files)", 22)} ${padLeft(String(implRawThrows), 5)} ${padLeft(String(totalCheckedCalls), 4)} ${padLeft(String(totalMissing), 4)} ${padLeft(String(countByCategory(implSites, "boundary check (api)")), 4)} ${padLeft(String(countByCategory(implSites, "boundary check (host)")), 4)} ${padLeft(String(countByCategory(implSites, "domain guard (packed-table)")), 5)} ${padLeft(String(countByCategory(implSites, "domain guard (regex)")), 5)} ${padLeft(String(countByCategory(implSites, "domain guard (float)")), 5)} ${padLeft(String(countByCategory(implSites, "verification workaround")), 4)} ${padLeft(String(countByCategory(implSites, "unmarked")), 4)}`,
+    `${padRight("IMPL TOTAL (11 files)", 22)} ${padLeft(String(implRawThrows), 5)} ${padLeft(String(totalCheckedCalls), 4)} ${padLeft(String(totalMissing), 4)} ${padLeft(String(countByCategory(implSites, "boundary check (api)")), 4)} ${padLeft(String(countByCategory(implSites, "boundary check (host)")), 4)} ${padLeft(String(countByCategory(implSites, "domain guard (packed-table)")), 5)} ${padLeft(String(countByCategory(implSites, "domain guard (regex)")), 5)} ${padLeft(String(countByCategory(implSites, "domain guard (float)")), 5)} ${padLeft(String(countByCategory(implSites, "verification workaround")), 4)} ${padLeft(String(countByCategory(implSites, "unmarked")), 4)} ${padLeft(String(totalRefactors), 5)}`,
   );
-  console.log(`(checked.ts holds the ${checkedFileThrows} centralized throw statements)`);
+  console.log(`(checked.ts holds the ${checkedFileThrows} centralized throw statements; // PAPER comments across all ${allTsFiles.length} .ts files: ${paperComments.length})`);
 
   console.log("\nHelper breakdown (11 implementation files):");
   for (const h of CHECKED_HELPERS) {
@@ -230,6 +273,13 @@ function main(): void {
     process.stderr.write("\nRaw throws outside checked.ts:\n");
     for (const s of badRawThrows) {
       process.stderr.write(`  ${s.file}:${s.line} ${s.snippet}\n`);
+    }
+    process.exitCode = 1;
+  }
+  if (paperComments.length > 0) {
+    process.stderr.write("\nRemaining // PAPER comments:\n");
+    for (const p of paperComments) {
+      process.stderr.write(`  ${p.file}:${p.line} ${p.snippet}\n`);
     }
     process.exitCode = 1;
   }

@@ -36,7 +36,7 @@ type GraphemeRules = {
 // position one code point back; the generator checks both. So a cluster ends right before the
 // code point whose transition stops or enters that state, and the next cluster starts at that
 // code point from the start state. One pass over the text finds every cluster.
-function parseGraphemeRules(table: GraphemeTable): Effects<{ "@state": "any" }, GraphemeRules> {   // PAPER: annotation
+function parseGraphemeRules(table: GraphemeTable): Effects<{ "@state": "any" }, GraphemeRules> {
   const rules = getBreakRules(table === 'gecko/char' ? 'chromium/char' : table)
   const width = rules.rowWidth
   const rows = rules.rows
@@ -62,7 +62,7 @@ function parseGraphemeRules(table: GraphemeTable): Effects<{ "@state": "any" }, 
 const graphemeRules = new Map<GraphemeTable, GraphemeRules>()
 
 // nsBidiUtils.h:84-90
-export function isBidiControl(cp: number): Effects<{}, boolean> {   // PAPER: annotation
+export function isBidiControl(cp: number): Effects<{}, boolean> {
   return ((cp & 0xff00) === 0x2000 && ((cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069) || (cp & ~1) === 0x200e)) ||
     cp === 0x061c
 }
@@ -72,7 +72,7 @@ export function isBidiControl(cp: number): Effects<{}, boolean> {   // PAPER: an
 // 0; it needs room for end - start values.
 /** @requires safeInteger(start) && safeInteger(end) && 0 <= start && start <= end && end <= text.length
  *  @ensures safeInteger(result) && 0 <= result && result <= end - start */
-export function findGraphemeEnds(table: GraphemeTable, text: string, start: number, end: number, ends: Int32Array | null): Effects<{ "@state": "any"; "ends[*]": "grow"; "ends[#]": "any" }, number> {   // PAPER: annotation
+export function findGraphemeEnds(table: GraphemeTable, text: string, start: number, end: number, ends: Int32Array | null): Effects<{ "@state": "any"; "ends[*]": "grow"; "ends[#]": "any" }, number> {
   let entry = graphemeRules.get(table)
   if (entry === undefined || entry.rules.classes.index.length !== 0x1100) {
     entry = parseGraphemeRules(table)
@@ -98,7 +98,7 @@ export function findGraphemeEnds(table: GraphemeTable, text: string, start: numb
     const transition = transitions[state * catCount + category]
     // domain guard (packed-table): unpacked grapheme transition table lookup at [state, category]
     if (transition === undefined) failRange('missing value')
-    if (i > start && (transition & CLUSTER_END) !== 0) {   // PAPER: workaround (table-bit-invariant): verifier cannot express that transitions[START_STATE * catCount + *] has no CLUSTER_END bit, so reverting fails loop-invariant preservation (incoming edge obligation)
+    if (i > start && (transition & CLUSTER_END) !== 0) {   // REFACTOR (table-bit-invariant): verifier cannot express that transitions[START_STATE * catCount + *] has no CLUSTER_END bit, so reverting fails loop-invariant preservation (incoming edge obligation)
       if (ends !== null) ends[count] = i
       count++
     }

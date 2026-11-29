@@ -106,7 +106,7 @@ export type ParagraphItems = {
 const collapsibleWhitespaceRunRe = /[ \t\n\r\f]{2,}|[\t\n\r\f]/g
 const needsWhitespaceNormalizationRe = /[\t\n\r\f]| {2,}|^ | $/
 
-function isSegmentBreakRunSpace(code: number, scan: AnalysisProfile['lineBreakScan']): Effects<{}, boolean> {   // PAPER: annotation
+function isSegmentBreakRunSpace(code: number, scan: AnalysisProfile['lineBreakScan']): Effects<{}, boolean> {
   return code === 0x20 || code === 0x09 || code === 0x0A || (code === 0x0D && scan === 'blink')
 }
 
@@ -124,7 +124,7 @@ function isSegmentBreakRunSpace(code: number, scan: AnalysisProfile['lineBreakSc
 //   before a combining sequence tail. Text holding a ZWSP is 16-bit in Gecko.
 // Characters outside the run, such as FF, keep the ordinary collapse, or take no room in the
 // Gecko profile (analyzeText).
-export function removeSkippableSegmentBreaks(text: string, profile: AnalysisProfile, language: string | null = null): Effects<{ "@state": "any" }, string> {   // PAPER: annotation
+export function removeSkippableSegmentBreaks(text: string, profile: AnalysisProfile, language: string | null = null): Effects<{ "@state": "any" }, string> {
   const scan = profile.lineBreakScan
   if (scan === 'webkit' || !text.includes('\n')) return text
   const eastAsian = scan === 'gecko' && maybeEastAsianRe.test(text)
@@ -168,7 +168,7 @@ export function removeSkippableSegmentBreaks(text: string, profile: AnalysisProf
 // the controls stay.
 /** @requires 0 <= from
  * @ensures safeInteger(result) && 0 <= result && result <= text.length */
-function getTrailingCollapsibleStart(text: string, from: SafeInt, profile: AnalysisProfile): Effects<{}, number> {   // PAPER: annotation
+function getTrailingCollapsibleStart(text: string, from: SafeInt, profile: AnalysisProfile): Effects<{}, number> {
   let start: SafeInt = text.length
   /** @invariant 0 <= start && start <= text.length */
   for (let i = text.length - 1; i >= from; i--) {
@@ -184,7 +184,7 @@ const maybeEastAsianRe = /[\u1100-\uFFFF]/
 
 // Normal white space after the segment break transformation: each run of SPACE, TAB, LF,
 // CR and FF becomes one space, or nothing at either end.
-function collapseWhitespaceNormal(text: string): Effects<{ "@state": "any" }, string> {   // PAPER: annotation
+function collapseWhitespaceNormal(text: string): Effects<{ "@state": "any" }, string> {
   if (!needsWhitespaceNormalizationRe.test(text)) return text
 
   let normalized = text.replace(collapsibleWhitespaceRunRe, ' ')
@@ -197,7 +197,7 @@ function collapseWhitespaceNormal(text: string): Effects<{ "@state": "any" }, st
   return normalized
 }
 
-function normalizeWhitespacePreWrap(text: string): Effects<{}, string> {   // PAPER: annotation
+function normalizeWhitespacePreWrap(text: string): Effects<{}, string> {
   if (!/[\r\f]/.test(text)) return text
   return text
     .replace(/\r\n/g, '\n')
@@ -207,7 +207,7 @@ function normalizeWhitespacePreWrap(text: string): Effects<{}, string> {   // PA
 const combiningMarkRe = /\p{M}/u
 
 /** @ensures result >= 0 && result <= 15 */
-function classifySegmentBreakCode(code: number, whiteSpace: WhiteSpaceMode, scan: AnalysisProfile['lineBreakScan']): Effects<{}, SegmentKindCode> {   // PAPER: annotation
+function classifySegmentBreakCode(code: number, whiteSpace: WhiteSpaceMode, scan: AnalysisProfile['lineBreakScan']): Effects<{}, SegmentKindCode> {
   if (whiteSpace === 'pre-wrap') {
     if (code === 0x20) return PRESERVED_SPACE
     if (code === 0x09) return TAB
@@ -229,7 +229,7 @@ function classifySegmentBreakCode(code: number, whiteSpace: WhiteSpaceMode, scan
   return TEXT
 }
 
-export function isCollapsibleSpaceCode(code: number): Effects<{}, boolean> {   // PAPER: annotation
+export function isCollapsibleSpaceCode(code: number): Effects<{}, boolean> {
   return code === 0x20 || code === 0x09 || code === 0x0A || code === 0x0D || code === 0x0C
 }
 
@@ -246,7 +246,7 @@ export function isCollapsibleSpaceCode(code: number): Effects<{}, boolean> {   /
 // Fills spaceSources, when given, in normal white space.
 /** @requires safeInteger(i) && 0 <= i && i < source.length
  *  @ensures safeInteger(result) && i < result && result <= source.length */
-function findCollapsibleRunEnd(source: string, i: number): Effects<{}, number> {   // PAPER: annotation
+function findCollapsibleRunEnd(source: string, i: number): Effects<{}, number> {
   let end = i + 1
   if (isCollapsibleSpaceCode(source.charCodeAt(i))) {
     /** @invariant safeInteger(end) && safeInteger(i) && 0 <= i && i < end && end <= source.length */
@@ -257,7 +257,7 @@ function findCollapsibleRunEnd(source: string, i: number): Effects<{}, number> {
 
 /** @requires source.length < sourceBreaks.length
  *  @ensures result.length === normalized.length + 1 */
-function mapSourceLineBreaks(source: string, normalized: string, sourceBreaks: Uint8Array, whiteSpace: WhiteSpaceMode, spaceSources: Uint16Array | null): Effects<{ "spaceSources[*]": "grow"; "spaceSources[#]": "any" }, Uint8Array> {   // PAPER: annotation
+function mapSourceLineBreaks(source: string, normalized: string, sourceBreaks: Uint8Array, whiteSpace: WhiteSpaceMode, spaceSources: Uint16Array | null): Effects<{ "spaceSources[*]": "grow"; "spaceSources[#]": "any" }, Uint8Array> {
   const normalizedLength = normalized.length
   const breaks = new Uint8Array(normalizedLength + 1)
   let normalizedIndex = 0
@@ -308,13 +308,13 @@ function mapSourceLineBreaks(source: string, normalized: string, sourceBreaks: U
 // at a chunk's start, and a line's start leaves either out.
 /** @requires safeInteger(i) && 0 <= i && i + 1 < breaks.length
  *  @ensures result >= 0 && result <= 15 */
-function classifySegmentUnit(normalized: string, breaks: Uint8Array, i: number, code: number, whiteSpace: WhiteSpaceMode, scan: AnalysisProfile['lineBreakScan']): Effects<{}, SegmentKindCode> {   // PAPER: annotation
+function classifySegmentUnit(normalized: string, breaks: Uint8Array, i: number, code: number, whiteSpace: WhiteSpaceMode, scan: AnalysisProfile['lineBreakScan']): Effects<{}, SegmentKindCode> {
   if ((code === 0x2028 || code === 0x2029) && (breaks[i + 1]! & FORCED_BREAK) !== 0) return HARD_BREAK
   if (code === 0x00AD && (breaks[i + 1]! & SOFT_HYPHEN_BREAK) !== 0 && followsChunkContent(normalized, i)) return ZERO_WIDTH_BREAK
   return classifySegmentBreakCode(code, whiteSpace, scan)
 }
 
-function followsChunkContent(normalized: string, i: number): Effects<{}, boolean> {   // PAPER: annotation
+function followsChunkContent(normalized: string, i: number): Effects<{}, boolean> {
   let j = i - 1
   while (j >= 0 && normalized.charCodeAt(j) === 0x00AD) j--
   return j >= 0 && normalized.charCodeAt(j) !== 0x0A
@@ -322,14 +322,14 @@ function followsChunkContent(normalized: string, i: number): Effects<{}, boolean
 
 // Characters of these kinds share a segment when no break falls between them. Each
 // tab, hard break, ZWSP and NEL control stays its own segment.
-function gathersKind(kind: number): Effects<{}, boolean> {   // PAPER: annotation
+function gathersKind(kind: number): Effects<{}, boolean> {
   return kind === TEXT || kind === SPACE || kind === PRESERVED_SPACE || kind === SOFT_HYPHEN
 }
 
 // A control character that stays its own text segment, measured alone: the C0 and C1
 // controls that white-space normalization leaves as text, and the line and paragraph
 // separators where they don't end a line.
-function isControlSegmentCode(code: number): Effects<{}, boolean> {   // PAPER: annotation
+function isControlSegmentCode(code: number): Effects<{}, boolean> {
   return code < 0x20 || (code >= 0x7F && code <= 0x9F) || code === 0x2028 || code === 0x2029
 }
 
@@ -369,7 +369,7 @@ function isControlSegmentCode(code: number): Effects<{}, boolean> {   // PAPER: 
  *  @ensures result.normalized.length === normalized.length
  *  @ensures result.sourceOffsets.length === sourceOffsets.length
  *  @ensures forall k in result.starts: safeInteger(result.starts[k]) && 0 <= result.starts[k] && k <= result.starts[k] && result.starts[k] < result.normalized.length */
-function segmentAtLineBreaks(normalized: string, spaceSources: Uint16Array | null, breaks: Uint8Array, whiteSpace: WhiteSpaceMode, scan: AnalysisProfile['lineBreakScan'], hangTabs: boolean, dropsBidiControl: boolean, sourceOffsets: Int32Array): Effects<{ "breaks[*]": "grow"; "breaks[#]": "any" }, TextAnalysisWithOffsets> {   // PAPER: annotation
+function segmentAtLineBreaks(normalized: string, spaceSources: Uint16Array | null, breaks: Uint8Array, whiteSpace: WhiteSpaceMode, scan: AnalysisProfile['lineBreakScan'], hangTabs: boolean, dropsBidiControl: boolean, sourceOffsets: Int32Array): Effects<{ "breaks[*]": "grow"; "breaks[#]": "any" }, TextAnalysisWithOffsets> {
   const oneCluster = scan === 'gecko' ? ONE_CLUSTER : 0
   const starts: Dense<number[]> = []
   // A plain array, which measurement copies into the prepared handle's bytes: a Uint8Array for
@@ -515,7 +515,7 @@ function analyzeCore(
   wordBreak: WordBreakMode,
   language: string | null,
   paragraph: ParagraphItems | null,
-): Effects<{ "paragraph.sourceOffsets": "any"; views: "grow"; "@state": "any" }, TextAnalysisWithOffsets> {   // PAPER: annotation
+): Effects<{ "paragraph.sourceOffsets": "any"; views: "grow"; "@state": "any" }, TextAnalysisWithOffsets> {
   const preserve = whiteSpace === 'pre-wrap'
   // Where each of a paragraph's items starts in the source the engine scans.
   let scanStarts: Dense<number[]> | null = null
@@ -645,7 +645,7 @@ function analyzeCore(
       }
     }
     if (profile.lineBreakScan === 'webkit' && !preserve && source !== normalized) spaceSources = new Uint16Array(normalized.length)
-    // PAPER: workaround (string-replace/concat length): CR/leftOut removal only shrinks source below sourceBreaks.length
+    // REFACTOR (string-replace/concat length): CR/leftOut removal only shrinks source below sourceBreaks.length
     if (source === normalized) {
       if (sourceBreaks.length <= normalized.length) sourceBreaks = new Uint8Array(normalized.length + 1)
       breaks = sourceBreaks
@@ -657,7 +657,7 @@ function analyzeCore(
   const sourceOffsets = paragraph !== null
     ? markItemStarts(text, normalized, breaks, paragraph, profile.lineBreakScan)
     : EMPTY_SOURCE_OFFSETS.length === 0 ? EMPTY_SOURCE_OFFSETS : new Int32Array(0)
-  // PAPER: workaround (guarded-fact join): split on spaceSources === null || spaceSources.length === normalized.length after branch join
+  // REFACTOR (guarded-fact join): split on spaceSources === null || spaceSources.length === normalized.length after branch join
   if (spaceSources !== null && spaceSources.length === normalized.length) {
     return segmentAtLineBreaks(normalized, spaceSources, breaks, whiteSpace, profile.lineBreakScan, profile.hangTabs, dropsBidiControl, sourceOffsets)
   }
@@ -676,7 +676,7 @@ export function analyzeText(
   language: string | null = null,
   // The items of the rich-inline paragraph whose text this is, else null.
   paragraph: ParagraphItems | null = null,
-): Effects<{ "paragraph.sourceOffsets": "any"; views: "grow"; "@state": "any" }, TextAnalysis> {   // PAPER: annotation
+): Effects<{ "paragraph.sourceOffsets": "any"; views: "grow"; "@state": "any" }, TextAnalysis> {
   return analyzeCore(text, profile, whiteSpace, wordBreak, language, paragraph)
 }
 
@@ -690,7 +690,7 @@ export function analyzeParagraph(
   wordBreak: WordBreakMode,
   language: string | null,
   paragraph: ParagraphItems,
-): Effects<{ "paragraph.sourceOffsets": "any"; views: "grow"; "@state": "any" }, ParagraphAnalysis> {   // PAPER: annotation
+): Effects<{ "paragraph.sourceOffsets": "any"; views: "grow"; "@state": "any" }, ParagraphAnalysis> {
   const base = analyzeCore(text, profile, whiteSpace, wordBreak, language, paragraph)
   const starts = base.starts
   const flags = base.flags
@@ -726,7 +726,7 @@ export function analyzeParagraph(
 // A paragraph's text after each item's own segment break transformation, where the engine
 // transforms segment breaks in each text frame's text apart (ParagraphItems), and in
 // `resultStarts` where each item starts in it.
-function removeItemsSkippableSegmentBreaks(text: string, starts: Dense<number[]>, profile: AnalysisProfile, language: string | null, resultStarts: Dense<number[]>): Effects<{ "resultStarts[*]": "extend"; "@state": "any" }, string> {   // PAPER: annotation
+function removeItemsSkippableSegmentBreaks(text: string, starts: Dense<number[]>, profile: AnalysisProfile, language: string | null, resultStarts: Dense<number[]>): Effects<{ "resultStarts[*]": "extend"; "@state": "any" }, string> {
   if (profile.lineBreakScan === 'webkit' || !text.includes('\n')) return text
   let result = ''
   // Where the text that isn't in `result` yet starts. Only an item that holds a line feed can
@@ -769,7 +769,7 @@ function removeItemsSkippableSegmentBreaks(text: string, starts: Dense<number[]>
 // platform/text/character.h:150-153), its run's first unit, and an FF is still a space in the
 // Blink and WebKit profiles.
 /** @ensures result.length === normalized.length */
-export function alignToSource(source: string, normalized: string, scan: AnalysisProfile['lineBreakScan']): Effects<{}, Int32Array> {   // PAPER: annotation
+export function alignToSource(source: string, normalized: string, scan: AnalysisProfile['lineBreakScan']): Effects<{}, Int32Array> {
   const offsets = new Int32Array(normalized.length)
   // The units no space comes from under `scan`, or -1.
   const cr = scan === 'blink' ? -1 : 0x0D
@@ -802,7 +802,7 @@ export function alignSegmentInSource(
   pos: number,
   cr: number,
   ff: number,
-): Effects<{}, SegmentAlignResult> {   // PAPER: annotation
+): Effects<{}, SegmentAlignResult> {
   let srcPos = pos
   let srcStart = 0
   let lastOffset = 0
@@ -840,7 +840,7 @@ export function alignSegmentInSource(
 // after one and breaks before one that doesn't fit (nsLineLayout.cpp:1057-1068, 1339-1340).
 /** @requires normalized.length < breaks.length
  *  @ensures result.length === normalized.length */
-function markItemStarts(text: string, normalized: string, breaks: Uint8Array, paragraph: ParagraphItems, scan: AnalysisProfile['lineBreakScan']): Effects<{ "paragraph.sourceOffsets": "any"; "breaks[*]": "grow"; "breaks[#]": "any" }, Int32Array> {   // PAPER: annotation
+function markItemStarts(text: string, normalized: string, breaks: Uint8Array, paragraph: ParagraphItems, scan: AnalysisProfile['lineBreakScan']): Effects<{ "paragraph.sourceOffsets": "any"; "breaks[*]": "grow"; "breaks[#]": "any" }, Int32Array> {
   const offsets = paragraph.sourceOffsets = alignToSource(text, normalized, scan)
   const { starts, atomic } = paragraph
   /** @invariant safeInteger(j) && 0 <= j && j <= normalized.length && offsets.length === normalized.length */
@@ -872,7 +872,7 @@ function markItemStarts(text: string, normalized: string, breaks: Uint8Array, pa
 // WebKit's text alone), so a scan takes an item's own text and nothing is cut out of the source
 // before the scans.
 /** @ensures result.length === source.length + 1 */
-function getWebKitParagraphBreaks(source: string, paragraph: ParagraphItems, preserve: boolean, keepAll: boolean, language: string | null): Effects<{ "@state": "any" }, Uint8Array> {   // PAPER: annotation
+function getWebKitParagraphBreaks(source: string, paragraph: ParagraphItems, preserve: boolean, keepAll: boolean, language: string | null): Effects<{ "@state": "any" }, Uint8Array> {
   const { items, starts, atomic } = paragraph
   const startsLen = starts.length
   const itemsLen = items.length

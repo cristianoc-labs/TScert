@@ -494,7 +494,7 @@ const familyRe = /(?:"[^"]*"|'[^']*'|[^,])+/g
 // macOS's family lacks to iOS's, where the page falls back by language.
 const webkitGenericFamilyTable: ReadonlyMap<string, readonly number[]> = new Map(Object.entries(webkitGenericFamilies))
 
-function getWebKitGenericFamilies(language: string, ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D): Effects<{ fields: "any" }, string[] | null> {   // PAPER: annotation
+function getWebKitGenericFamilies(language: string, ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D): Effects<{ fields: "any" }, string[] | null> {
   let tag = language.toLowerCase().replaceAll('_', '-')
   let han: boolean | null = null
   for (let at = tag; han === null;) {
@@ -538,7 +538,7 @@ function getWebKitGenericFamilies(language: string, ctx: CanvasRenderingContext2
 const familyProbeText = 'Hamburg 한中 नम សួ ನಮ ສະ നമ မင ନମ ආය བཀ'
 
 // Whether the context has a family: the probe text measures differently with it first.
-function hasFamily(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, family: string): Effects<{ "ctx.font": "any" }, boolean> {   // PAPER: annotation
+function hasFamily(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, family: string): Effects<{ "ctx.font": "any" }, boolean> {
   for (const fallback of ['monospace', 'serif']) {
     ctx.font = `16px ${fallback}`
     const width = ctx.measureText(familyProbeText).width
@@ -550,7 +550,7 @@ function hasFamily(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingConte
 
 // The Canvas font that measures what the page draws: each unquoted generic keyword
 // in the family list, after the size, becomes the page's families for it.
-function getCanvasFont(font: string, families: readonly string[]): Effects<{ "@state": "any" }, string> {   // PAPER: annotation
+function getCanvasFont(font: string, families: readonly string[]): Effects<{ "@state": "any" }, string> {
   const size = fontSizeRe.exec(font)
   if (size === null) return font
   const start = size.index + size[0].length
@@ -581,7 +581,7 @@ function getCanvasFont(font: string, families: readonly string[]): Effects<{ "@s
 // by unicode-range is asked whole, where the engines ask only the face that holds the space;
 // and where no listed family gives a font the answer is `-`, where the engines ask their
 // last-resort font.
-export function getHyphenText(measurement: FontMeasurement): Effects<{ fields: "any"; "@state": "any" }, string> {   // PAPER: annotation
+export function getHyphenText(measurement: FontMeasurement): Effects<{ fields: "any"; "@state": "any" }, string> {
   if (measurement.hyphenText !== null) return measurement.hyphenText
   const font = measurement.canvasFont
   const size = fontSizeRe.exec(font)
@@ -608,7 +608,7 @@ export function getHyphenText(measurement: FontMeasurement): Effects<{ fields: "
   return hyphenText
 }
 
-function measureIn(context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, font: string, text: string): Effects<{ "context.font": "any" }, number> {   // PAPER: annotation
+function measureIn(context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, font: string, text: string): Effects<{ "context.font": "any" }, number> {
   context.font = font
   return context.measureText(text).width
 }
@@ -646,7 +646,7 @@ const MAX_APP_UNITS = (1 << 30) - 1
 // whole app units are the float32 times 60, rounded half away from zero and clamped
 // (DefaultLengthToAppUnits, ServoStyleConstsInlines.h:584-595), and a spacing that
 // rounds to none keeps the text's ligatures (nsLayoutUtils.cpp:6896-6904).
-export function readLetterSpacing(letterSpacing: number | undefined, profile: EngineProfile): Effects<{}, number> {   // PAPER: annotation
+export function readLetterSpacing(letterSpacing: number | undefined, profile: EngineProfile): Effects<{}, number> {
   const value = letterSpacing ?? 0
   // boundary check (api): upstream public API rejects non-finite letterSpacing
   checkOrThrow(Number.isFinite(value), `letterSpacing must be a finite number of CSS px, not ${value}`)
@@ -659,7 +659,7 @@ export function readLetterSpacing(letterSpacing: number | undefined, profile: En
 // `{ length }` reads every index off the object and calls its map function for each.
 /** @requires safeInteger(count) && 0 <= count
  *  @ensures result.length === count */
-export function zeros(count: number): Modifies<{}, Fresh<Dense<number[]>>> {   // PAPER: annotation
+export function zeros(count: number): Modifies<{}, Fresh<Dense<number[]>>> {
   const out: Dense<number[]> = []
   /** @invariant safeInteger(count) && safeInteger(i) && 0 <= i && i <= count && out.length === i */
   for (let i = 0; i < count; i++) out.push(0)
@@ -691,14 +691,14 @@ export const noExtraSpacings: Dense<number[]> = []
 // takes no letterSpacing every grapheme takes one.
 /** @requires safeInteger(count) && 0 <= count && count <= ends.length
  *  @ensures result === null || result.length === count */
-function computeExtraSpacings(seg: string, ends: Int32Array, count: number, measurement: FontMeasurement): Effects<{ fields: "any"; "@state": "any" }, Dense<number[]> | null> {   // PAPER: annotation
+function computeExtraSpacings(seg: string, ends: Int32Array, count: number, measurement: FontMeasurement): Effects<{ fields: "any"; "@state": "any" }, Dense<number[]> | null> {
   if (!measurement.state.takesLetterSpacing) return null
   const prefixes = count <= MAX_PREFIX_FIT_GRAPHEMES
   const counts = measurement.glyphCounts
   // The font's context once Canvas is asked, under the counting spacing from then on, so
   // it changes its spacing once, and not at all for a segment whose prefixes are counted.
   let context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null = null
-  // PAPER: workaround (exported-empty-array-effect): null instead of `noExtraSpacings` because `noExtraSpacings` is an exported array, so writing through `extras` fails stated Effects verification (`writes a location no key of the instance can name`)
+  // REFACTOR (exported-empty-array-effect): null instead of `noExtraSpacings` because `noExtraSpacings` is an exported array, so writing through `extras` fails stated Effects verification (`writes a location no key of the instance can name`)
   let extras: Dense<number[]> | null = null
   try {
     let before = 0
@@ -728,7 +728,7 @@ function computeExtraSpacings(seg: string, ends: Int32Array, count: number, meas
   return extras
 }
 
-export function getExtraSpacings(seg: string, measurement: FontMeasurement): Effects<{ fields: "any"; "@state": "any" }, Dense<number[]>> {   // PAPER: annotation
+export function getExtraSpacings(seg: string, measurement: FontMeasurement): Effects<{ fields: "any"; "@state": "any" }, Dense<number[]>> {
   if (!measurement.state.takesLetterSpacing) return noExtraSpacings
   const ends = new Int32Array(seg.length)
   const count = findGraphemeEnds(getEngineProfile().graphemeTable, seg, 0, seg.length, ends)
@@ -742,16 +742,16 @@ export function getExtraSpacings(seg: string, measurement: FontMeasurement): Eff
 // own string, since a slice of a whole string is that string, and so is a rich item that is one
 // segment (prepareRichInline() in src/rich-inline.ts): a two-byte one that something hashed
 // before without internalizing it, as a RegExp made from it does, stays two-byte.
-export function getSegmentMetrics(seg: string, measurement: FontMeasurement): Effects<{ fields: "any" }, SegmentMetrics> {   // PAPER: annotation
+export function getSegmentMetrics(seg: string, measurement: FontMeasurement): Effects<{ fields: "any" }, SegmentMetrics> {
   return measurement.metrics.get(seg) ?? addMetrics(measurement.metrics, seg, seg, measurement)
 }
 
 // Metrics of seg measured together with one following U+0020.
-export function getFollowingSpaceMetrics(seg: string, measurement: FontMeasurement): Effects<{ fields: "any" }, SegmentMetrics> {   // PAPER: annotation
+export function getFollowingSpaceMetrics(seg: string, measurement: FontMeasurement): Effects<{ fields: "any" }, SegmentMetrics> {
   return measurement.followingSpaceMetrics.get(seg) ?? addMetrics(measurement.followingSpaceMetrics, seg, seg + ' ', measurement)
 }
 
-function addMetrics(cache: Map<string, SegmentMetrics>, seg: string, text: string, measurement: FontMeasurement): Effects<{ fields: "any" }, SegmentMetrics> {   // PAPER: annotation
+function addMetrics(cache: Map<string, SegmentMetrics>, seg: string, text: string, measurement: FontMeasurement): Effects<{ fields: "any" }, SegmentMetrics> {
   const metrics: SegmentMetrics = { width: getContext(measurement).measureText(text).width, emojiCount: -1, fit: null, spaceKerning: null, extraSpacings: null }
   cache.set(seg, metrics)
   measurement.state.segments++
@@ -772,13 +772,13 @@ export const noSpaceKerning: SpaceKerning = { after: 0, before: 0 }
 // punctuation after it (NextWordEndIndex, plain_text_node.cc:92-153, over
 // kIsCjkIdeographOrSymbolRanges, character_property_data.h:40-80, of which these are the
 // letters).
-function isCanvasWordLetter(code: number): Effects<{}, boolean> {   // PAPER: annotation
+function isCanvasWordLetter(code: number): Effects<{}, boolean> {
   return (code >= 0x3041 && code <= 0x3096) || (code >= 0x30a1 && code <= 0x30fa) ||
     (code >= 0x3400 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff)
 }
 
 // Whether a character takes no kerning with a space, and Canvas isn't asked.
-function takesNoSpaceKerning(code: number): Effects<{ "@state": "any"; views: "grow" }, boolean> {   // PAPER: annotation
+function takesNoSpaceKerning(code: number): Effects<{ "@state": "any"; views: "grow" }, boolean> {
   // A combining mark or half of a surrogate pair is part of a longer cluster. Canvas shows no
   // kerning beside a letter it shapes as a word of its own.
   return hasProperty(code, MARK) || (code & 0xf800) === 0xd800 || isCanvasWordLetter(code) ||
@@ -793,7 +793,7 @@ function takesNoSpaceKerning(code: number): Effects<{ "@state": "any"; views: "g
 // kerning from GPOS, `kern` and `kerx` (hb-ot-shape.cc:127-131, hb-ot-kern-table.hh:67). Asked
 // once per font. Premise: a font that kerns no printable ASCII character with the space kerns
 // nothing with it (RESEARCH.md, Kerning At Line Edges, has the fonts that do).
-export function getFontSpaceKerning(measurement: FontMeasurement): Effects<{ fields: "any" }, Map<number, number> | null> {   // PAPER: annotation
+export function getFontSpaceKerning(measurement: FontMeasurement): Effects<{ fields: "any" }, Map<number, number> | null> {
   if (measurement.spaceKerning === undefined) {
     const context = getContext(measurement)
     let probe = '\u2028'
@@ -810,7 +810,7 @@ export function getFontSpaceKerning(measurement: FontMeasurement): Effects<{ fie
 
 // A character's kerning with a space glyph after it, or before it: the two in one string, with
 // U+2028 for the space, less each alone. Asked of Canvas once per font and side.
-function getCharacterSpaceKerning(code: number, spaceFirst: boolean, measurement: FontMeasurement, kernings: Map<number, number>): Effects<{ fields: "any"; "@state": "any"; views: "grow" }, number> {   // PAPER: annotation
+function getCharacterSpaceKerning(code: number, spaceFirst: boolean, measurement: FontMeasurement, kernings: Map<number, number>): Effects<{ fields: "any"; "@state": "any"; views: "grow" }, number> {
   const key = code << 1 | (spaceFirst ? 1 : 0)
   let kerning = kernings.get(key)
   if (kerning === undefined) {
@@ -834,7 +834,7 @@ function getCharacterSpaceKerning(code: number, spaceFirst: boolean, measurement
 // doesn't cut there. Premise: the segment's last and first character stand for the word, past
 // default ignorables, which HarfBuzz's lookups pass over, and a first character with a combining
 // mark after it takes none (RESEARCH.md, Kerning At Line Edges, has the gaps).
-export function getSpaceKerning(seg: string, metrics: SegmentMetrics, measurement: FontMeasurement, kernings: Map<number, number>): Effects<{ fields: "any"; "@state": "any"; views: "grow" }, SpaceKerning> {   // PAPER: annotation
+export function getSpaceKerning(seg: string, metrics: SegmentMetrics, measurement: FontMeasurement, kernings: Map<number, number>): Effects<{ fields: "any"; "@state": "any"; views: "grow" }, SpaceKerning> {
   let first = 0
   let last = seg.length - 1
   while (first < last && hasProperty(seg.charCodeAt(first), DEFAULT_IGNORABLE)) first++
@@ -846,7 +846,7 @@ export function getSpaceKerning(seg: string, metrics: SegmentMetrics, measuremen
 
 // The font's space, which holds no emoji. Every text asks for it, so it is kept beside the font's
 // Map, which still answers the first one.
-export function getSpaceWidth(measurement: FontMeasurement): Effects<{ fields: "any" }, number> {   // PAPER: annotation
+export function getSpaceWidth(measurement: FontMeasurement): Effects<{ fields: "any" }, number> {
   return measurement.spaceWidth ??= getSegmentMetrics(' ', measurement).width
 }
 
@@ -864,7 +864,7 @@ const KANA_PROBE = '\u30D7\u30C0\u30B0\u30BF\u30CE\u30E0\u30D6\u30A4\u30E1\u3048
 // took, and where a shorter one is no font string, as a list cut inside a calc() size, the
 // context keeps the list before it and reads what it read under that one, so the search goes
 // on to the next list or ends on the font's own.
-function getWholeRunContext(measurement: FontMeasurement): Effects<{ "measurement.state.*": "any"; "measurement.state.wholeRunContext.*": "any" }, CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D> {   // PAPER: annotation
+function getWholeRunContext(measurement: FontMeasurement): Effects<{ "measurement.state.*": "any"; "measurement.state.wholeRunContext.*": "any" }, CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D> {
   const state = measurement.state
   if (state.wholeRunContext === null) {
     state.wholeRunContext = createContext(state.language)
@@ -876,7 +876,7 @@ function getWholeRunContext(measurement: FontMeasurement): Effects<{ "measuremen
 
 // Whether two measurements of one string are of the same glyphs at the same places: as wide,
 // with the same ink edges, to float32 rounding (getKanaKerning has the bound).
-function sameInk(a: TextMetrics, b: TextMetrics): Effects<{}, boolean> {   // PAPER: annotation
+function sameInk(a: TextMetrics, b: TextMetrics): Effects<{}, boolean> {
   const bound = a.width / 0x400000
   return Math.abs(a.width - b.width) <= bound && Math.abs(a.actualBoundingBoxLeft - b.actualBoundingBoxLeft) <= bound &&
     Math.abs(a.actualBoundingBoxRight - b.actualBoundingBoxRight) <= bound
@@ -901,7 +901,7 @@ function sameInk(a: TextMetrics, b: TextMetrics): Effects<{}, boolean> {   // PA
 // (RESEARCH.md, Kerning At Line Edges, has the fonts measured), and one of its hiragana with
 // U+3002 (ENGINE_FOLLOWUPS.md, Kerning between kana).
 /** @ensures result === null || result.length === 36481 */
-export function getFontKanaKerning(measurement: FontMeasurement): Effects<{ fields: "any"; "@state": "any" }, Float64Array | null> {   // PAPER: annotation
+export function getFontKanaKerning(measurement: FontMeasurement): Effects<{ fields: "any"; "@state": "any" }, Float64Array | null> {
   const kerning = measurement.kanaKerning
   if (kerning === null) return null
   if (kerning !== undefined && kerning.length === 36481) return kerning
@@ -957,7 +957,7 @@ export function getFontKanaKerning(measurement: FontMeasurement): Effects<{ fiel
 // scripts, which ends before the letter. Each pair is asked of Canvas once per font and kept
 // in the font's table by its two characters, where a pair not asked about yet is NaN.
 /** @requires kernings.length === 36481 */
-export function getKanaKerning(text: string, start: number, at: number, measurement: FontMeasurement, kernings: Float64Array): Effects<{ fields: "any"; views: "grow" }, number> {   // PAPER: annotation
+export function getKanaKerning(text: string, start: number, at: number, measurement: FontMeasurement, kernings: Float64Array): Effects<{ fields: "any"; views: "grow" }, number> {
   const second = text.charCodeAt(at)
   if (!(Number.isSafeInteger(second) && second >= 0x3041 && second <= 0x30ff)) return 0
   const first = text.charCodeAt(at - 1)
@@ -981,7 +981,7 @@ export function getKanaKerning(text: string, start: number, at: number, measurem
 
 // The kerning of two kana in a row: the two in one string on the context that shapes a string
 // whole, less each alone.
-function measureKanaKerning(pair: string, first: number, second: number, measurement: FontMeasurement): Effects<{ fields: "any" }, number> {   // PAPER: annotation
+function measureKanaKerning(pair: string, first: number, second: number, measurement: FontMeasurement): Effects<{ fields: "any" }, number> {
   const pairWidth = getWholeRunContext(measurement).measureText(pair).width
   const kerning = pairWidth - getSegmentMetrics(String.fromCharCode(first), measurement).width - getSegmentMetrics(String.fromCharCode(second), measurement).width
   // As for a character and a space, up to the pair's width / 2^22 is rounding.
@@ -989,7 +989,7 @@ function measureKanaKerning(pair: string, first: number, second: number, measure
 }
 
 // A text's width in the font, less the emoji correction.
-export function getTextWidth(text: string, measurement: FontMeasurement, emojiCorrection: number): Effects<{ fields: "any"; "@state": "any" }, number> {   // PAPER: annotation
+export function getTextWidth(text: string, measurement: FontMeasurement, emojiCorrection: number): Effects<{ fields: "any"; "@state": "any" }, number> {
   return getCorrectedSegmentWidth(text, getSegmentMetrics(text, measurement), measurement, emojiCorrection)
 }
 
@@ -1003,7 +1003,7 @@ export type LayoutEngine = 'blink' | 'webkit' | 'gecko'
 // beside Chromium's frozen AppleWebKit/537.36 token. WebKit froze 605.1.15, so
 // 537.36 names Blink only beside Chrome/ or Chromium/, which Samsung's TV web
 // views omit, and any other AppleWebKit/ version names WebKit.
-export function getLayoutEngine(userAgent: string): Effects<{}, LayoutEngine | null> {   // PAPER: annotation
+export function getLayoutEngine(userAgent: string): Effects<{}, LayoutEngine | null> {
   if (userAgent.includes('Firefox/')) return 'gecko'
   if (userAgent.includes('AppleWebKit/537.36')) {
     return userAgent.includes('Chrome/') || userAgent.includes('Chromium/') ? 'blink' : null
@@ -1018,11 +1018,11 @@ export function getLayoutEngine(userAgent: string): Effects<{}, LayoutEngine | n
 // inlined into the line counter and the simple stepper, and its plain line APIs ran
 // 11-18% slower. Apart, it takes 21 (Node 23, V8 12.9). Check with node --print-bytecode and
 // --trace-turbo-inlining (RESEARCH.md, JavaScript Engines).
-export function getEngineProfile(): Modifies<{ values: "init" }, Effects<{ "@state": "any" }, EngineProfile>> {   // PAPER: annotation
+export function getEngineProfile(): Modifies<{ values: "init" }, Effects<{ "@state": "any" }, EngineProfile>> {
   return cachedEngineProfile ??= buildEngineProfile()
 }
 
-function buildEngineProfile(): Effects<{}, EngineProfile> {   // PAPER: annotation
+function buildEngineProfile(): Effects<{}, EngineProfile> {
   // A navigator can lack a userAgent, as React Native's does, where lib.dom's type says it is a
   // string: such a runtime names no engine, like one with no navigator.
   const ua = typeof navigator === 'undefined' ? '' : (navigator as { readonly userAgent?: string }).userAgent ?? ''
@@ -1067,17 +1067,17 @@ function buildEngineProfile(): Effects<{}, EngineProfile> {   // PAPER: annotati
   }
 }
 
-export function parseFontSize(font: string): Effects<{}, number> {   // PAPER: annotation
+export function parseFontSize(font: string): Effects<{}, number> {
   // A failed size can restart at the next digit run, not at every digit in it.
   const m = font.match(/(?:^|\D)(\d+(?:\.\d+)?)\s*px/)
   return m ? parseFloat(m[1]!) : 16
 }
 
-export function textMayContainEmoji(text: string): Effects<{ "@state": "any" }, boolean> {   // PAPER: annotation
+export function textMayContainEmoji(text: string): Effects<{ "@state": "any" }, boolean> {
   return maybeEmojiRe.test(text)
 }
 
-export function getEmojiCorrection(font: string, measurement: FontMeasurement): Effects<{ fields: "any"; "@state": "any" }, number> {   // PAPER: annotation
+export function getEmojiCorrection(font: string, measurement: FontMeasurement): Effects<{ fields: "any"; "@state": "any" }, number> {
   let correction = measurement.emojiCorrection
   if (correction !== null) return correction
 
@@ -1112,7 +1112,7 @@ export function getEmojiCorrection(font: string, measurement: FontMeasurement): 
 // its initial value, and important, so that nothing the page declares reaches the span,
 // inherited from <body> or matched by a rule: a letter-spacing, a text-indent or a padding
 // would be read as part of the emoji, and a vertical writing-mode gives a line's height.
-function readEmojiWidth(font: string): Effects<{ fields: "any"; "@state": "any" }, number> {   // PAPER: annotation
+function readEmojiWidth(font: string): Effects<{ fields: "any"; "@state": "any" }, number> {
   // The span goes in <body>, beside the page's text, and in <html> where that gives it no
   // box: document.body is null until the parser reaches <body>, and a <body> that is
   // display: none, as a page hidden until it is ready, has no boxes. A document whose root
@@ -1143,7 +1143,7 @@ function readEmojiWidth(font: string): Effects<{ fields: "any"; "@state": "any" 
 // within those digits, and the resolved one where something scales the span. The rectangle
 // is asked first: before the parser reaches <body>, Firefox makes the document's first boxes
 // for a rectangle and not for a resolved width, which is `auto` until then.
-function readWidthIn(parent: Element, span: Element): Effects<{ fields: "any"; "@state": "any" }, number> {   // PAPER: annotation
+function readWidthIn(parent: Element, span: Element): Effects<{ fields: "any"; "@state": "any" }, number> {
   parent.appendChild(span)
   const drawn = span.getBoundingClientRect().width
   const width = parseFloat(getComputedStyle(span).width)
@@ -1168,7 +1168,7 @@ const WORD_SUM_ROUNDING = 2 ** -17
 // How many glyphs of the emoji font draw a text: the emoji font gives every glyph one
 // advance, the probe's, so text it draws measures a whole number of them, and none
 // where it measures anything else.
-function getEmojiGlyphs(text: string, measurement: FontMeasurement): Effects<{ fields: "any" }, number> {   // PAPER: annotation
+function getEmojiGlyphs(text: string, measurement: FontMeasurement): Effects<{ fields: "any" }, number> {
   const width = getSegmentMetrics(text, measurement).width
   const glyphs = Math.round(width / measurement.emojiWidth)
   return Math.abs(width - glyphs * measurement.emojiWidth) <= width * CANVAS_WIDTH_ROUNDING ? glyphs : 0
@@ -1207,7 +1207,7 @@ const emojiStretchRe = /[\p{Extended_Pictographic}\p{Emoji_Component}\uFE0E]+/gu
 // Those and the other gaps are in ENGINE_FOLLOWUPS.md, Emoji correction: another font's
 // glyph exactly as wide as an emoji takes the correction, as does Firefox's box for a
 // missing glyph at 13px, and an emoji font whose advances vary would take none.
-function countEmojiGlyphs(text: string, measurement: FontMeasurement): Effects<{ fields: "any"; "@state": "any" }, number> {   // PAPER: annotation
+function countEmojiGlyphs(text: string, measurement: FontMeasurement): Effects<{ fields: "any"; "@state": "any" }, number> {
   const ends = new Int32Array(text.length)
   const graphemeCount = findGraphemeEnds(getEngineProfile().graphemeTable, text, 0, text.length, ends)
   let count = 0
@@ -1221,7 +1221,7 @@ function countEmojiGlyphs(text: string, measurement: FontMeasurement): Effects<{
   return count
 }
 
-export function getCorrectedSegmentWidth(seg: string, metrics: SegmentMetrics, measurement: FontMeasurement, emojiCorrection: number): Effects<{ fields: "any"; "@state": "any" }, number> {   // PAPER: annotation
+export function getCorrectedSegmentWidth(seg: string, metrics: SegmentMetrics, measurement: FontMeasurement, emojiCorrection: number): Effects<{ fields: "any"; "@state": "any" }, number> {
   if (emojiCorrection === 0) return metrics.width
   if (metrics.emojiCount < 0) metrics.emojiCount = countEmojiGlyphs(seg, measurement)
   return metrics.width - metrics.emojiCount * emojiCorrection
@@ -1243,8 +1243,8 @@ export function getSegmentFit(
   followingSpaceWidth: number | null,
   graphemeEnds: Int32Array | null,
   graphemeCount: SafeInt,
-): Effects<{ fields: "any"; views: "grow"; "@state": "any" }, SegmentFit> {   // PAPER: annotation
-  // PAPER: workaround (map-type-invariant): re-check cached SegmentFit bounds because reading `metrics.fit` from `Map<string, SegmentMetrics>` does not assume `SegmentFit` field invariants (`source ensures refusal` on `return metrics.fit`)
+): Effects<{ fields: "any"; views: "grow"; "@state": "any" }, SegmentFit> {
+  // REFACTOR (map-type-invariant): re-check cached SegmentFit bounds because reading `metrics.fit` from `Map<string, SegmentMetrics>` does not assume `SegmentFit` field invariants (`source ensures refusal` on `return metrics.fit`)
   const cached = metrics.fit
   if (cached !== null && cached.mode === mode) {
     const cachedAdvances = cached.advances
@@ -1351,7 +1351,7 @@ export function getSegmentFit(
 // gfxTextRun.cpp:238-322); here the first letter keeps the whole advance (ENGINE_FOLLOWUPS.md,
 // Emergency breaks inside a word).
 /** @requires advances.length <= ends.length */
-function countLigaturesOnFirstLetter(seg: string, ends: Int32Array, advances: Dense<number[]>, measurement: FontMeasurement, emojiCorrection: number): Effects<{ "advances[#]": "any"; fields: "any"; "@state": "any" }, void> {   // PAPER: annotation
+function countLigaturesOnFirstLetter(seg: string, ends: Int32Array, advances: Dense<number[]>, measurement: FontMeasurement, emojiCorrection: number): Effects<{ "advances[#]": "any"; fields: "any"; "@state": "any" }, void> {
   // Text measured under letter spacing has no optional ligature, and a context that can't
   // turn them off can't be asked.
   if (!measurement.state.shapesLetterSpaced || measurement.letterSpacing !== '0px') return
@@ -1374,7 +1374,7 @@ function countLigaturesOnFirstLetter(seg: string, ends: Int32Array, advances: De
 // otherwise without them, as the context shapes text under a letter spacing
 // (LETTER_SPACED_SHAPING). Asked of Canvas once per pair and font. A kerned pair, letters that
 // join, a mark on its base and a ligature the font requires measure the same, and aren't one.
-function isLigature(pair: string, measurement: FontMeasurement): Effects<{ fields: "any" }, boolean> {   // PAPER: annotation
+function isLigature(pair: string, measurement: FontMeasurement): Effects<{ fields: "any" }, boolean> {
   let ligature = measurement.ligaturePairs.get(pair)
   if (ligature === undefined) {
     const context = getContext(measurement)
@@ -1388,7 +1388,7 @@ function isLigature(pair: string, measurement: FontMeasurement): Effects<{ field
 }
 
 // Whether a segment's advances add up to its width, within the rounding of Canvas's widths.
-function addUpTo(advances: readonly number[], width: number): Effects<{}, boolean> {   // PAPER: annotation
+function addUpTo(advances: readonly number[], width: number): Effects<{}, boolean> {
   let sum = 0
   for (let i = 0; i < advances.length; i++) sum += advances[i]!
   return Math.abs(sum - width) <= width * WORD_SUM_ROUNDING
@@ -1407,7 +1407,7 @@ function measureFitAdvances(
   measurement: FontMeasurement,
   emojiCorrection: number,
   followingSpaceWidth: number | null,
-): Effects<{ fields: "any"; "@state": "any" }, Dense<number[]>> {   // PAPER: annotation
+): Effects<{ fields: "any"; "@state": "any" }, Dense<number[]>> {
   const prefixes = from === 'segment-prefixes'
   const pairs = from === 'pair-context'
   const advances: Dense<number[]> = []
@@ -1444,7 +1444,7 @@ function measureFitAdvances(
 // measurement of its own where the context shapes it as the page does: its widths,
 // prefixes and line-edge facts all come from that shaping. The context isn't touched
 // here: text that is all in the font's caches measures nothing (getContext).
-export function getFontMeasurement(font: string, language: string | null, letterSpaced: boolean): Effects<{ fields: "any"; "@state": "any" }, FontMeasurement> {   // PAPER: annotation
+export function getFontMeasurement(font: string, language: string | null, letterSpaced: boolean): Effects<{ fields: "any"; "@state": "any" }, FontMeasurement> {
   // Measuring starts here, for a text and for each item of a rich-inline paragraph, with the
   // language the preparation resolved. After that language changes, start again with a new
   // context and empty caches; clearing the caches alone would re-measure with fonts resolved
@@ -1483,7 +1483,7 @@ export function getFontMeasurement(font: string, language: string | null, letter
 // another. A context that doesn't read the question's font back as written refuses nothing.
 // Only the context's `font` is written and read, no element and no style, and nothing is
 // measured. Asked once for each font measurement, never for a text.
-function contextTakesFont(context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, font: string): Effects<{ "context.font": "any" }, boolean> {   // PAPER: annotation
+function contextTakesFont(context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, font: string): Effects<{ "context.font": "any" }, boolean> {
   context.font = '1px serif'
   context.font = font
   if (context.font !== '1px serif') return true
@@ -1497,7 +1497,7 @@ function contextTakesFont(context: CanvasRenderingContext2D | OffscreenCanvasRen
 // setting, whatever was looked up or prepared in between, and text that is all cached,
 // which measures nothing, sets nothing. What changes the context after that puts it back
 // before it returns (getHyphenText, getExtraSpacings, getFontSpaceKerning, isLigature).
-export function getContext(measurement: FontMeasurement): Effects<{ "measurement.state.*": "any"; "measurement.state.context.*": "any" }, CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D> {   // PAPER: annotation
+export function getContext(measurement: FontMeasurement): Effects<{ "measurement.state.*": "any"; "measurement.state.context.*": "any" }, CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D> {
   const state = measurement.state
   if (state.font !== measurement.canvasFont) state.context.font = state.font = measurement.canvasFont
   if (state.letterSpacing !== measurement.letterSpacing) state.context.letterSpacing = state.letterSpacing = measurement.letterSpacing
@@ -1506,7 +1506,7 @@ export function getContext(measurement: FontMeasurement): Effects<{ "measurement
 
 // A context's `lang` follows the page's, and preparation's can be setLocale()'s or Blink's
 // default locale instead.
-function createContext(language: string | null): Effects<{}, CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D> {   // PAPER: annotation
+function createContext(language: string | null): Effects<{}, CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D> {
   // jsdom and happy-dom have a document whose canvas gives no 2D context: getContext() returns null there.
   let context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null = null
   if (typeof OffscreenCanvas !== 'undefined') context = new OffscreenCanvas(1, 1).getContext('2d')
@@ -1517,7 +1517,7 @@ function createContext(language: string | null): Effects<{}, CanvasRenderingCont
   return context
 }
 
-function createMeasureState(language: string | null): Effects<{ fields: "any"; "@state": "any" }, MeasureState> {   // PAPER: annotation
+function createMeasureState(language: string | null): Effects<{ fields: "any"; "@state": "any" }, MeasureState> {
   const context = createContext(language)
   const profile = getEngineProfile()
   const takesLetterSpacing = typeof context.letterSpacing === 'string'

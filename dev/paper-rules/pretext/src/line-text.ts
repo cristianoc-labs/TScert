@@ -10,16 +10,15 @@ export type PreparedSegments = PreparedLineData & { readonly segments: readonly 
 // Per handle, the grapheme ends of each segment a line has started or ended inside.
 const graphemeEndCaches = new WeakMap<PreparedSegments, Map<number, Int32Array>>()
 
-function makeGraphemeEnds(segment: string): Effects<{ "@state": "any" }, Int32Array> {   // PAPER: annotation
+function makeGraphemeEnds(segment: string): Effects<{ "@state": "any" }, Int32Array> {
   const ends = new Int32Array(segment.length)
   findGraphemeEnds(getEngineProfile().graphemeTable, segment, 0, segment.length, ends)
   return ends
 }
 
 // The offsets in a segment's text where its graphemes end, in order, then zeros.
-// PAPER: annotation
 /** @requires safeInteger(segmentIndex) && 0 <= segmentIndex && segmentIndex < prepared.segments.length */
-export function getGraphemeEnds(prepared: PreparedSegments, segmentIndex: number): Effects<{ "@state": "any" }, Int32Array> {   // PAPER: annotation
+export function getGraphemeEnds(prepared: PreparedSegments, segmentIndex: number): Effects<{ "@state": "any" }, Int32Array> {
   let cache = graphemeEndCaches.get(prepared)
   if (cache === undefined) {
     cache = new Map<number, Int32Array>()
@@ -27,7 +26,7 @@ export function getGraphemeEnds(prepared: PreparedSegments, segmentIndex: number
   }
   const cached = cache.get(segmentIndex)
   if (cached !== undefined) return cached
-  const segment = prepared.segments[segmentIndex]!   // PAPER: guard removed
+  const segment = prepared.segments[segmentIndex]!
   const ends = makeGraphemeEnds(segment)
   cache.set(segmentIndex, ends)
   return ends
@@ -35,9 +34,8 @@ export function getGraphemeEnds(prepared: PreparedSegments, segmentIndex: number
 
 // Where grapheme `graphemeIndex` of a segment starts in its text: its end past its last grapheme,
 // where a range kept from a longer text stops.
-// PAPER: annotation
 /** @requires safeInteger(segmentIndex) && 0 <= segmentIndex && segmentIndex < prepared.segments.length */
-export function getGraphemeStart(prepared: PreparedSegments, segmentIndex: number, graphemeIndex: number): Effects<{ "@state": "any" }, number> {   // PAPER: annotation
+export function getGraphemeStart(prepared: PreparedSegments, segmentIndex: number, graphemeIndex: number): Effects<{ "@state": "any" }, number> {
   if (graphemeIndex <= 0) return 0
   const ends = getGraphemeEnds(prepared, segmentIndex)
   // bounds bug: upstream reads ends[graphemeIndex - 1]!, which is undefined, returned as a
@@ -54,7 +52,7 @@ export function buildRangeText(
   startGraphemeIndex: number,
   endSegmentIndex: number,
   endGraphemeIndex: number,
-): Effects<{ "@state": "any" }, string> {   // PAPER: annotation
+): Effects<{ "@state": "any" }, string> {
   const { segmentFlags } = prepared
   // A range kept from a longer text, such as one prepared again since, can end
   // past this one, up to segment Infinity: its text stops at this text's end.
@@ -95,7 +93,7 @@ export function buildLineTextFromRange(
   startGraphemeIndex: number,
   endSegmentIndex: number,
   endGraphemeIndex: number,
-): Effects<{ "@state": "any" }, string> {   // PAPER: annotation
+): Effects<{ "@state": "any" }, string> {
   const text = buildRangeText(prepared, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex)
   return isDiscretionaryLineEnd(prepared.segmentFlags, prepared.widths.length, endSegmentIndex, endGraphemeIndex) ? text + '-' : text
 }

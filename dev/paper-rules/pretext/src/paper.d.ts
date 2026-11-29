@@ -1,4 +1,4 @@
-// PAPER: the effect language's declarations (docs/drafts/effect-languages.md): a
+// The effect language's declarations (docs/drafts/effect-languages.md): a
 // footprint, the bound `AtMost<P>` of an effect variable, `Effects<P, T>` for
 // paper-checked effects (including confined module state `@state`), and
 // `Join<E, P>` for joining an effect variable with a closed anchored effect,

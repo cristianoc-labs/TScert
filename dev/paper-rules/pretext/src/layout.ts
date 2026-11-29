@@ -109,11 +109,11 @@ function prepareInternal(
   // One language read: break rules and measurement both follow it.
   const language = getPreparationLanguage(engineProfile)
   const analysis = analyzeText(text, engineProfile, options?.whiteSpace, wordBreak, language)
-  // PAPER: workaround (call-ensures-arg-locals): `from` and `to` must be locals so `measureAnalysis`'s `@ensures` (`to - from`) substitutes at the call site
+  // REFACTOR (call-ensures-arg-locals): `from` and `to` must be locals so `measureAnalysis`'s `@ensures` (`to - from`) substitutes at the call site
   const from = 0
   const to = analysis.flags.length
   const prepared = measureAnalysis(analysis, from, to, font, segments, letterSpacing, engineProfile, language, true, null, 0)
-  // PAPER: workaround (object-literal-field-locals): copy fields into locals and rebuild object explicitly so `PreparedLineData` invariant sees local length/forall facts (direct return, `{ ...prepared }`, and inline `prepared.<field>` all fail `binding-annotation` / `ensures`)
+  // REFACTOR (object-literal-field-locals): copy fields into locals and rebuild object explicitly so `PreparedLineData` invariant sees local length/forall facts (direct return, `{ ...prepared }`, and inline `prepared.<field>` all fail `binding-annotation` / `ensures`)
   const widths = prepared.widths
   const segmentFlags = prepared.segmentFlags
   const breakableFitAdvances = prepared.breakableFitAdvances
@@ -224,7 +224,7 @@ function createLayoutLine(
   startGraphemeIndex: number,
   endSegmentIndex: number,
   endGraphemeIndex: number,
-): Effects<{ "@state": "any" }, LayoutLine> {   // PAPER: annotation
+): Effects<{ "@state": "any" }, LayoutLine> {
   return {
     text: buildLineTextFromRange(
       prepared,
@@ -251,7 +251,7 @@ function createLayoutLineRange(
   startGraphemeIndex: number,
   endSegmentIndex: number,
   endGraphemeIndex: number,
-): Modifies<{}, LayoutLineRange> {   // PAPER: annotation
+): Modifies<{}, LayoutLineRange> {
   return {
     width: Math.max(0, width),
     start: {
@@ -284,14 +284,14 @@ export function materializeLineRange(
 // It, measureLineStats(), measureNaturalWidth() and layoutNextLineRange() return
 // widths and cursors and no text, from the line-break data layout() reads, so they
 // take a prepare() handle as well (RESEARCH.md, Decisions Log, 2026-10-06).
-// PAPER: onLine's effect is the effect variable E: a caller states it as the instance, and
+// onLine's effect is the effect variable E: a caller states it as the instance, and
 // the bound requires it to keep every location the handle reaches and allows any other change.
 export function walkLineRanges<E extends AtMost<{ "prepared.**": "keep"; else: "any" }>>(
   prepared: PreparedText,
   maxWidth: number,
-  onLine: (line: LayoutLineRange) => Modifies<E, void>,   // PAPER
+  onLine: (line: LayoutLineRange) => Modifies<E, void>,
 ): number {
-  return walkPreparedLinesRaw<E>(   // PAPER: forwards E
+  return walkPreparedLinesRaw<E>(   // forwards E
     getInternalPrepared(prepared),
     normalizeMaxWidth(maxWidth),
     (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => {
@@ -326,10 +326,9 @@ export function measureNaturalWidth(prepared: PreparedText): number {
 const TEXT_START_CURSOR: LayoutCursor = { segmentIndex: 0, graphemeIndex: 0 }
 
 // Validates a caller-supplied LayoutCursor at the public streaming API entry points (#365).
-// PAPER: annotation
 /** @ensures result === false || (safeInteger(cursor.segmentIndex) && 0 <= cursor.segmentIndex && safeInteger(cursor.graphemeIndex) && 0 <= cursor.graphemeIndex)
  *  @ensures result === false || (safeInteger(cursor.segmentIndex) && safeInteger(cursor.graphemeIndex) && (cursor.graphemeIndex === 0 || (cursor.segmentIndex < prepared.widths.length && prepared.breakableFitAdvances[cursor.segmentIndex] !== null && cursor.graphemeIndex < prepared.breakableFitAdvances[cursor.segmentIndex].length))) */
-function validateLayoutCursor(prepared: PreparedText, cursor: LayoutCursor): Modifies<{}, boolean> {   // PAPER: annotation
+function validateLayoutCursor(prepared: PreparedText, cursor: LayoutCursor): Modifies<{}, boolean> {
   // boundary check (api): validates caller-supplied LayoutCursor segmentIndex at public streaming entry points (#365).
   if (!(Number.isSafeInteger(cursor.segmentIndex) && 0 <= cursor.segmentIndex)) failRange('cursor segment index out of range')
   // boundary check (api): validates caller-supplied LayoutCursor graphemeIndex at public streaming entry points (#365).
@@ -347,7 +346,6 @@ function validateLayoutCursor(prepared: PreparedText, cursor: LayoutCursor): Mod
 // Steps one streamed line from `start` into the result's cursors: the
 // normalized line start and the line end. Returns the reported width, or null
 // after the last line.
-// PAPER: annotation
 /** @requires safeInteger(start.segmentIndex) && 0 <= start.segmentIndex
  *  @requires safeInteger(start.graphemeIndex) && 0 <= start.graphemeIndex
  *  @requires start.graphemeIndex === 0 || (start.segmentIndex < prepared.widths.length && prepared.breakableFitAdvances[start.segmentIndex] !== null && start.graphemeIndex < prepared.breakableFitAdvances[start.segmentIndex].length) */
@@ -363,7 +361,7 @@ function stepNextLine(
   lineEnd.graphemeIndex = start.graphemeIndex
   if (!normalizePreparedLineStart(internal, lineEnd)) return null
 
-  // PAPER: workaround (object-disjointness-requires): copy lineStart fields through locals and write after step because `@requires` only supports `!==` on arrays (`lineStart !== lineEnd` is rejected), so writing `lineStart.*` before `stepPreparedLineGeometryFromStart` clobbers `lineEnd` bounds
+  // REFACTOR (object-disjointness-requires): copy lineStart fields through locals and write after step because `@requires` only supports `!==` on arrays (`lineStart !== lineEnd` is rejected), so writing `lineStart.*` before `stepPreparedLineGeometryFromStart` clobbers `lineEnd` bounds
   const lineStartSegmentIndex = lineEnd.segmentIndex
   const lineStartGraphemeIndex = lineEnd.graphemeIndex
   const width = stepPreparedLineGeometryFromStart(internal, lineEnd, maxWidth)
@@ -414,7 +412,7 @@ export function layoutNextLineRange(
 // resize hot path.
 export function layoutWithLines(prepared: PreparedTextWithSegments, maxWidth: number, lineHeight: number): LayoutLinesResult {
   const lines: LayoutLine[] = []
-  const lineCount = walkPreparedLinesRaw<{ "lines[*]": "extend"; "@state": "any" }>(   // PAPER: the visitor's instance
+  const lineCount = walkPreparedLinesRaw<{ "lines[*]": "extend"; "@state": "any" }>(   // the visitor's effect instance
     getInternalPrepared(prepared),
     normalizeMaxWidth(maxWidth),
     (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) => {

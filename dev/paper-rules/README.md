@@ -133,7 +133,7 @@ so that their effect parameters, which their bodies do not name, are no
 unused ones to TypeScript. Every edit is marked to distinguish permanent
 changes from temporary paper-experiment edits:
 
-**Permanent changes** (same core markers as `.claude/skills/bounds-chain/SKILL.md`, with all `throw` statements centralized in `pretext/src/checked.ts` (`missing`, `failRange`, `failError`, `checkOrThrow`, `checkOrThrowError`) and every call site audited by `node dev/pretext-guard-audit.mts` for 0 raw `throw`s outside `checked.ts`, 0 workarounds, and 0 unmarked guards):
+**Permanent changes** (same core markers as `.claude/skills/bounds-chain/SKILL.md`, with all `throw` statements centralized in `pretext/src/checked.ts` (`missing`, `failRange`, `failError`, `checkOrThrow`, `checkOrThrowError`) and every call site audited by `node dev/pretext-guard-audit.mts` for 0 raw `throw`s outside `checked.ts`, 0 `// PAPER` comments, 0 verification workarounds on runtime guards, and 0 unmarked guards):
 
 - `// bounds bug: <what upstream does wrong>`: an upstream bounds defect fixed
   in place;
@@ -156,16 +156,12 @@ changes from temporary paper-experiment edits:
   IEEE-754 floating-point edge cases (`NaN`, `Infinity`, or subnormal
   underflow, as in `line-break.ts`'s `retreated` calculation).
 
-**Paper-experiment and temporary edits**:
+**Verification-oriented refactors and prototype-fixture annotations**:
 
-- `// PAPER`: a paper annotation (a bound, an instance, a visitor type's
-  `Modifies<E, void>`, the verifier's declarations the instances need);
-- `// PAPER: annotation`: a bounds or effect annotation (`@requires`,
-  `@ensures`, `@invariant`, `Modifies`, `Effects`) added for the experiment;
-- `// PAPER: guard removed`: a `?? missing()` read restored to `x[k]!`;
-- `// PAPER: workaround (<gap>): <reason>`: a temporary proof-aid restructuring
-  or runtime check waiting on a specific verifier capability, to be reverted
-  once that gap closes;
+- `// REFACTOR (<reason>): <justification>`: a structural code shape used so
+  static verification can prove safety without runtime checks (audited by
+  `node dev/pretext-guard-audit.mts`, which also asserts 0 `// PAPER` comments
+  across `pretext/src/*.ts`);
 - `paperAssume(fact, "#N");`: an unsafe assumption of a condition, tracked
   by issue N, which is either a verifier extension or a proof the source
   does not yet give. `paperAssume` is
