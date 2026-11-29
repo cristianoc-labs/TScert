@@ -273,7 +273,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
     })
   }
   let onlyIndex: SafeInt = -1
-  /** @invariant safeInteger(itemCount) && 0 < itemCount && itemCount === items.length && safeInteger(index) && 0 <= index && index <= itemCount && safeInteger(onlyIndex) && -1 <= onlyIndex && onlyIndex < itemCount */
+  /** @invariant safeInteger(itemCount) && 0 < itemCount && itemCount === items.length && safeInteger(onlyIndex) && -1 <= onlyIndex && onlyIndex < itemCount */
   for (let index = 0; index < itemCount; index++) {
     if (items[index]!.text === '') continue
     if (onlyIndex >= 0) {
@@ -333,8 +333,8 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
   let mayNarrow = false
   // REFACTOR (effect-framing): pre-measure atomic items before the main loop because measureAtomicItem calls analyzeText (coarse effects)
   let atomicMeasures: Dense<(AtomicMeasure | null)[]> | null = null
-  /** @invariant safeInteger(padded) && 0 <= padded && paddedItems.length === padded && safeInteger(index) && 0 <= index && index <= items.length && 0 < items.length && starts.length === index && atomic.length === index && items !== starts && items !== atomic && starts !== atomic && paddedItems !== items && paddedItems !== starts && paddedItems !== atomic
-   *  @invariant atomicMeasures === null || atomicMeasures.length === items.length && atomicMeasures !== items && atomicMeasures !== starts && atomicMeasures !== atomic && atomicMeasures !== paddedItems */
+  /** @invariant safeInteger(padded) && 0 <= padded && paddedItems.length === padded && safeInteger(index) && 0 < items.length && starts.length === index && atomic.length === index
+   *  @invariant atomicMeasures === null || atomicMeasures.length === items.length */
   for (let index = 0; index < items.length; index++) {
     const item = items[index]!
     starts.push(source.length)
@@ -433,22 +433,20 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
 
   let segs: SafeInt = 0
   let paddedCursor: SafeInt = 0
-  /** @invariant safeInteger(from) && safeInteger(segs) && safeInteger(padded) && safeInteger(paddedCursor) && 0 <= from && from <= count && count <= analysis.flags.length && count <= analysis.starts.length && count <= analysis.texts.length && segSourceStarts.length === count && segSourceEnds.length === count && segs === widths.length && widths.length === breakableFitAdvances.length && 0 <= paddedCursor && paddedCursor <= padded && padded === paddedItems.length && count + padded === flags.length && segs <= from + paddedCursor
-   *  @invariant 0 < items.length && starts.length === items.length && itemSegments.length <= items.length
+  /** @invariant safeInteger(from) && safeInteger(segs) && safeInteger(padded) && safeInteger(paddedCursor) && 0 <= from && from <= count && segs === widths.length && widths.length === breakableFitAdvances.length && 0 <= paddedCursor && paddedCursor <= padded && padded === paddedItems.length && count + padded === flags.length && segs <= from + paddedCursor && 0 < items.length && starts.length === items.length && itemSegments.length <= items.length
    *  @invariant readsItemFonts === false || hyphenWidths.length === items.length
    *  @invariant readsItemFonts === false || tabStopAdvances.length === items.length
    *  @invariant readsItemFonts === false || minimumTabAdvances.length === items.length
-   *  @invariant widths !== breakableFitAdvances && widths !== analysis.flags && widths !== analysis.starts && widths !== analysis.texts && widths !== itemSegments && widths !== segments && widths !== sourceStarts && widths !== sourceEnds && widths !== starts && widths !== paddedItems && widths !== hyphenWidths && widths !== tabStopAdvances && widths !== minimumTabAdvances
-   *  @invariant breakableFitAdvances !== analysis.flags && breakableFitAdvances !== analysis.starts && breakableFitAdvances !== analysis.texts && breakableFitAdvances !== itemSegments && breakableFitAdvances !== segments && breakableFitAdvances !== sourceStarts && breakableFitAdvances !== sourceEnds && breakableFitAdvances !== starts && breakableFitAdvances !== paddedItems && breakableFitAdvances !== hyphenWidths && breakableFitAdvances !== tabStopAdvances && breakableFitAdvances !== minimumTabAdvances
-   *  @invariant itemSegments !== analysis.flags && itemSegments !== analysis.starts && itemSegments !== analysis.texts && itemSegments !== segments && itemSegments !== sourceStarts && itemSegments !== sourceEnds && itemSegments !== starts && itemSegments !== paddedItems && itemSegments !== hyphenWidths && itemSegments !== tabStopAdvances && itemSegments !== minimumTabAdvances
-   *  @invariant lineStartExtras === null || flags.length <= lineStartExtras.length && lineStartExtras !== widths && lineStartExtras !== itemSegments && lineStartExtras !== breakableFitAdvances
-   *  @invariant lineEndTrims === null || flags.length <= lineEndTrims.length && lineEndTrims !== widths && lineEndTrims !== itemSegments && lineEndTrims !== breakableFitAdvances
-   *  @invariant overflowLineEndTrims === null || flags.length <= overflowLineEndTrims.length && overflowLineEndTrims !== widths && overflowLineEndTrims !== itemSegments && overflowLineEndTrims !== breakableFitAdvances
-   *  @invariant itemEndHalts === null || flags.length <= itemEndHalts.length && itemEndHalts !== widths && itemEndHalts !== itemSegments && itemEndHalts !== breakableFitAdvances
-   *  @invariant openingEdges === null || flags.length <= openingEdges.length && openingEdges !== widths && openingEdges !== itemSegments && openingEdges !== breakableFitAdvances
-   *  @invariant discretionaryHyphenContexts === null || flags.length <= discretionaryHyphenContexts.length && discretionaryHyphenContexts !== widths && discretionaryHyphenContexts !== breakableFitAdvances && discretionaryHyphenContexts !== itemSegments
-   *  @invariant insideExtras === null || flags.length <= insideExtras.length && insideExtras !== widths && insideExtras !== itemSegments && insideExtras !== breakableFitAdvances
-   *  @invariant fillExtras === null || flags.length <= fillExtras.length && fillExtras !== widths && fillExtras !== itemSegments && fillExtras !== breakableFitAdvances
+   *  @invariant widths !== itemSegments && widths !== analysis.starts && widths !== starts && widths !== paddedItems && widths !== hyphenWidths && widths !== tabStopAdvances && widths !== minimumTabAdvances
+   *  @invariant itemSegments !== analysis.starts && itemSegments !== starts && itemSegments !== paddedItems && itemSegments !== hyphenWidths && itemSegments !== tabStopAdvances && itemSegments !== minimumTabAdvances
+   *  @invariant lineStartExtras === null || flags.length <= lineStartExtras.length && lineStartExtras !== widths && lineStartExtras !== itemSegments
+   *  @invariant lineEndTrims === null || flags.length <= lineEndTrims.length && lineEndTrims !== widths && lineEndTrims !== itemSegments
+   *  @invariant overflowLineEndTrims === null || flags.length <= overflowLineEndTrims.length && overflowLineEndTrims !== widths && overflowLineEndTrims !== itemSegments
+   *  @invariant itemEndHalts === null || flags.length <= itemEndHalts.length && itemEndHalts !== widths && itemEndHalts !== itemSegments
+   *  @invariant openingEdges === null || flags.length <= openingEdges.length && openingEdges !== widths && openingEdges !== itemSegments
+   *  @invariant discretionaryHyphenContexts === null || flags.length <= discretionaryHyphenContexts.length && discretionaryHyphenContexts !== widths && discretionaryHyphenContexts !== itemSegments
+   *  @invariant insideExtras === null || flags.length <= insideExtras.length && insideExtras !== widths && insideExtras !== itemSegments
+   *  @invariant fillExtras === null || flags.length <= fillExtras.length && fillExtras !== widths && fillExtras !== itemSegments
    *  @invariant forall i in breakableFitAdvances: breakableFitAdvances[i] === null || 1 <= breakableFitAdvances[i].length */
   for (let from: SafeInt = 0; from < count;) {
     // The item this segment starts in, and the segments that start in it.
@@ -613,26 +611,18 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
     const itemAt = segs
     const sub = measureParagraphAnalysis(analysis, from, to, item.font, letterSpacing, profile, language, widths, flags, breakableFitAdvances, itemAt)
     simple &&= sub.simpleLineCountFastPath
-    /** @invariant safeInteger(i) && safeInteger(from) && safeInteger(to) && safeInteger(itemAt) && safeInteger(segs) && safeInteger(index) && safeInteger(padded) && safeInteger(paddedCursor) && 0 <= from && from <= i && i <= to && to <= count && count <= analysis.flags.length && count <= analysis.starts.length && count <= analysis.texts.length && segSourceStarts.length === count && segSourceEnds.length === count && 0 <= itemAt && segs === itemAt && 0 <= index && index < items.length && widths.length === itemAt + (to - from) && breakableFitAdvances.length === widths.length && 0 <= paddedCursor && paddedCursor <= padded && padded === paddedItems.length && count + padded === flags.length && widths.length <= to + paddedCursor
-     *  @invariant 0 < items.length && starts.length === items.length && itemSegments.length <= items.length
+    /** @invariant safeInteger(i) && safeInteger(from) && safeInteger(to) && safeInteger(index) && from <= i && i <= to && 0 <= index && 0 <= paddedCursor && widths.length <= to + paddedCursor
      *  @invariant readsItemFonts === false || hyphenWidths.length === items.length
      *  @invariant readsItemFonts === false || tabStopAdvances.length === items.length
      *  @invariant readsItemFonts === false || minimumTabAdvances.length === items.length
-     *  @invariant sub.lineStartExtras === null || to - from <= sub.lineStartExtras.length
-     *  @invariant sub.lineEndTrims === null || to - from <= sub.lineEndTrims.length
-     *  @invariant sub.overflowLineEndTrims === null || to - from <= sub.overflowLineEndTrims.length
-     *  @invariant sub.discretionaryHyphenContexts === null || to - from <= sub.discretionaryHyphenContexts.length
-     *  @invariant widths !== breakableFitAdvances && widths !== analysis.flags && widths !== analysis.starts && widths !== analysis.texts && widths !== itemSegments && widths !== segments && widths !== sourceStarts && widths !== sourceEnds && widths !== starts && widths !== paddedItems && widths !== hyphenWidths && widths !== tabStopAdvances && widths !== minimumTabAdvances
-     *  @invariant breakableFitAdvances !== analysis.flags && breakableFitAdvances !== analysis.starts && breakableFitAdvances !== analysis.texts && breakableFitAdvances !== itemSegments && breakableFitAdvances !== segments && breakableFitAdvances !== sourceStarts && breakableFitAdvances !== sourceEnds && breakableFitAdvances !== starts && breakableFitAdvances !== paddedItems && breakableFitAdvances !== hyphenWidths && breakableFitAdvances !== tabStopAdvances && breakableFitAdvances !== minimumTabAdvances
-     *  @invariant itemSegments !== analysis.flags && itemSegments !== analysis.starts && itemSegments !== analysis.texts && itemSegments !== segments && itemSegments !== sourceStarts && itemSegments !== sourceEnds && itemSegments !== starts && itemSegments !== paddedItems && itemSegments !== hyphenWidths && itemSegments !== tabStopAdvances && itemSegments !== minimumTabAdvances
-     *  @invariant lineStartExtras === null || flags.length <= lineStartExtras.length && lineStartExtras !== widths && lineStartExtras !== itemSegments && lineStartExtras !== breakableFitAdvances
-     *  @invariant lineEndTrims === null || flags.length <= lineEndTrims.length && lineEndTrims !== widths && lineEndTrims !== itemSegments && lineEndTrims !== breakableFitAdvances
-     *  @invariant overflowLineEndTrims === null || flags.length <= overflowLineEndTrims.length && overflowLineEndTrims !== widths && overflowLineEndTrims !== itemSegments && overflowLineEndTrims !== breakableFitAdvances
-     *  @invariant itemEndHalts === null || flags.length <= itemEndHalts.length && itemEndHalts !== widths && itemEndHalts !== itemSegments && itemEndHalts !== breakableFitAdvances
-     *  @invariant openingEdges === null || flags.length <= openingEdges.length && openingEdges !== widths && openingEdges !== itemSegments && openingEdges !== breakableFitAdvances
-     *  @invariant discretionaryHyphenContexts === null || flags.length <= discretionaryHyphenContexts.length && discretionaryHyphenContexts !== widths && discretionaryHyphenContexts !== breakableFitAdvances && discretionaryHyphenContexts !== itemSegments
-     *  @invariant insideExtras === null || flags.length <= insideExtras.length && insideExtras !== widths && insideExtras !== itemSegments && insideExtras !== breakableFitAdvances
-     *  @invariant fillExtras === null || flags.length <= fillExtras.length && fillExtras !== widths && fillExtras !== itemSegments && fillExtras !== breakableFitAdvances
+     *  @invariant lineStartExtras === null || flags.length <= lineStartExtras.length && lineStartExtras !== widths && lineStartExtras !== itemSegments
+     *  @invariant lineEndTrims === null || flags.length <= lineEndTrims.length && lineEndTrims !== widths && lineEndTrims !== itemSegments
+     *  @invariant overflowLineEndTrims === null || flags.length <= overflowLineEndTrims.length && overflowLineEndTrims !== widths && overflowLineEndTrims !== itemSegments
+     *  @invariant itemEndHalts === null || flags.length <= itemEndHalts.length && itemEndHalts !== widths && itemEndHalts !== itemSegments
+     *  @invariant openingEdges === null || flags.length <= openingEdges.length && openingEdges !== widths && openingEdges !== itemSegments
+     *  @invariant discretionaryHyphenContexts === null || flags.length <= discretionaryHyphenContexts.length && discretionaryHyphenContexts !== widths && discretionaryHyphenContexts !== itemSegments
+     *  @invariant insideExtras === null || flags.length <= insideExtras.length && insideExtras !== widths && insideExtras !== itemSegments
+     *  @invariant fillExtras === null || flags.length <= fillExtras.length && fillExtras !== widths && fillExtras !== itemSegments
      *  @invariant forall k in breakableFitAdvances: breakableFitAdvances[k] === null || 1 <= breakableFitAdvances[k].length */
     for (let i = from; i < to; i++) {
       const s = i - from
@@ -786,19 +776,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
   padItemSegments(itemSegments, items.length, segmentCount, null)
 
   let onlyItem: SafeInt = -1
-  /** @invariant safeInteger(segmentCount) && 0 < items.length && starts.length === items.length && itemSegments.length === items.length + 1 && widths.length === segmentCount && breakableFitAdvances.length === segmentCount && segmentCount <= flags.length && itemSegments !== widths && itemSegments !== breakableFitAdvances && itemSegments !== segments && itemSegments !== starts && itemSegments !== hyphenWidths && itemSegments !== tabStopAdvances && itemSegments !== minimumTabAdvances
-   *  @invariant readsItemFonts === false || hyphenWidths.length === items.length
-   *  @invariant readsItemFonts === false || tabStopAdvances.length === items.length
-   *  @invariant readsItemFonts === false || minimumTabAdvances.length === items.length
-   *  @invariant lineStartExtras === null || segmentCount <= lineStartExtras.length && lineStartExtras !== itemSegments
-   *  @invariant lineEndTrims === null || segmentCount <= lineEndTrims.length && lineEndTrims !== itemSegments
-   *  @invariant overflowLineEndTrims === null || segmentCount <= overflowLineEndTrims.length && overflowLineEndTrims !== itemSegments
-   *  @invariant itemEndHalts === null || segmentCount <= itemEndHalts.length && itemEndHalts !== itemSegments
-   *  @invariant openingEdges === null || segmentCount <= openingEdges.length && openingEdges !== itemSegments
-   *  @invariant discretionaryHyphenContexts === null || segmentCount <= discretionaryHyphenContexts.length && discretionaryHyphenContexts !== itemSegments
-   *  @invariant insideExtras === null || segmentCount <= insideExtras.length && insideExtras !== itemSegments
-   *  @invariant fillExtras === null || segmentCount <= fillExtras.length && fillExtras !== itemSegments
-   *  @invariant forall i in breakableFitAdvances: breakableFitAdvances[i] === null || 1 <= breakableFitAdvances[i].length */
+  /** @invariant itemSegments.length === items.length + 1 && segmentCount <= flags.length */
   for (let index = 0; index < items.length && !paddedOrObject; index++) {
     if (itemSegments[index] === itemSegments[index + 1]) continue
     if (onlyItem >= 0) {
@@ -823,20 +801,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
   let hasHangEnds = false
   let itemIndex: SafeInt = 0
   let prevItemIndex = -1
-  /** @invariant safeInteger(segmentCount) && safeInteger(itemIndex) && 0 <= itemIndex && itemIndex < items.length && starts.length === items.length && itemSegments.length === items.length + 1 && segmentFlags.length === segmentCount && gapSegments.length === segmentCount && widths.length === segmentCount && breakableFitAdvances.length === segmentCount && segmentCount <= flags.length && itemSegments !== widths && itemSegments !== breakableFitAdvances && itemSegments !== segments && itemSegments !== starts && itemSegments !== hyphenWidths && itemSegments !== tabStopAdvances && itemSegments !== minimumTabAdvances
-   *  @invariant trackHangEnds === false || hangBuf.length === segmentCount
-   *  @invariant readsItemFonts === false || hyphenWidths.length === items.length
-   *  @invariant readsItemFonts === false || tabStopAdvances.length === items.length
-   *  @invariant readsItemFonts === false || minimumTabAdvances.length === items.length
-   *  @invariant lineStartExtras === null || segmentCount <= lineStartExtras.length && lineStartExtras !== itemSegments
-   *  @invariant lineEndTrims === null || segmentCount <= lineEndTrims.length && lineEndTrims !== itemSegments
-   *  @invariant overflowLineEndTrims === null || segmentCount <= overflowLineEndTrims.length && overflowLineEndTrims !== itemSegments
-   *  @invariant itemEndHalts === null || segmentCount <= itemEndHalts.length && itemEndHalts !== itemSegments
-   *  @invariant openingEdges === null || segmentCount <= openingEdges.length && openingEdges !== itemSegments
-   *  @invariant discretionaryHyphenContexts === null || segmentCount <= discretionaryHyphenContexts.length && discretionaryHyphenContexts !== itemSegments
-   *  @invariant insideExtras === null || segmentCount <= insideExtras.length && insideExtras !== itemSegments
-   *  @invariant fillExtras === null || segmentCount <= fillExtras.length && fillExtras !== itemSegments
-   *  @invariant forall j in breakableFitAdvances: breakableFitAdvances[j] === null || 1 <= breakableFitAdvances[j].length */
+  /** @invariant safeInteger(itemIndex) && 0 <= itemIndex && itemIndex < items.length && itemSegments.length === items.length + 1 && segmentCount <= flags.length && segmentFlags.length === segmentCount */
   for (let i = 0; i < segmentCount; i++) {
     if (doMarksReturnable && (segmentFlags[i]! & UNBROKEN) === 0) segmentFlags[i] = segmentFlags[i]! | RETURNABLE
     itemIndex = findItemIndex(itemSegments, itemIndex, i, items.length)
@@ -856,19 +821,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
   const segmentItems = new Int32Array(segmentCount)
   let segItemIdx: SafeInt = 0
   let segIdx: SafeInt = 0
-  /** @invariant safeInteger(segmentCount) && safeInteger(segIdx) && safeInteger(segItemIdx) && 0 <= segIdx && segIdx <= segmentCount && 0 <= segItemIdx && segItemIdx < items.length && items.length <= 2147483647 && starts.length === items.length && itemSegments.length === items.length + 1 && segmentFlags.length === segmentCount && segmentItems.length === segmentCount && gapSegments.length === segmentCount && widths.length === segmentCount && breakableFitAdvances.length === segmentCount && norm.segments.length === segmentCount && norm.itemSegments.length === items.length + 1 && segmentCount <= flags.length
-   *  @invariant readsItemFonts === false || hyphenWidths.length === items.length
-   *  @invariant readsItemFonts === false || tabStopAdvances.length === items.length
-   *  @invariant readsItemFonts === false || minimumTabAdvances.length === items.length
-   *  @invariant lineStartExtras === null || segmentCount <= lineStartExtras.length
-   *  @invariant lineEndTrims === null || segmentCount <= lineEndTrims.length
-   *  @invariant overflowLineEndTrims === null || segmentCount <= overflowLineEndTrims.length
-   *  @invariant itemEndHalts === null || segmentCount <= itemEndHalts.length
-   *  @invariant openingEdges === null || segmentCount <= openingEdges.length
-   *  @invariant discretionaryHyphenContexts === null || segmentCount <= discretionaryHyphenContexts.length
-   *  @invariant insideExtras === null || segmentCount <= insideExtras.length
-   *  @invariant fillExtras === null || segmentCount <= fillExtras.length
-   *  @invariant forall j in breakableFitAdvances: breakableFitAdvances[j] === null || 1 <= breakableFitAdvances[j].length
+  /** @invariant safeInteger(segIdx) && safeInteger(segItemIdx) && 0 <= segIdx && segIdx <= segmentCount && 0 <= segItemIdx && segItemIdx < items.length && items.length <= 2147483647 && itemSegments.length === items.length + 1 && norm.itemSegments.length === items.length + 1 && segmentCount <= flags.length
    *  @invariant forall k < segIdx of segmentItems: safeInteger(segmentItems[k]) && 0 <= segmentItems[k] && segmentItems[k] + 1 < itemSegments.length */
   while (segIdx < segmentCount) {
     segItemIdx = findItemIndex(itemSegments, segItemIdx, segIdx, items.length)
