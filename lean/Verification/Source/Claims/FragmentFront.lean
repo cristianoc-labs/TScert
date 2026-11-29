@@ -240,7 +240,7 @@ elaboration reads them. -/
 def retypeFromFragment (force : List String := []) : Retype Synthesis.Walk := fun fr T f fc module scope cachedWalk => do
   let init := f.name.isEmpty
   let (schemes, generics) := fr.genericValues
-  let (T, fc, completion, declarations, spanEntries, exprsAt, reads) ← match cachedWalk with
+  let (T, fc, completion, declarations, spanEntries, iteratorStartCurrents, exprsAt, reads) ← match cachedWalk with
     | some w => pure (Synthesis.retypeFromWalk T w fc "xec")
     | none => SinglePass.timedKind "lower: of elaborateSome, the walk" fun _ =>
         SinglePass.work "walk: retype" (fr.fnItem f) fun _ => Synthesis.retypeUnitWith T f fc (module.map (fun v => (v.1, moduleValueType v)) ++ schemes) generics "xec" force scope (initBinders := if init then fr.initBinders else []) (moduleCells := moduleCellNames module)
@@ -415,10 +415,16 @@ def retypeFromFragment (force : List String := []) : Retype Synthesis.Walk := fu
         ((if sharedSites.contains sp then exprsAt.get? (node.source, sp) else none) <|> exprMap.get? sp).map (sp, ·)
       envs := if bindings.isEmpty && (envMap.get? node.source.1).isNone then [] else [(node.source.1, bindings)]
       -- The member paths the walk narrowed there (their `current` contents).
-      entryCurrent := match own, currentMap.get? node.source.1 with
-        | some (_, []), _ => []
-        | some (_, cs), _ | none, some cs => [(node.source.1, cs)]
-        | none, none => []
+      -- `iteratorStart` runs once before the `for...of` loop head, so it keeps
+      -- the pre-loop narrowed paths; `iteratorStep` reads the loop-invariant ones.
+      entryCurrent := match node.action with
+        | .iteratorStart .. => match iteratorStartCurrents.get? node.source with
+          | some cs => [(node.source.1, cs)]
+          | none => []
+        | _ => match own, currentMap.get? node.source.1 with
+          | some (_, []), _ => []
+          | some (_, cs), _ | none, some cs => [(node.source.1, cs)]
+          | none, none => []
       entryFacts := facts.map fun (pos, fs) => (pos, fs.filterMap HeadInference.Fact.claim)
       entrySpinesApart := facts.map fun (pos, fs) => (pos, fs.filterMap HeadInference.Fact.spinesClaim)
       entryEvery := facts.map fun (pos, fs) => (pos, fs.filterMap HeadInference.Fact.everyClaim)

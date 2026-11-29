@@ -152,6 +152,10 @@ structure Walk where
   /-- Each statement entry's narrowed member paths, by root: what a test or
   a write found a field to hold (the entry's `current` contents). -/
   currents : Std.HashMap SourcePoint (List (String × List (List PropKey × Ty Tree))) := {}
+  /-- Each `for...of` statement's narrowed member paths before its loop starts
+  (the entry of its `iteratorStart` node, which evaluates the iterable once
+  before entering the loop head `iteratorStep`). -/
+  iteratorStartCurrents : Std.HashMap Span (List (String × List (List PropKey × Ty Tree))) := {}
   /-- The member paths the walk reads at their narrowed types (a `.read` of a
   member path a test or a write narrowed there): an entry states a narrowed
   path only where this holds it or a longer path of the same root. -/
@@ -3059,6 +3063,33 @@ partial def useIn (env : Env) (n : String) (e : Expr) (P : Option (Ty Tree)) : W
     let mut uses := []
     for (a, i) in args.zipIdx do uses := uses ++ (← useIn env n a params[i]?)
     return uses
+  | .invoke _ (.read _ fld receiver) args [] [] =>
+    let rec receiverTy : Expr → Compiler (Option (Ty Tree))
+      | .var _ r => pure (env.vars.lookup r)
+      | .read _ f inner => do
+        let some R ← receiverTy inner | return none
+        some <$> readField env.vars R f
+      | _ => pure none
+    let params ← StateT.lift (tryCatch (do
+      let some R ← receiverTy receiver | return []
+      let c ← methodCallee env.vars (present (← graphNow) R) fld (args.map callback) []
+      if !c.binders.isEmpty then return []
+      match c.fixed, c.rests with
+      | a :: rest, [] =>
+        let all := a :: rest
+        if all.all (·.arguments.length == a.arguments.length) then
+          return (List.range a.arguments.length).map fun i =>
+            let ds := (all.map fun s => s.arguments[i]!).eraseDups
+            match ds with | [D] => some D | _ => none
+        else return []
+      | [], [r] =>
+        let El := PositiveRules.restElem (← graphNow) r.arguments.2
+        return (List.range args.length).map fun i =>
+          if h : i < r.arguments.1.length then some r.arguments.1[i] else El
+      | _, _ => return []) fun _ => pure [])
+    let mut uses ← useIn env n receiver none
+    for (a, i) in args.zipIdx do uses := uses ++ (← useIn env n a (params[i]?.join))
+    return uses
   | .alloc _ ks es =>
     let mut uses := []
     for (k, e) in ks.zip es do
@@ -3373,9 +3404,12 @@ partial def declarationHint (env : Env) (b : Binding) (mutable_ : Bool)
       | .invoke _ (.read _ (.str m) _) [_] [] [] => m == "map" || m == "flatMap"
       | _ => false
     if fresh then
-      if let some H := (← useHints env b.name (← get).following).head? then
-        let G ← StateT.lift graphNow
-        if !H.isEmpty && H.all (fun l => (spineOf G [l]).isSome) then return some H
+      let uses := (← useHints env b.name (← get).following).eraseDups
+      let T ← StateT.lift table
+      let G := SourceTypes.graph T
+      let arrays := uses.filter fun H => !H.isEmpty && H.all (fun l => (spineOf G [l]).isSome)
+      if let some H := arrays.find? (fun H => arrays.all (within T H ·)) <|> arrays.head? then
+        return some H
     if written.isNone then
       if let .alloc _ (_ :: _) _ := b.init then
         let rawUses ← allUseHints env b.name (← get).following
@@ -4748,7 +4782,13 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
   | .ifBody _ c t f =>
     let (_, e1) ← expr env c
     let (A, e2) ← expr (← refine e1 c true) t exp
-    let (B, e3) ← expr (← refine e1 c false) f exp
+    let fExp := match exp, f, A with
+      | none, .arrayLit _ [] _, some A => some A
+      | _, _, _ => exp
+    let (B, e3) ← expr (← refine e1 c false) f fExp
+    let A ← match exp, t, B with
+      | none, .arrayLit _ [] _, some B => fit B t A
+      | _, _, _ => pure A
     let r ← attempt e do joinTy (← need A "the true arm") (← need B "the false arm")
     return (r, (join (some e2) (some e3)).getD e2)
 
@@ -4770,25 +4810,39 @@ partial def exprCall (env : Env) (e : Expr) (exp : Option (Ty Tree)) : W (Option
     | .callWithReceiver _ _ _ args => (args, false)
     | _ => ([], true)
   if w1.misfits.isEmpty || spread then return r
+  let mergeList {α : Type} [BEq α] (a b : List α) : List α := a ++ b.filter (!a.contains ·)
+  let mut offered := w1.offered
+  let mut ctorOffered := w1.ctorOffered
+  let mut restOffered := w1.restOffered
   let exps := (List.range args.length).map fun i => w1.misfits.lookup i
   set { w0 with misfits := [], altMisfits := [], exactMisfits := [], exactAt := w1.exactMisfits ++ w0.exactAt }
   let r' ← exprCallAt env e exp exps
   modify fun w => { w with exactAt := w0.exactAt }
   let w2 ← get
+  offered := mergeList offered w2.offered
+  ctorOffered := mergeList ctorOffered w2.ctorOffered
+  restOffered := mergeList restOffered w2.restOffered
   let T ← StateT.lift table
   let admitted := w1.misfits.all fun (i, P) =>
     (args[i]?.bind fun x => (w2.exprs.get? x.span).bind (·.2.toOption)).any (within T · P)
-  if r'.1.isSome && admitted then return r'
+  if r'.1.isSome && admitted then
+    modify fun w => { w with offered, ctorOffered, restOffered }
+    return r'
   for alt in w1.altMisfits do
     let altExps := (List.range args.length).map fun i => alt.lookup i
     set { w0 with misfits := [], altMisfits := [], exactMisfits := [] }
     let r' ← exprCallAt env e exp altExps (retrying := true)
     let w2 ← get
+    offered := mergeList offered w2.offered
+    ctorOffered := mergeList ctorOffered w2.ctorOffered
+    restOffered := mergeList restOffered w2.restOffered
     let T ← StateT.lift table
     let ok := w2.misfits.isEmpty && (alt.filter fun (i, _) => i < args.length).all fun (i, P) =>
       (args[i]?.bind fun x => (w2.exprs.get? x.span).bind (·.2.toOption)).any (within T · P)
-    if r'.1.isSome && ok then return r'
-  set w1
+    if r'.1.isSome && ok then
+      modify fun w => { w with offered, ctorOffered, restOffered }
+      return r'
+  set { w1 with offered, ctorOffered, restOffered }
   return r
 
 /-- `exprCall`, each actual walked at its expected type in `exps`. -/
@@ -5928,7 +5982,7 @@ partial def walkLambda (env : Env) (e : Expr) (sig : Option (CallEffects.Arrow (
         let outside ← get
         let mut interiors : List (SourceClaims.Overlay Tree) := []
         for r in offered do
-          set { outside with exprs := {}, entries := {}, currents := {}, contracts := [],
+          set { outside with exprs := {}, entries := {}, currents := {}, iteratorStartCurrents := {}, contracts := [],
                              spanEntries := {}, declarations := {}, exprsAt := {} }
           let _ ← walkLambda env e (some { r with result := R }) none true
           let inside ← get
@@ -5954,7 +6008,7 @@ partial def walkLambda (env : Env) (e : Expr) (sig : Option (CallEffects.Arrow (
       let outside ← get
       let mut interiors : List (SourceClaims.Overlay Tree) := []
       for r in rows do
-        set { outside with exprs := {}, entries := {}, currents := {}, contracts := [],
+        set { outside with exprs := {}, entries := {}, currents := {}, iteratorStartCurrents := {}, contracts := [],
                            spanEntries := {}, declarations := {}, exprsAt := {} }
         let _ ← walkLambda env e (some r) none true
         let inside ← get
@@ -6248,9 +6302,17 @@ partial def stmts (env : Option Env) (ss : List Stmt) : W (Option Env) := do
         { w with entries := (w.entries.insert s.pos.1 vars).insert at_ (vars ++ earlier),
                  spanEntries := w.spanEntries.insert s.pos (vars, current) }
       -- The narrowed paths of an entry no loop's head is (a `for`'s head
-      -- shares its declarations' entry).
+      -- shares its declarations' entry). A `for...of` statement's `iteratorStart`
+      -- evaluates its iterable once before the loop head (`iteratorStep`), so it
+      -- keeps the pre-loop narrowed paths separately from the loop head's.
       match s with
-      | .loop .. | .forOf .. => modify fun w => { w with currents := w.currents.erase at_ }
+      | .loop .. => modify fun w => { w with currents := w.currents.erase at_ }
+      | .forOf .. =>
+        let pre := currentOf e
+        modify fun w => { w with
+          currents := w.currents.erase at_
+          iteratorStartCurrents := if pre.isEmpty then w.iteratorStartCurrents.erase s.pos
+            else w.iteratorStartCurrents.insert s.pos pre }
       | _ => if !e.paths.isEmpty then modify fun w => { w with currents := w.currents.insert s.pos.1 (currentOf e) }
       -- An array pattern's element bindings (`let %v0 = undefined, …`,
       -- `protocolPattern`, tools/fragment-statements.mts) before the
@@ -7047,6 +7109,7 @@ def retypeFromWalk (T' : EquationStore.State) (w : Walk) (fc : SourceClaims.Func
     EquationStore.State × SourceClaims.Function Tree × Option (List (String × Ty Tree)) ×
       Std.HashMap (SourcePoint × String) (List (String × Ty Tree)) ×
       Std.HashMap Span (List (String × Ty Tree) × List (String × List (List PropKey × Ty Tree))) ×
+      Std.HashMap Span (List (String × List (List PropKey × Ty Tree))) ×
       Std.HashMap (Span × Span) (SourceClaims.Candidate Tree) × (List ContractRead × List String) :=
   let exprs : List (Span × SourceClaims.Candidate Tree) := w.exprs.toList.map fun (span, (_, r)) =>
     (span, r.mapError undetermined)
@@ -7067,8 +7130,12 @@ def retypeFromWalk (T' : EquationStore.State) (w : Walk) (fc : SourceClaims.Func
   let readPaths := w.readPaths.toList
   let read (root : String) (p : List PropKey) : Bool :=
     readPaths.any fun (r, q) => r == root && p.isPrefixOf q
-  let currents := w.currents.toList.map fun (at_, cs) =>
-    (at_, (cs.map fun (root, ps) => (root, ps.filter fun (p, _) => read root p)).filter (!·.2.isEmpty))
+  let filterCurrent (cs : List (String × List (List PropKey × Ty Tree))) :=
+    (cs.map fun (root, ps) => (root, ps.filter fun (p, _) => read root p)).filter (!·.2.isEmpty)
+  let currents := w.currents.toList.map fun (at_, cs) => (at_, filterCurrent cs)
+  let iteratorStartCurrents := if keep then {} else w.iteratorStartCurrents.fold (fun m sp cs =>
+    let cs := filterCurrent cs
+    if cs.isEmpty then m else m.insert sp cs) {}
   (T', ({ fc with
     exprs, envs, contracts, ctorBinders := w.ctorBinders
     entryCurrent := if keep then fc.entryCurrent else currents
@@ -7078,7 +7145,7 @@ def retypeFromWalk (T' : EquationStore.State) (w : Walk) (fc : SourceClaims.Func
       (id, { row with exprs := exprs, envs := envs,
                       entryCurrent := if keep then row.entryCurrent else currents,
                       exprCurrent := if keep then row.exprCurrent else [] }) } : SourceClaims.Function Tree), w.completion,
-    w.declarations, w.spanEntries, w.exprsAt.fold (fun m k r => m.insert k (r.mapError undetermined)) {},
+    w.declarations, w.spanEntries, iteratorStartCurrents, w.exprsAt.fold (fun m k r => m.insert k (r.mapError undetermined)) {},
     w.contractReads)
 
 /-- A unit's claims with what the walk computes in place of what a producer
@@ -7096,6 +7163,7 @@ def retypeUnitWith (T : EquationStore.State) (f : Fragment.Fn) (fc : SourceClaim
     Except String (EquationStore.State × SourceClaims.Function Tree × Option (List (String × Ty Tree)) ×
       Std.HashMap (SourcePoint × String) (List (String × Ty Tree)) ×
       Std.HashMap Span (List (String × Ty Tree) × List (String × List (List PropKey × Ty Tree))) ×
+      Std.HashMap Span (List (String × List (List PropKey × Ty Tree))) ×
       Std.HashMap (Span × Span) (SourceClaims.Candidate Tree) × (List ContractRead × List String)) := do
   -- A generic closure at the scheme its claim names.
   let schemes := fc.exprs.filterMap fun (sp, c) => c.toOption.map (sp, ·)
