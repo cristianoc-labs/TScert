@@ -1,5 +1,9 @@
-import Verification.Semantics.FormulaScopes
-import Verification.Semantics.ExitConjunction
+module
+
+public import Verification.Semantics.FormulaScopes
+public import Verification.Semantics.ExitConjunction
+
+@[expose] public section
 
 /-! # The scope of a schema
 

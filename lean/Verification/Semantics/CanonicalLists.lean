@@ -1,5 +1,9 @@
-import Init.Data.List.Lex
-import Init.Data.String.Lemmas
+module
+
+public import Init.Data.List.Lex
+public import Init.Data.String.Lemmas
+
+@[expose] public section
 
 /-! Canonical lists: a list strictly increasing in a strict total order is
 determined by its members, so sorting and removing duplicates gives a set

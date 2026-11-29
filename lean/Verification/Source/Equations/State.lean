@@ -1,5 +1,9 @@
-import Std.Data.HashMap
-import Verification.Source.Equations.ClaimWire
+module
+
+public import Std.Data.HashMap
+public import Verification.Source.Equations.ClaimWire
+
+@[expose] public section
 
 /-! Section references follow `RECURSIVE-EQUATIONS.md`. -/
 namespace Verification.EquationLowering

@@ -1,44 +1,48 @@
 -- Lowering/State.lean owns lexical slots and the mutable graph construction state.
-import Verification.Source.Lowering.State
+module
+
+public import Verification.Source.Lowering.State
 -- Lowering/Types.lean resolves source claims and type-directed expression operations.
-import Verification.Source.Lowering.Types
+public import Verification.Source.Lowering.Types
 -- Lowering/Observations.lean emits graph nodes and checks source heap observations.
-import Verification.Source.Lowering.Observations
+public import Verification.Source.Lowering.Observations
 -- Lowering/Plans.lean builds direct proof plans for values, predicates and members.
-import Verification.Source.Lowering.Plans
+public import Verification.Source.Lowering.Plans
 -- Lowering/Control.lean builds control transfers and their scope mappings.
-import Verification.Source.Lowering.Control
+public import Verification.Source.Lowering.Control
 -- Lowering/ClosureSetup.lean prepares closure signatures, parameters and captures.
-import Verification.Source.Lowering.ClosureSetup
+public import Verification.Source.Lowering.ClosureSetup
 -- Lowering/Operands.lean lowers saved spread and method operands.
-import Verification.Source.Lowering.Operands
+public import Verification.Source.Lowering.Operands
 -- Lowering/Callbacks.lean declares the recursive lowering entry points.
-import Verification.Source.Lowering.Callbacks
+public import Verification.Source.Lowering.Callbacks
 -- Lowering/Closures.lean lowers each closure signature and its parameter prologue.
-import Verification.Source.Lowering.Closures
+public import Verification.Source.Lowering.Closures
 -- Lowering/Expression.lean builds compositional expression proof plans.
-import Verification.Source.Lowering.Expression
+public import Verification.Source.Lowering.Expression
 -- Lowering/Atoms.lean lowers atomic expressions and predicates.
-import Verification.Source.Lowering.Atoms
+public import Verification.Source.Lowering.Atoms
 -- Lowering/Execution.lean follows operand execution plans.
-import Verification.Source.Lowering.Execution
+public import Verification.Source.Lowering.Execution
 -- Lowering/Bindings.lean follows binding and default schedules.
-import Verification.Source.Lowering.Bindings
+public import Verification.Source.Lowering.Bindings
 -- Lowering/Flow.lean lowers statement control-flow nodes.
-import Verification.Source.Lowering.Flow
+public import Verification.Source.Lowering.Flow
 -- SourceFacts.lean supplies assignment and ownership analyses used by lowering.
-import Verification.Source.SourceFacts
+public import Verification.Source.SourceFacts
 -- SourceRequests.lean defines the requests and validates their evidence.
-import Verification.Source.SourceRequests
-import Verification.Source.Fragment
+public import Verification.Source.SourceRequests
+public import Verification.Source.Fragment
 -- FlowGraph.lean owns the execution identities and control destinations that typed lowering consumes.
-import Verification.Source.FlowGraph
+public import Verification.Source.FlowGraph
 -- ExpressionPlan.lean owns operand execution order; typed atoms lower its saved values.
-import Verification.Source.ExpressionPlan
+public import Verification.Source.ExpressionPlan
 -- BindingPlan.lean owns persistent bindings and the conditional execution of pattern and parameter defaults.
-import Verification.Source.BindingPlan
-import Verification.Source.SourceClaims
-import Verification.Source.FragmentTypes
+public import Verification.Source.BindingPlan
+public import Verification.Source.SourceClaims
+public import Verification.Source.FragmentTypes
+
+public section
 
 /-! Source lowering for the stateful consumer: it lowers a unit of the
 Fragment AST (`Fragment`) to a calculus program with its point claims. Names

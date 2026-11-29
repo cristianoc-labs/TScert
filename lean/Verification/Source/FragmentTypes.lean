@@ -1,4 +1,8 @@
-import Verification.Types.CellUnion
+module
+
+public import Verification.Types.CellUnion
+
+public section
 
 /-! # Fragment type terms
 

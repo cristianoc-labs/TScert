@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesRegionalTyping
-import Verification.Programs.TolerantFramesDriverVisit
+module
+
+public import Verification.Programs.TolerantFramesRegionalTyping
+public import Verification.Programs.TolerantFramesDriverVisit
+
+@[expose] public section
 
 /-! # The regional checks returned by a visit -/
 namespace Verification.TolerantFrames

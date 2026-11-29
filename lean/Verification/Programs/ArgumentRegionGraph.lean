@@ -1,4 +1,8 @@
-import Verification.Programs.ArgumentRegionFresh
+module
+
+public import Verification.Programs.ArgumentRegionFresh
+
+@[expose] public section
 
 /-! Whole-graph composition of entry-relative spine bounds. Ordinary graph
 checking supplies progress and typing; regional node obligations supply effects

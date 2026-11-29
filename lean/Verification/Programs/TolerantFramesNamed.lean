@@ -1,5 +1,9 @@
-import Verification.Semantics.IndexedStates
-import Verification.Programs.SinglePass
+module
+
+public import Verification.Semantics.IndexedStates
+public import Verification.Programs.SinglePass
+
+@[expose] public section
 
 /-! # Tolerant frames: the facts a step is not handed
 

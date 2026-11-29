@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesDriverWalk
+module
+
+public import Verification.Programs.TolerantFramesDriverWalk
+
+@[expose] public section
 
 /-! # Tolerant frames: the read summaries along the driver's walk
 

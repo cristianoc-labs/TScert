@@ -1,6 +1,10 @@
 -- typed source lowering consumes one syntax-owned graph of normal and exceptional control transfers.
-import Verification.Source.Fragment
-import Verification.Source.RequestJson
+module
+
+public import Verification.Source.Fragment
+public import Verification.Source.RequestJson
+
+public section
 
 /-! Claim-independent control-flow construction for source code units. -/
 namespace Verification.SourceFlow

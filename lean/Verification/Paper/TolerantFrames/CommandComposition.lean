@@ -1,5 +1,9 @@
-import Verification.Paper.TolerantFrames.CommandSummaries
-import Verification.Semantics.FootprintJoin
+module
+
+public import Verification.Paper.TolerantFrames.CommandSummaries
+public import Verification.Semantics.FootprintJoin
+
+@[expose] public section
 
 /-! # Composing command summaries
 

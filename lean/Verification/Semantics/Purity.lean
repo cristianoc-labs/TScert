@@ -1,4 +1,8 @@
-import Verification.Semantics.CallArguments
+module
+
+public import Verification.Semantics.CallArguments
+
+@[expose] public section
 
 /-! Executable purity checks and their operational justification. -/
 namespace Verification.Purity

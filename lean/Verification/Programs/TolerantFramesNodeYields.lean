@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesNodeJoined
+module
+
+public import Verification.Programs.TolerantFramesNodeJoined
+
+@[expose] public section
 
 /-! # Tolerant frames: a step's kept yields hold of the values it returns
 

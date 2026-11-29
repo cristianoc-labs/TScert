@@ -1,4 +1,8 @@
-import Verification.Semantics.Calculus
+module
+
+public import Verification.Semantics.Calculus
+
+@[expose] public section
 
 /-! # Index numbers against the float model
 

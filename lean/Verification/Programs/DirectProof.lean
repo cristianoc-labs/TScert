@@ -1,4 +1,8 @@
-import Verification.Programs.CertificateProducer
+module
+
+public import Verification.Programs.CertificateProducer
+
+@[expose] public section
 
 /-! Untrusted recipes for the source closure fragment. Recipes fix rule structure
 and intermediate types; only coercions invoke subtype search. The ordinary

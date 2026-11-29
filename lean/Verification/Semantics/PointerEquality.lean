@@ -1,3 +1,7 @@
+module
+
+@[expose] public section
+
 /-! A pointer-equality fast path at any type, a type variable included (the
 verifier's generic code is generic in its labels `ι`). `sameObjectOr a b k h`
 is `k ()`; the compiled verifier answers `true` without running `k` where `a`

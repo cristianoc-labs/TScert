@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesExitTypeChecks
+module
+
+public import Verification.Programs.TolerantFramesExitTypeChecks
+
+@[expose] public section
 
 /-! # Checks on exits into given heads
 

@@ -1,23 +1,27 @@
 -- Equations/Trees.lean owns closed-tree constructors, substitutions, rendering and label interpretation.
-import Verification.Source.Equations.Trees
+module
+
+public import Verification.Source.Equations.Trees
 -- Equations/Declarations.lean decodes declaration terms and represents binder contexts.
-import Verification.Source.Equations.Declarations
+public import Verification.Source.Equations.Declarations
 -- Equations/ClaimWire.lean decodes producer rows and rewrites claim label lists.
-import Verification.Source.Equations.ClaimWire
+public import Verification.Source.Equations.ClaimWire
 -- Equations/State.lean owns construction drafts, pending jobs and obligations.
-import Verification.Source.Equations.State
+public import Verification.Source.Equations.State
 -- Equations/Interning.lean allocates keyed heads and lifts parameterized signatures.
-import Verification.Source.Equations.Interning
+public import Verification.Source.Equations.Interning
 -- Equations/Core.lean lowers type terms, declaration bodies and producer labels.
-import Verification.Source.Equations.Core
+public import Verification.Source.Equations.Core
 -- Equations/Annotations.lean walks source annotations and establishes unit binder scopes.
-import Verification.Source.Equations.Annotations
+public import Verification.Source.Equations.Annotations
 -- Equations/Instances.lean proposes scheme instances by structural matching.
-import Verification.Source.Equations.Instances
+public import Verification.Source.Equations.Instances
 -- Equations/Finishing.lean compacts heads and validates equations and declared bounds.
-import Verification.Source.Equations.Finishing
+public import Verification.Source.Equations.Finishing
 -- Equations/Source.lean combines source annotations, imported values, generics and claims.
-import Verification.Source.Equations.Source
+public import Verification.Source.Equations.Source
+
+@[expose] public section
 
 /-! Lowering source declarations to recursive equations (`RECURSIVE-EQUATIONS.md`
 §8). The parser's declaration document, the function tree's annotations and
@@ -43,13 +47,23 @@ def prepareDefinition (row : Json) : Except String (Definition × List Nat) := d
   let d ← decodeDefinition row
   return (d, (packedParameters d.expression).eraseDups)
 
+end Verification.EquationLowering
+end
+
+public section
+namespace Verification.EquationLowering
+open Lean EquationGraphs PositiveGraphs PositiveNormalization PositiveRules PositiveCertificates
+  CallEffects
+
 /-- Each entry is computed from its key. JSON equality compares the entire
 row, including parameter defaults, bases and the type expression. -/
 structure DefinitionCache where
   private mk ::
   private entries : Std.HashMap Json (Except String (Definition × List Nat)) := {}
 
-instance : EmptyCollection DefinitionCache := ⟨⟨{}⟩⟩
+def DefinitionCache.empty : DefinitionCache := ⟨{}⟩
+
+instance : EmptyCollection DefinitionCache := ⟨DefinitionCache.empty⟩
 
 def DefinitionCache.ofDocument (document : Json) : DefinitionCache :=
   let rows := (document.getObjValAs? (Array Json) "definitions").toOption.getD #[]
@@ -59,6 +73,14 @@ def DefinitionCache.read (cache : DefinitionCache) (row : Json) : Except String 
   match cache.entries.get? row with
   | some entry => entry
   | none => prepareDefinition row
+
+end Verification.EquationLowering
+end
+
+@[expose] public section
+namespace Verification.EquationLowering
+open Lean EquationGraphs PositiveGraphs PositiveNormalization PositiveRules PositiveCertificates
+  CallEffects
 
 /-- **The source path's lowering.** `ast` is the parser's function tree with
 its declaration document (`tools/declaration-types.mts`), `claims` the

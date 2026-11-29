@@ -1,5 +1,9 @@
-import Verification.Semantics.SafeIntegers
-import Verification.Semantics.Linear
+module
+
+public import Verification.Semantics.SafeIntegers
+public import Verification.Semantics.Linear
+
+@[expose] public section
 
 /-! # The step rules, as data
 

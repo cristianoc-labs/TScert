@@ -1,5 +1,9 @@
-import Verification.Source.RequestJson
-import Verification.Programs.SinglePass
+module
+
+public import Verification.Source.RequestJson
+public import Verification.Programs.SinglePass
+
+@[expose] public section
 
 /-! # Tolerant frames: the unit lane's statement of the graph theorem
 

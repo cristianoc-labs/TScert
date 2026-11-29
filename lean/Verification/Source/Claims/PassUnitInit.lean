@@ -1,4 +1,8 @@
-import Verification.Source.Claims.PassUnitInterfaces
+module
+
+public import Verification.Source.Claims.PassUnitInterfaces
+
+@[expose] public section
 
 /-! # The single pass's unit theorem: the initialization's postcondition
 

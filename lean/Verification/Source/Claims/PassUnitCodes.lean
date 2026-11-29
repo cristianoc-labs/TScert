@@ -1,5 +1,9 @@
-import Verification.Source.Claims.PassUnit
-import Verification.Programs.CodeConditions
+module
+
+public import Verification.Source.Claims.PassUnit
+public import Verification.Programs.CodeConditions
+
+@[expose] public section
 
 /-! # The single pass's unit theorem: the code table
 

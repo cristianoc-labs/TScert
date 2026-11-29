@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesWalkReassignNodes
+module
+
+public import Verification.Programs.TolerantFramesWalkReassignNodes
+
+@[expose] public section
 
 /-! # Tolerant frames: the direct call at a reassignment
 

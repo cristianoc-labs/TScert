@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesMergeBelow
+module
+
+public import Verification.Programs.TolerantFramesMergeBelow
+
+@[expose] public section
 
 /-! # Tolerant frames: the merge's guarded join is sound
 
@@ -478,10 +482,12 @@ theorem filterAllFast_holds {ρ : Env} {h : Heap} (useCases : Bool := true)
         have hnl' : (cs.any fun a => a.cond.isNone && CertificateProducer.hasFieldRead a.fact) = true := by
           simpa using hnl
         refine ⟨?_, hlset.symm⟩
-        generalize (cs.any fun a => a.cond.isNone && match a.fact with | .guarded .. => true | _ => false) = b
-        cases b
+        split
+        · rename_i tg htg
+          split at htg
+          · cases htg
+          · injection htg with htg; subst htg; rfl
         · simp [hnl']
-        · rfl
 
 theorem filterTaggedFast_holds {ρ : Env} {h : Heap} (useCases : Bool := true)
     (ps : List Knowledge) (cs : List IndexAtom) {p : Knowledge}

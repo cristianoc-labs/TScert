@@ -1,6 +1,12 @@
-import Lean.Elab.Term
-import Verification.Semantics.ArithmeticRules
-import Verification.Semantics.StringPostconditions
+module
+
+public meta import Lean.Elab.Term
+public import Verification.Semantics.ArithmeticRules
+meta import Verification.Semantics.ArithmeticRules
+public import Verification.Semantics.StringPostconditions
+meta import Verification.Semantics.StringPostconditions
+
+@[expose] public section
 
 /-! # The step rules as Markdown
 

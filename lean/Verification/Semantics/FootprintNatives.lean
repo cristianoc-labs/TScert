@@ -1,4 +1,8 @@
-import Verification.Semantics.FootprintStability
+module
+
+public import Verification.Semantics.FootprintStability
+
+@[expose] public section
 
 /-! # Native footprints
 

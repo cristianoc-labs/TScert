@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesComposeYields
-import Verification.Semantics.AdmissibleCells
+module
+
+public import Verification.Programs.TolerantFramesComposeYields
+public import Verification.Semantics.AdmissibleCells
+
+@[expose] public section
 
 /-! # Tolerant frames: unconditional soundness of checked local-object confinement
 

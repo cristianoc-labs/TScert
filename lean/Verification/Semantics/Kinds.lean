@@ -1,4 +1,9 @@
-import Verification.Semantics.Heaps
+module
+
+public import Verification.Semantics.Heaps
+
+@[expose] public section
+
 /-!
 # Fixed location kinds: what kinded satisfaction excludes
 

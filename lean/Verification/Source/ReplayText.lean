@@ -1,7 +1,12 @@
-import Lean.Data.Json
+module
+
+public import Lean.Data.Json
 import Std.Data.String.ToInt
+import Std.Data.String.ToNat
 import Init.Data.List.SplitOn.Lemmas
 import Init.Data.String.Lemmas.Intercalate
+
+public section
 
 /-! Exact text for the raw JSON data in a group key. An object retains the
 shape and stored sizes of its tree. Each token occupies one JSON array entry. -/
@@ -316,7 +321,7 @@ private theorem fold_chars (ts : List Token) (a : String) :
 private theorem split_chars (ts : List Token) :
     (chars ts).splitOn ',' = ts.map (fun t => (spelling t).toList) ++ ["null]".toList] := by
   induction ts with
-  | nil => decide
+  | nil => rw [chars]; exact List.splitOn_eq_singleton (by decide)
   | cons t ts ih =>
     rw [chars, List.splitOn_append_cons_self_of_not_mem (spelling_avoids t ',' (Or.inl rfl)), ih]; rfl
 

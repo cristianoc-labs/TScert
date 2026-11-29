@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesMergeGuarded
+module
+
+public import Verification.Programs.TolerantFramesMergeGuarded
+
+@[expose] public section
 
 /-! # Tolerant frames: the merge's entailed bounds and their terms
 

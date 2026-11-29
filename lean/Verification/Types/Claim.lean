@@ -1,5 +1,9 @@
-import Verification.Semantics.Calculus
-import Verification.Types.Decode
+module
+
+public import Verification.Semantics.Calculus
+public import Verification.Types.Decode
+
+@[expose] public section
 
 /-! # The claim language
 

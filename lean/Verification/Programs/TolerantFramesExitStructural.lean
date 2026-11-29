@@ -1,8 +1,12 @@
-import Verification.Programs.TolerantFramesExitHeadExtraction
-import Verification.Programs.TolerantFramesExitNonHeadExtraction
-import Verification.Programs.TolerantFramesDriverEntry
-import Verification.Programs.TolerantFramesDriverSetup
-import Verification.Programs.TolerantFramesExitStart
+module
+
+public import Verification.Programs.TolerantFramesExitHeadExtraction
+public import Verification.Programs.TolerantFramesExitNonHeadExtraction
+public import Verification.Programs.TolerantFramesDriverEntry
+public import Verification.Programs.TolerantFramesDriverSetup
+public import Verification.Programs.TolerantFramesExitStart
+
+@[expose] public section
 
 /-! # Structural facts for head and handler exit extraction -/
 namespace Verification.TolerantFrames

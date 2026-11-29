@@ -1,5 +1,10 @@
-import Verification.Source.Claims.PassUnitSafe
-import Verification.Programs.TolerantFramesSinglePassSound
+module
+
+public import Verification.Source.Claims.PassUnitSafe
+public import Verification.Programs.TolerantFramesSinglePassSound
+import all Verification.Source.SourceRequests
+
+@[expose] public section
 
 /-! # The single pass's unit theorem: the headline
 

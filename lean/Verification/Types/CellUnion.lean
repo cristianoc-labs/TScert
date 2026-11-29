@@ -1,4 +1,8 @@
-import Verification.Programs.CellClaims
+module
+
+public import Verification.Programs.CellClaims
+
+@[expose] public section
 
 /-! Exact absorption of redundant read/write record alternatives at the claim
 boundary. This is a schema law about allowed reads and required writes, not an

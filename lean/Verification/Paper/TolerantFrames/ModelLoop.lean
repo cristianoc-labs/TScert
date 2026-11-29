@@ -1,4 +1,8 @@
-import Verification.Paper.TolerantFrames.Examples
+module
+
+public import Verification.Paper.TolerantFrames.Examples
+
+@[expose] public section
 
 /-! # Tolerant frames: the note's loop, one closed instance of graph safety
 

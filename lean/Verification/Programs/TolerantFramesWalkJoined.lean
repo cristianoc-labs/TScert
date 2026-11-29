@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesWalkReassignWalk
-import Verification.Programs.TolerantFramesMergeWritten
+module
+
+public import Verification.Programs.TolerantFramesWalkReassignWalk
+public import Verification.Programs.TolerantFramesMergeWritten
+
+@[expose] public section
 
 /-! # Tolerant frames: the exits into a merge deliver its joined implications
 

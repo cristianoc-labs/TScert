@@ -1,10 +1,16 @@
-import Verification.Source.SliceWire
-import Verification.Source.FlowJson
+module
+
+public import Verification.Source.SliceWire
+public import Verification.Source.FlowJson
 -- FlowJson.lean supplies the execution graphs `--lower-control-flow` prints.
-import Verification.Source.Claims.Json
+public import Verification.Source.Claims.Json
 -- Claims/ModuleInterfaces.lean computes and reads the module interfaces of mode 8.
-import Verification.Source.Claims.ModuleInterfaces
-import Verification.Source.WorkerWire
+public import Verification.Source.Claims.ModuleInterfaces
+public import Verification.Source.WorkerWire
+import all Verification.Source.Claims.FragmentFront
+import all Verification.Source.Claims.MemberSettle
+
+public section
 
 /-! File interface to the source adapter. Source parsing remains external;
 the single pass computes each unit's types from the fragment alone. -/

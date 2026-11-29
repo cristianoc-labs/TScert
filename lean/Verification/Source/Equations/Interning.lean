@@ -1,5 +1,9 @@
-import Verification.Source.Equations.State
-import Verification.Source.ResolutionWire
+module
+
+public import Verification.Source.Equations.State
+public import Verification.Source.ResolutionWire
+
+@[expose] public section
 
 /-! Section references follow `RECURSIVE-EQUATIONS.md`. -/
 namespace Verification.EquationLowering

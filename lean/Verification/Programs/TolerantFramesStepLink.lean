@@ -1,9 +1,13 @@
-import Lean.Elab.Tactic.Basic
-import Lean.Meta.Tactic.Generalize
-import Lean.Meta.Match.MatcherApp.Basic
-import Lean.Elab.Tactic.ElabTerm
-import Verification.Programs.TolerantFramesFootprint
-import Verification.Programs.TolerantFramesStore
+module
+
+public meta import Lean.Elab.Tactic.Basic
+public meta import Lean.Meta.Tactic.Generalize
+public meta import Lean.Meta.Match.MatcherApp.Basic
+public meta import Lean.Elab.Tactic.ElabTerm
+public import Verification.Programs.TolerantFramesFootprint
+public import Verification.Programs.TolerantFramesStore
+
+@[expose] public section
 
 /-! # Tolerant frames: `checkedStep` read as its conditions
 
@@ -58,7 +62,7 @@ elab "gen_ite " h:ident " as " x:ident " with " hx:ident : tactic => withMainCon
 open Lean in
 /-- The matcher applications of `e` mentioning `fv`, with no loose bound
 variable. -/
-partial def matchersOn (env : Environment) (fv : FVarId) (e : Expr) (acc : Array Expr) : Array Expr :=
+private meta partial def matchersOn (env : Environment) (fv : FVarId) (e : Expr) (acc : Array Expr) : Array Expr :=
   let isM := match e.getAppFn with
     | .const n _ => Meta.isMatcherCore env n
     | _ => false

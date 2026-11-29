@@ -1,6 +1,10 @@
-import Verification.Semantics.FootprintStability
-import Verification.Semantics.FootprintRebase
-import Verification.Semantics.IndexFacts
+module
+
+public import Verification.Semantics.FootprintStability
+public import Verification.Semantics.FootprintRebase
+public import Verification.Semantics.IndexFacts
+
+@[expose] public section
 
 /-! # Supports of index facts
 

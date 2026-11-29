@@ -1,6 +1,10 @@
-import Lean.Data.Json
-import Verification.Semantics.CallEffects
-import Verification.Source.EffectCodec
+module
+
+public import Lean.Data.Json
+public import Verification.Semantics.CallEffects
+public import Verification.Source.EffectCodec
+
+@[expose] public section
 
 /-! The JSON instances of an effect and of the values documents share with
 it: an effect is read and written in its one serialized form
@@ -21,7 +25,7 @@ def changeName : Footprints.Change → String
   | .grow => "grow"
   | .any => "any"
 
-private def changeOf (allowed : List Footprints.Change) (name : String) : Except String Footprints.Change :=
+def changeOf (allowed : List Footprints.Change) (name : String) : Except String Footprints.Change :=
   match allowed.find? (changeName · == name) with
   | some d => pure d
   | none => throw s!"invalid footprint change '{name}'"

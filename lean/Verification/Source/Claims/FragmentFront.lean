@@ -1,10 +1,14 @@
-import Verification.Source.Claims.Json
-import Verification.Source.Claims.TypeComparison
-import Verification.Source.Claims.HeadInference
-import Verification.Source.Claims.RegionInference
-import Verification.Source.Claims.InterfaceRows
-import Verification.Source.Claims.HeadDiagnosis
-import Verification.Source.Claims.PassProposals
+module
+
+public import Verification.Source.Claims.Json
+public import Verification.Source.Claims.TypeComparison
+public import Verification.Source.Claims.HeadInference
+public import Verification.Source.Claims.RegionInference
+public import Verification.Source.Claims.InterfaceRows
+public import Verification.Source.Claims.HeadDiagnosis
+public import Verification.Source.Claims.PassProposals
+
+public section
 
 /-! The claims-free front of the single pass (mode 8): a file's units
 lowered from its fragment alone. The store holds the fragment's declarations
@@ -501,7 +505,7 @@ def instancesFromWalk (force : List String := []) : Instances Synthesis.Walk := 
 /-- The front with its module constants and cells typed by the
 initialization unit's walk: a constant at its initializer's computed type
 with its annotation, a cell at its computed storage contract. -/
-def Front.withInitTypes (fr : Front) (force : List String := []) : Front := Id.run do
+@[expose] def Front.withInitTypes (fr : Front) (force : List String := []) : Front := Id.run do
   if fr.init.isEmpty then return fr
   let some (f, _, some c) := fr.units.find? (·.2.2.isSome) | return fr
   let module := fr.moduleFunctions ++ fr.classSelves

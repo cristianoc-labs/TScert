@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesNodeYields
+module
+
+public import Verification.Programs.TolerantFramesNodeYields
+
+@[expose] public section
 
 /-! # Tolerant frames: a promise call's kept yields
 

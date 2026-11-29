@@ -1,5 +1,9 @@
-import Verification.Semantics.FootprintRebase
-import Verification.Semantics.Support
+module
+
+public import Verification.Semantics.FootprintRebase
+public import Verification.Semantics.Support
+
+@[expose] public section
 
 /-! # Regions bounded by location kinds
 

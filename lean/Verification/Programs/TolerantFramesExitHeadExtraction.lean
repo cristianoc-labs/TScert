@@ -1,6 +1,10 @@
-import Verification.Programs.TolerantFramesExitsYield
-import Verification.Programs.TolerantFramesExitHeadChecks
-import Verification.Programs.TolerantFramesExitYieldCache
+module
+
+public import Verification.Programs.TolerantFramesExitsYield
+public import Verification.Programs.TolerantFramesExitHeadChecks
+public import Verification.Programs.TolerantFramesExitYieldCache
+
+@[expose] public section
 
 /-! # Head contracts extracted from successful exit computations -/
 namespace Verification.TolerantFrames

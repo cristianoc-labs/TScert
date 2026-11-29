@@ -1,4 +1,8 @@
-import Verification.Programs.SinglePass
+module
+
+public import Verification.Programs.SinglePass
+
+@[expose] public section
 
 /-! # The walk under a bound its visits admit
 

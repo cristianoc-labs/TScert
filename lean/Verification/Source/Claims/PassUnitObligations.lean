@@ -1,4 +1,9 @@
-import Verification.Source.Claims.PassUnitModules
+module
+
+public import Verification.Source.Claims.PassUnitModules
+import all Verification.Source.RequestJson
+
+@[expose] public section
 
 /-! # The single pass's unit theorem: expression obligations
 

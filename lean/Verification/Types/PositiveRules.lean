@@ -1,4 +1,8 @@
-import Verification.Types.PositiveGraphs
+module
+
+public import Verification.Types.PositiveGraphs
+
+@[expose] public section
 
 /-! Declarative subtyping for positive recursive graphs. Rules have only finite
 syntactic premises; semantic soundness is a separate theorem. -/

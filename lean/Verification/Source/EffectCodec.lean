@@ -1,6 +1,13 @@
-import Lean.Data.Json
-import Std.Data.TreeMap.Raw.Lemmas
-import Verification.Semantics.CallEffects
+module
+
+public import Lean.Data.Json
+import all Lean.Data.Json.Basic
+meta import Lean.Data.Json
+public import Std.Data.TreeMap.Raw.Lemmas
+public import Verification.Semantics.CallEffects
+meta import Verification.Semantics.CallEffects
+
+@[expose] public section
 
 /-! # The serialized effect
 
@@ -60,7 +67,7 @@ def tagOf (j : Json) : Except String (String × Json) :=
   | .str s => .ok (s, Json.null)
   | _ => .error "a constructor is its name or an object of one field"
 
-@[simp] theorem tagOf_tagged (k : String) (v : Json) : tagOf (tagged k v) = .ok (k, v) := rfl
+@[simp] theorem tagOf_tagged (k : String) (v : Json) : tagOf (tagged k v) = .ok (k, v) := by rfl
 @[simp] theorem tagOf_str (s : String) : tagOf (Json.str s) = .ok (s, Json.null) := rfl
 
 private theorem lookup_of_mem {l : List (String × Json)} {k : String} {v : Json}
@@ -259,7 +266,7 @@ def boolOf : Json → Except String Bool
   | .bool b => .ok b
   | _ => .error "a Boolean"
 
-@[simp] theorem strOf_obj (ks : List String) (vs : List Json) : strOf (obj ks vs) = .error "a string" := rfl
+@[simp] theorem strOf_obj (ks : List String) (vs : List Json) : strOf (obj ks vs) = .error "a string" := by rfl
 
 @[simp] theorem boolOf_bool (b : Bool) : boolOf (Json.bool b) = .ok b := rfl
 
@@ -1508,6 +1515,12 @@ def document (j : Json) : Except String Json := do
   effectsRead "" j
   pure j
 
+end Verification.EffectCodec
+end
+
+public section
+namespace Verification.EffectCodec
+open Lean Verification Footprints CallEffects Parity HeapKnowledge
 open Std.Internal.Parsec Std.Internal.Parsec.String
 
 /-- Read containers recursively so that an object can refuse a repeated key

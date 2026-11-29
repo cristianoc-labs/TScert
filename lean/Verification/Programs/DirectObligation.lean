@@ -1,4 +1,8 @@
-import Verification.Source.SourceTypes
+module
+
+public import Verification.Source.SourceTypes
+
+@[expose] public section
 
 /-! Structured judgments checked before a ground graph request exists: a call
 of a generic module value names its instance, and each type argument must lie

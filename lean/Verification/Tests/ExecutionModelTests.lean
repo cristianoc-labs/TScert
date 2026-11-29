@@ -1,4 +1,8 @@
-import Verification.Source.RequestJson
+module
+
+public import Verification.Source.RequestJson
+meta import Verification.Source.RequestJson
+
 
 /-! Where the execution model must agree with JavaScript and no proof states
 it (DESIGN.md, the trusted tools): each witness runs the machine, or evaluates

@@ -1,4 +1,8 @@
-import Std.Data.HashMap
+module
+
+public import Std.Data.HashMap
+
+@[expose] public section
 
 /-! The work table of a profiled process (`TSCERT_PROFILE`,
 docs/drafts/on-demand-processing.md, "Accounting"): a measurement, which no

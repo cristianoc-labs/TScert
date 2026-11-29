@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesRunSound
-import Verification.Programs.TolerantFramesDriverReached
+module
+
+public import Verification.Programs.TolerantFramesRunSound
+public import Verification.Programs.TolerantFramesDriverReached
+
+@[expose] public section
 
 /-! # Tolerant frames: the driver's record read as the walk
 

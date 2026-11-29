@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesNodeAsserted
-import Verification.Programs.TolerantFramesNodeBound
+module
+
+public import Verification.Programs.TolerantFramesNodeAsserted
+public import Verification.Programs.TolerantFramesNodeBound
+
+@[expose] public section
 
 /-! # Tolerant frames: an edge's slot evidence checked
 

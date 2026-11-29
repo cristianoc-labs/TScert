@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesWalkReassignStep
-import Verification.Programs.TolerantFramesNodeWalk
+module
+
+public import Verification.Programs.TolerantFramesWalkReassignStep
+public import Verification.Programs.TolerantFramesNodeWalk
+
+@[expose] public section
 
 /-! # Tolerant frames: a node checked with its searches as oracles
 

@@ -1,4 +1,8 @@
-import Verification.Programs.ObjectMerge
+module
+
+public import Verification.Programs.ObjectMerge
+
+@[expose] public section
 
 /-!
 # Allocation at a key known only at run time

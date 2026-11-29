@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesNodeAsserts
-import Verification.Programs.TolerantFramesRegionalRuns
+module
+
+public import Verification.Programs.TolerantFramesNodeAsserts
+public import Verification.Programs.TolerantFramesRegionalRuns
+
+@[expose] public section
 
 /-! # Tolerant frames: the guarantee of a walk, at one node assertion
 

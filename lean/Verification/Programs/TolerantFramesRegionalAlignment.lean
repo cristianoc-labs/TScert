@@ -1,7 +1,11 @@
-import Verification.Programs.TolerantFramesRegionalRecorded
-import Verification.Programs.TolerantFramesDriverSetup
-import Verification.Programs.TolerantFramesVisitSummaries
-import Verification.Programs.TolerantFramesExitWidths
+module
+
+public import Verification.Programs.TolerantFramesRegionalRecorded
+public import Verification.Programs.TolerantFramesDriverSetup
+public import Verification.Programs.TolerantFramesVisitSummaries
+public import Verification.Programs.TolerantFramesExitWidths
+
+@[expose] public section
 
 /-! # Alignment with the accepted driver's record -/
 namespace Verification.TolerantFrames

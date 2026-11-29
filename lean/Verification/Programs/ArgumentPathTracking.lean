@@ -1,6 +1,10 @@
-import Verification.Programs.GraphCode
-import Verification.Semantics.ArgumentSpineRegions
-import Verification.Semantics.FootprintRebase
+module
+
+public import Verification.Programs.GraphCode
+public import Verification.Semantics.ArgumentSpineRegions
+public import Verification.Semantics.FootprintRebase
+
+@[expose] public section
 
 /-! Callee provenance names values read from the invocation's entry heap.
 Slot maps carry these values through joins and handlers. A field read extends

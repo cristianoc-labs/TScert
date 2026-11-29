@@ -1,5 +1,9 @@
-import Lean.Data.Json
-import Verification.Semantics.ViewFormats
+module
+
+public import Lean.Data.Json
+public import Verification.Semantics.ViewFormats
+
+@[expose] public section
 
 /-!
 # The object language
@@ -607,7 +611,7 @@ def relationHolds : Arith → Option Ordering → Bool
 def boolVal (b : Bool) : Tm := if b then .tru else .fls
 
 /-- `a * 2^e / 10^d` as a fraction of naturals, exactly. -/
-private def scaledFraction (a : Nat) (e d : Int) : Nat × Nat :=
+def scaledFraction (a : Nat) (e d : Int) : Nat × Nat :=
   (a * 2 ^ e.toNat * 10 ^ (-d).toNat, 2 ^ (-e).toNat * 10 ^ d.toNat)
 
 /-- The shortest decimal digits of a positive finite double `mant * 2^exp`,

@@ -1,6 +1,10 @@
 -- ResolutionDescriptors.lean defines descriptors relating a generic input to its observation and result; without it a lexical instance has no descriptor to retain.
-import Verification.Types.ResolutionDescriptors
-import Verification.Types.PositiveCertificates
+module
+
+public import Verification.Types.ResolutionDescriptors
+public import Verification.Types.PositiveCertificates
+
+@[expose] public section
 
 /- Lexical instances of schemes whose binders carry resolution descriptors:
 the body assignment retains each group's observation and descriptor, and a

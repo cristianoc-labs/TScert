@@ -1,4 +1,8 @@
-import Verification.Types.PairFamilies
+module
+
+public import Verification.Types.PairFamilies
+
+@[expose] public section
 
 /-! A native Promise application is separated from the stable bound by one
 world and value: an object that owns exactly the Promise row's view keys, the

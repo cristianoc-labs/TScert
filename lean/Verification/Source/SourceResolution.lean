@@ -1,5 +1,9 @@
-import Verification.Source.Equations.Store
-import Verification.Source.ResolutionWire
+module
+
+public import Verification.Source.Equations.Store
+public import Verification.Source.ResolutionWire
+
+public section
 
 /-! Source resolution certificates retain the input and literal observation,
 and, where they classify one, the stable result. Every accepted certificate
@@ -179,7 +183,7 @@ private theorem stable_classifies (c : ResolutionContext E)
   (show Describes c η A A (some A) from ⟨ResolutionCapabilities.stable c.native _ hv hn,
     rfl, rfl, rfl⟩).classifies
 
-private def empty (c : ResolutionContext E) (scope : List (Binding E)) : Checked c scope [] where
+def empty (c : ResolutionContext E) (scope : List (Binding E)) : Checked c scope [] where
   observation := some []
   result := some []
   sound η _ := stable_classifies c η [] (by
@@ -369,7 +373,7 @@ def check (c : ResolutionContext E) (scope : List (Binding E))
         | _, _ => none
       collect A arms
 
-private def emptyFamily : MixedFamily :=
+def emptyFamily : MixedFamily :=
   ⟨fun _ _ _ => False,
     ⟨⟨fun _ _ _ h => h, fun _ _ _ _ _ h => h⟩, fun _ _ _ h => h.elim⟩⟩
 

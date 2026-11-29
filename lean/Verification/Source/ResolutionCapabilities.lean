@@ -1,4 +1,8 @@
-import Verification.Types.ResolutionDescriptors
+module
+
+public import Verification.Types.ResolutionDescriptors
+
+@[expose] public section
 
 /-! Finite native-resolution classifications over a fixed, independently
 interpreted native Promise constructor. These relations specify the instances
@@ -30,7 +34,7 @@ structure NativeSeparation (P : Fam → Fam) (N U : Fam) : Prop where
   native_source : ∀ A, ValueFam A → FamLe (P A) U
   stable_source : FamLe N U
 
-private theorem union_valid {A B : Fam} (ha : ValueFam A) (hb : ValueFam B) :
+theorem union_valid {A B : Fam} (ha : ValueFam A) (hb : ValueFam B) :
     ValueFam (unionT A B) :=
   ⟨unionT_adm A B ha.1 hb.1, fun n W v h => h.elim (ha.2 n W v) (hb.2 n W v)⟩
 

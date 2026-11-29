@@ -1,6 +1,11 @@
-import Verification.Semantics.IndexFacts
-import Verification.Semantics.Kinds
-import Verification.Semantics.ViewConversion
+module
+
+public import Verification.Semantics.IndexFacts
+public import Verification.Semantics.Kinds
+public import Verification.Semantics.ViewConversion
+
+@[expose] public section
+
 /-!
 # Element writes and the view-element write
 

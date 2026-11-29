@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesNodeReturns
-import Verification.Programs.TolerantFramesNodeWalk
+module
+
+public import Verification.Programs.TolerantFramesNodeReturns
+public import Verification.Programs.TolerantFramesNodeWalk
+
+@[expose] public section
 
 /-! # Tolerant frames: a guard's and an assertion's goal at a return
 

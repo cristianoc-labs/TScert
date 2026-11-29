@@ -1,4 +1,8 @@
-import Verification.Source.Equations.Annotations
+module
+
+public import Verification.Source.Equations.Annotations
+
+public section
 
 /-! Section references follow `RECURSIVE-EQUATIONS.md`. -/
 namespace Verification.EquationLowering

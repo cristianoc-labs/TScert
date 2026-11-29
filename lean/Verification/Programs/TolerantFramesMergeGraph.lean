@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesMergeChecked
-import Verification.Programs.TolerantFramesInvocation
+module
+
+public import Verification.Programs.TolerantFramesMergeChecked
+public import Verification.Programs.TolerantFramesInvocation
+
+@[expose] public section
 
 /-! # Tolerant frames: the pass's graph invariant
 

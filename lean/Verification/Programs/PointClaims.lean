@@ -1,4 +1,8 @@
-import Verification.Programs.ProgramCertificates
+module
+
+public import Verification.Programs.ProgramCertificates
+
+@[expose] public section
 
 /-! Supplied point environments with checked incoming edges. Environment slots
 keep their de Bruijn positions: an edge can widen slots and forget a suffix,

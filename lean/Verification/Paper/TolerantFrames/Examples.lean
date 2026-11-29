@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesInvocation
-import Verification.Paper.TolerantFrames.Bridges.Grow
+module
+
+public import Verification.Programs.TolerantFramesInvocation
+public import Verification.Paper.TolerantFrames.Bridges.Grow
+
+@[expose] public section
 
 /-! # Tolerant frames: two graphs with throws
 

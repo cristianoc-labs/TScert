@@ -1,11 +1,19 @@
-import Lean.Util.CollectAxioms
-import Lean.Elab.Command
-import Verification.Semantics.FootprintProvenance
-import Verification.Semantics.ClosedFootprints
-import Verification.Semantics.FootprintRebase
-import Verification.Semantics.FootprintNatives
-import Verification.Semantics.HeapFacts
-import Verification.Types.PositiveNormalization
+module
+
+meta import Lean.Util.CollectAxioms
+meta import Lean.Elab.Command
+public import Verification.Semantics.FootprintProvenance
+meta import Verification.Semantics.FootprintProvenance
+public import Verification.Semantics.ClosedFootprints
+meta import Verification.Semantics.ClosedFootprints
+public import Verification.Semantics.FootprintRebase
+meta import Verification.Semantics.FootprintRebase
+public import Verification.Semantics.FootprintNatives
+meta import Verification.Semantics.FootprintNatives
+public import Verification.Semantics.HeapFacts
+meta import Verification.Semantics.HeapFacts
+public import Verification.Types.PositiveNormalization
+meta import Verification.Types.PositiveNormalization
 
 /-! Controls for the footprint lemmas. Each counterexample a design review
 found against an earlier statement is a theorem refuting that statement, so a

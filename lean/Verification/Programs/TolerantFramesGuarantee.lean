@@ -1,8 +1,12 @@
-import Verification.Programs.TolerantFramesMergeGraph
-import Verification.Programs.TolerantFramesGuaranteeRuns
-import Verification.Programs.TolerantFramesEdge
-import Verification.Programs.TolerantFramesMergeHead
-import Verification.Programs.TolerantFramesNodeSound
+module
+
+public import Verification.Programs.TolerantFramesMergeGraph
+public import Verification.Programs.TolerantFramesGuaranteeRuns
+public import Verification.Programs.TolerantFramesEdge
+public import Verification.Programs.TolerantFramesMergeHead
+public import Verification.Programs.TolerantFramesNodeSound
+
+@[expose] public section
 
 /-! # Tolerant frames: what an accepted run guarantees, from its walk
 

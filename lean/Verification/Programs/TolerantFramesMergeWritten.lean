@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesNodeAsserts
-import Verification.Programs.TolerantFramesMergeExits
+module
+
+public import Verification.Programs.TolerantFramesNodeAsserts
+public import Verification.Programs.TolerantFramesMergeExits
+
+@[expose] public section
 
 /-! # Tolerant frames: a node's entry with its written assertion's facts
 

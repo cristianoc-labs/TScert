@@ -1,10 +1,14 @@
-import Verification.Semantics.ExceptionalPosts
-import Verification.Semantics.Purity
-import Verification.Semantics.ClosedFootprints
-import Verification.Semantics.IndexFacts
-import Verification.Semantics.SpineRegions
-import Verification.Semantics.ElementWrites
-import Verification.Semantics.StepRelations
+module
+
+public import Verification.Semantics.ExceptionalPosts
+public import Verification.Semantics.Purity
+public import Verification.Semantics.ClosedFootprints
+public import Verification.Semantics.IndexFacts
+public import Verification.Semantics.SpineRegions
+public import Verification.Semantics.ElementWrites
+public import Verification.Semantics.StepRelations
+
+@[expose] public section
 
 /-! # Two-state formulas
 

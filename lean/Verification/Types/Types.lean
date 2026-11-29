@@ -1,5 +1,10 @@
-import Verification.Semantics.Worlds
-import Verification.Semantics.StorageRoles
+module
+
+public import Verification.Semantics.Worlds
+public import Verification.Semantics.StorageRoles
+
+@[expose] public section
+
 /-!
 # Semantic types
 
@@ -367,7 +372,7 @@ def headDigit (l : List Char) : Bool := (l.head?.map Char.isDigit).getD false
 
 private theorem repr_lead (n : Nat) : headDigit (toString n).toList = true := by
   have h : (toString n).toList = Nat.toDigits 10 n := by
-    simp [toString, Nat.repr]
+    simp [toString, Nat.toList_repr]
   rw [h]
   cases hd : Nat.toDigits 10 n with
   | nil => exact absurd hd Nat.toDigits_ne_nil

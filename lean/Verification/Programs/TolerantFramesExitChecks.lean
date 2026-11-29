@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesExitDelivers
+module
+
+public import Verification.Programs.TolerantFramesExitDelivers
+
+@[expose] public section
 
 /-! # Exit checks and their final-world delivery
 

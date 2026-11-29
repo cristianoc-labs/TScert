@@ -1,4 +1,8 @@
-import Verification.Types.GraphRows
+module
+
+public import Verification.Types.GraphRows
+
+@[expose] public section
 
 /-! A finite presentation of an application-indexed graph. An application
 retains its arguments, and a local parameter is identified by its owning
@@ -69,7 +73,7 @@ def Types.toList : Types → List Tree
 @[simp] theorem Types.toList_nil : Types.nil.toList = [] := rfl
 @[simp] theorem Types.toList_cons (t : Tree) (ts : Types) : (Types.cons t ts).toList = t :: ts.toList := rfl
 
-private def kindOrder : ParameterKind → Nat
+def kindOrder : ParameterKind → Nat
   | .value => 0
   | .arguments => 1
   | .packed => 2
@@ -153,10 +157,10 @@ def Args.ofList : List Types → Args
 @[simp] theorem Args.toList_ofList (ts : List Types) : (ofList ts).toList = ts := by
   induction ts <;> simp_all [ofList, toList]
 
-private def arityOk (sig : Signature) (head : Nat) (args : Args) : Bool :=
+def arityOk (sig : Signature) (head : Nat) (args : Args) : Bool :=
   sig[head]?.any fun h => args.toList.length == h.parameters
 
-private def binderOk (sig : Signature) (head slot : Nat) : Bool :=
+def binderOk (sig : Signature) (head slot : Nat) : Bool :=
   sig[head]?.any fun h => slot < h.binders.length
 
 /- Scope checks apply at every nested application. Closed labels have no
@@ -179,10 +183,10 @@ end
 
 /- The same scope check over the signature as an array, whose lookup by head
 takes constant time; `scopedIn_toArray` states it is `scoped`. -/
-private def arityOkIn (sig : Array Header) (head : Nat) (args : Args) : Bool :=
+def arityOkIn (sig : Array Header) (head : Nat) (args : Args) : Bool :=
   sig[head]?.any fun h => args.toList.length == h.parameters
 
-private def binderOkIn (sig : Array Header) (head slot : Nat) : Bool :=
+def binderOkIn (sig : Array Header) (head slot : Nat) : Bool :=
   sig[head]?.any fun h => slot < h.binders.length
 
 mutual
@@ -269,7 +273,7 @@ structure Scope (sig : Signature) where
 def Scope.rawArgs (scope : Scope sig) : Args :=
   Args.ofList (scope.arguments.map fun ts => Types.ofList (ts.map Subtype.val))
 
-private theorem Types.scoped_of_labels (ts : List (Label sig)) :
+theorem Types.scoped_of_labels (ts : List (Label sig)) :
     (Types.ofList (ts.map Subtype.val)).scoped sig 0 0 = true := by
   induction ts with
   | nil => rfl
@@ -587,7 +591,7 @@ private theorem Scope.labels_rawArgs (scope : Scope sig)
     (valid : scope.rawArgs.scoped sig 0 0 = true) :
     scope.rawArgs.labels valid = scope.arguments := Args.labels_ofList scope.arguments valid
 
-private theorem arityOk_exists (valid : arityOk sig head args = true) : head < sig.length := by
+theorem arityOk_exists (valid : arityOk sig head args = true) : head < sig.length := by
   by_cases h : head < sig.length
   · exact h
   · have : sig[head]? = none := List.getElem?_eq_none (by omega)

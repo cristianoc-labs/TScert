@@ -1,4 +1,8 @@
-import Verification.Semantics.EffectSignatures
+module
+
+public import Verification.Semantics.EffectSignatures
+
+@[expose] public section
 
 /-! # Exit summaries
 

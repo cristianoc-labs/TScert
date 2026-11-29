@@ -1,10 +1,14 @@
-import Verification.Programs.CellClaims
-import Verification.Source.SourceRequests
-import Verification.Source.SourceClaims
-import Verification.Source.Fragment
-import Verification.Source.ExpressionPlan
-import Verification.Source.SourceFacts
-import Verification.Programs.WorkTable
+module
+
+public import Verification.Programs.CellClaims
+public import Verification.Source.SourceRequests
+public import Verification.Source.SourceClaims
+public import Verification.Source.Fragment
+public import Verification.Source.ExpressionPlan
+public import Verification.Source.SourceFacts
+public import Verification.Programs.WorkTable
+
+public section
 
 /-! Owns lexical slots and the mutable graph construction state. -/
 namespace Verification.SourceElaboration
@@ -298,23 +302,30 @@ structure Compiler (α : Type) where
   private run : StateT Built (Except String) α
 
 /-- Partial lowering functions have a failure action at every result type. -/
-instance : Inhabited (Compiler α) := ⟨⟨fun _ => .error ""⟩⟩
+def Compiler.default : Compiler α := ⟨fun _ => .error ""⟩
+def Compiler.pure (a : α) : Compiler α := ⟨fun s => .ok (a,s)⟩
+def Compiler.bind (action : Compiler α) (next : α → Compiler β) : Compiler β := ⟨fun s => do
+  let (a,s) ← action.run s
+  (next a).run s⟩
+def Compiler.throw (reason : String) : Compiler α := ⟨fun _ => .error reason⟩
+def Compiler.tryCatch (action : Compiler α) (handler : String → Compiler α) : Compiler α := ⟨fun s =>
+  match action.run s with
+  | .ok result => .ok result
+  | .error reason => (handler reason).run s⟩
+def Compiler.liftExcept (action : Except String α) : Compiler α := ⟨fun s => do return (← action,s)⟩
+
+instance : Inhabited (Compiler α) := ⟨Compiler.default⟩
 
 instance : Monad Compiler where
-  pure a := ⟨fun s => .ok (a,s)⟩
-  bind action next := ⟨fun s => do
-    let (a,s) ← action.run s
-    (next a).run s⟩
+  pure := Compiler.pure
+  bind := Compiler.bind
 
 instance : MonadExceptOf String Compiler where
-  throw reason := ⟨fun _ => .error reason⟩
-  tryCatch action handler := ⟨fun s =>
-    match action.run s with
-    | .ok result => .ok result
-    | .error reason => (handler reason).run s⟩
+  throw := Compiler.throw
+  tryCatch := Compiler.tryCatch
 
 instance : MonadLift (Except String) Compiler where
-  monadLift action := ⟨fun s => do return (← action,s)⟩
+  monadLift := Compiler.liftExcept
 
 private def readBuilt (f : Built → α) : Compiler α := ⟨fun s => .ok (f s,s)⟩
 

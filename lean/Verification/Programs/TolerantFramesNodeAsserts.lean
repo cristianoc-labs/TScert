@@ -1,7 +1,11 @@
-import Verification.Programs.TolerantFramesNodeAsserted
-import Verification.Programs.TolerantFramesGuarantee
-import Verification.Programs.TolerantFramesEntry
-import Verification.Programs.TolerantFramesNodeEdges
+module
+
+public import Verification.Programs.TolerantFramesNodeAsserted
+public import Verification.Programs.TolerantFramesGuarantee
+public import Verification.Programs.TolerantFramesEntry
+public import Verification.Programs.TolerantFramesNodeEdges
+
+@[expose] public section
 
 /-! # Tolerant frames: the written assertions in the node assertion
 

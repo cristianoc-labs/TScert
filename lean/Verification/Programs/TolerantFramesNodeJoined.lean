@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesWalkJoined
+module
+
+public import Verification.Programs.TolerantFramesWalkJoined
+
+@[expose] public section
 
 /-! # Tolerant frames: an exit into a merge delivers the merge's joined implications
 

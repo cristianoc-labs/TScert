@@ -1,11 +1,15 @@
-import Verification.Programs.TolerantFramesExitStart
-import Verification.Programs.TolerantFramesExitStructural
-import Verification.Programs.TolerantFramesVisitSummaries
-import Verification.Programs.TolerantFramesRegionalTyping
-import Verification.Programs.TolerantFramesRegionalReadback
-import Verification.Programs.TolerantFramesDriverSetup
-import Verification.Programs.TolerantFramesExitWidths
-import Verification.Programs.TolerantFramesConfined
+module
+
+public import Verification.Programs.TolerantFramesExitStart
+public import Verification.Programs.TolerantFramesExitStructural
+public import Verification.Programs.TolerantFramesVisitSummaries
+public import Verification.Programs.TolerantFramesRegionalTyping
+public import Verification.Programs.TolerantFramesRegionalReadback
+public import Verification.Programs.TolerantFramesDriverSetup
+public import Verification.Programs.TolerantFramesExitWidths
+public import Verification.Programs.TolerantFramesConfined
+
+@[expose] public section
 
 /-! # Tolerant frames: the single pass's graph theorem
 

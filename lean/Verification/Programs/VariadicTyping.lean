@@ -1,4 +1,8 @@
-import Verification.Programs.OperatorTyping
+module
+
+public import Verification.Programs.OperatorTyping
+
+@[expose] public section
 
 /-! ## Variadic functions
 

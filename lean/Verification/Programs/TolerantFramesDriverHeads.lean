@@ -1,4 +1,8 @@
-import Verification.Programs.SinglePass
+module
+
+public import Verification.Programs.SinglePass
+
+@[expose] public section
 
 /-! # Tolerant frames: the loop heads cut every cycle
 

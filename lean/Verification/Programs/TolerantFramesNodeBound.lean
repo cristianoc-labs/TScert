@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesGuarantee
-import Verification.Programs.TolerantFramesNodeWalk
+module
+
+public import Verification.Programs.TolerantFramesGuarantee
+public import Verification.Programs.TolerantFramesNodeWalk
+
+@[expose] public section
 
 /-! # Tolerant frames: the values the footprint check reads at a node
 

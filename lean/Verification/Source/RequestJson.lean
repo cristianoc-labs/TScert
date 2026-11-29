@@ -1,10 +1,14 @@
-import Lean.Data.Json
-import Verification.Types.Claim
-import Verification.Types.GraphRows
-import Verification.Programs.Parametricity
-import Verification.Programs.GraphCode
-import Verification.Source.LabelStore
-import Verification.Source.EffectJson
+module
+
+public import Lean.Data.Json
+public import Verification.Types.Claim
+public import Verification.Types.GraphRows
+public import Verification.Programs.Parametricity
+public import Verification.Programs.GraphCode
+public import Verification.Source.LabelStore
+public import Verification.Source.EffectJson
+
+public section
 
 /-! In-memory JSON boundary for the stateful consumer: a unit's request, over
 the labels of a store, and its evidence, as separate inputs. No unsupported
@@ -29,7 +33,7 @@ arrow and method, and graph code's rest when it collects none: that is the one
 spelling of each, so strict decoding, which re-encodes and compares, refuses an
 explicit `"call"` or `false`, and a code without them reads with these defaults.
 Code nests anywhere in a term, so the spelling applies at every depth. -/
-private partial def codeDefaults (restore : Bool) : Json → Json
+partial def codeDefaults (restore : Bool) : Json → Json
   | .arr xs => .arr (xs.map (codeDefaults restore))
   | .obj kvs => Json.mkObj (kvs.toArray.toList.map fun (k, v) =>
       let v := codeDefaults restore v
@@ -49,8 +53,8 @@ private partial def codeDefaults (restore : Bool) : Json → Json
       | _ => (k, v))
   | j => j
 
-private def derivedTmToJson : Tm → Json := toJson
-private def derivedTmFromJson : Json → Except String Tm := fromJson?
+def derivedTmToJson : Tm → Json := toJson
+def derivedTmFromJson : Json → Except String Tm := fromJson?
 
 instance (priority := high) : ToJson Tm := ⟨fun t => codeDefaults false (derivedTmToJson t)⟩
 instance (priority := high) : FromJson Tm := ⟨fun j => derivedTmFromJson (codeDefaults true j)⟩
@@ -90,7 +94,7 @@ private def omittedWhenEmpty : List (String × String) :=
    ("dict", "optional"), ("refs", "methods"), ("dict", "methods"), ("refs", "bounds"),
    ("dict", "bounds"), ("dict", "cells"), ("refs", "stable"), ("dict", "stable"), ("view", "methods")]
 
-private def withoutEmptyVariadic (j : Json) : Json :=
+def withoutEmptyVariadic (j : Json) : Json :=
   omittedWhenEmpty.foldl (fun j (key, name) =>
     match j.getObjVal? key with
     | .ok body@(.obj _) =>
@@ -105,7 +109,7 @@ private def withoutEmptyVariadic (j : Json) : Json :=
       | _ => j
     | _ => j) j
 
-private def withEmptyVariadic (j : Json) : Json :=
+def withEmptyVariadic (j : Json) : Json :=
   omittedWhenEmpty.foldl (fun j (key, name) =>
     match j.getObjVal? key with
     | .ok body@(.obj _) =>
@@ -113,8 +117,8 @@ private def withEmptyVariadic (j : Json) : Json :=
       else j.setObjVal! key (body.setObjVal! name (.arr #[]))
     | _ => j) j
 
-private def derivedClauseToJson [ToJson α] : Clause α → Json := toJson
-private def derivedClauseFromJson [FromJson α] : Json → Except String (Clause α) := fromJson?
+def derivedClauseToJson [ToJson α] : Clause α → Json := toJson
+def derivedClauseFromJson [FromJson α] : Json → Except String (Clause α) := fromJson?
 
 instance (priority := high) [ToJson α] : ToJson (Clause α) :=
   ⟨fun c => withoutEmptyVariadic (derivedClauseToJson c)⟩
@@ -312,7 +316,7 @@ structure Response (ι : Type) where
 section
 variable {σ ι : Type} [Labels ι] [StoreView σ ι]
 
-@[nospecialize] def graph (r : Request σ ι) : NormalGraph ι := StoreView.graph r.types
+@[expose, nospecialize] def graph (r : Request σ ι) : NormalGraph ι := StoreView.graph r.types
 
 @[nospecialize] def validTy (ok : ι → Bool) (A : Ty ι) : Bool := A.all ok
 
@@ -495,7 +499,7 @@ structure QualifiedBody (G : NormalGraph ι) (images : PositiveCertificates.Inst
 
 /-- Source instances satisfy both the descriptor contract and the declared
 bounds. Each bound is interpreted in the enclosing assignment. -/
-def QualifiedBody.Admits {G : NormalGraph ι}
+@[expose] def QualifiedBody.Admits {G : NormalGraph ι}
     {images : PositiveCertificates.InstanceImageCheck G} (q : QualifiedBody G images) (η : MixedAssignment ι) : Prop :=
   ∃ θ As, As.length = q.source.binders.length ∧ G.domain.allowed q.source As ∧
     (∀ n, Bounded (mixedMeaning G) θ q.source As n) ∧
@@ -697,7 +701,7 @@ else the type its target requires of the slot it lands in. -/
 /-- A code request as a request of its own: its graph, from the frame its
 signature describes, at the signature's result. What it may create is the
 table checked before it, not part of this request. -/
-@[nospecialize] def CodeRequest.asRequest (r : Request σ ι) (q : CodeRequest ι) : Request σ ι :=
+@[expose, nospecialize] def CodeRequest.asRequest (r : Request σ ι) (q : CodeRequest ι) : Request σ ι :=
   { types := r.types, program := GraphCode.program q.entry.exprs q.entry.conts, claims := q.claims,
     result := q.entry.row.result, start := q.entry.start,
     inputs := codeFrame q.entry.arity q.entry.row q.entry.captures q.entry.spine, codes := [],

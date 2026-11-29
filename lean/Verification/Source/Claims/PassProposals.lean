@@ -1,5 +1,9 @@
-import Verification.Source.Claims.MemberSettle
-import Verification.Source.Synthesis.ExitProposals
+module
+
+public import Verification.Source.Claims.MemberSettle
+public import Verification.Source.Synthesis.ExitProposals
+
+public section
 
 /-! **Proposals by the pass** ([proposals by the pass](../../../../docs/drafts/proposals-by-the-pass.md)):
 what the front proposes about a body's unwritten effect is computed with

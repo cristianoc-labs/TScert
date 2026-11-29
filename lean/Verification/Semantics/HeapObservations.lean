@@ -1,4 +1,8 @@
-import Verification.Semantics.Rules
+module
+
+public import Verification.Semantics.Rules
+
+@[expose] public section
 
 /-! Current-content assertions over the existing heap semantics. These are not
 value types or ownership permissions. `SafePost` strengthens the existing safety

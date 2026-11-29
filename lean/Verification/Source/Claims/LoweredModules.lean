@@ -1,4 +1,8 @@
-import Verification.Source.Claims.Json
+module
+
+public import Verification.Source.Claims.Json
+
+@[expose] public section
 
 /-! # A module function's lowered code
 

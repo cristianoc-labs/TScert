@@ -1,4 +1,8 @@
-import Verification.Semantics.Reach.Steps
+module
+
+public import Verification.Semantics.Reach.Steps
+
+@[expose] public section
 
 /-! # Closed terms stay closed
 

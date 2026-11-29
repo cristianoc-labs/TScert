@@ -1,4 +1,8 @@
-import Verification.Semantics.Safety
+module
+
+public import Verification.Semantics.Safety
+
+@[expose] public section
 
 /-! Same-level contracts on argument lists. Grouping evaluated arguments adds
 no operational step; the call or constructor supplies the recursive guard. -/

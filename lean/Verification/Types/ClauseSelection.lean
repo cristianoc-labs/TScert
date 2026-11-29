@@ -1,4 +1,8 @@
-import Verification.Types.PositiveRules
+module
+
+public import Verification.Types.PositiveRules
+
+@[expose] public section
 
 /-! Selection of the target clauses that can cover a source clause
 (docs/UNION-SHAPES.md, rules R1–R5). A target clause the selection excludes

@@ -1,4 +1,8 @@
-import Verification.Types.PositiveNormalization
+module
+
+public import Verification.Types.PositiveNormalization
+
+@[expose] public section
 
 /-! Clauses whose members own no prototype.
 

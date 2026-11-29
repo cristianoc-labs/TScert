@@ -1,6 +1,10 @@
-import Verification.Paper.TolerantFrames.Bridges.ModelTyped
-import Verification.Paper.TolerantFrames.ModelLoop
-import Verification.Programs.TolerantFramesWrites
+module
+
+public import Verification.Paper.TolerantFrames.Bridges.ModelTyped
+public import Verification.Paper.TolerantFrames.ModelLoop
+public import Verification.Programs.TolerantFramesWrites
+
+@[expose] public section
 
 /-! # Tolerant frames: the note's remaining atoms and rules in the model
 

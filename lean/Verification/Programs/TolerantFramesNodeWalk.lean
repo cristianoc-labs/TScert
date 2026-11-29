@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesNodeEdges
+module
+
+public import Verification.Programs.TolerantFramesNodeEdges
+
+@[expose] public section
 
 /-! # Tolerant frames: every node of the pass delivers
 

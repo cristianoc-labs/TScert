@@ -1,7 +1,11 @@
-import Verification.Source.Lowering.State
-import Verification.Source.Lowering.Types
-import Verification.Source.Lowering.Observations
-import Verification.Source.FragmentTypes
+module
+
+public import Verification.Source.Lowering.State
+public import Verification.Source.Lowering.Types
+public import Verification.Source.Lowering.Observations
+public import Verification.Source.FragmentTypes
+
+public section
 
 /-! Builds direct proof plans for values, predicates and members. -/
 namespace Verification.SourceElaboration

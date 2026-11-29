@@ -1,4 +1,8 @@
-import Verification.Semantics.HeapObservations
+module
+
+public import Verification.Semantics.HeapObservations
+
+@[expose] public section
 
 /-! Safety with a postcondition on a throw as well. `SafePost` states nothing
 of the heap a throw leaves; `SafePostExc` states `R` of it, the heap the term

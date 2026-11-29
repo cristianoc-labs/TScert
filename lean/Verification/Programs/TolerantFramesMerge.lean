@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesEntry
+module
+
+public import Verification.Programs.TolerantFramesEntry
+
+@[expose] public section
 
 /-! # Tolerant frames: a merge's equalities
 

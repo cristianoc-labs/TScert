@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesGuarantee
+module
+
+public import Verification.Programs.TolerantFramesGuarantee
+
+@[expose] public section
 
 /-! # Tolerant frames: the pass's inputs at a reassignment
 

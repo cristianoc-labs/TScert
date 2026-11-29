@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesRegionalHeld
-import Verification.Programs.TolerantFramesDriverVisitRest
+module
+
+public import Verification.Programs.TolerantFramesRegionalHeld
+public import Verification.Programs.TolerantFramesDriverVisitRest
+
+@[expose] public section
 
 /-! # Regional typing from the derivation's checked requirements -/
 namespace Verification.TolerantFrames

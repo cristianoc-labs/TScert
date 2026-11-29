@@ -1,6 +1,10 @@
 -- OperationWorlds.lean fixes the world annotations of a modeled execution; without it an allocation's successor world is not determined independently of its result bound.
-import Verification.Semantics.OperationWorlds
-import Verification.Semantics.KindsCapabilities
+module
+
+public import Verification.Semantics.OperationWorlds
+public import Verification.Semantics.KindsCapabilities
+
+@[expose] public section
 
 namespace Verification.AllocationWorlds
 open OperationResults OperationWorlds Kinds

@@ -1,9 +1,13 @@
-import Verification.Source.Claims.Json
-import Verification.Source.Claims.TypeComparison
-import Verification.Source.Claims.HeadInference
-import Verification.Source.Claims.RegionInference
-import Verification.Source.Claims.InterfaceRows
-import Verification.Source.Claims.HeadDiagnosis
+module
+
+public import Verification.Source.Claims.Json
+public import Verification.Source.Claims.TypeComparison
+public import Verification.Source.Claims.HeadInference
+public import Verification.Source.Claims.RegionInference
+public import Verification.Source.Claims.InterfaceRows
+public import Verification.Source.Claims.HeadDiagnosis
+
+public section
 
 /-! A member's runs until accepted or its refusal stands: the loop heads'
 given facts and the computed given lines (`withHeadFacts`,

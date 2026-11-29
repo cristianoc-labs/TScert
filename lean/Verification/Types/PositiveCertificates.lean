@@ -1,6 +1,10 @@
-import Verification.Types.PairFamilies
-import Verification.Types.ClauseSelection
-import Std.Data.HashMap.Lemmas
+module
+
+public import Verification.Types.PairFamilies
+public import Verification.Types.ClauseSelection
+public import Std.Data.HashMap.Lemmas
+
+@[expose] public section
 
 /-! Executable certificates for PositiveRules. Completeness concerns existence
 of accepted evidence for a declarative derivation, not semantic completeness or
@@ -969,7 +973,10 @@ structure InstanceImageCheck [DecidableEq ι] (G : NormalGraph ι) where
 /-- Finite closed-table images use the domain's proved ordinary admission law. -/
 @[nospecialize] def finiteInstanceImages [DecidableEq ι] (G : NormalGraph ι) : InstanceImageCheck G where
   compare := fun _ c => ComparisonResult.fromBool (TableOk G c.table c.domain c.free)
-  sound := fun _ _ hlen hkinds hok η => table_instanceImages η hlen hkinds (by simpa only [ComparisonResult.accepted_fromBool] using hok)
+  sound := fun _ c hlen hkinds hok η =>
+    have hok' : TableOk G c.table c.domain c.free = true := by
+      simpa only [ComparisonResult.accepted_fromBool] using hok
+    table_instanceImages η hlen hkinds hok'
   compareAllowed := fun s _ => ComparisonResult.fromBool s.resolution.isEmpty
   allowed_sound := by
     intro s c h η
@@ -1228,7 +1235,7 @@ structure TargetClauses (ι : Type) where
 for each clause of `X` that `t` does not hold itself, the pairs it demands of
 each candidate clause of `t` (of each clause when `select` is false), then the
 pairs of the two sides' scheme components. -/
-@[nospecialize] private def demandPairsFrom [DecidableEq ι] (G : NormalGraph ι) (known : Known ι)
+@[nospecialize] def demandPairsFrom [DecidableEq ι] (G : NormalGraph ι) (known : Known ι)
     (X Y : List ι) (select : Bool) (t : TargetClauses ι) (source : List (Clause (List ι))) : List (List ι × List ι) :=
   -- A clause the target holds itself is covered as it is (`Same`): it
   -- demands no pair.
@@ -1403,7 +1410,7 @@ one of whose elements has no candidate either: no valid closed family covers
 the pair, since every covering it chooses is by a candidate
 (`SelectionPreservation.valid_selected`). Search does not grow a table for
 such a pair, nor expand such a row's demand, with or without selection. -/
-@[nospecialize] private def structurallyHopelessFrom [DecidableEq ι] (G : NormalGraph ι)
+@[nospecialize] def structurallyHopelessFrom [DecidableEq ι] (G : NormalGraph ι)
     (source : List (Clause (List ι))) (t : TargetClauses ι) : Bool :=
   source.any fun a => !t.own.has G a && !(t.clauses.any fun b => !ClauseSelection.excludes G a b) &&
     a.elements.any fun e => !(t.clauses.any fun b => !ClauseSelection.excludes G e b)
@@ -1416,7 +1423,7 @@ such a pair, nor expand such a row's demand, with or without selection. -/
 
 /-- The pairs a row's coverage compares (`demandPairsIn`), and quantified
 members after renaming. -/
-@[nospecialize] private def reachedPairsFrom [DecidableEq ι] (G : NormalGraph ι) (images : InstanceImageCheck G)
+@[nospecialize] def reachedPairsFrom [DecidableEq ι] (G : NormalGraph ι) (images : InstanceImageCheck G)
     (known : Known ι) (p : List ι × List ι) (t : TargetClauses ι) (source : List (Clause (List ι))) : List (List ι × List ι) :=
   demandPairsFrom G known p.1 p.2 images.budget.select t source ++ (match images.sub with
     | some r => renamedPairs G r p.1 p.2
@@ -2235,7 +2242,8 @@ established structural check publishes a completed result. -/
     match h : compareStructural G images S T with
     | .established _ =>
       let checked : CheckedComparison G S T :=
-        { choices := {}, sound := compareStructural_sound (by rw [h]; rfl) (fun _ _ hm => by simp at hm) }
+        have hacc : (compareStructural G images S T).accepted = true := by rw [h]; rfl
+        { choices := {}, sound := compareStructural_sound hacc (fun _ _ hm => by simp at hm) }
       (.established checked, { source := S, target := T, checked } :: cache)
     | .notEstablished => (.notEstablished, cache)
     | .exhausted rounds visited => (.exhausted rounds visited, cache)
@@ -2273,7 +2281,9 @@ A repeated unfinished query requires the guarded structural checker. -/
     match h : step.1 with
     | .established choices =>
       let checked : CheckedComparison G S T :=
-        { choices, sound := compareStepState_sound hc (by change step.1.accepted = true; rw [h]; rfl) }
+        have hacc : (compareStepState G images compare S T instantiation members cache).1.accepted = true := by
+          change step.1.accepted = true; rw [h]; rfl
+        { choices, sound := compareStepState_sound hc hacc }
       (.established checked, { source := S, target := T, checked } :: step.2)
     | .notEstablished => (.notEstablished, step.2)
     | .exhausted rounds visited => (.exhausted rounds visited, step.2)

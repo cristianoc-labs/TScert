@@ -1,4 +1,8 @@
-import Verification.Semantics.IndexFacts
+module
+
+public import Verification.Semantics.IndexFacts
+
+@[expose] public section
 
 /-! Arithmetic obligations of the audited string contracts. Native execution
 is supplied by the host contract, as for `codePointAt`; these lemmas establish

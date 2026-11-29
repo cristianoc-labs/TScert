@@ -1,4 +1,8 @@
-import Verification.Source.Claims.PassUnitCross
+module
+
+public import Verification.Source.Claims.PassUnitCross
+
+@[expose] public section
 
 /-! The outside contracts (`OutsideContracts`, `KindMet`, `Realizes`) state
 an outside slot's value at every budget in every world above a base world

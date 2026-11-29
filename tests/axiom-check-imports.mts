@@ -32,7 +32,7 @@ function modules(dir: string): string[] {
 
 function imports(module: string): Set<string> {
   const text = readFileSync(join(ROOT, ...module.split(".")) + ".lean", "utf8");
-  return new Set([...text.matchAll(/^import\s+(\S+)/gm)].map((m) => m[1] ?? ""));
+  return new Set([...text.matchAll(/^(?:(?:public|meta)\s+)*import(?:\s+all)?\s+(\S+)/gm)].map((m) => m[1] ?? ""));
 }
 
 const library = modules(join(ROOT, "Verification"));

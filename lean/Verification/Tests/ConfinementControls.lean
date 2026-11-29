@@ -1,6 +1,9 @@
-import Verification.Semantics.Confinement
-import Verification.Programs.LocalConfinement
-import Verification.Programs.SinglePass
+module
+
+public import Verification.Semantics.Confinement
+public import Verification.Programs.LocalConfinement
+public import Verification.Programs.SinglePass
+
 
 /-! Controls for checked local-object confinement (`Confinement`,
 `LocalConfinement`, `SinglePass.checkWalkConfinement`).

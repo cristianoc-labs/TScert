@@ -1,5 +1,9 @@
-import Verification.Semantics.HeapSeparation
-import Verification.Semantics.ValueSets
+module
+
+public import Verification.Semantics.HeapSeparation
+public import Verification.Semantics.ValueSets
+
+@[expose] public section
 
 /-! Separation's stored form (heap-knowledge draft, §5): levels read through
 their slots' alias-class representatives, one fact per subject and fields,
@@ -71,7 +75,7 @@ instance : StrictTotal PropKey where
 /-- A list of fields in order, each once. -/
 def fieldsCanon (fs : List PropKey) : List PropKey := canon fs
 
-private def strictlyIncreasing : List PropKey → Bool
+def strictlyIncreasing : List PropKey → Bool
   | a :: b :: xs => decide (a < b) && strictlyIncreasing (b :: xs)
   | _ => true
 private theorem strictlyIncreasing_pairwise : ∀ (xs : List PropKey),
@@ -87,7 +91,7 @@ private theorem strictlyIncreasing_pairwise : ∀ (xs : List PropKey),
     · subst c; exact h.1
     · exact StrictTotal.trans h.1 ((List.pairwise_cons.mp ih).1 c hc)
 /-- Canonical field lists share their existing list; other inputs are sorted. -/
-private def fieldsCanonOrdered (xs : List PropKey) : List PropKey :=
+def fieldsCanonOrdered (xs : List PropKey) : List PropKey :=
   if strictlyIncreasing xs then xs else dedupSorted (xs.mergeSort notAbove)
 @[csimp] theorem fieldsCanon_eq_ordered : fieldsCanon = fieldsCanonOrdered := by
   funext xs

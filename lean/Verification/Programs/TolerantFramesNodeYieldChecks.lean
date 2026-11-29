@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesNodeRefined
-import Verification.Programs.TolerantFramesNodeReturns
+module
+
+public import Verification.Programs.TolerantFramesNodeRefined
+public import Verification.Programs.TolerantFramesNodeReturns
+
+@[expose] public section
 
 /-! # Tolerant frames: a node's yield checks at every reassignment
 

@@ -1,5 +1,10 @@
-import Verification.Semantics.Rules
-import Verification.Types.ReferenceConjunctions
+module
+
+public import Verification.Semantics.Rules
+public import Verification.Types.ReferenceConjunctions
+
+@[expose] public section
+
 /-!
 # Callable objects and their bags
 

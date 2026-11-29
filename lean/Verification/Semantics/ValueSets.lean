@@ -1,6 +1,10 @@
-import Verification.Semantics.HeapAtoms
-import Verification.Semantics.CanonicalLists
-import Std.Data.HashSet
+module
+
+public import Verification.Semantics.HeapAtoms
+public import Verification.Semantics.CanonicalLists
+public import Std.Data.HashSet
+
+@[expose] public section
 
 /-! Value sets: what a heap fact states of a value, one component per kind
 of value (heap-knowledge draft, §2). A primitive component is a set of

@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesState
+module
+
+public import Verification.Programs.TolerantFramesState
+
+@[expose] public section
 
 /-! # Tolerant frames: materialization from the named state
 

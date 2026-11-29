@@ -1,4 +1,8 @@
-import Verification.Semantics.ExitComposition
+module
+
+public import Verification.Semantics.ExitComposition
+
+@[expose] public section
 
 /-! # The join of footprints
 

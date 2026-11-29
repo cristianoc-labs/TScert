@@ -1,4 +1,8 @@
-import Verification.Source.Claims.PassUnitFile
+module
+
+public import Verification.Source.Claims.PassUnitFile
+
+@[expose] public section
 
 /-! # The single pass's unit theorem: linking modules through interfaces
 

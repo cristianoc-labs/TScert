@@ -1,5 +1,9 @@
-import Verification.Source.Lowering.State
-import Verification.Source.Lowering.Types
+module
+
+public import Verification.Source.Lowering.State
+public import Verification.Source.Lowering.Types
+
+public section
 
 /-! Emits graph nodes and checks source heap observations. -/
 namespace Verification.SourceElaboration

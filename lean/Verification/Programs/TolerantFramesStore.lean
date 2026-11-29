@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesDelta
+module
+
+public import Verification.Programs.TolerantFramesDelta
+
+@[expose] public section
 
 /-! # Tolerant frames: the store's well-formedness and its removals
 

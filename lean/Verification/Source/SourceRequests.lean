@@ -1,10 +1,14 @@
-import Verification.Programs.ExpressionClaims
-import Verification.Programs.DirectObligation
-import Verification.Programs.ArgumentRegionCertificates
+module
+
+public import Verification.Programs.ExpressionClaims
+public import Verification.Programs.DirectObligation
+public import Verification.Programs.ArgumentRegionCertificates
 -- SourceResolution.lean constructs the qualified body checker from the retained
 -- source signature and proves the descriptor evidence used by source instances.
-import Verification.Source.SourceResolution
-import Verification.Source.WorkerWire
+public import Verification.Source.SourceResolution
+public import Verification.Source.WorkerWire
+
+public section
 
 namespace Verification.SourceElaboration
 open Lean ProgramTyping PositiveRules ControlFlow CertificateProducer RequestJson

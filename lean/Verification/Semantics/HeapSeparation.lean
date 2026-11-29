@@ -1,4 +1,8 @@
-import Verification.Semantics.HeapLinks
+module
+
+public import Verification.Semantics.HeapLinks
+
+@[expose] public section
 
 /-! # Separation facts
 

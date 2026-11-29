@@ -1,4 +1,8 @@
-import Verification.Source.Claims.PassUnitMemberRun
+module
+
+public import Verification.Source.Claims.PassUnitMemberRun
+
+@[expose] public section
 
 /-! # The single pass's unit theorem: an accepted member is safe
 

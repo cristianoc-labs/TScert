@@ -1,4 +1,8 @@
-import Verification.Programs.VariadicTyping
+module
+
+public import Verification.Programs.VariadicTyping
+
+@[expose] public section
 
 /-!
 # Program typing over positive recursive types

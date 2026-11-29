@@ -1,5 +1,9 @@
-import Verification.Programs.ArgumentRegionCertificates
-import Verification.Programs.SinglePass
+module
+
+public import Verification.Programs.ArgumentRegionCertificates
+public import Verification.Programs.SinglePass
+
+@[expose] public section
 
 /-! # Tolerant frames: the regional check of one node
 

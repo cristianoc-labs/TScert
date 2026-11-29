@@ -1,7 +1,11 @@
-import Verification.Programs.TolerantFramesExitRecords
-import Verification.Programs.TolerantFramesDriverExitTrace
-import Verification.Programs.TolerantFramesDriverSettleEntry
-import Verification.Programs.TolerantFramesStepSummaries
+module
+
+public import Verification.Programs.TolerantFramesExitRecords
+public import Verification.Programs.TolerantFramesDriverExitTrace
+public import Verification.Programs.TolerantFramesDriverSettleEntry
+public import Verification.Programs.TolerantFramesStepSummaries
+
+@[expose] public section
 
 /-! # Tolerant frames: checks retained by a successful visit -/
 namespace Verification.TolerantFrames

@@ -1,4 +1,8 @@
-import Verification.Semantics.IndexedStates
+module
+
+public import Verification.Semantics.IndexedStates
+
+@[expose] public section
 
 /-! # Tolerant frames: an effect that is not rigid, and length lower bounds
 

@@ -1,4 +1,9 @@
-import Verification.Semantics.SafeIntegers
+module
+
+public import Verification.Semantics.SafeIntegers
+
+@[expose] public section
+
 /-!
 # Stratified kinded worlds
 

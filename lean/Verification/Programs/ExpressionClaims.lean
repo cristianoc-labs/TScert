@@ -1,5 +1,9 @@
-import Verification.Source.RequestJson
-import Verification.Programs.DirectProof
+module
+
+public import Verification.Source.RequestJson
+public import Verification.Programs.DirectProof
+
+@[expose] public section
 
 /-! Exact, independently checked expression sequents. These supplement the
 whole-program certificate when source expressions occur inside lambda bodies.

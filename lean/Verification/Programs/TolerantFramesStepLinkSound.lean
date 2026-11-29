@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesStepLink
+module
+
+public import Verification.Programs.TolerantFramesStepLink
+
+@[expose] public section
 
 /-! # Tolerant frames: the step theorem about `checkedStep`
 

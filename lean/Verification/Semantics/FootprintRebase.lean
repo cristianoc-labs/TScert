@@ -1,4 +1,8 @@
-import Verification.Semantics.ClosedFootprints
+module
+
+public import Verification.Semantics.ClosedFootprints
+
+@[expose] public section
 
 /-! # Rebasing a step's frame to the invocation's entry
 

@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesNodeBound
-import Verification.Programs.TolerantFramesWalkReassignWalk
+module
+
+public import Verification.Programs.TolerantFramesNodeBound
+public import Verification.Programs.TolerantFramesWalkReassignWalk
+
+@[expose] public section
 
 /-! # Tolerant frames: the return check kept along a run
 

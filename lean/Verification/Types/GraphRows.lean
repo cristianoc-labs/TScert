@@ -1,4 +1,8 @@
-import Verification.Types.PositiveGraphs
+module
+
+public import Verification.Types.PositiveGraphs
+
+@[expose] public section
 
 /-! A label-independent row representation, shared by the finite source
 protocol and parameterized graph presentations. This module only presents

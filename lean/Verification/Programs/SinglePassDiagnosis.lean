@@ -1,4 +1,8 @@
-import Verification.Programs.SinglePass
+module
+
+public import Verification.Programs.SinglePass
+
+@[expose] public section
 
 /-! # The walk that names every lacking loop-head fact
 
@@ -123,7 +127,7 @@ path (`≥ 1` step) to some head `h` with `targets[h] = true`. A node that canno
 reach any target head has no edge leading into any target head, so skipping it
 during the diagnosing walk leaves every state and check at every target head
 unchanged. -/
-private def nodesReachingTargets (nodes : Array Node) (targets : Array Bool) : Array Bool := Id.run do
+def nodesReachingTargets (nodes : Array Node) (targets : Array Bool) : Array Bool := Id.run do
   let n := nodes.size
   let mut preds : Array (List Nat) := Array.replicate n []
   for u in [0:n] do

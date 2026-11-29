@@ -1,6 +1,11 @@
-import Verification.Semantics.KindsWrites
-import Verification.Semantics.FootprintNatives
-import Verification.Semantics.CallEffects
+module
+
+public import Verification.Semantics.KindsWrites
+public import Verification.Semantics.FootprintNatives
+public import Verification.Semantics.CallEffects
+
+@[expose] public section
+
 /-!
 # Natives, copies and administrative steps preserve kinds
 

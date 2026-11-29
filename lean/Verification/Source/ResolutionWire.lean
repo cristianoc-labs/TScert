@@ -1,5 +1,9 @@
-import Verification.Types.Decode
-import Verification.Types.PositiveGraphs
+module
+
+public import Verification.Types.Decode
+public import Verification.Types.PositiveGraphs
+
+@[expose] public section
 
 /- Strict finite resolution metadata. The wire records a proposal; its
 semantic qualifications are established by the source certificate checker. -/
@@ -69,7 +73,7 @@ inductive Certificate where
   | binder (name : String)
   deriving Repr, BEq, Inhabited
 
-private partial def Certificate.encode : Certificate → Json
+partial def Certificate.encode : Certificate → Json
   | .stable => Json.mkObj [("k", toJson "stable")]
   | .native child => Json.mkObj [("k", toJson "native"), ("child", Certificate.encode child)]
   | .promise => Json.mkObj [("k", toJson "promise")]
@@ -78,7 +82,7 @@ private partial def Certificate.encode : Certificate → Json
 
 instance : ToJson Certificate := ⟨Certificate.encode⟩
 
-private partial def Certificate.fromJson (j : Json) : Except String Certificate := do
+partial def Certificate.fromJson (j : Json) : Except String Certificate := do
   match ← jStr (← jField j "k") with
   | "stable" =>
     fieldsExactly j ["k"]

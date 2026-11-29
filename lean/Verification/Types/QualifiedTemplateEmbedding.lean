@@ -1,5 +1,9 @@
-import Verification.Types.PositiveGraphs
-import Verification.Types.PairFamilies
+module
+
+public import Verification.Types.PositiveGraphs
+public import Verification.Types.PairFamilies
+
+@[expose] public section
 
 /- A syntax-preserving import of a closed normal graph. The correspondence is
    proved from mapped production rows, including quantified callable rows and

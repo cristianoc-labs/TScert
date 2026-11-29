@@ -1,10 +1,14 @@
-import Verification.Semantics.ExitPosts
-import Verification.Semantics.ExceptionalPosts
-import Verification.Semantics.Purity
-import Verification.Semantics.ClosedFootprints
-import Verification.Semantics.IndexFacts
-import Verification.Semantics.SpineRegions
-import Verification.Semantics.ElementWrites
+module
+
+public import Verification.Semantics.ExitPosts
+public import Verification.Semantics.ExceptionalPosts
+public import Verification.Semantics.Purity
+public import Verification.Semantics.ClosedFootprints
+public import Verification.Semantics.IndexFacts
+public import Verification.Semantics.SpineRegions
+public import Verification.Semantics.ElementWrites
+
+@[expose] public section
 
 /-! Call postconditions qualify the same receiver/arguments/result contract
 as ordinary arrows. They concern calls admitted by that contract, not every

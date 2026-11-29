@@ -1,4 +1,8 @@
-import Verification.Programs.ObjectMerge
+module
+
+public import Verification.Programs.ObjectMerge
+
+@[expose] public section
 
 /-!
 # The string-key traversal of a JSON value reaches no host object

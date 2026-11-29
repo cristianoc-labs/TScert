@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesMergeHead
-import Verification.Programs.TolerantFramesStepLinkReturns
+module
+
+public import Verification.Programs.TolerantFramesMergeHead
+public import Verification.Programs.TolerantFramesStepLinkReturns
+
+@[expose] public section
 
 /-! # Tolerant frames: one obligation per node of the pass
 

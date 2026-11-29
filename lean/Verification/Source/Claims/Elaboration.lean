@@ -1,10 +1,14 @@
-import Lean.Util.SCC
-import Verification.Source.Claims.Preparation
-import Verification.Source.Claims.Sites
-import Verification.Source.Claims.Plans
-import Verification.Source.Lowering
-import Verification.Source.FlowJson
-import Verification.Source.FragmentTypes
+module
+
+public import Lean.Util.SCC
+public import Verification.Source.Claims.Preparation
+public import Verification.Source.Claims.Sites
+public import Verification.Source.Claims.Plans
+public import Verification.Source.Lowering
+public import Verification.Source.FlowJson
+public import Verification.Source.FragmentTypes
+
+@[expose] public section
 
 namespace Verification.SourceClaimJson
 open Lean ProgramTyping RequestJson SourceElaboration ControlFlow PositiveGraphs PositiveRules LabelStore

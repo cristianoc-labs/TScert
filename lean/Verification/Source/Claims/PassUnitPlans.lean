@@ -1,4 +1,11 @@
-import Verification.Source.Claims.PassUnitCodes
+module
+
+public import Verification.Source.Claims.PassUnitCodes
+import all Verification.Source.SourceRequests
+import all Verification.Source.Claims.FragmentFront
+import all Verification.Source.Claims.MemberSettle
+
+@[expose] public section
 
 /-! # The single pass's unit theorem: what mode 8's plans are built with
 

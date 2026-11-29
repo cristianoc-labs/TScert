@@ -1,10 +1,14 @@
-import Verification.Semantics.ExitSummaries
-import Verification.Semantics.ExitWorlds
-import Verification.Semantics.FormulaScopes
-import Verification.Semantics.ExitComposition
-import Verification.Semantics.ExitConjunction
-import Verification.Semantics.ExitRenaming
-import Verification.Semantics.ExitScopes
+module
+
+public import Verification.Semantics.ExitSummaries
+public import Verification.Semantics.ExitWorlds
+public import Verification.Semantics.FormulaScopes
+public import Verification.Semantics.ExitComposition
+public import Verification.Semantics.ExitConjunction
+public import Verification.Semantics.ExitRenaming
+public import Verification.Semantics.ExitScopes
+
+@[expose] public section
 
 /-! # A signature's contract read per exit
 

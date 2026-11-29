@@ -1,6 +1,10 @@
-import Verification.Programs.TolerantFramesInvocation
-import Verification.Programs.GraphCode
-import Verification.Semantics.SafeRet
+module
+
+public import Verification.Programs.TolerantFramesInvocation
+public import Verification.Programs.GraphCode
+public import Verification.Semantics.SafeRet
+
+@[expose] public section
 
 /-! # Tolerant frames: run properties beside the graph invariant
 

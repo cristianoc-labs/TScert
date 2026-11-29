@@ -1,5 +1,9 @@
-import Verification.Programs.TypingBasics
-import Verification.Semantics.ExceptionalPosts
+module
+
+public import Verification.Programs.TypingBasics
+public import Verification.Semantics.ExceptionalPosts
+
+@[expose] public section
 
 /-! # What a code's body must establish
 

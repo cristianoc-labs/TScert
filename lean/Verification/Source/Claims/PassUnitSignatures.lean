@@ -1,8 +1,12 @@
-import Verification.Source.Claims.PassUnitInterfaces
-import Verification.Types.StoreMaps
-import Verification.Types.StoreMapsCheck
-import Verification.Types.StoreMapsBuiltins
-import Verification.Source.Claims.InterfaceRows
+module
+
+public import Verification.Source.Claims.PassUnitInterfaces
+public import Verification.Types.StoreMaps
+public import Verification.Types.StoreMapsCheck
+public import Verification.Types.StoreMapsBuiltins
+public import Verification.Source.Claims.InterfaceRows
+
+@[expose] public section
 
 /-! # The single pass's unit theorem: signature agreement across two stores
 

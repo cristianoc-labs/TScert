@@ -1,5 +1,9 @@
-import Verification.Source.Lowering.State
-import Verification.Source.BindingPlan
+module
+
+public import Verification.Source.Lowering.State
+public import Verification.Source.BindingPlan
+
+@[expose] public section
 
 namespace Verification.SourceElaboration
 open ProgramTyping ControlFlow

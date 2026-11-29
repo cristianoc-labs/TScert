@@ -1,4 +1,8 @@
-import Verification.Programs.TypingBasics
+module
+
+public import Verification.Programs.TypingBasics
+
+@[expose] public section
 
 /-! ## Binary operators
 

@@ -1,3 +1,7 @@
+module
+
+@[expose] public section
+
 /-! # View formats
 
 The numeric storage formats a typed array's view spine admits (the note

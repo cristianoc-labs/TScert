@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesDriverExits
+module
+
+public import Verification.Programs.TolerantFramesDriverExits
+
+@[expose] public section
 
 /-! # The meaning of the exit satisfiability cache
 

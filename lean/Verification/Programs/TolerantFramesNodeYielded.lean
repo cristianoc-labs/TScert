@@ -1,6 +1,10 @@
-import Verification.Programs.TolerantFramesNodePromise
-import Verification.Programs.TolerantFramesNodeGoals
-import Verification.Programs.TolerantFramesComposeEdges
+module
+
+public import Verification.Programs.TolerantFramesNodePromise
+public import Verification.Programs.TolerantFramesNodeGoals
+public import Verification.Programs.TolerantFramesComposeEdges
+
+@[expose] public section
 
 /-! # Tolerant frames: a node's kept yields at its entry, its return and its exits
 

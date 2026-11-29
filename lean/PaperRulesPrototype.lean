@@ -19,7 +19,11 @@ the layer.
 
 `side.json` is `dev/paper-annotations.mts`'s output: each function's bounded
 callback parameters and their bounds. -/
-import Verification.Source.RequestCli
+module
+
+public import Verification.Source.RequestCli
+
+@[expose] public section
 
 namespace Verification.HeapExpressionRules
 open ProgramTyping PositiveRules PositiveGraphs PositiveNormalization Tower

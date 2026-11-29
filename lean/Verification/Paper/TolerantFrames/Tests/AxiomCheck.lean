@@ -1,26 +1,28 @@
-import Verification.Paper.EffectLanguage.Model
-import Verification.Paper.EffectLanguage.Rules
-import Verification.Paper.TolerantFrames.Bridges.ExitProposals
-import Verification.Paper.TolerantFrames.Bridges.Grow
-import Verification.Paper.TolerantFrames.Bridges.ModelTyped
-import Verification.Paper.TolerantFrames.Bridges.ParityArithmeticBridges
-import Verification.Paper.TolerantFrames.Bridges.Transfer
-import Verification.Paper.TolerantFrames.CommandBodies
-import Verification.Paper.TolerantFrames.CommandComposition
-import Verification.Paper.TolerantFrames.CommandLoops
-import Verification.Paper.TolerantFrames.CommandSummaries
-import Verification.Paper.TolerantFrames.Examples
-import Verification.Paper.TolerantFrames.Instances
-import Verification.Paper.TolerantFrames.KindsModelRules
-import Verification.Paper.TolerantFrames.ModelLoop
-import Verification.Paper.TolerantFrames.ModelRules
-import Verification.Paper.TolerantFrames.NamedCounterexample
-import Verification.Paper.TolerantFrames.ParityAssertions
-import Verification.Paper.TolerantFrames.ParityDerivations
-import Verification.Paper.TolerantFrames.ParityEvidence
-import Verification.Paper.TolerantFrames.Tests.ParityDerivationTests
-import Lean.Util.CollectAxioms
-import Lean.Elab.Command
+module
+
+import all Verification.Paper.EffectLanguage.Model
+import all Verification.Paper.EffectLanguage.Rules
+import all Verification.Paper.TolerantFrames.Bridges.ExitProposals
+import all Verification.Paper.TolerantFrames.Bridges.Grow
+import all Verification.Paper.TolerantFrames.Bridges.ModelTyped
+import all Verification.Paper.TolerantFrames.Bridges.ParityArithmeticBridges
+import all Verification.Paper.TolerantFrames.Bridges.Transfer
+import all Verification.Paper.TolerantFrames.CommandBodies
+import all Verification.Paper.TolerantFrames.CommandComposition
+import all Verification.Paper.TolerantFrames.CommandLoops
+import all Verification.Paper.TolerantFrames.CommandSummaries
+import all Verification.Paper.TolerantFrames.Examples
+import all Verification.Paper.TolerantFrames.Instances
+import all Verification.Paper.TolerantFrames.KindsModelRules
+import all Verification.Paper.TolerantFrames.ModelLoop
+import all Verification.Paper.TolerantFrames.ModelRules
+import all Verification.Paper.TolerantFrames.NamedCounterexample
+import all Verification.Paper.TolerantFrames.ParityAssertions
+import all Verification.Paper.TolerantFrames.ParityDerivations
+import all Verification.Paper.TolerantFrames.ParityEvidence
+import all Verification.Paper.TolerantFrames.Tests.ParityDerivationTests
+meta import Lean.Util.CollectAxioms
+meta import Lean.Elab.Command
 
 /-!
 The formalisation of the paper "Tolerant frames" rests on Lean's standard

@@ -1,5 +1,9 @@
-import Verification.Source.Claims.Elaboration
-import Verification.Source.Synthesis
+module
+
+public import Verification.Source.Claims.Elaboration
+public import Verification.Source.Synthesis
+
+@[expose] public section
 
 /-! A module value's type as a unit reads it, and a front's generic
 values (`Front.genericValues`), as the single pass's front computes them. -/

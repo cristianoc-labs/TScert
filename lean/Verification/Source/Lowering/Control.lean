@@ -1,7 +1,11 @@
-import Verification.Source.Lowering.State
-import Verification.Source.Lowering.Types
-import Verification.Source.Lowering.Observations
-import Verification.Source.Lowering.Plans
+module
+
+public import Verification.Source.Lowering.State
+public import Verification.Source.Lowering.Types
+public import Verification.Source.Lowering.Observations
+public import Verification.Source.Lowering.Plans
+
+public section
 
 /-! Builds control transfers and their scope mappings. -/
 namespace Verification.SourceElaboration

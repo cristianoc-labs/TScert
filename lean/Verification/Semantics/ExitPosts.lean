@@ -1,4 +1,8 @@
-import Verification.Semantics.ExitSchemas
+module
+
+public import Verification.Semantics.ExitSchemas
+
+@[expose] public section
 
 /-! # The postcondition of a call per completion
 

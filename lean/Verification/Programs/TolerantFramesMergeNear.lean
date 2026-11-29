@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesMergeEntailed
+module
+
+public import Verification.Programs.TolerantFramesMergeEntailed
+
+@[expose] public section
 
 /-! # Tolerant frames: the facts near a merge's names, on fuel
 

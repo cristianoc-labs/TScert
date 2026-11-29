@@ -1,12 +1,16 @@
-import Verification.Source.FlowGraph
+module
+
+public import Verification.Source.FlowGraph
 -- ExpressionPlan supplies the same operand schedule consumed by source lowering.
-import Verification.Source.ExpressionPlan
+public import Verification.Source.ExpressionPlan
 -- ExecutionRoots.lean identifies the expression plans owned by each source action.
-import Verification.Source.ExecutionRoots
+public import Verification.Source.ExecutionRoots
 -- BindingPlan supplies lexical binding and parameter-default execution schedules.
-import Verification.Source.BindingPlan
+public import Verification.Source.BindingPlan
 -- SourceFacts decides which mutable bindings a body holds in cells.
-import Verification.Source.SourceFacts
+public import Verification.Source.SourceFacts
+
+public section
 
 /-! The claim-independent execution graphs exposed to the producer. The
 consumer reconstructs these graphs from source; supplied graph edges carry no

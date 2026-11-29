@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesComposeRunSound
-import Verification.Programs.TolerantFramesRegionalFacts
+module
+
+public import Verification.Programs.TolerantFramesComposeRunSound
+public import Verification.Programs.TolerantFramesRegionalFacts
+
+@[expose] public section
 
 /-! # Regional checks and typing at checked nodes
 

@@ -1,5 +1,9 @@
-import Verification.Semantics.Rules
-import Verification.Semantics.Tower
+module
+
+public import Verification.Semantics.Rules
+public import Verification.Semantics.Tower
+
+@[expose] public section
 
 /-! A nonempty conjunction of record contracts. Keeping the first operand
 explicit prevents the empty conjunction from silently becoming top.

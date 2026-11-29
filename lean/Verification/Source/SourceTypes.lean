@@ -1,5 +1,9 @@
-import Verification.Types.Claim
-import Verification.Source.Equations.Store
+module
+
+public import Verification.Types.Claim
+public import Verification.Source.Equations.Store
+
+public section
 
 /-! Source types and the graph they are checked against. A program's types
 are labels of the store (`EquationStore.State`): elaboration interns each compound
@@ -64,7 +68,7 @@ where
 section
 variable {ι : Type} [Labels ι]
 
-def graph (T : State) : NormalGraph Tree := StoreView.graph T
+@[expose] def graph (T : State) : NormalGraph Tree := StoreView.graph T
 
 /-- The array type over `store` in the store's own graph. -/
 def arrayOf (T : State) (store : Tree) (readonly : Bool) : Clause (List Tree) :=

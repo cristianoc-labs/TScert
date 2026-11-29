@@ -1,5 +1,9 @@
-import Verification.Semantics.ExitPosts
-import Verification.Semantics.FootprintRebase
+module
+
+public import Verification.Semantics.ExitPosts
+public import Verification.Semantics.FootprintRebase
+
+@[expose] public section
 
 /-! # Composing exits across entries
 

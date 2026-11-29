@@ -1,4 +1,9 @@
-import Verification.Source.RequestCli
+module
+
+public import Verification.Source.RequestCli
+meta import Verification.Source.RequestCli
+
+@[expose] public section
 
 /-! Controls for the scan of a wire text's strings for lone surrogate
 escapes (REQUEST-PROTOCOL.md, "Wire text"), which runs before Lean's JSON

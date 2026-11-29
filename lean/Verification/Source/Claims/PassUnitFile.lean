@@ -1,4 +1,10 @@
-import Verification.Source.Claims.PassUnitRealize
+module
+
+public import Verification.Source.Claims.PassUnitRealize
+import all Verification.Source.Claims.MemberSettle
+import all Verification.Source.Claims.FragmentFront
+
+@[expose] public section
 
 /-! # The single pass's unit theorem: the file-level theorem
 

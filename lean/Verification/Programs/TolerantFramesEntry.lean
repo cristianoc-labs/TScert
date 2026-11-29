@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesStore
+module
+
+public import Verification.Programs.TolerantFramesStore
+
+@[expose] public section
 
 /-! # Tolerant frames: the unit's entry
 

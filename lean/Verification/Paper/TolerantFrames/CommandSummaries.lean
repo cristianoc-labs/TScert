@@ -1,6 +1,10 @@
-import Verification.Semantics.ExitSummaries
-import Verification.Semantics.ExitComposition
-import Verification.Paper.TolerantFrames.ParityDerivations
+module
+
+public import Verification.Semantics.ExitSummaries
+public import Verification.Semantics.ExitComposition
+public import Verification.Paper.TolerantFrames.ParityDerivations
+
+@[expose] public section
 
 /-! # Command summaries
 

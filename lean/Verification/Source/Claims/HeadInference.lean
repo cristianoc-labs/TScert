@@ -1,6 +1,10 @@
-import Verification.Source.SourceClaims
-import Verification.Source.SourceFacts
-import Verification.Semantics.SafeIntegers
+module
+
+public import Verification.Source.SourceClaims
+public import Verification.Source.SourceFacts
+public import Verification.Semantics.SafeIntegers
+
+public section
 
 /-! Loop-head proposals of the claims-free front (mode 8): facts a loop's
 head is proposed to hold, computed from the fragment's statements alone,

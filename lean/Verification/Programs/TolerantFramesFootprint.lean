@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesSelect
+module
+
+public import Verification.Programs.TolerantFramesSelect
+
+@[expose] public section
 
 /-! # Tolerant frames: the pass's footprint check at a node
 

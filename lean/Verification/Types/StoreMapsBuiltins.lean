@@ -1,4 +1,8 @@
-import Verification.Types.StoreMapsCheck
+module
+
+public import Verification.Types.StoreMapsCheck
+
+@[expose] public section
 
 /-! # Store maps and the built-ins
 

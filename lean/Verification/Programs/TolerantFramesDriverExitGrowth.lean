@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesDriverExits
-import Verification.Programs.TolerantFramesWalkExtends
+module
+
+public import Verification.Programs.TolerantFramesDriverExits
+public import Verification.Programs.TolerantFramesWalkExtends
+
+@[expose] public section
 
 /-! # The exit checks preserve earlier incoming records -/
 namespace Verification.TolerantFrames

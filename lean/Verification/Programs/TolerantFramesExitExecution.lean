@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesExitChecks
-import Verification.Programs.TolerantFramesExitAux
+module
+
+public import Verification.Programs.TolerantFramesExitChecks
+public import Verification.Programs.TolerantFramesExitAux
+
+@[expose] public section
 
 /-! # Exit delivery from the checked step's execution
 

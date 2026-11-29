@@ -1,6 +1,10 @@
-import Verification.Programs.TolerantFramesWalkReassignCall
-import Verification.Programs.TolerantFramesWalkReassignSelect
-import Verification.Programs.TolerantFramesStepLinkSound
+module
+
+public import Verification.Programs.TolerantFramesWalkReassignCall
+public import Verification.Programs.TolerantFramesWalkReassignSelect
+public import Verification.Programs.TolerantFramesStepLinkSound
+
+@[expose] public section
 
 /-! # Tolerant frames: a node's step at a reassignment, its searches as oracles
 

@@ -1,6 +1,10 @@
-import Verification.Programs.TolerantFramesExitTyped
-import Verification.Programs.TolerantFramesMapNames
-import Verification.Programs.TolerantFramesWalkExtends
+module
+
+public import Verification.Programs.TolerantFramesExitTyped
+public import Verification.Programs.TolerantFramesMapNames
+public import Verification.Programs.TolerantFramesWalkExtends
+
+@[expose] public section
 
 /-! # Tolerant frames: a normal exit into a node other than a loop head delivers from its checks
 

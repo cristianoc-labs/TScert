@@ -1,4 +1,8 @@
-import Verification.Types.SchemeInstances
+module
+
+public import Verification.Types.SchemeInstances
+
+@[expose] public section
 
 /-! ## Families of pairs
 

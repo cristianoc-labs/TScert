@@ -1,5 +1,9 @@
-import Verification.Programs.TolerantFramesMergeNear
-import Verification.Programs.TolerantFramesStore
+module
+
+public import Verification.Programs.TolerantFramesMergeNear
+public import Verification.Programs.TolerantFramesStore
+
+@[expose] public section
 
 /-! # Tolerant frames: the rounds of the search near a merge's names
 

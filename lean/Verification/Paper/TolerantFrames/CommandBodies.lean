@@ -1,5 +1,9 @@
-import Verification.Paper.TolerantFrames.CommandSummaries
-import Verification.Semantics.FormulaScopes
+module
+
+public import Verification.Paper.TolerantFrames.CommandSummaries
+public import Verification.Semantics.FormulaScopes
+
+@[expose] public section
 
 /-! # From a function body's summary to its signature
 

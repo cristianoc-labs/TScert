@@ -1,4 +1,8 @@
-import Verification.Programs.TolerantFramesDriverExitGrowth
+module
+
+public import Verification.Programs.TolerantFramesDriverExitGrowth
+
+@[expose] public section
 
 /-! # Successful checks for each exit in a visit -/
 namespace Verification.TolerantFrames
