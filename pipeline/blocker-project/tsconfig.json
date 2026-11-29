@@ -22,7 +22,7 @@
     "../examples/invalid-round-imported-find-shape.ts",
     "../examples/invalid-round-record-classifier.ts",
     "../examples/invalid-gap-round-parent-walk.ts",
-    "../examples/invalid-gap-round-scheme-binder-map.ts",
+    "../examples/blocker-gap-round-scheme-binder-map-local.ts",
     "../examples/invalid-gap-round-locations-map.ts",
     "../examples/invalid-gap-round-nested-filter.ts",
     "../examples/import-meta.ts",

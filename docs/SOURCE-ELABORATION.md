@@ -137,9 +137,10 @@ combined contract, and their constraints remain in the written contract.
 An existing object gains no own-key bound from a construction contract.
 `blocker-gap-round-scheme-binder-map` exercises a binder whose bound and
 resolution fields belong to one member and whose default and span belong
-to another. `invalid-gap-round-scheme-binder-map` keeps the object in a
-local inferred at narrower writable fields before returning it; widening
-that stored object's contract is refused.
+to another; `blocker-gap-round-scheme-binder-map-local` holds that fresh
+literal in an unannotated local whose only use returns it at the wider
+contract, while `invalid-const-object-narrow-read` keeps a narrow read of
+the stored object alongside a wider use and is refused.
 
 The semantic coverage rule `CallArrow` admits ordered parameter lists.
 Source selection checks inclusion contravariantly at every argument position,

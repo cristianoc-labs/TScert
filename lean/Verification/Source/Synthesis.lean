@@ -4951,7 +4951,13 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
       | none, some A0, some B0 => do
         let T ← StateT.lift table
         let G := SourceTypes.graph T
-        let canAccept (target : Ty Tree) (arm : Expr) : Bool :=
+        let hasSparse (ty : Ty Tree) : Bool :=
+          ty.any fun l => (spineOf G [l]).any fun S =>
+            match PositiveRules.expand G S with
+            | [.list t []] => t.presence == .sparse
+            | _ => false
+        let canAccept (target ownTy : Ty Tree) (arm : Expr) : Bool :=
+          if hasSparse target != hasSparse ownTy then false else
           let hasArray := target.any fun l => (spineOf G [l]).isSome
           let hasObj := target.any fun l => match PositiveRules.expand G [l] with
             | [.refs ..] | [.dict ..] => true
@@ -4967,7 +4973,7 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
         else
           let wAfter ← get
           let tryF : W (Option (Ty Tree × Env)) :=
-            if !canAccept A0 f then pure none else do
+            if !canAccept A0 B0 f then pure none else do
               set wT
               let (B', e3') ← expr ef f (some A0)
               let T' ← StateT.lift table
@@ -4977,7 +4983,7 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
           match ← tryF with
           | some (B1, e3') => pure (some A0, e2, some B1, e3')
           | none =>
-            if !canAccept B0 t then do
+            if !canAccept B0 A0 t then do
               set wAfter
               pure (some A0, e2, some B0, e3)
             else do
@@ -6126,7 +6132,7 @@ partial def walkLambda (env : Env) (e : Expr) (sig : Option (CallEffects.Arrow (
     let mine := if pure_ then kept else changed
     if !forced && !(← get).force.contains "schemes" && !(s.signatures.all (mine.covers ·.effect) && s.variadic.all (mine.covers ·.effect)) then
       return ← record e (.error "a generic closure whose body changes the heap beyond its scheme's effect")
-    if !forced && !(← get).force.contains "schemes" && !(← get).force.contains "literals" &&
+    if thisTy.isNone && !forced && !(← get).force.contains "schemes" && !(← get).force.contains "literals" &&
         !(s.signatures.isEmpty && s.variadic.isEmpty) &&
         s.signatures.all (fun sig => mine.covers sig.effect && mine != sig.effect) &&
         s.variadic.all (fun sig => mine.covers sig.effect && mine != sig.effect) then

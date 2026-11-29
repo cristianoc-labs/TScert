@@ -570,10 +570,11 @@ partial def Stmt.bound : Stmt → List String
   | _ => []
 
 /-- A statement list's lexical dependencies: each statement's, less the names
-the statements before it bind. -/
-partial def stmtsFreeNames : List Stmt → List String
-  | [] => []
-  | s :: rest => s.freeNames ++ (stmtsFreeNames rest).filter (!s.bound.contains ·)
+the statement list binds (block declarations scope over the entire block,
+including closures declared before a later `let`/`const`). -/
+partial def stmtsFreeNames (ss : List Stmt) : List String :=
+  let blockBound := ss.flatMap Stmt.bound
+  (ss.flatMap Stmt.freeNames).filter (!blockBound.contains ·)
 
 partial def Stmt.freeNames : Stmt → List String
   | .ret _ e | .effect _ e | .throw _ e => e.freeNames

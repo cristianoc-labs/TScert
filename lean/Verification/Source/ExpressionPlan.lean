@@ -105,6 +105,18 @@ private def separateTagAlternatives (first second third : Expr) : Bool :=
       !(atags.any btags.contains) && !(atags.any ctags.contains) && !(btags.any ctags.contains)
   | _, _, _ => false
 
+/-- A comparison or shape test on an optional chain rooted at a member read
+    against a pure literal (`o.f?.k === lit`, `typeof o.f?.v === "string"`),
+    whose value is always a Boolean primitive and which `jump` short-circuits
+    on the receiver's nullishness. -/
+private def optionalMemberTest : Expr → Bool
+  | .equality _ _ (.optional _ _ (.read ..) _) (.lit ..)
+  | .equality _ _ (.lit ..) (.optional _ _ (.read ..) _)
+  | .singletonTest _ _ _ true (.optional _ _ (.read ..) _) (.lit ..)
+  | .singletonTest _ _ _ false (.lit ..) (.optional _ _ (.read ..) _)
+  | .shapeTest _ _ _ (.optional _ _ (.read ..) _) => true
+  | _ => false
+
 mutual
 private partial def operand (root : Span) (e : Expr) (role : String)
     (next : Saved → Builder Plan) : Builder Plan := do
@@ -285,16 +297,30 @@ private partial def expression (root : Span) (e : Expr) (observed : Bool := true
         arrayAssignments root e array targets rest
   return if observed then .observe e.span core else core
 
-/-- `a && b` and `a || b`: the left operand, saved, then the right one where
-    it is truthy (`&&`) or falsy (`||`), else the saved left value. -/
-private partial def logical (root : Span) (e left right : Expr) (andOp : Bool) (role : String) :
+/-- `a && b` and `a || b`: right-associates same-operator chains (`(a && b) && c`
+    has the same evaluation order and value as `a && (b && c)` in JavaScript,
+    likewise `||`), and dispatches `optionalMemberTest` operands through `jump`
+    so value-producing logical chains preserve the receiver narrowing and heap
+    link identically to `if` conditions. -/
+private partial def logicalWith (root : Span) (e left : Expr) (rhs : Plan) (andOp : Bool) (role : String) :
     Builder Plan := do
+  if let .logical _ andOp' a b := left then
+    if andOp == andOp' then
+      let inner ← logicalWith root e b rhs andOp role
+      return ← logicalWith root e a inner andOp role
+  if optionalMemberTest left then
+    let keepLit := Plan.atom e.span (.evaluate e (.lit e.span (.vbool (!andOp))) (effect e))
+    return ← jump root e.span left (if andOp then rhs else keepLit) (if andOp then keepLit else rhs)
   let binding ← saved root left.span role
   let lhs ← expression root left
-  let rhs ← expression root right
   let keep := Plan.atom e.span (.evaluate e (.var e.span binding.name) (effect e))
   pure (.choose e.span left.span .truthy binding lhs
     (if andOp then rhs else keep) (if andOp then keep else rhs))
+
+private partial def logical (root : Span) (e left right : Expr) (andOp : Bool) (role : String) :
+    Builder Plan := do
+  let rhs ← expression root right
+  logicalWith root e left rhs andOp role
 
 /-- A condition in a test position, as the short-circuit translation of a
     Boolean condition into branches: `jump root place cond yes no` evaluates

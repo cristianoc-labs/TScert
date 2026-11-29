@@ -1299,13 +1299,13 @@ would deny: each bound of a result with one keeps its writable classes
 @[nospecialize] def MergeClauseWith (sub : List ι → List ι → Bool) (G : NormalGraph ι) (d : List PropKey)
     (ca cb cr : Clause (List ι)) : Bool :=
   match objOf ca, srcOf cb, cr with
-  | some oa, some sb, .refs fs [] [] os [] ks =>
+  | some oa, some sb, .refs fs [] vs os [] ks =>
     fs.all (·.2.1 == .field) && os.all (fun o => o.readonly || o.role == .field) &&
-      FieldsOk sub d oa sb (Stored.views fs) os ks
-  | some oa, some sb, .dict fs [] [] ds os [] ks cs =>
+      FieldsOk sub d oa sb (Stored.views fs ++ vs) os ks
+  | some oa, some sb, .dict fs [] vs ds os [] ks cs =>
     fs.all (·.2.1 == .field) && os.all (fun o => o.readonly || o.role == .field) &&
-      cs.all (·.2.1 == .field) && FieldsOk sub d oa sb (Stored.views fs) os ks &&
-      DictOk sub G d oa sb (Stored.views fs) os ds (cellViews cs) &&
+      cs.all (·.2.1 == .field) && FieldsOk sub d oa sb (Stored.views fs ++ vs) os ks &&
+      DictOk sub G d oa sb (Stored.views fs ++ vs) os ds (cellViews cs) &&
       ks.all (fun K => cs.all fun y => K.keeps y.1)
   | _, _, _ => false
 
@@ -1668,12 +1668,13 @@ theorem merge_finish {sub : List ι → List ι → Bool} {G : NormalGraph ι}
     (hva : isVal va = true) (hvb : isVal vb = true)
     (hparts : mergeParts h d va vb = some (mergeData pa qs))
     {R : List ι} {cr : Clause (List ι)} {fs : List (Stored (List ι))}
+    {vs : List (PropKey × List ι)}
     {os : List (OptionalField (List ι))} {ks : List KeyBound}
     {ds : List (IndexKeys × List ι)} {cs : List (IndexKeys × StorageRole × List ι)}
     (hcr : cr ∈ expand G R)
-    (hshape : cr = .refs fs [] [] os [] ks ∨ (cr = .dict fs [] [] ds os [] ks cs ∧ ds ++ cellViews cs ≠ []))
-    (hnd : ((Stored.views fs).map Prod.fst ++ os.map (·.key)).Nodup)
-    (hfs : ∀ q ∈ Stored.views fs, (sb.sure sub d q.1 q.2 || (oa.sureA sub q.1 q.2 && sb.within sub d q.1 q.2)) = true)
+    (hshape : cr = .refs fs [] vs os [] ks ∨ (cr = .dict fs [] vs ds os [] ks cs ∧ ds ++ cellViews cs ≠ []))
+    (hnd : ((Stored.views fs ++ vs).map Prod.fst ++ os.map (·.key)).Nodup)
+    (hfs : ∀ q ∈ Stored.views fs ++ vs, (sb.sure sub d q.1 q.2 || (oa.sureA sub q.1 q.2 && sb.within sub d q.1 q.2)) = true)
     (hos : ∀ q ∈ os, (oa.withinA sub q.key q.type && sb.within sub d q.key q.type) = true)
     (hpr : (os.isEmpty || oa.neverA CallArguments.protoField) = true)
     (hks : ∀ K ∈ ks, boundOk oa sb d K = true)
@@ -1681,7 +1682,7 @@ theorem merge_finish {sub : List ι → List ι → Bool} {G : NormalGraph ι}
     (hcls : ∀ x ∈ ds ++ cellViews cs, ∀ k v, x.1.Admits k → (mergeData pa qs).lookup k = some v →
       ∀ (j : Nat) (hj : j + 1 < p), meaning G x.2 j (trunc j (by omega) (below W)) v)
     (hnp : ds ++ cellViews cs ≠ [] → (mergeData pa qs).lookup CallArguments.protoField = none)
-    (hfd : ∀ q ∈ Stored.views fs, (∀ x ∈ cellViews cs, x.1.Admits q.1 → q.2 = x.2) ∧
+    (hfd : ∀ q ∈ Stored.views fs ++ vs, (∀ x ∈ cellViews cs, x.1.Admits q.1 → q.2 = x.2) ∧
       (∀ x ∈ ds, x.1.Admits q.1 → sub q.2 x.2 = true))
     (hod : ∀ q ∈ os, (∀ x ∈ cellViews cs, x.1.Admits q.key → q.type = x.2) ∧
       (∀ x ∈ ds, x.1.Admits q.key → sub q.type x.2 = true))
@@ -1698,9 +1699,9 @@ theorem merge_finish {sub : List ι → List ι → Bool} {G : NormalGraph ι}
     · rw [hs]; exact RefsOk_of_nil rfl
   have hnodup := mergeData_nodup hpn hqn
   obtain ⟨hF, hO, hP, hK⟩ := result_facts hs hfs hos hpr hks
-  have hfn : ((Stored.views fs).map Prod.fst).Nodup := hnd.sublist (List.sublist_append_left _ _)
+  have hfn : ((Stored.views fs ++ vs).map Prod.fst).Nodup := hnd.sublist (List.sublist_append_left _ _)
   have hon : (os.map (·.key)).Nodup := hnd.sublist (List.sublist_append_right _ _)
-  have hdisj : ∀ q ∈ os, (Stored.views fs).lookup q.key = none := by
+  have hdisj : ∀ q ∈ os, (Stored.views fs ++ vs).lookup q.key = none := by
     intro q hq
     apply lookup_eq_none
     intro hm
@@ -1721,10 +1722,10 @@ theorem merge_finish {sub : List ι → List ι → Bool} {G : NormalGraph ι}
     · rw [h3]; rfl
   -- The family an entry's location is given, and why its value meets it.
   have hfam : ∀ e ∈ ps, ∀ (j : Nat) (hj : j + 1 < p),
-      entryFam G (Stored.views fs) os ix e j (trunc j (by omega) (below W)) e.2 := by
+      entryFam G (Stored.views fs ++ vs) os ix e j (trunc j (by omega) (below W)) e.2 := by
     intro e he j hj
     have hl := lookup_of_mem hnodup he
-    cases hT : (Stored.views fs).lookup e.1 with
+    cases hT : (Stored.views fs ++ vs).lookup e.1 with
     | some T =>
       simp only [entryFam, hT]
       obtain ⟨v, hv, hm⟩ := hF (e.1, T) (mem_of_lookup hT)
@@ -1752,11 +1753,11 @@ theorem merge_finish {sub : List ι → List ι → Bool} {G : NormalGraph ι}
     WorldAdm_trunc _ hadm, Step.mergeV hva hvb hparts, HeapOk_trunc p W h hok, ?_⟩⟩
   -- The merge allocates an ordinary object: every entry's role is `field`.
   apply make_fields_rule_below (ss := ps.map fun _ => StorageRole.field)
-    (As := ps.map (entryFam G (Stored.views fs) os ix)) (by simp)
-    (fun A hA => by obtain ⟨e, -, rfl⟩ := List.mem_map.mp hA; exact entryFam_adm G (Stored.views fs) os ix e)
+    (As := ps.map (entryFam G (Stored.views fs ++ vs) os ix)) (by simp)
+    (fun A hA => by obtain ⟨e, -, rfl⟩ := List.mem_map.mp hA; exact entryFam_adm G (Stored.views fs ++ vs) os ix e)
     (fun A hA => by
       obtain ⟨e, he, rfl⟩ := List.mem_map.mp hA
-      exact entryFam_valOnly G (Stored.views fs) os ix e (hvals _ (List.mem_map_of_mem he)))
+      exact entryFam_valOnly G (Stored.views fs ++ vs) os ix e (hvals _ (List.mem_map_of_mem he)))
     p (below W) h .absent (ps.map Prod.fst) (ps.map Prod.snd) hnodup (by simp) (by simp) hvals
     (WorldAdm_trunc _ hadm) (HeapOk_trunc p W h hok) (hv := ?hvgoal)
     (hhold := fun i s v hs hv => by
@@ -1780,16 +1781,16 @@ theorem merge_finish {sub : List ι → List ι → Bool} {G : NormalGraph ι}
     exact hfam e he
   · intro j hj U hx hrec
     -- The pair each entry contributes to the record the allocation meets.
-    have hzip : ∀ e ∈ ps, (e.1, StorageRole.field, entryFam G (Stored.views fs) os ix e) ∈
+    have hzip : ∀ e ∈ ps, (e.1, StorageRole.field, entryFam G (Stored.views fs ++ vs) os ix e) ∈
         (ps.map Prod.fst).zip ((ps.map fun _ => StorageRole.field).zip
-          (ps.map (entryFam G (Stored.views fs) os ix))) := by
+          (ps.map (entryFam G (Stored.views fs ++ vs) os ix))) := by
       intro e he
       rw [List.zip_map', List.zip_map', List.mem_map]
       exact ⟨e, he, rfl⟩
     -- The location under a key the object owns, and what its contract is.
     have hat : ∀ f l, (slots h.length (ps.map Prod.fst)).lookup f = some l →
         ∃ v c, ps.lookup f = some v ∧ lookup U l = some c ∧
-          ∀ i (hi : i < j) (U' : WorldT i) u, c i hi U' u ↔ entryFam G (Stored.views fs) os ix (f, v) i U' u := by
+          ∀ i (hi : i < j) (U' : WorldT i) u, c i hi U' u ↔ entryFam G (Stored.views fs ++ vs) os ix (f, v) i U' u := by
       intro f l hl
       have hmem := mem_of_lookup_slots hl
       obtain ⟨v, hv⟩ := lookup_isSome hmem
@@ -1809,12 +1810,12 @@ theorem merge_finish {sub : List ι → List ι → Bool} {G : NormalGraph ι}
         fun _ _ _ he => by cases he; exact hnohost⟩
       intro f s F hm
       obtain ⟨T, hT, rfl⟩ := ReferenceConjunctions.mem_famsOf.mp hm
-      have hT : (f, T) ∈ Stored.views fs := Stored.mem_views.mpr ⟨s, hT⟩
+      have hT : (f, T) ∈ Stored.views fs ++ vs := List.mem_append_left _ (Stored.mem_views.mpr ⟨s, hT⟩)
       obtain ⟨v, hv, -⟩ := hF (f, T) hT
       have he := mem_of_lookup hv
       obtain ⟨fl, l, c, oid', hfl, hl, hU, hag⟩ := recT_at (hzip _ he) hrec
       cases hfl
-      have : entryFam G (Stored.views fs) os ix (f, v) = meaning G T := by
+      have : entryFam G (Stored.views fs ++ vs) os ix (f, v) = meaning G T := by
         simp [entryFam, lookup_of_mem hfn hT]
       have hs : s = .field := by
         obtain ⟨B, hB, hBe⟩ := ReferenceConjunctions.mem_famsOf.mp hm
@@ -1822,9 +1823,18 @@ theorem merge_finish {sub : List ι → List ι → Bool} {G : NormalGraph ι}
       refine ⟨l, c, hl, hU, ?_, fun i hi U' u => (hag i hi U' u).trans (by rw [this])⟩
       rw [hs]
       exact recT_role (hzip _ he) hrec hl
-    have hviews : viewT (ReferenceConjunctions.viewsOf (meaning G) []) j U
+    have hviews : viewT (ReferenceConjunctions.viewsOf (meaning G) vs) j U
         (.objAt (slots h.length (ps.map Prod.fst)) .absent (h.length + (ps.map Prod.snd).length)) := by
-      intro f F hm; simp [ReferenceConjunctions.viewsOf] at hm
+      intro f F hm
+      obtain ⟨T, hT, rfl⟩ := ReferenceConjunctions.mem_viewsOf.mp hm
+      have hTm : (f, T) ∈ Stored.views fs ++ vs := List.mem_append_right _ hT
+      obtain ⟨v, hv, -⟩ := hF (f, T) hTm
+      have he := mem_of_lookup hv
+      obtain ⟨fl, l, c, oid', hfl, hl, hU, hag⟩ := recT_at (hzip _ he) hrec
+      cases hfl
+      have : entryFam G (Stored.views fs ++ vs) os ix (f, v) = meaning G T := by
+        simp [entryFam, lookup_of_mem hfn hTm]
+      exact ⟨_, l, c, _, rfl, hl, hU, fun i hi U' u hc => (this ▸ (hag i hi U' u).mp hc)⟩
     have hopt : optT (os.map (·.map (meaning G))) j U
         (.objAt (slots h.length (ps.map Prod.fst)) .absent (h.length + (ps.map Prod.snd).length)) := by
       refine ⟨_, _, rfl, fun _ _ _ _ hl => owned_of_nodup (slots_nodup _ _) hl, ?_, ?_⟩
@@ -1848,7 +1858,7 @@ theorem merge_finish {sub : List ι → List ι → Bool} {G : NormalGraph ι}
             refine ⟨q', rfl, key_unique hon (List.mem_of_find?_eq_some hf) hq ?_⟩
             simpa using List.find?_some hf
         obtain ⟨q', hf, rfl⟩ := hfind
-        have : entryFam G (Stored.views fs) os ix (q'.key, v) = meaning G q'.type := by
+        have : entryFam G (Stored.views fs ++ vs) os ix (q'.key, v) = meaning G q'.type := by
           simp only [entryFam, hdisj q' hq, hf]
         refine ⟨c, hU, fun hro => by
           rw [show (OptionalField.map (meaning G) q').role = q'.role from rfl, hosr q' hq hro]
@@ -1881,11 +1891,11 @@ theorem merge_finish {sub : List ι → List ι → Bool} {G : NormalGraph ι}
         intro x hx f l hl hxf
         obtain ⟨v, c, hv, hU, hag⟩ := hat f l hl
         refine ⟨c, hU, ?_⟩
-        cases hT : (Stored.views fs).lookup f with
+        cases hT : (Stored.views fs ++ vs).lookup f with
         | some T =>
           have hq := hfd (f, T) (mem_of_lookup hT)
           simp only at hq
-          have hfam : entryFam G (Stored.views fs) os ix (f, v) = meaning G T := by simp [entryFam, hT]
+          have hfam : entryFam G (Stored.views fs ++ vs) os ix (f, v) = meaning G T := by simp [entryFam, hT]
           refine ⟨fun y hy hyf i hi U' u => ?_, fun i hi U' u hc => ?_⟩
           · rw [hag i hi U' u, hfam, hq.1 y hy hyf]
           · rw [hag i hi U' u, hfam] at hc
@@ -1898,7 +1908,7 @@ theorem merge_finish {sub : List ι → List ι → Bool} {G : NormalGraph ι}
             have hqk : q.key = f := by simpa using List.find?_some hf
             have hq := hod q (List.mem_of_find?_eq_some hf)
             rw [hqk] at hq
-            have hfam : entryFam G (Stored.views fs) os ix (f, v) = meaning G q.type := by
+            have hfam : entryFam G (Stored.views fs ++ vs) os ix (f, v) = meaning G q.type := by
               simp only [entryFam, hT, hf]
             refine ⟨fun y hy hyf i hi U' u => ?_, fun i hi U' u hc => ?_⟩
             · rw [hag i hi U' u, hfam, hq.1 y hy hyf]
@@ -1909,7 +1919,7 @@ theorem merge_finish {sub : List ι → List ι → Bool} {G : NormalGraph ι}
           | none =>
             have hex : ∃ z ∈ ix, z.1.Admits f := ⟨x, hx, hxf⟩
             obtain ⟨hz, hzf⟩ := Classical.choose_spec hex
-            have hfam : entryFam G (Stored.views fs) os ix (f, v) = meaning G (Classical.choose hex).2 := by
+            have hfam : entryFam G (Stored.views fs ++ vs) os ix (f, v) = meaning G (Classical.choose hex).2 := by
               simp only [entryFam, hT, hf]
               rw [dite_eq_left hex]
             refine ⟨fun y hy hyf i hi U' u => ?_, fun i hi U' u hc => ?_⟩
@@ -2068,22 +2078,22 @@ theorem merge_values_safe_with {G : NormalGraph ι} {sub : List ι → List ι �
   have hnb := hostFree_sound hfb hsb
   unfold MergeClauseWith at hmc
   split at hmc
-  · rename_i oa sb fs os ks hoa hsrc
+  · rename_i oa sb fs vs os ks hoa hsrc
     obtain ⟨pa, qs, hpn, hqn, hva, hvb, hparts, hs⟩ := merge_sides hsub (d := d) hoa hsrc hok hsa hsb hna hnb
     simp only [Bool.and_eq_true] at hmc
     obtain ⟨⟨hfr, hor⟩, hmc⟩ := hmc
     obtain ⟨hnd, hfs, hos, hpr, hks⟩ := fieldsOk_facts hmc
-    exact merge_finish hsub (ds := []) (cs := []) hadm hok hs hpn hqn hva hvb hparts hcr
+    exact merge_finish hsub (vs := vs) (ds := []) (cs := []) hadm hok hs hpn hqn hva hvb hparts hcr
       (.inl rfl) hnd hfs hos hpr hks (by simp [cellViews]) (by simp [cellViews]) (by simp [cellViews])
       (fun _ _ => ⟨by simp [cellViews], by simp⟩) (fun _ _ => ⟨by simp [cellViews], by simp⟩)
       (hfields hfr) (hroles hor) (by simp) hra hrb
-  · rename_i oa sb fs ds os ks cs hoa hsrc
+  · rename_i oa sb fs vs ds os ks cs hoa hsrc
     obtain ⟨pa, qs, hpn, hqn, hva, hvb, hparts, hs⟩ := merge_sides hsub (d := d) hoa hsrc hok hsa hsb hna hnb
     simp only [Bool.and_eq_true] at hmc
     obtain ⟨⟨⟨⟨⟨hfr, hor⟩, hcr'⟩, hmf⟩, hmd⟩, -⟩ := hmc
     obtain ⟨hnd, hfs, hos, hpr, hks⟩ := fieldsOk_facts hmf
     obtain ⟨hne, hnp, hix, hov, hfd, hod⟩ := dictOk_facts hmd
-    refine merge_finish hsub hadm hok hs hpn hqn hva hvb hparts hcr (.inr ⟨rfl, hne⟩) hnd hfs
+    refine merge_finish hsub (vs := vs) hadm hok hs hpn hqn hva hvb hparts hcr (.inr ⟨rfl, hne⟩) hnd hfs
       hos hpr hks hov ?_ ?_ hfd hod (hfields hfr) (hroles hor)
       (fun y hy => by simpa using List.all_eq_true.mp hcr' y hy) hra hrb
     · intro x hx k v hk hv
@@ -2141,8 +2151,8 @@ may query `sub X Y` on, excluding pairs already covered by `inLabels`. -/
       ds.filterMap fun (K, T) => if K.may k then some (X, T) else none
     ((fromKeys ++ fromClasses ++ fromViews).filter fun p => !inLabels p.1 p.2).eraseDups
   match objOf ca, srcOf cb, cr with
-  | some oa, some sb, .refs fs [] [] os [] _ => collect oa sb (Stored.views fs) os [] []
-  | some oa, some sb, .dict fs [] [] ds os [] _ cs => collect oa sb (Stored.views fs) os ds (cellViews cs)
+  | some oa, some sb, .refs fs [] vs os [] _ => collect oa sb (Stored.views fs ++ vs) os [] []
+  | some oa, some sb, .dict fs [] vs ds os [] _ cs => collect oa sb (Stored.views fs ++ vs) os ds (cellViews cs)
   | _, _, _ => []
 
 /-! ### The result a merge is typed at
