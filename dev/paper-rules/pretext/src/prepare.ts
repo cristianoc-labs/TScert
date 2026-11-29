@@ -176,7 +176,7 @@ function mayHoldCursive(text: string): Effects<{ "@state": "any" }, boolean> {
 // How far a text's script runs are read, the scripts the run there can be in, and each
 // bracket open there: its opening character, then the script of the run it was opened in,
 // 0 while that run goes on. Confined module scratch state reset at each measureAnalysis() call.
-// REFACTOR (confined-state framing for ScriptRuns): hoist ScriptRuns into module-private @state so readScriptRuns frames against measureAnalysisInto's local/parameter arrays
+// REFACTOR (effect-framing): hoist ScriptRuns into module-private @state so readScriptRuns frames against measureAnalysisInto's local and parameter arrays
 let scriptRead: number = 0
 let scriptMask: number = 31 // ANY_SCRIPT
 const scriptOpenBrackets: number[] = []
@@ -242,7 +242,8 @@ function readScriptRuns(text: string, to: number): Effects<{ "@state": "any" }, 
 // text[at - 2], and ends there; a closing bracket, or a character of several scripts, takes its
 // script from the runs before it, which are then read.
 function spaceSharesScriptRun(text: string, at: number, end: number): Effects<{ "@state": "any" }, boolean> {
-  if (!Number.isSafeInteger(at) || at < 0 || at >= text.length) return true   // REFACTOR (analysis.ts @ensures): TextAnalysis does not prove starts[mi] - ownStart + text.length <= own.length
+  // invariant check (analysis-ensures): TextAnalysis does not prove starts[mi] - ownStart + text.length <= own.length
+  if (!Number.isSafeInteger(at) || at < 0 || at >= text.length) failRange('script-run offset out of range')
   let scripts = getScriptFactsAt(text, at) & ANY_SCRIPT
   // A default ignorable with a script of its own, as U+3164, counts as the word's first letter.
   /** @invariant safeInteger(first) && safeInteger(at) && 0 <= at && at <= first && first < text.length && at < text.length */
@@ -292,11 +293,13 @@ function getUnspacedGraphemes(text: string, start: number, end: number, seg: str
   const ends = new Int32Array(seg.length)
   const count = findGraphemeEnds(graphemeTable, seg, 0, seg.length, ends)
   const unspaced: Dense<number[]> = []
-  if (!(Number.isSafeInteger(start) && Number.isSafeInteger(end) && 0 <= start && start <= end && end <= text.length)) return { ends, count, unspaced }   // REFACTOR (analysis.ts @ensures): TextAnalysis does not prove starts[mi] - ownStart + text.length <= own.length for findGraphemeEnds
+  // invariant check (analysis-ensures): TextAnalysis does not prove starts[mi] - ownStart + text.length <= own.length for findGraphemeEnds
+  if (!(Number.isSafeInteger(start) && Number.isSafeInteger(end) && 0 <= start && start <= end && end <= text.length)) failRange('unspaced-grapheme segment range out of bounds')
   /** @invariant safeInteger(g) && safeInteger(count) && safeInteger(start) && 0 <= count && 0 <= g && g <= count && count <= ends.length
    *  @invariant forall k in unspaced: safeInteger(unspaced[k]) && 0 <= unspaced[k] && unspaced[k] < count */
   for (let g = 0, at = start; g < count; at = start + ends[g++]!) {
-    if (!Number.isSafeInteger(at) || at < 0 || at >= text.length) break
+    // invariant check (analysis-ensures): TextAnalysis does not prove start + ends[g] stays within text.length
+    if (!Number.isSafeInteger(at) || at < 0 || at >= text.length) failRange('unspaced-grapheme offset out of range')
     const joins = !useRuns ? (getScriptFacts(text.codePointAt(at)!) & CURSIVE_LETTER) !== 0
       : readScriptRuns(text, at + 1) === CURSIVE_SCRIPT && text.charCodeAt(at) !== 0xA0
     if (joins) unspaced.push(g)
@@ -387,7 +390,7 @@ function getJoinedNarrowing(analysis: TextAnalysis, analysisIndex: number, to: n
   return apart - together > lineFitEpsilon ? apart - together : 0
 }
 
-// REFACTOR (lazy null-prefix + disjunctive branch split): allocate null prefix by push and split on advances[idx] === null to establish shifted quantified invariant
+// REFACTOR (branch-split): allocate null prefix by push and split on advances[idx] === null to establish shifted quantified invariant
 /** @requires safeInteger(base) && safeInteger(count) && 0 <= base && 0 <= count && base + count <= advances.length
  *  @ensures result.length === count
  *  @ensures forall k in result: advances[base + k] === null || result[k] === null || advances[base + k].length <= result[k].length */
@@ -410,7 +413,7 @@ function emptyExtrasFor(advances: Dense<(number[] | null)[]>, base: number, coun
   return res
 }
 
-// REFACTOR (zero-shift quantifier equivalence): copy extras[k] to res[0 + k] to convert shifted forall k in extras to unshifted forall i in advances
+// REFACTOR (loop-shape): copy extras[k] to res[0 + k] to convert shifted forall k in extras to unshifted forall i in advances
 /** @requires safeInteger(base) && base === 0 && advances.length === extras.length
  *  @requires forall k in extras: advances[base + k] === null || extras[k] === null || advances[base + k].length <= extras[k].length
  *  @ensures result.length === advances.length
@@ -427,7 +430,7 @@ function alignSingleExtras(advances: (number[] | null)[], extras: (number[] | nu
   return res
 }
 
-// REFACTOR (dense-write pre-extension): pre-extend paragraph widths with push(0) so loop writes are in-bounds overwrites
+// REFACTOR (dense-write): pre-extend paragraph widths with push(0) so loop writes are in-bounds overwrites
 /** @requires safeInteger(_base) && safeInteger(count) && 0 <= _base && 0 <= count && arr.length === _base
  *  @ensures arr.length - _base === count */
 function extendZeros(arr: Dense<number[]>, _base: number, count: number): Effects<{ "arr[*]": "extend" }, void> {
@@ -435,14 +438,14 @@ function extendZeros(arr: Dense<number[]>, _base: number, count: number): Effect
   for (let k = 0; k < count; k++) arr.push(0)
 }
 
-// REFACTOR (SinglePass CFG scaling): nested loop in measureAnalysisInto explodes CFG verification past 60s
+// REFACTOR (cfg-scaling): nested loop in measureAnalysisInto explodes CFG verification past 60s
 function sumExtraSpacings(extraSpacings: readonly number[], letterSpacing: number): Modifies<{}, number> {
   let sum = 0
   for (let k = 0; k < extraSpacings.length; k++) sum += extraSpacings[k]! * letterSpacing
   return sum
 }
 
-// REFACTOR (SinglePass CFG scaling): extracted from measureAnalysisInto's loop to avoid nested loops and branch merges blowing past 60s
+// REFACTOR (cfg-scaling): extracted from measureAnalysisInto's loop to avoid nested loops and branch merges blowing past 60s
 /** @requires 1 <= advances.length
  *  @requires extraSpacings === null || extraSpacings.length <= advances.length
  *  @requires unspaced === null || advances.length === _graphemeCount
@@ -548,7 +551,7 @@ export function measureAnalysis(
   // The paragraph's lists for a rich-inline item, null for a text.
   paragraph: ParagraphLists | null,
   // Where the first measured segment goes in the lists (0 for a text, paragraph.widths.length for an item).
-  // REFACTOR (parameterized paragraph-vs-single split): split single-text vs paragraph-item entrypoints and pass base explicitly so loop invariants link widths/breakableFitAdvances to base
+  // REFACTOR (loop-shape): split single-text vs paragraph-item entrypoints and pass base explicitly so loop invariants link widths/breakableFitAdvances to base
   base: number,
 ): Effects<{ "paragraph.widths[*]": "extend"; "paragraph.widths[#]": "any"; "paragraph.breakableFitAdvances[*]": "extend"; "segments[*]": "extend"; fields: "any"; views: "grow"; "@state": "any" }, MeasuredSegments> {
   if (paragraph === null) {
@@ -713,7 +716,8 @@ function measureAnalysisInto(
   // they cost about 1% of preparing a text again in Safari 27, 1.9% at most in one run
   // (RESEARCH.md, Keeping Work Bounded, JavaScript Engines, under A list made where it is
   // filled; Decisions Log, 2026-10-09, a paragraph's lists).
-  let s = 0   // REFACTOR (shifted loop counter #397): 0-based counter s = mi - from so post-loop derives breakableLineStartExtras.length === to - from
+  // REFACTOR (loop-shape): 0-based counter s = mi - from so post-loop derives breakableLineStartExtras.length === to - from
+  let s = 0
   /**
    * @invariant safeInteger(mi) && safeInteger(from) && safeInteger(to) && safeInteger(base) && safeInteger(at) && safeInteger(s) && 0 <= from && from <= mi && mi <= to && to <= flags.length && starts.length === flags.length && flags.length <= texts.length && 0 <= base && base <= 4294967295 && s === mi - from && at === base + s && widths.length === base + (to - from) && breakableFitAdvances.length === at && widths !== breakableFitAdvances && breakableFitAdvances !== texts
    * @invariant discretionaryHyphenContexts === null || discretionaryHyphenContexts.length === to - from && widths !== discretionaryHyphenContexts && breakableFitAdvances !== discretionaryHyphenContexts
@@ -837,7 +841,7 @@ function measureAnalysisInto(
     }
     if (kind !== TEXT && kind !== SPACE && kind !== ZERO_WIDTH_BREAK) simpleKinds = false
     if (kind !== TEXT && kind !== SOFT_HYPHEN) previousJoinablePiece = null
-    // REFACTOR (parallel push ordering): defer getSegmentFit out of switch and branch on breakableLineStartExtras === null so breakableFitAdvances.push and breakableLineStartExtras.push stay paired
+    // REFACTOR (dense-write): defer getSegmentFit out of switch and branch on breakableLineStartExtras === null so breakableFitAdvances.push and breakableLineStartExtras.push stay paired
     let flagsByte: number
     if (checkCursive) {
       const segStart = starts[mi]! - ownStart
@@ -963,7 +967,7 @@ function measureAnalysisInto(
       }
     }
     if (segments !== null) {
-      // REFACTOR (disjunctive aliasing before push): split on breakableLineStartExtras === null so SinglePass discharges breakableLineStartExtras !== segments across segments.push
+      // REFACTOR (branch-split): split on breakableLineStartExtras === null so the verifier discharges breakableLineStartExtras !== segments across segments.push
       if (breakableLineStartExtras === null) {
         segments.push(text)
       } else {
@@ -980,7 +984,8 @@ function measureAnalysisInto(
         segmentFlags[at] = flagsByte | DROPPED
         simpleKinds = false
       }
-      discretionaryHyphenContexts ??= zeros(to - from)   // REFACTOR (dense-write pre-allocation): allocate full to - from zeros so discretionaryHyphenContexts writes are in-bounds overwrites
+      // REFACTOR (dense-write): allocate full to - from zeros so discretionaryHyphenContexts writes are in-bounds overwrites
+      discretionaryHyphenContexts ??= zeros(to - from)
       discretionaryHyphenContexts[s] = returnFitsEachSideAlone ? 0 : getJoinedNarrowing(analysis, mi, to, previousJoinablePiece, previousJoinableMetrics, fontMeasurement, emojiCorrection, engineProfile.lineFitEpsilon)
     }
   }
@@ -1014,7 +1019,7 @@ function measureAnalysisInto(
   }
   // The loop above has measured every segment in the font, so text in a font that has measured
   // no kana, as in one that has answered that it kerns none, isn't looked through for kana.
-  // REFACTOR (fields-effect read hoisting): read hanKerning fields before addKanaKerning (Effects<{ fields: "any" }>) to preserve their length bounds
+  // REFACTOR (effect-framing): read hanKerning fields before addKanaKerning (Effects<{ fields: "any" }>) to preserve their length bounds
   let lineStartExtras = hanKerning.lineStartExtras
   let lineEndTrims = hanKerning.lineEndTrims
   const overflowLineEndTrims = hanKerning.overflowLineEndTrims

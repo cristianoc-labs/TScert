@@ -464,12 +464,12 @@ function markRuleBoundariesWith(r: BreakRules, classIndex: Uint16Array, classVal
       }
       const state = rows[row + 3 + category] // rbbi.cpp:874-877
       // domain guard (packed-table): unpacked ICU RBBI next-state lookup at [row, category]
-      if (state === undefined) failRange('missing value')
+      if (state === undefined) failRange('RBBI next-state entry out of range')
       row = state * width
 
       const accepting = rows[row] // rbbi.cpp:880-896
       // domain guard (packed-table): unpacked ICU RBBI accepting-state lookup at [row]
-      if (accepting === undefined) failRange('missing value')
+      if (accepting === undefined) failRange('RBBI accepting-state entry out of range')
       if (accepting === ACCEPTING_UNCONDITIONAL) {
         result = pos
       } else if (accepting > ACCEPTING_UNCONDITIONAL) {
@@ -483,7 +483,7 @@ function markRuleBoundariesWith(r: BreakRules, classIndex: Uint16Array, classVal
 
       const rule = rows[row + 1] // rbbi.cpp:904-910
       // domain guard (packed-table): unpacked ICU RBBI rule-slot index lookup at [row + 1]
-      if (rule === undefined) failRange('missing value')
+      if (rule === undefined) failRange('RBBI rule-slot entry out of range')
       if (rule > ACCEPTING_UNCONDITIONAL) matches[rule] = pos
 
       if (state === STOP_STATE) break // rbbi.cpp:912-917

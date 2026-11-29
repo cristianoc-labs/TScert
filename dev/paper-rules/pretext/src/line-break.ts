@@ -150,7 +150,7 @@ function breaksAfterKind(kind: number): Modifies<{}, boolean> {
   return (1 << kind & BREAK_AFTER_KINDS) !== 0
 }
 
-// REFACTOR (SinglePass CFG scaling): extracted from walkPreparedComplexLines to avoid nested-loop Houdini candidates over 40+ outer locals
+// REFACTOR (cfg-scaling): extracted from walkPreparedComplexLines to avoid nested-loop Houdini candidates over 40+ outer locals
 /** @requires safeInteger(index) && safeInteger(segmentCount) && 0 <= index && index <= segmentCount && segmentCount <= segmentFlags.length
  *  @ensures safeInteger(result) && 0 <= result && result <= segmentCount */
 function skipZeroWidthBreaks(segmentFlags: Uint8Array, segmentCount: number, index: number): Modifies<{}, number> {
@@ -366,7 +366,8 @@ export function walkPreparedLinesRaw<E extends AtMost<{ "prepared.**": "keep"; e
    *  @invariant cursor.graphemeIndex === 0 || (prepared.breakableFitAdvances[cursor.segmentIndex] !== null && cursor.graphemeIndex < prepared.breakableFitAdvances[cursor.segmentIndex].length) */
   while (true) {
     let startSegmentIndex = cursor.segmentIndex
-    if (cursor.graphemeIndex === 0) {   // REFACTOR (kind-breakable invariant): PreparedLineData does not relate consumesAtLineStart to breakableFitAdvances === null
+    // REFACTOR (loop-shape): PreparedLineData does not relate consumesAtLineStart to breakableFitAdvances === null
+    if (cursor.graphemeIndex === 0) {
       /** @invariant safeInteger(startSegmentIndex) && 0 <= startSegmentIndex && safeInteger(cursor.graphemeIndex) && cursor.graphemeIndex === 0 */
       while (startSegmentIndex < segmentCount && consumesAtLineStart(segmentFlags[startSegmentIndex]!)) {
         startSegmentIndex++
@@ -1033,7 +1034,7 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
               // negative letter spacing leaves a space no advance, so that giving one up gives no
               // overflow back. The ones the line keeps hang.
               if (kind === OBJECT && hardBreakItemRetreat !== 'item' && i + 1 < segmentCount && ((segmentFlags[i + 1]!) & KIND_BITS) === HARD_BREAK) {
-                // REFACTOR (ternary element-read link): SinglePass drops element-read links across cond ? arr[i - 1] : null and separate i - 1 temps
+                // REFACTOR (local-binding): the verifier drops element-read links across cond ? arr[i - 1] : null and separate i - 1 temps
                 const prevIdx = i - 1
                 const beforeFlags = segmentFlags[prevIdx]!
                 const beforeKind = beforeFlags & KIND_BITS
@@ -1050,7 +1051,7 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
                     const retreated = count - moved
                     if (prevIdx > contentStart || retreated > lineStartGraphemeIndex) {
                       // domain guard (float): IEEE-754 Math.ceil/Math.min can yield NaN or count via subnormal underflow on edge widths
-                      if (!(Number.isSafeInteger(retreated) && 0 <= retreated && retreated < count)) failRange('missing value')
+                      if (!(Number.isSafeInteger(retreated) && 0 <= retreated && retreated < count)) failRange('retreated grapheme index out of range')
                       endSegmentIndex = prevIdx
                       endGraphemeIndex = retreated
                       endWidth = hangStartWidth
@@ -1154,7 +1155,8 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
               if (g + 1 === fitCount) {
                 lineEndSegmentIndex = i + 1
                 lineEndGraphemeIndex = 0
-                break   // REFACTOR (final-iteration loop exit): exit on g + 1 === fitCount so loop invariant keeps lineEndGraphemeIndex < fitCount at break decided
+                // REFACTOR (loop-shape): exit on g + 1 === fitCount so loop invariant keeps lineEndGraphemeIndex < fitCount at break decided
+                break
               }
               lineEndSegmentIndex = i
               lineEndGraphemeIndex = g + 1
@@ -1165,7 +1167,8 @@ function walkPreparedComplexLines<E extends AtMost<{ "prepared.**": "keep"; "cur
               if (g + 1 === fitCount) {
                 lineEndSegmentIndex = i + 1
                 lineEndGraphemeIndex = 0
-                break   // REFACTOR (final-iteration loop exit): exit on g + 1 === fitCount so loop invariant keeps lineEndGraphemeIndex < fitCount at break decided
+                // REFACTOR (loop-shape): exit on g + 1 === fitCount so loop invariant keeps lineEndGraphemeIndex < fitCount at break decided
+                break
               }
               lineEndSegmentIndex = i
               lineEndGraphemeIndex = g + 1

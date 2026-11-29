@@ -1,3 +1,4 @@
+import { failRange } from './checked.js'
 import { getGeckoLineBreaks, isDiscardable, isEastAsianSegmentBreak, isJapaneseOrChinese, isSpaceCombiningSequenceTail, isSpaceOrTabOrSegmentBreak } from './gecko-line-breaks.js'
 import { isBidiControl, type GraphemeTable } from './graphemes.js'
 import { BREAK, CLUSTER_START, FORCED_BREAK, ITEM_START, SOFT_HYPHEN_BREAK, getBlinkLineBreaks, getWebKitBreakBetweenItems, getWebKitLineBreaks } from './line-breaks.js'
@@ -645,20 +646,22 @@ function analyzeCore(
       }
     }
     if (profile.lineBreakScan === 'webkit' && !preserve && source !== normalized) spaceSources = new Uint16Array(normalized.length)
-    // REFACTOR (string-replace/concat length): CR/leftOut removal only shrinks source below sourceBreaks.length
     if (source === normalized) {
-      if (sourceBreaks.length <= normalized.length) sourceBreaks = new Uint8Array(normalized.length + 1)
+      // invariant check (string-length): CR/leftOut removal only shrinks source, so sourceBreaks.length > normalized.length
+      if (sourceBreaks.length <= normalized.length) failRange('source break table shorter than normalized text')
       breaks = sourceBreaks
     } else {
-      if (sourceBreaks.length <= source.length) sourceBreaks = new Uint8Array(source.length + 1)
+      // invariant check (string-length): CR/leftOut removal only shrinks source, so sourceBreaks.length > source.length
+      if (sourceBreaks.length <= source.length) failRange('source break table shorter than source text')
       breaks = mapSourceLineBreaks(source, normalized, sourceBreaks, whiteSpace, spaceSources)
     }
   }
   const sourceOffsets = paragraph !== null
     ? markItemStarts(text, normalized, breaks, paragraph, profile.lineBreakScan)
     : EMPTY_SOURCE_OFFSETS.length === 0 ? EMPTY_SOURCE_OFFSETS : new Int32Array(0)
-  // REFACTOR (guarded-fact join): split on spaceSources === null || spaceSources.length === normalized.length after branch join
-  if (spaceSources !== null && spaceSources.length === normalized.length) {
+  if (spaceSources !== null) {
+    // invariant check (guarded-fact-join): spaceSources is allocated with normalized.length, which the verifier drops across the branch join
+    if (spaceSources.length !== normalized.length) failRange('space source map length mismatch')
     return segmentAtLineBreaks(normalized, spaceSources, breaks, whiteSpace, profile.lineBreakScan, profile.hangTabs, dropsBidiControl, sourceOffsets)
   }
   return segmentAtLineBreaks(normalized, null, breaks, whiteSpace, profile.lineBreakScan, profile.hangTabs, dropsBidiControl, sourceOffsets)

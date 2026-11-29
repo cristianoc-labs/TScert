@@ -623,7 +623,7 @@ function markWordBreaks(classIndex: Uint16Array, classValues: Uint8Array, states
 
       const breakState = states[leftProp * geckoLinePropertyCount + rightProp] // (:702-706, 953)
       // domain guard (packed-table): unpacked ICU4X Gecko line-break state table lookup at [leftProp, rightProp]
-      if (breakState === undefined) failRange('missing value')
+      if (breakState === undefined) failRange('Gecko line-break state table entry out of range')
       if (breakState === BREAK || breakState === NO_MATCH) {
         if (afterZwj) continue
         break
@@ -662,7 +662,7 @@ function markWordBreaks(classIndex: Uint16Array, classValues: Uint8Array, states
 
         const next = states[index * geckoLinePropertyCount + prop] // (:1021-1061)
         // domain guard (packed-table): unpacked ICU4X Gecko line-break continuation state lookup at [index, prop]
-        if (next === undefined) failRange('missing value')
+        if (next === undefined) failRange('Gecko line-break continuation state entry out of range')
         if (next === KEEP) continue outer
         if (next === NO_MATCH) {
           front = prevFront; pos = prevPos; cp = prevCp

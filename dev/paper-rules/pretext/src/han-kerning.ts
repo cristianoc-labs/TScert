@@ -214,7 +214,8 @@ export type HanKerningTrims = {
 // (HanKerning::AppendFontFeatures, han_kerning.cc:242-243, 266-273, 288-294, 314-319), so a pair
 // of marks an item start splits halts as in one text, each mark by its own item's font.
 /** @requires safeInteger(idx) && 0 <= idx && idx < trims.length */
-function addWidthTrim(trims: Dense<number[]>, idx: number, trim: number): Effects<{ "trims[#]": "any" }, void> {   // REFACTOR (nested-closure-effect): top-level helper because nested closure capturing trim array fails stated Effects check
+// REFACTOR (effect-framing): top-level helper because a nested closure capturing the trim array fails the verifier's stated Effects check
+function addWidthTrim(trims: Dense<number[]>, idx: number, trim: number): Effects<{ "trims[#]": "any" }, void> {
   trims[idx] = trims[idx]! + trim
 }
 
@@ -224,7 +225,7 @@ function addWidthTrim(trims: Dense<number[]>, idx: number, trim: number): Effect
  *  @ensures result.lineEndTrims === null || to - from <= result.lineEndTrims.length
  *  @ensures result.overflowLineEndTrims === null || to - from <= result.overflowLineEndTrims.length */
 export function getHanKerningTrims(measurement: FontMeasurement, analysis: TextAnalysis, from: number, to: number): Effects<{ fields: "any"; "@state": "any" }, HanKerningTrims> {
-  // REFACTOR (fresh-object-field-framing): four locals instead of `out` object because `fields: "any"` calls clobber `out.*` length invariants and `out.widthTrims` loses fresh-local provenance for stated Effects check
+  // REFACTOR (effect-framing): four locals instead of an out object because fields: "any" calls clobber out.* length invariants and out.widthTrims loses fresh-local provenance for the verifier's stated Effects check
   let widthTrims: Dense<number[]> | null = null
   let lineStartExtras: Dense<number[]> | null = null
   let lineEndTrims: Dense<number[]> | null = null

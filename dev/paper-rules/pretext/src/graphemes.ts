@@ -48,7 +48,7 @@ function parseGraphemeRules(table: GraphemeTable): Effects<{ "@state": "any" }, 
     for (let category = 0; category < rules.catCount; category++) {
       const next = rows[state * width + 3 + category]
       // domain guard (packed-table): unpacked ICU grapheme state-table next-state cell lookup
-      if (next === undefined) failRange('missing value')
+      if (next === undefined) failRange('grapheme state-table next-state entry out of range')
       // domain guard (packed-table): unpacked ICU grapheme accepting-row lookup at next * width
       transitions[state * rules.catCount + category] = next === 0 || (rows[next * width] ?? failRange('grapheme accepting-row entry out of range')) > 1
         // domain guard (packed-table): unpacked ICU grapheme start-state transition lookup
@@ -97,8 +97,10 @@ export function findGraphemeEnds(table: GraphemeTable, text: string, start: numb
     // The start state takes every code point without CLUSTER_END, so none is set at `start`.
     const transition = transitions[state * catCount + category]
     // domain guard (packed-table): unpacked grapheme transition table lookup at [state, category]
-    if (transition === undefined) failRange('missing value')
-    if (i > start && (transition & CLUSTER_END) !== 0) {   // REFACTOR (table-bit-invariant): verifier cannot express that transitions[START_STATE * catCount + *] has no CLUSTER_END bit, so reverting fails loop-invariant preservation (incoming edge obligation)
+    if (transition === undefined) failRange('grapheme transition table entry out of range')
+    if ((transition & CLUSTER_END) !== 0) {
+      // domain guard (packed-table): unpacked grapheme table must not set CLUSTER_END at start state
+      if (i === start) failRange('unpacked grapheme table sets CLUSTER_END at start')
       if (ends !== null) ends[count] = i
       count++
     }

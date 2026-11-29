@@ -525,7 +525,7 @@ function getWebKitGenericFamilies(language: string, ctx: CanvasRenderingContext2
     }
     const name = webkitGenericFamilyNames[r[i]!]
     // domain guard (packed-table): static WebKit generic-family row index into webkitGenericFamilyNames
-    if (name === undefined) failRange('missing value')
+    if (name === undefined) failRange('WebKit generic font family index out of range')
     const pair = name.indexOf('|')
     const family = pair < 0 ? name : hasFamily(ctx, name.slice(0, pair)) ? name.slice(0, pair) : name.slice(pair + 1)
     if (family !== '') families[i] = `"${family}"`
@@ -698,7 +698,7 @@ function computeExtraSpacings(seg: string, ends: Int32Array, count: number, meas
   // The font's context once Canvas is asked, under the counting spacing from then on, so
   // it changes its spacing once, and not at all for a segment whose prefixes are counted.
   let context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null = null
-  // REFACTOR (exported-empty-array-effect): null instead of `noExtraSpacings` because `noExtraSpacings` is an exported array, so writing through `extras` fails stated Effects verification (`writes a location no key of the instance can name`)
+  // REFACTOR (effect-framing): null instead of noExtraSpacings because noExtraSpacings is an exported array, so writing through extras fails the verifier's stated Effects check
   let extras: Dense<number[]> | null = null
   try {
     let before = 0
@@ -1244,7 +1244,7 @@ export function getSegmentFit(
   graphemeEnds: Int32Array | null,
   graphemeCount: SafeInt,
 ): Effects<{ fields: "any"; views: "grow"; "@state": "any" }, SegmentFit> {
-  // REFACTOR (map-type-invariant): re-check cached SegmentFit bounds because reading `metrics.fit` from `Map<string, SegmentMetrics>` does not assume `SegmentFit` field invariants (`source ensures refusal` on `return metrics.fit`)
+  // invariant check (cache-recompute): re-check cached SegmentFit bounds because reading metrics.fit from Map<string, SegmentMetrics> does not assume SegmentFit field invariants
   const cached = metrics.fit
   if (cached !== null && cached.mode === mode) {
     const cachedAdvances = cached.advances
