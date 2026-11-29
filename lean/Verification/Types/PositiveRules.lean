@@ -1,6 +1,7 @@
 module
 
 public import Verification.Types.PositiveGraphs
+public import Std.Data.HashMap
 
 @[expose] public section
 
@@ -789,20 +790,82 @@ free rows. -/
         (match G.schemes i with | some s => s.binders.contains p | none => false)) &&
     (boundReads G i).all fun l => (fv V l).all fun p => (fv V i).contains p
 
-/-- `FreeOk` with each row's free rows looked up once, not once per read: what
-the compiler runs. -/
+/-- A label list indexed by `G.labelHash` for `O(1)` membership tests. -/
+@[nospecialize] def labelBucketSet (G : NormalGraph ι) (xs : List ι) : Std.HashMap UInt64 (List ι) :=
+  xs.foldr (fun l m => let k := G.labelHash l; m.insert k (l :: m.getD k [])) {}
+
+@[nospecialize] def labelBucketHas [DecidableEq ι] (G : NormalGraph ι) (m : Std.HashMap UInt64 (List ι)) (l : ι) : Bool :=
+  (m.getD (G.labelHash l) []).contains l
+
+theorem labelBucketSet_getD (G : NormalGraph ι) (xs : List ι) (k : UInt64) :
+    (labelBucketSet G xs).getD k [] = xs.filter (fun l => G.labelHash l == k) := by
+  induction xs with
+  | nil => simp [labelBucketSet, Std.HashMap.getD_empty]
+  | cons x xs ih =>
+    simp only [labelBucketSet, List.foldr_cons] at ih ⊢
+    rw [Std.HashMap.getD_insert]
+    by_cases hk : G.labelHash x = k
+    · subst hk; simp [ih]
+    · simp [hk, ih]
+
+theorem labelBucketHas_of [DecidableEq ι] (G : NormalGraph ι) (xs : List ι) (l : ι) :
+    labelBucketHas G (labelBucketSet G xs) l = xs.contains l := by
+  rw [labelBucketHas, labelBucketSet_getD, Bool.eq_iff_iff]
+  simp
+
+/-- A free-parameter map indexed by `G.labelHash`, preserving first-match lookup order. -/
+@[nospecialize] def freeMapIndex (G : NormalGraph ι) (V : FreeMap ι) : Std.HashMap UInt64 (FreeMap ι) :=
+  V.foldr (fun p m => let k := G.labelHash p.1; m.insert k (p :: m.getD k [])) {}
+
+@[nospecialize] def fvAt [DecidableEq ι] (G : NormalGraph ι) (m : Std.HashMap UInt64 (FreeMap ι)) (i : ι) : List ι :=
+  ((m.getD (G.labelHash i) []).lookup i).getD []
+
+theorem freeMapIndex_getD (G : NormalGraph ι) (V : FreeMap ι) (k : UInt64) :
+    (freeMapIndex G V).getD k [] = V.filter (fun p => G.labelHash p.1 == k) := by
+  induction V with
+  | nil => simp [freeMapIndex, Std.HashMap.getD_empty]
+  | cons p V ih =>
+    simp only [freeMapIndex, List.foldr_cons] at ih ⊢
+    rw [Std.HashMap.getD_insert]
+    by_cases hk : G.labelHash p.1 = k
+    · subst hk; simp [ih]
+    · simp [hk, ih]
+
+theorem lookup_filter_hash [DecidableEq ι] (G : NormalGraph ι) (V : FreeMap ι) (i : ι) :
+    (V.filter (fun p => G.labelHash p.1 == G.labelHash i)).lookup i = V.lookup i := by
+  induction V with
+  | nil => rfl
+  | cons p V ih =>
+    simp only [List.filter_cons]
+    by_cases heq : i == p.1
+    · have hpi : p.1 = i := (beq_iff_eq.mp heq).symm
+      simp [hpi, List.lookup]
+    · by_cases hh : G.labelHash p.1 == G.labelHash i
+      · simp [hh, List.lookup, heq, ih]
+      · simp [hh, List.lookup, heq, ih]
+
+theorem fvAt_of [DecidableEq ι] (G : NormalGraph ι) (V : FreeMap ι) (i : ι) :
+    fvAt G (freeMapIndex G V) i = fv V i := by
+  simp [fvAt, fv, freeMapIndex_getD, lookup_filter_hash]
+
+/-- `FreeOk` with `D` and `V` indexed by `G.labelHash` and each row's free rows
+looked up once: what the compiler runs. -/
 @[nospecialize] def FreeOkFast [DecidableEq ι] (G : NormalGraph ι) (D : List ι) (V : FreeMap ι) : Bool :=
+  let dIdx := labelBucketSet G D
+  let vIdx := freeMapIndex G V
   D.all fun i =>
-    let fi := fv V i
+    let fi := fvAt G vIdx i
     (!G.params i || fi.contains i) &&
     (meetParts G i).all (fun q => if G.params q then fi.contains q else
-      D.contains q && (fv V q).all fi.contains) &&
-    (reads G i).all (fun l => D.contains l &&
-      (fv V l).all fun p => fi.contains p ||
+      labelBucketHas G dIdx q && (fvAt G vIdx q).all fi.contains) &&
+    (reads G i).all (fun l => labelBucketHas G dIdx l &&
+      (fvAt G vIdx l).all fun p => fi.contains p ||
         (match G.schemes i with | some s => s.binders.contains p | none => false)) &&
-    (boundReads G i).all fun l => (fv V l).all fun p => fi.contains p
+    (boundReads G i).all fun l => (fvAt G vIdx l).all fun p => fi.contains p
 
-@[csimp] theorem FreeOk_eq_fast : @FreeOk = @FreeOkFast := rfl
+@[csimp] theorem FreeOk_eq_fast : @FreeOk = @FreeOkFast := by
+  funext ι _ G D V
+  simp only [FreeOk, FreeOkFast, fvAt_of, labelBucketHas_of]
 
 /-- The rows `S` reads, transitively, without repeats, in the order they are
 first reached. Only the rows added by the last step are read again: the rows
@@ -833,6 +896,30 @@ reads, except a scheme row's own binders. Untrusted: `FreeOk` checks it. -/
         (reads G i).flatMap fun l => (fv V l).filter (fun p => !bound.contains p)).eraseDups
     let V' := D.map fun i => (i, step i)
     if D.all (fun i => (fv V' i).length == (fv V i).length) then V' else freeMapOf G D fuel V'
+
+/-- `freeMapOf` with `V` indexed by `G.labelHash`: what the compiler runs. -/
+@[nospecialize] def freeMapOfFast [DecidableEq ι] (G : NormalGraph ι) (D : List ι) : Nat → FreeMap ι → FreeMap ι
+  | 0, V => V
+  | fuel + 1, V =>
+    let vIdx := freeMapIndex G V
+    let step (i : ι) : List ι :=
+      let bound := match G.schemes i with
+        | some s => s.binders
+        | none => []
+      ((if G.params i then [i] else []) ++
+        (meetParts G i).flatMap (fun q => if G.params q then [q] else fvAt G vIdx q) ++ fvAt G vIdx i ++
+        (reads G i).flatMap fun l => (fvAt G vIdx l).filter (fun p => !bound.contains p)).eraseDups
+    let V' := D.map fun i => (i, step i)
+    let vIdx' := freeMapIndex G V'
+    if D.all (fun i => (fvAt G vIdx' i).length == (fvAt G vIdx i).length) then V' else freeMapOfFast G D fuel V'
+
+@[csimp] theorem freeMapOf_eq_fast : @freeMapOf = @freeMapOfFast := by
+  funext ι _ G D fuel
+  induction fuel with
+  | zero => funext V; rfl
+  | succ fuel ih =>
+    funext V
+    simp only [freeMapOf, freeMapOfFast, fvAt_of, ih]
 
 /-- How far to follow a graph's rows. -/
 def closureFuel : Nat := 4096

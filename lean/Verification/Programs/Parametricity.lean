@@ -59,6 +59,9 @@ theorem compareUsingCore_reassign (instantiation : List ι → List ι → Propo
       compareUsingCore G images instantiation members depth path S T := by
   unfold compareUsingCore
   dsimp only
+  change ComparisonResult.map (fun x => x.choices)
+      (compareUsingCoreState (reassign (reassign G η) _)
+        ((images.withoutKnown.reassign η).reassign _) instantiation members depth path S T []).fst = _
   rw [images_reassign_fixed]
   rfl
 

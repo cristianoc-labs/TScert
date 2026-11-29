@@ -461,6 +461,10 @@ structure Answered {ι : Type} [BEq ι] [Hashable ι] (G : NormalGraph ι) where
   by the object's type, the field, the tags, the answer and the candidates:
   a pure function of these, so an entry is its value. -/
   fieldSlices : Std.HashMap (Ty ι × PropKey × List Tag × Bool × Ty ι) (Ty ι) := {}
+  fieldSlices_ok : ∀ [DecidableEq ι] k r, fieldSlices.get? k = some r →
+      r = PromiseCalls.memberFieldSlice G k.1 k.2.1 k.2.2.1 k.2.2.2.1 k.2.2.2.2 := by
+    intro _ _ _ h
+    simp at h
   /-- The passes of the candidate search (`produceRawUsing`) over every graph
   searched, the most over one graph, and the candidates it left out: an
   account of the search, read by no check. -/
@@ -485,16 +489,41 @@ checks answer an established comparison without deciding it again. -/
       · exact images.known_sound S T h
       · exact s.proved_sound S T h }
 
+theorem Answered.images_knownExt [DecidableEq ι] [Hashable ι] {G : NormalGraph ι} (s : Answered G)
+    (images : InstanceImageCheck G) : PositiveCertificates.KnownExt images (s.images images) :=
+  ⟨rfl, fun S T h => by simp [Answered.images, h]⟩
+
+/-- The cached `memberFieldSlice` entries of `s`, proved equal to
+`PromiseCalls.memberFieldSlice G`. -/
+@[nospecialize] def Answered.slices [DecidableEq ι] [Hashable ι] {G : NormalGraph ι} (s : Answered G) :
+    PromiseCalls.FieldSlices G where
+  slice A f ts q candidates := (s.fieldSlices.get? (A, f, ts, q, candidates)).getD
+    (PromiseCalls.memberFieldSlice G A f ts q candidates)
+  slice_eq := by
+    funext A f ts q candidates
+    cases h : s.fieldSlices.get? (A, f, ts, q, candidates) with
+    | none => rfl
+    | some r => exact s.fieldSlices_ok _ _ h
+
 /-- `PromiseCalls.memberFieldSlice`, answered again from the table where its
 inputs were asked before. -/
-@[nospecialize] def fieldSliceS [DecidableEq ι] [Hashable ι] (G : NormalGraph ι) (A : Ty ι) (f : PropKey)
+@[nospecialize] def fieldSliceS [inst0 : DecidableEq ι] [Hashable ι] (G : NormalGraph ι) (A : Ty ι) (f : PropKey)
     (ts : List Tag) (q : Bool) (candidates : Ty ι) : StateM (Answered G) (Ty ι) := fun s =>
   let key := (A, f, ts, q, candidates)
   match s.fieldSlices.get? key with
   | some r => (r, s)
   | none =>
     let r := PromiseCalls.memberFieldSlice G A f ts q candidates
-    (r, { s with fieldSlices := s.fieldSlices.insert key r })
+    (r, { s with
+      fieldSlices := s.fieldSlices.insert key r
+      fieldSlices_ok := fun {inst} k' r' hm => by
+        obtain rfl : inst = inst0 := Subsingleton.elim _ _
+        rw [Std.HashMap.get?_insert] at hm
+        split at hm
+        · rename_i hk
+          obtain rfl : key = k' := beq_iff_eq.mp hk
+          exact (Option.some.inj hm).symm
+        · exact s.fieldSlices_ok k' r' hm })
 
 /-- An established inclusion recorded with its proof. -/
 @[nospecialize] def Answered.prove [DecidableEq ι] [Hashable ι] {G : NormalGraph ι} (s : Answered G)
@@ -610,7 +639,7 @@ proved ones (`proved`). Untrusted: the consumer checks every result. -/
 table of read summaries. -/
 @[nospecialize] def checkTreeS [DecidableEq ι] [Hashable ι] (G : NormalGraph ι) (images : InstanceImageCheck G)
     (e : ProgramCertificates.Evidence ι) (codes : CodeEntry ι → Bool := fun _ => false) : SearchM G Unit := fun s =>
-  (checkTreeResult G images e codes s.summaries.toList, s)
+  (checkTreeResult G (s.images images) e codes s.summaries.toList, s)
 
 /-- The index of a read summary for a read of `f` at a receiver of type `C`
 at result `B`: each member's view of `f`, compared to `B` where it differs.
@@ -1528,30 +1557,31 @@ read/value rule may succeed when ordinary derivation search cannot. -/
       let observed := cell.toList.flatMap (·.unitTags)
       let answers := (([Tag.isUndef, .isNul, .isNullish].map (·, false)) ++ [(Tag.truthy, true), (Tag.truthy, false)] ++
         observed).eraseDups.filter fun (t, q) => cell.any (·.answers t q)
-      -- The contract the read is typed at: the record's field, or a
-      -- dictionary's index, with `undefined` where the key is absent.
-      let contract : Option (Ty ι) := match expand G Ref with
-        | [.refs fs _ vs _ _ _ _] => if HeapExpressionRules.fieldOperand (expand G Ref) fld then (Stored.views fs).lookup fld <|> vs.lookup fld else none
-        -- A union of records each fixing the field: the union of their
-        -- fields' types, which a read of the union gives.
-        | cs@(_ :: _ :: _) =>
-          if HeapExpressionRules.fieldOperand cs fld then
-            cs.foldlM (fun (acc : Ty ι) c => match c with
-              | .refs fs _ vs _ _ _ _ => ((Stored.views fs).lookup fld <|> vs.lookup fld).map fun T => (acc ++ T).eraseDups
-              | _ => none) []
-          else none
-        | [.dict _ _ _ ds _ _ _ cs _] =>
-          if HeapExpressionRules.optionalOperand (expand G Ref) fld then
-            -- The graph's `undefined` row, among the labels the search knows.
-            let undef := (j.type :: own ++ pool).findSome? fun T => T.find? fun l =>
-              G.plain l && match G l with | [.undef] => true | _ => false
-            match ((ds ++ cellViews cs).find? (HeapExpressionRules.stringIndex · fld)), undef with
-            | some d, some u => some (u :: d.2).eraseDups
-            | _, _ => none
-          else none
-        | _ => none
       if !answers.isEmpty then
-          if let some C := contract then
+        -- The contract the read is typed at: the record's field, or a
+        -- dictionary's index, with `undefined` where the key is absent.
+        let contract : Option (Ty ι) := match expand G Ref with
+          | [.refs fs _ vs _ _ _ _] => if HeapExpressionRules.fieldOperand (expand G Ref) fld then (Stored.views fs).lookup fld <|> vs.lookup fld else none
+          -- A union of records each fixing the field: the union of their
+          -- fields' types, which a read of the union gives.
+          | cs@(_ :: _ :: _) =>
+            if HeapExpressionRules.fieldOperand cs fld then
+              (cs.foldlM (m := Option) (fun (acc : Std.HashSet ι × Array ι) c => match c with
+                | PositiveNormalization.Clause.refs fs _ vs _ _ _ _ => ((Stored.views fs).lookup fld <|> vs.lookup fld).map fun (T : Ty ι) =>
+                    T.foldl (fun (seen, out) l => if seen.contains l then (seen, out) else (seen.insert l, out.push l)) acc
+                | _ => none) ({}, #[])).map (fun p => p.2.toList)
+            else none
+          | [.dict _ _ _ ds _ _ _ cs _] =>
+            if HeapExpressionRules.optionalOperand (expand G Ref) fld then
+              -- The graph's `undefined` row, among the labels the search knows.
+              let undef := (j.type :: own ++ pool).findSome? fun T => T.find? fun l =>
+                G.plain l && match G l with | [.undef] => true | _ => false
+              match ((ds ++ cellViews cs).find? (HeapExpressionRules.stringIndex · fld)), undef with
+              | some d, some u => some (u :: d.2).eraseDups
+              | _, _ => none
+            else none
+          | _ => none
+        if let some C := contract then
             -- A dictionary's read finds `undefined` where the key is absent:
             -- its row is searched beside the contract.
             let undefs := C.filterMap fun l => match G l with | [.undef] => some [l] | _ => none

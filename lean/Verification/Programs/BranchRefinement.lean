@@ -919,13 +919,231 @@ private theorem factSlice_eq_rows (G : NormalGraph ι) (A : Ty ι) (f : PropKey)
           exact ⟨fun h c hc t htag => h t htag c hc, fun h t htag c hc => h c hc t htag⟩
   · simp
 
+/-- IEEE-754 NaN bit pattern predicate, matching `numberEqual`. -/
+def isNaNBits (x : UInt64) : Bool :=
+  (x &&& 0x7ff0000000000000) == 0x7ff0000000000000 && (x &&& 0x000fffffffffffff) != 0
+
+/-- Canonical non-NaN bit pattern collapsing `-0` to `+0`. -/
+def canonNumBits (x : UInt64) : UInt64 :=
+  if (x &&& 0x7fffffffffffffff) == 0 then 0 else x
+
+theorem numberEqual_eq_canon (a b : UInt64) :
+    numberEqual a b = (!isNaNBits a && !isNaNBits b && (canonNumBits a == canonNumBits b)) := by
+  unfold numberEqual isNaNBits canonNumBits
+  dsimp only
+  congr 1
+  have hzero : ((0 : UInt64) &&& 0x7fffffffffffffff == 0) = true := by decide
+  by_cases ha : (a &&& 0x7fffffffffffffff) == 0
+  · by_cases hb : (b &&& 0x7fffffffffffffff) == 0
+    · simp [ha, hb]
+    · have hab : (a == b) = false := by
+        cases h : (a == b)
+        · rfl
+        · exfalso; exact hb (by rw [← beq_iff_eq.mp h]; exact ha)
+      have h0b : ((0 : UInt64) == b) = false := by
+        cases h : ((0 : UInt64) == b)
+        · rfl
+        · exfalso; exact hb (by rw [← beq_iff_eq.mp h]; exact hzero)
+      simp [ha, hb, hab, h0b]
+  · by_cases hb : (b &&& 0x7fffffffffffffff) == 0
+    · have hab : (a == b) = false := by
+        cases h : (a == b)
+        · rfl
+        · exfalso; exact ha (by rw [beq_iff_eq.mp h]; exact hb)
+      have ha0 : (a == (0 : UInt64)) = false := by
+        cases h : (a == (0 : UInt64))
+        · rfl
+        · exfalso; exact ha (by rw [beq_iff_eq.mp h]; exact hzero)
+      simp [ha, hb, hab, ha0]
+    · simp [ha, hb]
+
+/-- Pre-indexed literal tag set for `O(1)` membership tests over homogeneous
+`.numEq` or `.strEq` tag lists. -/
+inductive TagIndex where
+  | nums (set : Std.HashSet UInt64)
+  | strs (set : Std.HashSet String)
+  | other
+
+private theorem foldl_numSet_contains (bs : List UInt64) (init : Std.HashSet UInt64) (x : UInt64) :
+    (bs.foldl (fun s b => if isNaNBits b then s else s.insert (canonNumBits b)) init).contains x =
+      (init.contains x || bs.any fun b => !isNaNBits b && canonNumBits b == x) := by
+  induction bs generalizing init with
+  | nil => simp
+  | cons b bs ih =>
+    simp only [List.foldl_cons, List.any_cons]
+    rw [ih]
+    by_cases hn : isNaNBits b
+    · simp [hn]
+    · simp [hn, Std.HashSet.contains_insert, Bool.or_assoc, Bool.or_left_comm]
+
+private theorem foldl_strSet_contains (ss : List String) (init : Std.HashSet String) (x : String) :
+    (ss.foldl (fun s str => s.insert str) init).contains x =
+      (init.contains x || ss.any fun str => str == x) := by
+  induction ss generalizing init with
+  | nil => simp
+  | cons s ss ih =>
+    simp only [List.foldl_cons, List.any_cons]
+    rw [ih]
+    simp [Std.HashSet.contains_insert, Bool.or_assoc, Bool.or_left_comm]
+
+def TagIndex.of (tags : List Tag) : TagIndex :=
+  match tags.mapM fun | .numEq b => some b | _ => none with
+  | some bs => .nums (bs.foldl (fun s b => if isNaNBits b then s else s.insert (canonNumBits b)) {})
+  | none => match tags.mapM fun | .strEq s => some s | _ => none with
+    | some ss => .strs (ss.foldl (fun s str => s.insert str) {})
+    | none => .other
+
+def TagIndex.allFalse (idx : TagIndex) (tags : List Tag) (k : Clause (Ty ι)) : Bool :=
+  match idx, k with
+  | .nums set, .numLit v => isNaNBits v || !set.contains (canonNumBits v)
+  | .strs set, .strLit s => !set.contains s
+  | _, _ => tags.all fun t => tagClause t k == some false
+
+private theorem mapM_numEq_eq : ∀ {tags : List Tag} {bs : List UInt64},
+    tags.mapM (fun | .numEq b => some b | _ => none) = some bs → tags = bs.map Tag.numEq
+  | [], bs, h => by simp at h; subst h; rfl
+  | t :: ts, bs, h => by
+    cases t with
+    | numEq b =>
+      simp only [List.mapM_cons, Option.pure_def, Option.bind_eq_bind, Option.bind_some] at h
+      cases hts : ts.mapM (fun | .numEq b => some b | _ => none) with
+      | none => simp [hts] at h
+      | some rest =>
+        simp only [hts, Option.bind_some, Option.some.injEq] at h
+        subst h
+        simp [mapM_numEq_eq hts]
+    | _ => simp [List.mapM_cons] at h
+
+private theorem mapM_strEq_eq : ∀ {tags : List Tag} {ss : List String},
+    tags.mapM (fun | .strEq s => some s | _ => none) = some ss → tags = ss.map Tag.strEq
+  | [], ss, h => by simp at h; subst h; rfl
+  | t :: ts, ss, h => by
+    cases t with
+    | strEq s =>
+      simp only [List.mapM_cons, Option.pure_def, Option.bind_eq_bind, Option.bind_some] at h
+      cases hts : ts.mapM (fun | .strEq s => some s | _ => none) with
+      | none => simp [hts] at h
+      | some rest =>
+        simp only [hts, Option.bind_some, Option.some.injEq] at h
+        subst h
+        simp [mapM_strEq_eq hts]
+    | _ => simp [List.mapM_cons] at h
+
+theorem TagIndex.allFalse_eq (tags : List Tag) (k : Clause (Ty ι)) :
+    (TagIndex.of tags).allFalse tags k = tags.all (fun t => tagClause t k == some false) := by
+  unfold TagIndex.of
+  split
+  · rename_i bs hbs
+    have htags := mapM_numEq_eq hbs
+    cases k with
+    | numLit v =>
+      simp only [TagIndex.allFalse]
+      rw [htags, List.all_map, foldl_numSet_contains, Bool.eq_iff_iff]
+      simp only [Std.HashSet.contains_empty, Bool.false_or, Function.comp_def, tagClause,
+        beq_iff_eq, Option.some.injEq, numberEqual_eq_canon, Bool.or_eq_true,
+        Bool.not_eq_true', List.all_eq_true]
+      constructor
+      · intro h b hb
+        rcases h with hnan | hno
+        · simp [hnan]
+        · by_cases hnb : isNaNBits b
+          · simp [hnb]
+          · by_cases heq : canonNumBits v == canonNumBits b
+            · exfalso
+              have hbv : (canonNumBits b == canonNumBits v) = true :=
+                beq_iff_eq.mpr (beq_iff_eq.mp heq).symm
+              have hmem : (bs.any fun x => !isNaNBits x && canonNumBits x == canonNumBits v) = true :=
+                List.any_eq_true.mpr ⟨b, hb, by simp [hnb, hbv]⟩
+              exact Bool.false_ne_true (hno ▸ hmem)
+            · simp [hnb, heq]
+      · intro hall
+        by_cases hnan : isNaNBits v = true
+        · exact .inl hnan
+        · right
+          cases hct : (bs.any fun b => !isNaNBits b && canonNumBits b == canonNumBits v) with
+          | false => rfl
+          | true =>
+            obtain ⟨b, hb, hcond⟩ := List.any_eq_true.mp hct
+            simp only [Bool.and_eq_true, Bool.not_eq_true'] at hcond
+            have hfalse := hall b hb
+            have hvb : (canonNumBits v == canonNumBits b) = true :=
+              beq_iff_eq.mpr (beq_iff_eq.mp hcond.2).symm
+            simp [Bool.eq_false_iff.mpr hnan, hcond.1, hvb] at hfalse
+    | _ => rfl
+  · split
+    · rename_i ss hss
+      have htags := mapM_strEq_eq hss
+      cases k with
+      | strLit s =>
+        simp only [TagIndex.allFalse]
+        rw [htags, List.all_map, foldl_strSet_contains, Bool.eq_iff_iff]
+        simp only [Std.HashSet.contains_empty, Bool.false_or, Function.comp_def, tagClause,
+          beq_iff_eq, Option.some.injEq, Bool.not_eq_true', List.all_eq_true]
+        constructor
+        · intro hno x hx
+          by_cases hxs : (x == s) = true
+          · exfalso
+            have hmem : (ss.any fun str => str == s) = true := List.any_eq_true.mpr ⟨x, hx, hxs⟩
+            exact Bool.false_ne_true (hno ▸ hmem)
+          · exact Bool.eq_false_iff.mpr hxs
+        · intro hall
+          cases hct : (ss.any fun str => str == s) with
+          | false => rfl
+          | true =>
+            obtain ⟨x, hx, hxs⟩ := List.any_eq_true.mp hct
+            have := hall x hx
+            rw [hxs] at this
+            cases this
+      | _ => rfl
+    · rfl
+
+/-- `factSliceRows` with homogeneous literal tag sets indexed for `O(1)` lookup
+per literal field clause. -/
+def factSliceRowsFast (G : NormalGraph ι) (A : Ty ι) (f : PropKey) (R : List HeapFacts.Atom) : Ty ι :=
+  if R.isEmpty then A else
+  match R.mapM atomTag with
+  | none => A
+  | some tags =>
+    let idx := TagIndex.of tags
+    A.filter fun a => !(G.plain a && (expand G [a]).all fun c =>
+      match factFieldRows G c f with
+      | [] => tags.isEmpty
+      | [cs] => cs.all (idx.allFalse tags)
+      | rows => tags.all fun t => rows.any fun cs => cs.all fun k => tagClause t k == some false)
+
+private theorem factSliceRows_eq_fast (G : NormalGraph ι) (A : Ty ι) (f : PropKey) (R : List HeapFacts.Atom) :
+    factSliceRows G A f R = factSliceRowsFast G A f R := by
+  unfold factSliceRows factSliceRowsFast
+  split
+  · rfl
+  · split
+    · rfl
+    · rename_i tags _
+      apply congrArg (fun p => A.filter p)
+      funext a
+      congr 2
+      apply congrArg (fun p => (expand G [a]).all p)
+      funext c
+      dsimp only
+      cases hr : factFieldRows G c f with
+      | nil =>
+        cases tags <;> rfl
+      | cons cs rest =>
+        cases rest with
+        | nil =>
+          simp only [List.any_cons, List.any_nil, Bool.or_false]
+          rw [Bool.eq_iff_iff]
+          simp only [List.all_eq_true, TagIndex.allFalse_eq]
+          exact ⟨fun h k hk t ht => h t ht k hk, fun h t ht k hk => h k hk t ht⟩
+        | cons _ _ => rfl
+
 /-- Reuse the one-tag slice for a single atom. Prepare shared rows only
 when there are several atom tags to test. -/
 def factSliceFast (G : NormalGraph ι) (A : Ty ι) (f : PropKey) (R : List HeapFacts.Atom) : Ty ι :=
   if A.isEmpty then A else
   match R with
   | [a] => ((atomTag a).map fun t => fieldSlice G A f t true).getD A
-  | _ => factSliceRows G A f R
+  | _ => factSliceRowsFast G A f R
 
 @[csimp] theorem factSlice_eq_fast : @factSlice = @factSliceFast := by
   funext ι G A f R
@@ -933,11 +1151,11 @@ def factSliceFast (G : NormalGraph ι) (A : Ty ι) (f : PropKey) (R : List HeapF
   | nil => rfl
   | cons a as =>
     cases R with
-    | nil => exact factSlice_eq_rows G (a :: as) f []
+    | nil => rw [factSlice_eq_rows, factSliceRows_eq_fast]; rfl
     | cons r rs =>
       cases rs with
       | nil => cases h : atomTag r <;> simp [factSliceFast, factSlice, fieldSlice, h]
-      | cons s ss => exact factSlice_eq_rows G (a :: as) f (r :: s :: ss)
+      | cons s ss => rw [factSlice_eq_rows, factSliceRows_eq_fast]; rfl
 
 private theorem factSlice_keeps {G : NormalGraph ι} {A : Ty ι} {f : PropKey} {R : List HeapFacts.Atom}
     {atom : HeapFacts.Atom} {t : Tag} (hm : atom ∈ R) (ht : atomTag atom = some t) {a : ι}
@@ -1913,6 +2131,27 @@ theorem checkObservedSubUsing_eq [DecidableEq ι] (G : NormalGraph ι) (images :
       sourceSlice G A B t q := by
   cases o <;> simp only [checkObservedSubUsing, checkObservedSubResult, CheckResult.accepted_ofBool,
     CheckResult.accepted_orElse, ProgramCertificates.checkSubtypeUsing_accepted, Bool.or_assoc]
+
+theorem checkObservedSubUsing_knownExt [DecidableEq ι] {G : NormalGraph ι}
+    {i₁ i₂ : InstanceImageCheck G} (hext : PositiveCertificates.KnownExt i₁ i₂)
+    {A B : Ty ι} {o : Observation} {p : PositiveCertificates.SubtypeChoices ι}
+    (h : checkObservedSubUsing G i₁ A B o p = true) :
+    checkObservedSubUsing G i₂ A B o p = true := by
+  rw [checkObservedSubUsing_eq] at h ⊢
+  cases o with
+  | boolean q =>
+    simp only [Bool.or_eq_true] at h ⊢
+    exact h.imp id (PositiveCertificates.checkUsing_knownExt hext)
+  | tag t q =>
+    simp only [Bool.or_eq_true] at h ⊢
+    rcases h with (((((h | h) | h) | h) | h) | h) | h
+    · exact .inl (.inl (.inl (.inl (.inl (.inl (PositiveCertificates.checkUsing_knownExt hext h))))))
+    · exact .inl (.inl (.inl (.inl (.inl (.inr h)))))
+    · exact .inl (.inl (.inl (.inl (.inr h))))
+    · exact .inl (.inl (.inl (.inr h)))
+    · exact .inl (.inl (.inr h))
+    · exact .inl (.inr h)
+    · exact .inr h
 
 theorem checkObservedSub_sound [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G}
     {A B o p} (hc : checkObservedSubUsing G images A B o p = true) : ObservedSub G A B o := by

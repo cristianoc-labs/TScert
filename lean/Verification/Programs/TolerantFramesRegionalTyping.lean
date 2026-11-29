@@ -103,16 +103,22 @@ theorem stepChecked_safe {G : NormalGraph ι} {I : InstanceImageCheck G} {codes 
     rw [hi] at href ⊢
     simp only [instantiate, Nat.not_lt_zero, ite_false, Nat.sub_zero] at href ⊢
     exact value_safe (meaning G r.c.type) n W h (ρ i) (meaning_value (he.2 i _ hty)).1 (he.2 i _ hty) href
-  · obtain ⟨out, pre, hsel, htree, _, _, _, _, hp, hn⟩ := ha
-    have hs := (hsum r.sums).2
-    by_cases hpres : (pc.checker.normal (jOf G r.c r.node r.entry r.ms)
+  · have hs0 := (hsum r.sums).2
+    have ha' : ∃ (I' : InstanceImageCheck G) (pc' : PassChecker G I'),
+        SummariesSound G I' r.ans.summaries.toList ∧
+        StepAccepted G I' pc' codes r.c r.node r.entry r.ms r.fresh effect r.ans.summaries.toList r.st := by
+      rcases ha with ha | ⟨I', hext, ha⟩
+      · exact ⟨I, pc, hs0, ha⟩
+      · exact ⟨I', .ordinary, summariesSound_knownExt hext hs0, ha⟩
+    obtain ⟨I', pc', hs, out, pre, hsel, htree, _, _, _, _, hp, hn⟩ := ha'
+    by_cases hpres : (pc'.checker.normal (jOf G r.c r.node r.entry r.ms)
         (kOf G r.c r.entry r.ms (wholeOf G r.c.context r.node.expression)) effect codes r.ans.summaries.toList ==
           Footprints.Closed.empty) = true
     · have hK := (hp hpres).2.1
       rw [hK] at hk
       exact erase (pass_select_sound (fun h => passTreeCheck_ok htree h) hsel hc hs
         (PromiseCalls.envOk_intRefine he hk.2.2.2.2.2) hk hw hh href hρ)
-    · have hfalse : (pc.checker.normal (jOf G r.c r.node r.entry r.ms)
+    · have hfalse : (pc'.checker.normal (jOf G r.c r.node r.entry r.ms)
           (kOf G r.c r.entry r.ms (wholeOf G r.c.context r.node.expression)) effect codes r.ans.summaries.toList ==
             Footprints.Closed.empty) = false :=
         Bool.eq_false_iff.mpr hpres
@@ -122,8 +128,8 @@ theorem stepChecked_safe {G : NormalGraph ι} {I : InstanceImageCheck G} {codes 
       · rename_i heq
         have he' : EnvOk G (jOf G r.c r.node r.entry r.ms).context ρ n W := by
           simp only [jOf]; rw [beq_iff_eq.mp heq]; exact he
-        exact erase ((passRunChecker pc).sound (pass_select_whole htree hwhole hsel') hc hs he' hk hw hh href hρ)
-      · exact erase ((passRunChecker pc).sound (pass_select_whole htree hwhole hsel') hc hs
+        exact erase ((passRunChecker pc').sound (pass_select_whole htree hwhole hsel') hc hs he' hk hw hh href hρ)
+      · exact erase ((passRunChecker pc').sound (pass_select_whole htree hwhole hsel') hc hs
           (PromiseCalls.envOk_intRefine_of (PromiseCalls.intSlot_withInts _ _) he hk.2.2.2.2.2)
           (PromiseCalls.holds_of_withInts hk) hw hh href hρ)
 
@@ -186,7 +192,7 @@ theorem visitStep_separation_partners {G : NormalGraph ι} {I : InstanceImageChe
     ⟨_, effect, a0, a1, _, _, ha, _⟩
   · rw [hk]; simp
   · obtain ⟨out, pre, _, _, _, _, _, _, hp, hn⟩ := ha
-    by_cases hpres : (env.passChecker.checker.normal (jOf G env.claimed[l]! env.nodes[l]! en.entry ms)
+    by_cases hpres : ((env.passChecker.withAnswered a1).2.checker.normal (jOf G env.claimed[l]! env.nodes[l]! en.entry ms)
         (kOf G env.claimed[l]! en.entry ms (wholeOf G (env.claimed[l]!).context (env.nodes[l]!).expression)) effect env.codes
         a1.summaries.toList == Footprints.Closed.empty) = true
     · rw [(hp hpres).2.1]

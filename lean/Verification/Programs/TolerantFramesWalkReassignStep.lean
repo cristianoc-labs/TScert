@@ -146,7 +146,16 @@ theorem stepChecked_reassign {G : NormalGraph ι} {η : MixedAssignment ι} {ima
   rcases h with ⟨x, hc, hr, hs, hf, hcp, hk, ho, rfl⟩ | ⟨hc, effect, a0, hacc, hss⟩
   · exact .inl ⟨x, hc, hr, hs, hf, hcp, hk, ho, rfl⟩
   · obtain ⟨hs0, hs1⟩ := hss hsum
-    exact .inr ⟨hc, effect, Answered.reassign a0 η, stepAccepted_reassign G η images hpc hacc, fun _ =>
+    have hacc' : StepAccepted (reassign G η) (images.reassign η) pc' codes c node entry ms fresh effect
+          (Answered.reassign ans η).summaries.toList st ∨
+        ∃ images', KnownExt (images.reassign η) images' ∧
+          StepAccepted (reassign G η) images' .ordinary codes c node entry ms fresh effect
+            (Answered.reassign ans η).summaries.toList st := by
+      rcases hacc with hacc | ⟨images', hext, hacc⟩
+      · exact .inl (stepAccepted_reassign G η images hpc hacc)
+      · exact .inr ⟨images'.reassign η, hext.reassign η,
+          stepAccepted_reassign G η images' (passCheckerReassign_ordinary G η images') hacc⟩
+    exact .inr ⟨hc, effect, Answered.reassign a0 η, hacc', fun _ =>
       ⟨Parametricity.summariesSound_reassign G η images hs0, Parametricity.summariesSound_reassign G η images hs1⟩⟩
 
 end Oracle

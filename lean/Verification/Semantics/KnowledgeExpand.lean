@@ -164,7 +164,8 @@ def expandLinks (ctx : Ctx) (k : Knowledge) : Knowledge :=
       (classCtxIn ctx cs g.value).map fun C => ⟨g.value, C, valueField⟩
   let cells := k.cells ++ vs.flatMap (fun F => linkFacts ⟨[], [], k.links, {}, [], []⟩ F.slot F.contents)
   let rel := released ctx cs k.indices
-  let restated := HeapKnowledge.restateReads ls (fun v => (HeapKnowledge.bridgeReads ls).any (·.2.2 == v)) (k.indices ++ rel)
+  let readVals : Std.HashSet Nat := (HeapKnowledge.bridgeReads ls).foldl (fun s g => s.insert g.2.2) {}
+  let restated := HeapKnowledge.restateReads ls readVals.contains (k.indices ++ rel)
   let base := k.indices ++ rel ++ HeapKnowledge.lowerAtoms ls (k.indices ++ rel) ++ restated
   let ref := HeapKnowledge.refuteGuardedBodies base
   let extra :=
@@ -201,7 +202,8 @@ theorem expandLinks_holds {ctx : Ctx} {k : Knowledge} {ρ : Env} {h : Heap} (hc 
   have hrel := released_holds (ε := ε) hc hs hk.2.2.2.2.2
   have hall : HeapKnowledge.IndexHolds ε (k.indices ++ released ctx cs k.indices) ρ h :=
     fun a ha hcond => (List.mem_append.mp ha).elim (fun ha => hk.2.2.2.2.2 a ha hcond) (fun ha => hrel a ha hcond)
-  let restated := HeapKnowledge.restateReads ls (fun v => (HeapKnowledge.bridgeReads ls).any (·.2.2 == v)) (k.indices ++ released ctx cs k.indices)
+  let readVals : Std.HashSet Nat := (HeapKnowledge.bridgeReads ls).foldl (fun s g => s.insert g.2.2) {}
+  let restated := HeapKnowledge.restateReads ls readVals.contains (k.indices ++ released ctx cs k.indices)
   let base := k.indices ++ released ctx cs k.indices ++ HeapKnowledge.lowerAtoms ls (k.indices ++ released ctx cs k.indices) ++ restated
   have hrestated : HeapKnowledge.IndexHolds ε restated ρ h :=
     HeapKnowledge.restateReads_holds hl hall

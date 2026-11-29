@@ -32,7 +32,14 @@ theorem stepChecked_of_final {G : NormalGraph ι} {images : InstanceImageCheck G
       rcases ha1 with rfl | ⟨k, own, adm, rfl⟩
       · exact .refl _
       · exact sumsPrefix_keep _ _
-    exact .inr ⟨hc, effect, a0, hacc, fun _ => ⟨fun s hm => hs s (hp.mem s hm), hs⟩⟩
+    have hacc' : StepAccepted G images pc codes c node entry ms fresh effect ans.summaries.toList st ∨
+        ∃ images', KnownExt images images' ∧
+          StepAccepted G images' .ordinary codes c node entry ms fresh effect ans.summaries.toList st := by
+      cases pc with
+      | ordinary => exact .inr ⟨ans.images images, ans.images_knownExt images, hacc⟩
+      | qualified _ _ => exact .inl hacc
+      | extended _ => exact .inl hacc
+    exact .inr ⟨hc, effect, a0, hacc', fun _ => ⟨fun s hm => hs s (hp.mem s hm), hs⟩⟩
 
 /-- The checked step's table survives the remainder of its successful visit. -/
 def VisitStepPrefix (ι : Type) [Labels ι] : Prop :=

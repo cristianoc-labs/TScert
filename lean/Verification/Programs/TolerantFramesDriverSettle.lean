@@ -87,7 +87,7 @@ theorem stepYields_kept {env : SinglePass.WalkEnv ι G I} {l : Nat} {entry : Sin
     split at h
     · split at h
       cases h
-      exact .inr ⟨imp, _, fun _ hx => hx, rfl⟩
+      exact .inr ⟨imp, _, fun _ hx => hx, SinglePass.checkYsAt_slices ..⟩
     · cases h
       exact .inl rfl
 

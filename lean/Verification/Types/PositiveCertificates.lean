@@ -547,12 +547,11 @@ theorem opaqueFamilyWith_iff [DecidableEq ι] {G : NormalGraph ι} {sub : Option
     decide_eq_true_eq, or_assoc]
 
 /-- A bucket of a clause for membership tests: its constructor, the literal it
-names, and a record's keys with their operands under the graph's label hash.
-Any function of the clause serves; lookups compare by equality within the
-bucket (`ClauseIndex.has_of`). -/
-@[nospecialize] def clauseBucket (G : NormalGraph ι) (c : Clause (List ι)) : UInt64 :=
+names, and a record's keys and operand counts. Any function of the clause
+serves; lookups compare by equality within the bucket (`ClauseIndex.has_of`). -/
+@[nospecialize] def clauseBucket (_G : NormalGraph ι) (c : Clause (List ι)) : UInt64 :=
   let fields (a : List (PropKey × List ι)) : UInt64 :=
-    a.foldl (fun h (k, ls) => ls.foldl (fun h l => mixHash h (G.labelHash l)) (mixHash h (hash k))) 11
+    a.foldl (fun h (k, ls) => mixHash (mixHash h (hash k)) (hash ls.length)) 11
   let operands (a : List (Stored (List ι))) (r : List (List (Stored (List ι)))) (v : List (PropKey × List ι)) :=
     r.foldl (fun h x => mixHash h (fields (Stored.views x))) (mixHash (fields (Stored.views a)) (fields v))
   mixHash (hash c.ctorIdx) (match c with
@@ -1697,44 +1696,66 @@ theorem comparePremisesState_sound {compare : List ι → List ι → σ → Com
 /-- Whether two types' clauses have one shape, operands aside: the clause
 kinds, keys, arities and effects. -/
 @[nospecialize] def sameShapes [DecidableEq ι] (G : NormalGraph ι) (A B : List ι) : Bool :=
-  decide ((clausesOf G A).map (Clause.map fun _ => ()) = (clausesOf G B).map (Clause.map fun _ => ()))
+  A == B ||
+    let cA := clausesOf G A
+    let cB := clausesOf G B
+    cA.length == cB.length &&
+      decide (cA.map (Clause.map fun _ => ()) = cB.map (Clause.map fun _ => ()))
 
-/-- Candidate signatures structure first: by the number of their premises
-relating types of different shapes, a signature whose shape does not admit
-the target last. The order changes the cost of finding the signature whose
-premises hold, not which signatures are tried. -/
-@[nospecialize] def structureFirst [DecidableEq ι] (G : NormalGraph ι)
-    (prem : β → Option (List (List ι × List ι))) (ps : List β) : List β :=
-  let score (p : β) : Option Nat := (prem p).map fun prs => (prs.filter fun x => !sameShapes G x.1 x.2).length
-  let before : Option Nat → Option Nat → Bool
-    | some a, some b => decide (a ≤ b)
-    | some _, none => true
-    | none, some _ => false
-    | none, none => true
-  ps.mergeSort fun a b => before (score a) (score b)
+/-- Candidate signatures with their computed premises, ordered structure first:
+by the number of their premises relating types of different shapes, excluding
+signatures whose shape does not admit the target. Computing each signature's
+premises and score once avoids repeating `sigPremises` and `sameShapes` inside
+sorting and retry loops. -/
+@[nospecialize] def structureFirstWith [DecidableEq ι] (G : NormalGraph ι)
+    (prem : β → Option (List (List ι × List ι))) (ps : List β) :
+    List (β × List (List ι × List ι)) :=
+  let valid := ps.filterMap fun p => (prem p).map fun prs => (p, prs)
+  match valid with
+  | [] | [_] => valid
+  | _ =>
+    let scored := valid.map fun (p, prs) =>
+      (p, prs, (prs.filter fun (x : List ι × List ι) => !sameShapes G x.1 x.2).length)
+    (scored.mergeSort fun a b => decide (a.2.2 ≤ b.2.2)).map fun (p, prs, _) => (p, prs)
 
-theorem mem_structureFirst [DecidableEq ι] {G : NormalGraph ι}
-    {prem : β → Option (List (List ι × List ι))} {ps : List β} {p : β}
-    (h : p ∈ structureFirst G prem ps) : p ∈ ps :=
-  (List.mem_mergeSort).mp h
+theorem mem_structureFirstWith [DecidableEq ι] {G : NormalGraph ι}
+    {prem : β → Option (List (List ι × List ι))} {ps : List β} {x : β × List (List ι × List ι)}
+    (h : x ∈ structureFirstWith G prem ps) : x.1 ∈ ps ∧ prem x.1 = some x.2 := by
+  unfold structureFirstWith at h
+  have fromValid : ∀ {y}, y ∈ ps.filterMap (fun p => (prem p).map fun prs => (p, prs)) →
+      y.1 ∈ ps ∧ prem y.1 = some y.2 := by
+    intro y hy
+    obtain ⟨p, hp, hmap⟩ := List.mem_filterMap.mp hy
+    obtain ⟨prs, hprs, hyeq⟩ := Option.map_eq_some_iff.mp hmap
+    cases hyeq
+    exact ⟨hp, hprs⟩
+  dsimp only at h
+  split at h
+  · next hv => exact fromValid (hv ▸ h)
+  · next hv => exact fromValid (hv ▸ h)
+  · obtain ⟨⟨p, prs, sc⟩, hm, rfl⟩ := List.mem_map.mp h
+    obtain ⟨⟨p', prs'⟩, hvalid, heq⟩ := List.mem_map.mp ((List.mem_mergeSort).mp hm)
+    cases heq
+    exact fromValid hvalid
 
 /-- The premises of an instance: every bound, then, for each target
 signature, the premises of the first scheme signature whose premises hold
 (`sigPremises`, `restPremises`), the signatures tried structure first
-(`structureFirst`). -/
+(`structureFirstWith`). -/
 @[nospecialize] def instPremisesState [DecidableEq ι] (G : NormalGraph ι)
     (compare : List ι → List ι → σ → ComparisonResult α × σ) (empty : α)
     (s : SchemeRow ι) (L : Ops ι) (M : List (RestArrow (List ι))) (c : Instance ι) (state : σ) :
     ComparisonResult (List α) × σ :=
   match ComparisonResult.collectState (compareBoundState compare empty s.binders c.instances) s.bounds state with
   | (.established bs, st) =>
-    match ComparisonResult.collectState (fun q => ComparisonResult.firstState (fun p =>
-        comparePremisesState compare (sigPremises G c.table (s.binders.zip c.instances) p q))
-        (structureFirst G (fun p => sigPremises G c.table (s.binders.zip c.instances) p q) s.signatures)) L st with
+    let pairs := s.binders.zip c.instances
+    match ComparisonResult.collectState (fun q => ComparisonResult.firstState (fun x =>
+        comparePremisesState compare (some x.2))
+        (structureFirstWith G (fun p => sigPremises G c.table pairs p q) s.signatures)) L st with
     | (.established fs, st) =>
-      match ComparisonResult.collectState (fun q => ComparisonResult.firstState (fun p =>
-          comparePremisesState compare (restPremises G c.table (s.binders.zip c.instances) p q))
-          (structureFirst G (fun p => restPremises G c.table (s.binders.zip c.instances) p q) s.variadic)) M st with
+      match ComparisonResult.collectState (fun q => ComparisonResult.firstState (fun x =>
+          comparePremisesState compare (some x.2))
+          (structureFirstWith G (fun p => restPremises G c.table pairs p q) s.variadic)) M st with
       | (.established rs, st) => (.established (bs ++ fs.flatten ++ rs.flatten), st)
       | (.notEstablished, st) => (.notEstablished, st)
       | (.exhausted rounds visited, st) => (.exhausted rounds visited, st)
@@ -1755,6 +1776,7 @@ theorem instPremisesState_sound [DecidableEq ι] {G : NormalGraph ι}
   unfold instPremisesState at h
   split at h
   · rename_i bs st hb
+    dsimp only at h
     split at h
     · rename_i fs st' hf
       split at h
@@ -1762,12 +1784,14 @@ theorem instPremisesState_sound [DecidableEq ι] {G : NormalGraph ι}
         refine ⟨ComparisonResult.collectState_sound _ _ _ (by rw [hb]; rfl), ?_, ?_⟩
         · intro q hq
           obtain ⟨prior, hq'⟩ := ComparisonResult.collectState_sound _ _ _ (by rw [hf]; rfl) q hq
-          obtain ⟨p, hp, rest⟩ := ComparisonResult.firstState_sound _ _ _ hq'
-          exact ⟨p, mem_structureFirst hp, rest⟩
+          obtain ⟨x, hx, rest⟩ := ComparisonResult.firstState_sound _ _ _ hq'
+          obtain ⟨hp, hpr⟩ := mem_structureFirstWith hx
+          exact ⟨x.1, hp, by rw [hpr]; exact rest⟩
         · intro q hq
           obtain ⟨prior, hq'⟩ := ComparisonResult.collectState_sound _ _ _ (by rw [hr]; rfl) q hq
-          obtain ⟨p, hp, rest⟩ := ComparisonResult.firstState_sound _ _ _ hq'
-          exact ⟨p, mem_structureFirst hp, rest⟩
+          obtain ⟨x, hx, rest⟩ := ComparisonResult.firstState_sound _ _ _ hq'
+          obtain ⟨hp, hpr⟩ := mem_structureFirstWith hx
+          exact ⟨x.1, hp, by rw [hpr]; exact rest⟩
       all_goals cases h
     all_goals cases h
   all_goals cases h
@@ -2302,6 +2326,28 @@ A repeated unfinished query requires the guarded structural checker. -/
       path S T cache
 termination_by depth
 
+/-- `images` with `known` cleared: `compareUsingCore` never reads `known`, so
+clearing it makes core comparisons invariant under `KnownExt`. -/
+@[nospecialize] def InstanceImageCheck.withoutKnown [DecidableEq ι] {G : NormalGraph ι}
+    (images : InstanceImageCheck G) : InstanceImageCheck G :=
+  { images with
+    known := fun _ _ => false
+    known_sound := fun _ _ h => by cases h }
+
+/-- `i₂` extends `i₁` only by admitting additional proved inclusions in `known`. -/
+def KnownExt [DecidableEq ι] {G : NormalGraph ι} (i₁ i₂ : InstanceImageCheck G) : Prop :=
+  i₂.withoutKnown = i₁.withoutKnown ∧ ∀ S T, i₁.known S T = true → i₂.known S T = true
+
+theorem KnownExt.refl [DecidableEq ι] {G : NormalGraph ι} (i : InstanceImageCheck G) : KnownExt i i :=
+  ⟨rfl, fun _ _ h => h⟩
+
+theorem KnownExt.reassign [DecidableEq ι] {G : NormalGraph ι} {i₁ i₂ : InstanceImageCheck G}
+    (h : KnownExt i₁ i₂) (η : MixedAssignment ι) : KnownExt (i₁.reassign η) (i₂.reassign η) := by
+  obtain ⟨hw, hk⟩ := h
+  refine ⟨?_, hk⟩
+  have hr : ∀ i : InstanceImageCheck G, (i.reassign η).withoutKnown = i.withoutKnown.reassign η := fun _ => rfl
+  rw [hr, hr, hw]
+
 /-- The engine's cache belongs to one fixed equation environment. Parameter
 reassignment changes meanings, while every cached proof holds for all of them. -/
 @[nospecialize] def compareUsingCore [DecidableEq ι] (G : NormalGraph ι) (images : InstanceImageCheck G)
@@ -2309,8 +2355,14 @@ reassignment changes meanings, while every cached proof holds for all of them. -
     (members : Table ι → List (KnownInstance ι))
     (depth : Nat) (path : Table ι) (S T : List ι) : ComparisonResult (SubtypeChoices ι) :=
   let e := ParameterAssignment.empty .mixed
-  ((compareUsingCoreState (PositiveRules.reassign G e) (images.reassign e)
+  ((compareUsingCoreState (PositiveRules.reassign G e) (images.withoutKnown.reassign e)
     instantiation members depth path S T []).1).map (·.choices)
+
+theorem compareUsingCore_knownExt [DecidableEq ι] {G : NormalGraph ι} {i₁ i₂ : InstanceImageCheck G}
+    (h : KnownExt i₁ i₂) (instantiation members depth path S T) :
+    compareUsingCore G i₂ instantiation members depth path S T =
+      compareUsingCore G i₁ instantiation members depth path S T := by
+  simp only [compareUsingCore, h.1]
 
 theorem compareUsingCore_sound [DecidableEq ι] {G : NormalGraph ι}
     {images : InstanceImageCheck G} {instantiation members depth path S T}
@@ -2370,6 +2422,20 @@ theorem checkUsing_sound [DecidableEq ι] {G : NormalGraph ι}
     (h : checkUsing G images S T proof = true) :
     ∀ η, FamLe (mixedMeaning G η S) (mixedMeaning G η T) :=
   compareUsing_sound h
+
+theorem checkUsing_knownExt [DecidableEq ι] {G : NormalGraph ι} {i₁ i₂ : InstanceImageCheck G}
+    (hext : KnownExt i₁ i₂) {S T : List ι} {p : SubtypeChoices ι}
+    (h : checkUsing G i₁ S T p = true) : checkUsing G i₂ S T p = true := by
+  unfold checkUsing compareUsing at h ⊢
+  split at h
+  · rename_i hk
+    rw [hext.2 S T hk]
+    rfl
+  · split
+    · rfl
+    · have hb : i₂.budget = i₁.budget :=
+        show i₂.withoutKnown.budget = i₁.withoutKnown.budget from congrArg InstanceImageCheck.budget hext.1
+      rw [hb, compareUsingCore_knownExt hext]; exact h
 
 /-- A proved image checker supplies ordinary value subsumption as well as
 mixed inclusion. Program typing uses this interface. -/

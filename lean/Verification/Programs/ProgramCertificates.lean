@@ -363,6 +363,22 @@ theorem summariesSound_none [DecidableEq ι] (G : NormalGraph ι)
     (images : PositiveCertificates.InstanceImageCheck G) : SummariesSound G images [] := by
   intro s hs; cases hs
 
+theorem summariesSound_knownExt [DecidableEq ι] {G : NormalGraph ι}
+    {i₁ i₂ : PositiveCertificates.InstanceImageCheck G} (hext : PositiveCertificates.KnownExt i₁ i₂)
+    {sums : List (ReadSummary ι)} (h : SummariesSound G i₁ sums) : SummariesSound G i₂ sums := by
+  intro s hs
+  have h1 := h s hs
+  rw [checkReadSummary_eq] at h1 ⊢
+  simp only [Bool.and_eq_true, List.all_eq_true] at h1 ⊢
+  refine ⟨h1.1, fun x hx => ?_⟩
+  have hx1 := h1.2 x hx
+  refine ⟨hx1.1, ?_⟩
+  cases hp : x.2.proof with
+  | none => simpa [hp] using hx1.2
+  | some p =>
+    simp only [hp] at hx1
+    exact PositiveCertificates.checkUsing_knownExt hext hx1.2
+
 /-- Every entry of a table checked, unfinished subtype work retained. -/
 @[nospecialize] def checkReadSummariesResult [DecidableEq ι] (G : NormalGraph ι)
     (images : PositiveCertificates.InstanceImageCheck G) (sums : List (ReadSummary ι)) : CheckResult ι Unit :=
@@ -1511,6 +1527,229 @@ theorem checkTreeUsing_eq [DecidableEq ι] (G : NormalGraph ι)
   rw [checkTreeUsing, checkTreeResult, CheckResult.accepted_bind, CheckResult.accepted_all,
     localCheckUsing_accepted]
   rfl
+
+/-- Structural equality on `Instance` and `SubtypeChoices` for `SubMemo` lookups. -/
+@[nospecialize] def instEq [DecidableEq ι] (a b : PositiveCertificates.Instance ι) : Bool :=
+  decide (a.table = b.table ∧ a.instances = b.instances ∧ a.domain = b.domain ∧ a.free = b.free)
+
+theorem instEq_eq [DecidableEq ι] {a b : PositiveCertificates.Instance ι} (h : instEq a b = true) : a = b := by
+  cases a; cases b
+  simp only [instEq, decide_eq_true_eq] at h
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+  rfl
+
+@[nospecialize] def knownInstEq [DecidableEq ι] (a b : PositiveCertificates.KnownInstance ι) : Bool :=
+  decide (a.1 = b.1 ∧ a.2.1 = b.2.1 ∧ a.2.2.1 = b.2.2.1) && instEq a.2.2.2 b.2.2.2
+
+theorem knownInstEq_eq [DecidableEq ι] {a b : PositiveCertificates.KnownInstance ι}
+    (h : knownInstEq a b = true) : a = b := by
+  rcases a with ⟨a1, a2, a3, a4⟩
+  rcases b with ⟨b1, b2, b3, b4⟩
+  simp only [knownInstEq, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨rfl, rfl, rfl⟩, h4⟩ := h
+  rw [instEq_eq h4]
+
+@[nospecialize] def knownListEq [DecidableEq ι] :
+    List (PositiveCertificates.KnownInstance ι) → List (PositiveCertificates.KnownInstance ι) → Bool
+  | [], [] => true
+  | a :: as, b :: bs => knownInstEq a b && knownListEq as bs
+  | _, _ => false
+
+theorem knownListEq_eq [DecidableEq ι] :
+    ∀ {xs ys : List (PositiveCertificates.KnownInstance ι)}, knownListEq xs ys = true → xs = ys
+  | [], [], _ => rfl
+  | a :: as, b :: bs, h => by
+    simp only [knownListEq, Bool.and_eq_true] at h
+    rw [knownInstEq_eq h.1, knownListEq_eq h.2]
+  | [], _ :: _, h => by cases h
+  | _ :: _, [], h => by cases h
+
+@[nospecialize] def choicesEq [DecidableEq ι] (a b : PositiveCertificates.SubtypeChoices ι) : Bool :=
+  (match a.instantiation, b.instantiation with
+    | none, none => true
+    | some x, some y => instEq x y
+    | _, _ => false) && knownListEq a.members b.members
+
+theorem choicesEq_eq [DecidableEq ι] {a b : PositiveCertificates.SubtypeChoices ι}
+    (h : choicesEq a b = true) : a = b := by
+  cases a with | mk ia ma =>
+  cases b with | mk ib mb =>
+  simp only [choicesEq, Bool.and_eq_true] at h
+  have hm := knownListEq_eq h.2
+  subst hm
+  cases ia <;> cases ib <;> simp only [Bool.false_eq_true] at h
+  · rfl
+  · exact False.elim h.1
+  · exact False.elim h.1
+  · rw [instEq_eq h.1]
+
+/-- Bucket key for memoizing subtype checks within a derivation tree. -/
+@[nospecialize] def subCheckKey (G : NormalGraph ι) (A B : Ty ι) : UInt64 :=
+  mixHash (A.foldl (fun h l => mixHash h (G.labelHash l)) 7)
+    (B.foldl (fun h l => mixHash h (G.labelHash l)) 13)
+
+/-- Accepted subtype checks memoized during a single `checkTreeUsing` traversal. -/
+abbrev SubMemo (ι : Type) :=
+  Std.HashMap UInt64 (List (Ty ι × Ty ι × PositiveCertificates.SubtypeChoices ι))
+
+def SubMemoOk [DecidableEq ι] (G : NormalGraph ι) (images : PositiveCertificates.InstanceImageCheck G)
+    (m : SubMemo ι) : Prop :=
+  ∀ k xs, m.getD k [] = xs → ∀ x ∈ xs, PositiveCertificates.checkUsing G images x.1 x.2.1 x.2.2 = true
+
+@[nospecialize] def checkSubMemo [DecidableEq ι] (G : NormalGraph ι)
+    (images : PositiveCertificates.InstanceImageCheck G) (A B : Ty ι)
+    (choices : PositiveCertificates.SubtypeChoices ι) (m : SubMemo ι) : Bool × SubMemo ι :=
+  let k := subCheckKey G A B
+  let bucket := m.getD k []
+  if bucket.any fun x => decide (x.1 = A ∧ x.2.1 = B) && choicesEq x.2.2 choices then (true, m)
+  else if PositiveCertificates.checkUsing G images A B choices then
+    (true, m.insert k ((A, B, choices) :: bucket))
+  else (false, m)
+
+theorem checkSubMemo_spec [DecidableEq ι] {G : NormalGraph ι}
+    {images : PositiveCertificates.InstanceImageCheck G} {A B : Ty ι}
+    {choices : PositiveCertificates.SubtypeChoices ι} {m : SubMemo ι} (hm : SubMemoOk G images m) :
+    (checkSubMemo G images A B choices m).1 = PositiveCertificates.checkUsing G images A B choices ∧
+      SubMemoOk G images (checkSubMemo G images A B choices m).2 := by
+  unfold checkSubMemo
+  dsimp only
+  split
+  · rename_i hc
+    obtain ⟨x, hx, heq⟩ := List.any_eq_true.mp hc
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at heq
+    obtain ⟨⟨hA, hB⟩, hch⟩ := heq
+    have hok := hm _ _ rfl x hx
+    rw [hA, hB, choicesEq_eq hch] at hok
+    exact ⟨hok.symm, hm⟩
+  · split
+    · rename_i hok
+      refine ⟨hok.symm, fun k xs hget x hx => ?_⟩
+      rw [Std.HashMap.getD_insert] at hget
+      by_cases hk : subCheckKey G A B == k
+      · simp only [hk, ↓reduceIte] at hget
+        rw [← hget] at hx
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact hok
+        · exact hm _ _ rfl _ hx
+      · simp only [hk, Bool.false_eq_true, ↓reduceIte] at hget
+        exact hm k xs hget x hx
+    · rename_i hno
+      simp only [Bool.not_eq_true] at hno
+      exact ⟨hno.symm, hm⟩
+
+private theorem all_attach_eq {α : Type _} (ps : List α) (f : α → Bool) :
+    ps.attach.all (fun e => f e.val) = ps.all f := by
+  induction ps with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.attach_cons, List.all_cons, List.all_map]
+    exact congrArg (f x && ·) ih
+
+@[nospecialize] def checkLocalMemo [DecidableEq ι] (G : NormalGraph ι)
+    (images : PositiveCertificates.InstanceImageCheck G) (j : Sequent ι) (r : Rule ι)
+    (ps : List (Sequent ι)) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι))
+    (m : SubMemo ι) : Bool × SubMemo ι :=
+  match r with
+  | .sub choices => match ps with
+    | [jt] => if jt.context = j.context ∧ jt.term = j.term then
+        checkSubMemo G images jt.type j.type choices m
+      else (false, m)
+    | _ => (false, m)
+  | _ => ((localCheckUsing G images j r ps codes sums).accepted, m)
+
+theorem checkLocalMemo_spec [DecidableEq ι] {G : NormalGraph ι}
+    {images : PositiveCertificates.InstanceImageCheck G} {j : Sequent ι} {r : Rule ι}
+    {ps : List (Sequent ι)} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {m : SubMemo ι} (hm : SubMemoOk G images m) :
+    (checkLocalMemo G images j r ps codes sums m).1 =
+        decide (LocalUsing G images j r ps codes (sums := sums)) ∧
+      SubMemoOk G images (checkLocalMemo G images j r ps codes sums m).2 := by
+  rw [← localCheckUsing_accepted]
+  cases r with
+  | sub choices =>
+    unfold checkLocalMemo localCheckUsing
+    cases ps with
+    | nil => exact ⟨rfl, hm⟩
+    | cons jt rest =>
+      cases rest with
+      | cons _ _ => exact ⟨rfl, hm⟩
+      | nil =>
+        dsimp only
+        split
+        · rw [checkSubtypeUsing_accepted]
+          exact checkSubMemo_spec hm
+        · exact ⟨rfl, hm⟩
+  | _ => exact ⟨rfl, hm⟩
+
+mutual
+@[nospecialize] def checkTreeMemo [DecidableEq ι] (G : NormalGraph ι)
+    (images : PositiveCertificates.InstanceImageCheck G) (codes : CodeEntry ι → Bool)
+    (sums : List (ReadSummary ι)) (m : SubMemo ι) : Evidence ι → Bool × SubMemo ι
+  | .node j r ps =>
+    let (ok, m1) := checkLocalMemo G images j r (ps.map claim) codes sums m
+    if !ok then (false, m1) else checkTreeListMemo G images codes sums m1 ps
+
+@[nospecialize] def checkTreeListMemo [DecidableEq ι] (G : NormalGraph ι)
+    (images : PositiveCertificates.InstanceImageCheck G) (codes : CodeEntry ι → Bool)
+    (sums : List (ReadSummary ι)) (m : SubMemo ι) : List (Evidence ι) → Bool × SubMemo ι
+  | [] => (true, m)
+  | e :: es =>
+    let (ok, m1) := checkTreeMemo G images codes sums m e
+    if !ok then (false, m1) else checkTreeListMemo G images codes sums m1 es
+end
+
+mutual
+theorem checkTreeMemo_spec [DecidableEq ι] {G : NormalGraph ι}
+    {images : PositiveCertificates.InstanceImageCheck G} {codes : CodeEntry ι → Bool}
+    {sums : List (ReadSummary ι)} (e : Evidence ι) {m : SubMemo ι} (hm : SubMemoOk G images m) :
+    (checkTreeMemo G images codes sums m e).1 = checkTreeUsing G images e codes sums ∧
+      SubMemoOk G images (checkTreeMemo G images codes sums m e).2 := by
+  cases e with
+  | node j r ps =>
+    rw [checkTreeUsing_eq, all_attach_eq ps (fun e => checkTreeUsing G images e codes sums)]
+    unfold checkTreeMemo
+    dsimp only
+    obtain ⟨hl, hm1⟩ := checkLocalMemo_spec (G := G) (images := images) (j := j) (r := r)
+      (ps := ps.map claim) (codes := codes) (sums := sums) hm
+    rw [← hl]
+    cases h1 : (checkLocalMemo G images j r (ps.map claim) codes sums m).1
+    · exact ⟨rfl, hm1⟩
+    · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Bool.true_and]
+      exact checkTreeListMemo_spec ps hm1
+
+theorem checkTreeListMemo_spec [DecidableEq ι] {G : NormalGraph ι}
+    {images : PositiveCertificates.InstanceImageCheck G} {codes : CodeEntry ι → Bool}
+    {sums : List (ReadSummary ι)} (ps : List (Evidence ι)) {m : SubMemo ι} (hm : SubMemoOk G images m) :
+    (checkTreeListMemo G images codes sums m ps).1 = ps.all (fun e => checkTreeUsing G images e codes sums) ∧
+      SubMemoOk G images (checkTreeListMemo G images codes sums m ps).2 := by
+  cases ps with
+  | nil => exact ⟨rfl, hm⟩
+  | cons e es =>
+    unfold checkTreeListMemo
+    dsimp only
+    obtain ⟨he, hm1⟩ := checkTreeMemo_spec (G := G) (images := images) (codes := codes) (sums := sums) e hm
+    rw [List.all_cons, ← he]
+    cases h1 : (checkTreeMemo G images codes sums m e).1
+    · exact ⟨rfl, hm1⟩
+    · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Bool.true_and]
+      exact checkTreeListMemo_spec es hm1
+end
+
+/-- `checkTreeUsing` with repeated `.sub` checks memoized across the tree: what
+the compiler runs. -/
+@[nospecialize] def checkTreeUsingFast [DecidableEq ι] (G : NormalGraph ι)
+    (images : PositiveCertificates.InstanceImageCheck G) (e : Evidence ι)
+    (codes : CodeEntry ι → Bool := fun _ => false) (sums : List (ReadSummary ι) := []) : Bool :=
+  (checkTreeMemo G images codes sums {} e).1
+
+@[csimp] theorem checkTreeUsing_eq_fast : @checkTreeUsing = @checkTreeUsingFast := by
+  funext ι _ G images e codes sums
+  have hempty : SubMemoOk G images ({} : SubMemo ι) := by
+    intro k xs hget x hx
+    simp [Std.HashMap.getD_empty] at hget
+    subst hget
+    cases hx
+  exact (checkTreeMemo_spec e hempty).1.symm
 
 mutual
 def checkScope (d : Nat) : Tm → Bool

@@ -56,13 +56,14 @@ theorem StepChecked.fresh_le {pc : PassChecker G I} {codes : CodeEntry ι → Bo
     (h : StepChecked G I pc codes c node entry ms fresh answers ans st) : fresh ≤ st.fresh := by
   rcases h with ⟨_, _, _, _, hf, _⟩ | ⟨_, _, _, ha, _⟩
   · exact Nat.le_of_eq hf.symm
-  · obtain ⟨_, _, _, _, _, hf, _⟩ := ha
-    rcases resultOf_cases node.expression entry.names entry.store fresh with
-      ⟨_, _, _, hr⟩ | ⟨_, _, _, _, _, _, hr⟩ | ⟨_, hr⟩
-    · exact Nat.le_of_eq (hf.trans hr).symm
-    · exact Nat.le_of_eq (hf.trans hr).symm
-    · rw [hf, hr]
-      exact Nat.le_succ _
+  · rcases ha with ha | ⟨_, _, ha⟩ <;>
+    · obtain ⟨_, _, _, _, _, hf, _⟩ := ha
+      rcases resultOf_cases node.expression entry.names entry.store fresh with
+        ⟨_, _, _, hr⟩ | ⟨_, _, _, _, _, _, hr⟩ | ⟨_, hr⟩
+      · exact Nat.le_of_eq (hf.trans hr).symm
+      · exact Nat.le_of_eq (hf.trans hr).symm
+      · rw [hf, hr]
+        exact Nat.le_succ _
 
 /-- The checked freshness flag guarantees freshness for an actual normal
 execution, relative to a mark below its initial heap. -/

@@ -339,7 +339,9 @@ def StepChecked (G : NormalGraph ι) (images : InstanceImageCheck G) (pc : PassC
   (∃ x, copiedOf G c entry node.expression = some x ∧ st.result = x ∧ st.store = entry.store ∧
       st.fresh = fresh ∧ st.copied = true ∧ st.stepK = {} ∧ st.stepOut = {} ∧ ans = answers) ∨
     (copiedOf G c entry node.expression = none ∧ ∃ (effect : StepEvidence ι) (a0 : Answered G),
-      StepAccepted G images pc codes c node entry ms fresh effect ans.summaries.toList st ∧
+      (StepAccepted G images pc codes c node entry ms fresh effect ans.summaries.toList st ∨
+        ∃ images', KnownExt images images' ∧
+          StepAccepted G images' .ordinary codes c node entry ms fresh effect ans.summaries.toList st) ∧
       (SummariesSound G images answers.summaries.toList →
         SummariesSound G images a0.summaries.toList ∧ SummariesSound G images ans.summaries.toList))
 
@@ -371,7 +373,14 @@ theorem stepChecked_of_step {G : NormalGraph ι} {images : InstanceImageCheck G}
   rcases checkedStep_ok h with hcopy | ⟨hc, effect, a0, a1, ha0, ha1, hacc, hans⟩
   · exact .inl hcopy
   · subst hans
-    refine .inr ⟨hc, effect, a0, hacc, fun hsum => ?_⟩
+    have hacc' : StepAccepted G images pc codes c node entry ms fresh effect ans.summaries.toList st ∨
+        ∃ images', KnownExt images images' ∧
+          StepAccepted G images' .ordinary codes c node entry ms fresh effect ans.summaries.toList st := by
+      cases pc with
+      | ordinary => exact .inr ⟨ans.images images, ans.images_knownExt images, hacc⟩
+      | qualified _ _ => exact .inl hacc
+      | extended _ => exact .inl hacc
+    refine .inr ⟨hc, effect, a0, hacc', fun hsum => ?_⟩
     have hs0 : SummariesSound G images a0.summaries.toList := by
       rcases ha0 with rfl | ⟨adm, rfl⟩
       · exact hsum
@@ -408,7 +417,7 @@ theorem stepChecked_parts {G : NormalGraph ι} {images : InstanceImageCheck G} {
   have hk := stateHolds_stepKnowledge hS he c.context.length ms (wholeOf G c.context node.expression)
   have heR : EnvOk G (jOf G c node entry ms).context ρ s.n s.W := PromiseCalls.envOk_intRefine he hk.1.2.2.2.2.2
   rcases h with ⟨x, hc, hr, hstore, hfr, -, hK, hO, rfl⟩ |
-      ⟨-, effect, a0, ⟨out, pre, hsel, htree, hres, hfresh, -, -, hpres, hwrit⟩, hss⟩
+      ⟨-, effect, a0, hacc, hss⟩
   · -- A copy of slot `i`: the term is the slot's value.
     obtain ⟨i, hi, hty, hx⟩ := copiedOf_some hc
     have hval : instantiate 0 ρ node.expression = ρ i := by rw [hi]; simp [instantiate]
@@ -431,6 +440,13 @@ theorem stepChecked_parts {G : NormalGraph ι} {images : InstanceImageCheck G} {
         (named_keep_box (Footprints.Closed.empty_le _) hst s' ha a ha')
     · intro s' ha; exact stateHolds_throw hS w ha.1
   · obtain ⟨-, hs1⟩ := hss hsum
+    have hacc' : ∃ (images' : InstanceImageCheck G) (pc' : PassChecker G images'),
+        SummariesSound G images' ans.summaries.toList ∧
+        StepAccepted G images' pc' codes c node entry ms fresh effect ans.summaries.toList st := by
+      rcases hacc with hacc | ⟨images', hext, hacc⟩
+      · exact ⟨images, pc, hs1, hacc⟩
+      · exact ⟨images', .ordinary, summariesSound_knownExt hext hs1, hacc⟩
+    obtain ⟨images', pc', hs1', out, pre, hsel, htree, hres, hfresh, -, -, hpres, hwrit⟩ := hacc'
     -- The result's name: a slot's name its value holds, or the fresh one.
     have hkv : ∀ k h' v, Steps k s.h (instantiate 0 ρ node.expression) h' v → isVal v = true →
         NamesBelow entry I start st.result ∨ η st.result = v := by
@@ -465,14 +481,14 @@ theorem stepChecked_parts {G : NormalGraph ι} {images : InstanceImageCheck G} {
         refine .inl ⟨hres ▸ hgv ▸ hnb.2.1 (.link g) (about_storeAll hg) g.value ?_, hfresh.trans hf⟩
         simp [Atom.names]
       · exact .inr ⟨hres.trans hr1, hfresh.trans hf⟩
-    have hok : pc.selectChecks = false → passTreeOk G images (kOf G c entry ms (wholeOf G c.context node.expression)) codes
+    have hok : pc'.selectChecks = false → passTreeOk G images' (kOf G c entry ms (wholeOf G c.context node.expression)) codes
         ans.summaries.toList effect = true := fun hs => passTreeCheck_ok htree hs
-    by_cases hp : (pc.checker.normal (jOf G c node entry ms) (kOf G c entry ms (wholeOf G c.context node.expression)) effect
+    by_cases hp : (pc'.checker.normal (jOf G c node entry ms) (kOf G c entry ms (wholeOf G c.context node.expression)) effect
         codes ans.summaries.toList == Footprints.Closed.empty) = true
     · obtain ⟨hstore, hK, hO⟩ := hpres hp
       refine ⟨hs1, by rw [hK]; exact hk.1, hres', Footprints.Closed.empty, Footprints.Closed.top,
         ⟨?_, ?_, ?_⟩⟩
-      · intro href hρ; rw [hO]; exact preserving_judgment_two (beq_iff_eq.mp hp) hok hsel hcodes hs1 heR hk.1 s.adm s.ok hρ href
+      · intro href hρ; rw [hO]; exact preserving_judgment_two (beq_iff_eq.mp hp) hok hsel hcodes hs1' heR hk.1 s.adm s.ok hρ href
       · intro k h' v s' hsteps hv ha hh hout
         rw [hstore]
         refine stateHolds_pushed hn hI hF hstart ha.1 (hkv k h' v hsteps hv) ?_
@@ -480,13 +496,13 @@ theorem stepChecked_parts {G : NormalGraph ι} {images : InstanceImageCheck G} {
         exact preserving_spine hn (hkv k h' v hsteps hv)
           (fun a ha' => named_keep_box (Footprints.Closed.empty_le _) hst s' ha a ha') (hh ▸ hout)
       · intro s' ha; exact stateHolds_throw hS w ha.1
-    · have hpf : (pc.checker.normal (jOf G c node entry ms) (kOf G c entry ms (wholeOf G c.context node.expression)) effect
+    · have hpf : (pc'.checker.normal (jOf G c node entry ms) (kOf G c entry ms (wholeOf G c.context node.expression)) effect
           codes ans.summaries.toList == Footprints.Closed.empty) = false := by simpa using hp
       obtain ⟨out', hwc, hsel', hstore, hK, hO⟩ := hwrit hpf
       have hrun := pass_select_whole htree hwc hsel'
       refine ⟨hs1, by rw [hK]; split; exact hk.2; exact PromiseCalls.holds_withInts hk.2 hk.1, hres', Footprints.Closed.top, Footprints.Closed.top,
         ⟨?_, ?_, ?_⟩⟩
-      · intro href hρ; rw [hO]; exact top_judgment (passRunChecker pc) hrun hcodes hs1 heR hk.2 s.adm s.ok hρ href
+      · intro href hρ; rw [hO]; exact top_judgment (passRunChecker pc') hrun hcodes hs1' heR hk.2 s.adm s.ok hρ href
       · intro k h' v s' hsteps hv ha hh hout
         rw [hstore]
         refine stateHolds_pushed hn hI hF hstart ha.1 (hkv k h' v hsteps hv) ?_

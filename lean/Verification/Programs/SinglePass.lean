@@ -1108,7 +1108,8 @@ the promise keeps; otherwise each yield `PromiseCalls.yieldFollows` accepts
 of the node's term `t`. -/
 def checkedYields (G : NormalGraph ι) (images : InstanceImageCheck G) (Γ : List (Ty ι)) (A : Ty ι)
     (xs : List (PromiseCalls.Implication ι)) (k out : Knowledge) (e : ProgramCertificates.Evidence ι) (t : Tm)
-    (promiseChecked : Unit → Bool) (ys : List (PromiseCalls.Yield ι)) : List (PromiseCalls.Yield ι) :=
+    (promiseChecked : Unit → Bool) (ys : List (PromiseCalls.Yield ι))
+    (slices : PromiseCalls.FieldSlices G := PromiseCalls.FieldSlices.direct G) : List (PromiseCalls.Yield ι) :=
   if ys.isEmpty then [] else
   match PromiseCalls.promiseOf G e with
   | some (effect, a, T) =>
@@ -1116,7 +1117,15 @@ def checkedYields (G : NormalGraph ι) (images : InstanceImageCheck G) (Γ : Lis
         [HeapExpressionRules.ordinaryOutput k, PromiseCalls.promiseOutput effect k].any fun o =>
           out == o || out == HeapExpressionRules.withStable G Γ k o then ys
     else []
-  | none => ys.filter (PromiseCalls.yieldFollows G images Γ xs k.links t)
+  | none => ys.filter (PromiseCalls.yieldFollows G images Γ xs k.links t slices)
+
+omit [Hashable ι] [Instantiates ι] in
+theorem checkedYields_slices (G : NormalGraph ι) (images : InstanceImageCheck G) (Γ : List (Ty ι)) (A : Ty ι)
+    (xs : List (PromiseCalls.Implication ι)) (k out : Knowledge) (e : ProgramCertificates.Evidence ι) (t : Tm)
+    (promiseChecked : Unit → Bool) (ys : List (PromiseCalls.Yield ι)) (slices : PromiseCalls.FieldSlices G) :
+    checkedYields G images Γ A xs k out e t promiseChecked ys slices =
+      checkedYields G images Γ A xs k out e t promiseChecked ys := by
+  rw [slices.eq_direct]
 
 /-- A call's derivation read off its callee's signatures (the direct form
 of `CertificateProducer.expressionWithUsing`'s `direct`): the callee a slot,
@@ -1675,6 +1684,65 @@ def PassChecker.selectChecks {G : NormalGraph ι} {images : InstanceImageCheck G
   | .ordinary => false
   | .qualified .. => true
   | .extended _ => true
+
+/-- For the ordinary checker, the instance check augmented with the inclusions
+already proved in `a`; other checkers stay on their given check. -/
+@[nospecialize] def PassChecker.withAnswered {G : NormalGraph ι} {images : InstanceImageCheck G}
+    (pc : PassChecker G images) (a : Answered G) :
+    Σ' img : InstanceImageCheck G, PassChecker G img :=
+  match pc with
+  | .ordinary => ⟨a.images images, .ordinary⟩
+  | .qualified s o => ⟨images, .qualified s o⟩
+  | .extended c => ⟨images, .extended c⟩
+
+/-- Non-dependent accessors for `PassChecker.withAnswered`: used by `checkedStep`
+so its `select`, `normal`, and tree checks do not carry a dependent pair. -/
+@[nospecialize] def PassChecker.stepSelect {G : NormalGraph ι} {images : InstanceImageCheck G}
+    (pc : PassChecker G images) (a : Answered G) (j : Sequent ι) (k : Knowledge)
+    (e : HeapExpressionRules.StepEvidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
+    ProgramCertificates.CheckResult ι Knowledge :=
+  (pc.withAnswered a).2.checker.select j k e codes sums
+
+@[nospecialize] def PassChecker.stepNormal {G : NormalGraph ι} {images : InstanceImageCheck G}
+    (pc : PassChecker G images) (a : Answered G) (j : Sequent ι) (k : Knowledge)
+    (e : HeapExpressionRules.StepEvidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
+    Footprints.Closed :=
+  (pc.withAnswered a).2.checker.normal j k e codes sums
+
+@[nospecialize] def PassChecker.stepTree {G : NormalGraph ι} {images : InstanceImageCheck G}
+    (pc : PassChecker G images) (a : Answered G) (p : ProgramCertificates.Evidence ι)
+    (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) : Bool :=
+  ProgramCertificates.checkTreeUsing G (pc.withAnswered a).1 p codes sums
+
+@[nospecialize] def PassChecker.stepRequires {G : NormalGraph ι} {images : InstanceImageCheck G}
+    (pc : PassChecker G images) (a : Answered G) (k : Knowledge)
+    (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) (p : ProgramCertificates.Evidence ι) : Bool :=
+  PromiseCalls.requiresTree G (pc.withAnswered a).1 k codes sums p
+
+@[nospecialize] def PassChecker.stepWhole {G : NormalGraph ι} {images : InstanceImageCheck G}
+    (pc : PassChecker G images) (a : Answered G) (j : Sequent ι) (kE : Knowledge)
+    (effect : HeapExpressionRules.StepEvidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
+    ProgramCertificates.CheckResult ι Knowledge :=
+  match pc, effect with
+  | .ordinary, .ordinary p =>
+    (PromiseCalls.ordinaryStepFused G (a.images images) j kE
+      (Thunk.mk fun _ => HeapKnowledge.unguardedByTypes G j.context kE) p codes sums).1
+  | _, _ => pc.stepSelect a j kE effect codes sums
+
+omit [Instantiates ι] in
+theorem PassChecker.withAnswered_selectChecks {G : NormalGraph ι} {images : InstanceImageCheck G}
+    (pc : PassChecker G images) (a : Answered G) :
+    (pc.withAnswered a).2.selectChecks = pc.selectChecks := by
+  cases pc <;> rfl
+
+omit [Instantiates ι] in
+theorem PassChecker.stepWhole_eq {G : NormalGraph ι} {images : InstanceImageCheck G}
+    (pc : PassChecker G images) (a : Answered G) (j : Sequent ι) (kE : Knowledge)
+    (effect : HeapExpressionRules.StepEvidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
+    pc.stepWhole a j kE effect codes sums = pc.stepSelect a j kE effect codes sums := by
+  cases pc <;> cases effect <;> try rfl
+  simp only [PassChecker.stepWhole, PassChecker.stepSelect, PassChecker.withAnswered, PassChecker.checker]
+  rw [PromiseCalls.ordinaryStepFused_eq rfl]
 
 /-- A node of a unit's graph as a supplied layer sees it: its expression,
 the width of its claim's context, and the source span its source map gives
@@ -3001,8 +3069,6 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
     (l : Nat) (node : Node) (c : PointClaim ι) (entry : State) (ms : List Nat) (fresh : Nat) (answers : Answered G) :
     Except String (Stepped ι) × StepStats × Answered G := Id.run do
   let checker := passChecker.checker
-  -- Whether `select` checks the step (`PassChecker.select_eq_run`).
-  let selectChecks := passChecker.selectChecks
   let width := c.context.length
   let mut fresh := fresh
   let mut answers := answers
@@ -3070,7 +3136,7 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
         match passChecker with
         | .ordinary =>
           let (res, derivOk, precond, pres) := timedKind "direct call output" fun _ =>
-            PromiseCalls.ordinaryStepFused G images j kE kPre e codes sums
+            PromiseCalls.ordinaryStepFused G (answers.images images) j kE kPre e codes sums
           (res.map fun out => (some e, step, out), answers, some (derivOk, precond, pres))
         | _ =>
           (timedKind "direct call output" fun _ => (checker.select j kE step codes sums).map fun out =>
@@ -3086,7 +3152,7 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
     -- The output the checker selects for the step the search returned,
     -- computed here: the search's own output is not applied.
     let out? : Option Knowledge := if direct.isSome then some searched
-      else (checker.select j kE effect codes answers.summaries.toList).value
+      else (passChecker.stepSelect answers j kE effect codes answers.summaries.toList).value
     let some out := out? | return (.error s!"expression at node {l}: the selected step", stats, answers)
     -- The step's derivation checked as the checker's `run` checks it
     -- (`checkStepResult`'s tree check): the search's `select` takes it as
@@ -3106,20 +3172,20 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
       -- checked the derivation already.
       -- The tree `requiresTree` alone accepted, at the step's facts: a
       -- `select` over other facts checks it again there.
-      if let some p := (if selectChecks then none else tree) then
+      if let some p := (if passChecker.selectChecks then none else tree) then
         -- A call at a precondition the step's facts establish is checked as
         -- `requiringCalls` checks it (`PromiseCalls.requiresTree`).
         -- The read summaries the step's search added included.
         let sums := answers.summaries.toList
-        if !(timedKind "tree check" fun _ => ProgramCertificates.checkTreeUsing G images p codes sums) then
-          if PromiseCalls.requiresTree G images kE codes sums p then preconditioned := some p
+        if !(timedKind "tree check" fun _ => passChecker.stepTree answers p codes sums) then
+          if passChecker.stepRequires answers kE codes sums p then preconditioned := some p
           else return (.error s!"expression at node {l}: its derivation", stats, answers)
       -- The step's normal effect, as the checker's rule deciding it states it
       -- (`Checker.normal`), at the summaries the step is selected and checked
       -- with: where it is empty, the tolerant frame at the support `all` keeps
       -- every fact the step is not handed, and the step's delta is applied to
       -- the whole store.
-      preserving := checker.normal j kE effect codes answers.summaries.toList == Footprints.Closed.empty
+      preserving := passChecker.stepNormal answers j kE effect codes answers.summaries.toList == Footprints.Closed.empty
     -- A slot's read keeps the slot's name; a field's read the name its
     -- read link gives (`resultName`).
     let named := resultName node.expression entry.names entry.store fresh
@@ -3147,10 +3213,10 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
       let sums := answers.summaries.toList
       -- A tree only its precondition accepted, checked at every fact.
       if let some p := preconditioned then
-        if !PromiseCalls.requiresTree G images kE codes sums p then
+        if !passChecker.stepRequires answers kE codes sums p then
           return (.error s!"expression at node {l} over every fact: its derivation", stats, answers)
       let r := timedKind ("whole " ++ kindKey) fun _ =>
-        selectWhole passChecker j kE effect codes sums
+        passChecker.stepWhole answers j kE effect codes sums
       stats := { stats with rules := stats.rules + 1, fullRules := stats.fullRules + 1 }
       let some out := r.value | return (.error s!"expression at node {l} over every fact", stats, answers)
       -- With the integer facts the step's context was refined by, where
@@ -3963,11 +4029,21 @@ step's facts and derivation, the promise branch's derivation checked over
 the read summaries of `answers`. -/
 def checkYsAt (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
     (answers : Answered G) (c : PointClaim ι) (node : Node) (st : Stepped ι)
-    (xs : List (PromiseCalls.Implication ι)) (ys : List (PromiseCalls.Yield ι)) : List (PromiseCalls.Yield ι) :=
+    (xs : List (PromiseCalls.Implication ι)) (ys : List (PromiseCalls.Yield ι))
+    (slices : PromiseCalls.FieldSlices G := PromiseCalls.FieldSlices.direct G) : List (PromiseCalls.Yield ι) :=
   let deriv := derivOf c node st
   timedKind "yields checked" fun _ =>
     checkedYields G images c.context c.type xs st.stepK st.stepOut deriv node.expression
-      (fun _ => promiseDerivChecked G images codes answers.summaries.toList c node st.stepK deriv) ys
+      (fun _ => promiseDerivChecked G images codes answers.summaries.toList c node st.stepK deriv) ys slices
+
+omit [Instantiates ι] in
+theorem checkYsAt_slices (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
+    (answers : Answered G) (c : PointClaim ι) (node : Node) (st : Stepped ι)
+    (xs : List (PromiseCalls.Implication ι)) (ys : List (PromiseCalls.Yield ι))
+    (slices : PromiseCalls.FieldSlices G) :
+    checkYsAt G images codes answers c node st xs ys slices =
+      checkYsAt G images codes answers c node st xs ys := by
+  rw [slices.eq_direct]
 
 /-- A read of a slot yields what the implications testing its name state,
 at every slot holding a target's name, checked against the implications
@@ -4007,7 +4083,7 @@ def stepYields (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkE
       let slotImpl := slotImplOf entry.names implies
       let (ys, a) := timedKind "yields" fun _ =>
         (nodeYields G images env.pool c.context slotImpl (derivOf c node st) st.stepOut st.stepK) answers
-      (some (checkYsAt G images env.codes answers c node st slotImpl ys), keepSummaries answers a)
+      (some (checkYsAt G images env.codes answers c node st slotImpl ys a.slices), keepSummaries answers a)
     else (none, answers)
 
 /-- A handler receives the thrown value in a fresh name, at a type
