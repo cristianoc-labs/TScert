@@ -4,6 +4,7 @@
 // (see `dev/paper-rules/README.md`), and count `// REFACTOR` markers across
 // `dev/paper-rules/pretext/src/*.ts`. Asserts:
 //   - 0 raw `throw` statements outside `checked.ts`
+//   - 0 `missing()` calls across `dev/paper-rules/pretext/src/*.ts`
 //   - 0 `// PAPER` comments across `dev/paper-rules/pretext/src/*.ts` (including `.d.ts`)
 //   - 0 verification workarounds on runtime guards
 //   - 0 unmarked guard sites
@@ -13,9 +14,9 @@ import { join, resolve } from "node:path";
 import { close as closeParser, openText } from "../tools/fragment-parse.mts";
 import { syntax as ts } from "../tools/syntax.mts";
 
-type CheckedHelper = "missing" | "failRange" | "failError" | "checkOrThrow" | "checkOrThrowError";
+type CheckedHelper = "failRange" | "failError" | "checkOrThrow" | "checkOrThrowError";
 
-type GuardKind = "rawThrow" | CheckedHelper;
+type GuardKind = "rawThrow" | "forbiddenMissing" | CheckedHelper;
 
 type GuardCategory =
   | "boundary check (api)"
@@ -40,7 +41,6 @@ const CHECKED_HELPERS: readonly CheckedHelper[] = [
   "checkOrThrowError",
   "failRange",
   "failError",
-  "missing",
 ];
 
 const CATEGORIES: readonly GuardCategory[] = [
@@ -137,8 +137,12 @@ function scanFile(filePath: string, fileName: string): readonly GuardSite[] {
     if (ts.isThrowStatement(node)) {
       record(node, "rawThrow");
     } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      const helper = matchCheckedHelper(node.expression.text);
-      if (helper !== null) record(node, helper);
+      if (node.expression.text === "missing") {
+        record(node, "forbiddenMissing");
+      } else {
+        const helper = matchCheckedHelper(node.expression.text);
+        if (helper !== null) record(node, helper);
+      }
     }
     node.forEachChild(visit);
   }
@@ -234,8 +238,8 @@ function main(): void {
   for (const f of files) {
     const sites = byFile.get(f) ?? [];
     const rawThrows = countByKind(sites, "rawThrow");
-    const checkedCalls = sites.length - rawThrows;
-    const missCount = countByKind(sites, "missing");
+    const missCount = countByKind(sites, "forbiddenMissing");
+    const checkedCalls = sites.length - rawThrows - missCount;
     const catSites = f === "checked.ts" ? [] : sites;
     const refacCount = (refactorByFile.get(f) ?? []).length;
     console.log(
@@ -245,13 +249,13 @@ function main(): void {
 
   const implRawThrows = countByKind(implSites, "rawThrow");
   const checkedFileThrows = countByKind(byFile.get("checked.ts") ?? [], "rawThrow");
-  const totalCheckedCalls = implSites.length - implRawThrows;
-  const totalMissing = countByKind(implSites, "missing");
+  const totalMissing = countByKind(allSites, "forbiddenMissing");
+  const totalCheckedCalls = implSites.length - implRawThrows - countByKind(implSites, "forbiddenMissing");
   console.log("-".repeat(82));
   console.log(
     `${padRight("IMPL TOTAL (11 files)", 22)} ${padLeft(String(implRawThrows), 5)} ${padLeft(String(totalCheckedCalls), 4)} ${padLeft(String(totalMissing), 4)} ${padLeft(String(countByCategory(implSites, "boundary check (api)")), 4)} ${padLeft(String(countByCategory(implSites, "boundary check (host)")), 4)} ${padLeft(String(countByCategory(implSites, "domain guard (packed-table)")), 5)} ${padLeft(String(countByCategory(implSites, "domain guard (regex)")), 5)} ${padLeft(String(countByCategory(implSites, "domain guard (float)")), 5)} ${padLeft(String(countByCategory(implSites, "verification workaround")), 4)} ${padLeft(String(countByCategory(implSites, "unmarked")), 4)} ${padLeft(String(totalRefactors), 5)}`,
   );
-  console.log(`(checked.ts holds the ${checkedFileThrows} centralized throw statements; // PAPER comments across all ${allTsFiles.length} .ts files: ${paperComments.length})`);
+  console.log(`(checked.ts holds the ${checkedFileThrows} centralized throw statements; missing() calls: ${totalMissing}; // PAPER comments across all ${allTsFiles.length} .ts files: ${paperComments.length})`);
 
   console.log("\nHelper breakdown (11 implementation files):");
   for (const h of CHECKED_HELPERS) {
@@ -261,17 +265,24 @@ function main(): void {
   console.log("\nCategory breakdown (11 implementation files):");
   for (const cat of CATEGORIES) {
     const n = countByCategory(implSites, cat);
-    const m = implSites.filter((s) => s.category === cat && s.kind === "missing").length;
-    console.log(`  ${padRight(cat, 30)} ${padLeft(String(n), 2)} (${n - m} fail/check, ${m} missing())`);
+    console.log(`  ${padRight(cat, 30)} ${padLeft(String(n), 2)}`);
   }
 
   const badRawThrows = implSites.filter((s) => s.kind === "rawThrow");
+  const badMissing = allSites.filter((s) => s.kind === "forbiddenMissing");
   const workarounds = implSites.filter((s) => s.category === "verification workaround");
   const unmarked = implSites.filter((s) => s.category === "unmarked");
 
   if (badRawThrows.length > 0) {
     process.stderr.write("\nRaw throws outside checked.ts:\n");
     for (const s of badRawThrows) {
+      process.stderr.write(`  ${s.file}:${s.line} ${s.snippet}\n`);
+    }
+    process.exitCode = 1;
+  }
+  if (badMissing.length > 0) {
+    process.stderr.write("\nForbidden missing() calls:\n");
+    for (const s of badMissing) {
       process.stderr.write(`  ${s.file}:${s.line} ${s.snippet}\n`);
     }
     process.exitCode = 1;

@@ -1,10 +1,5 @@
 // Central runtime boundary and domain guard helpers: all `throw` statements in Pretext live here.
 
-// The failure of a checked read, written inline as `v ?? missing()`: a RangeError where the value is missing.
-export function missing(): Modifies<{}, never> {
-  throw new RangeError('missing value')
-}
-
 export function failRange(message: string): Modifies<{}, never> {
   throw new RangeError(message)
 }

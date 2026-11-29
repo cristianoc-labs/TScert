@@ -2,7 +2,7 @@
 // the facts the line walkers read at a line's edges. layout.ts and rich-inline.ts prepare
 // through it, as they walk through line-break.ts.
 
-import { missing } from './checked.js'
+import { failRange } from './checked.js'
 import { getHanKerningTrims, textMayHanKern, type HanKerningTrims } from './han-kerning.js'
 import { findGraphemeEnds, type GraphemeTable } from './graphemes.js'
 import { scriptClassFacts } from './generated/engine-break-data.js'
@@ -144,7 +144,7 @@ function getScriptFacts(c: number): Effects<{ "@state": "any" }, number> {
     classes = scriptClasses = unpackClasses('chromium/script')
   }
   // domain guard (packed-table): unpacked chromium/script class byte lookup into 25-entry scriptClassFacts
-  return scriptClassFacts[getClass(classes, c)] ?? missing()
+  return scriptClassFacts[getClass(classes, c)] ?? failRange('script class index out of range')
 }
 
 // The facts of the character at text[i], with the scripts it has there, as Blink reads them

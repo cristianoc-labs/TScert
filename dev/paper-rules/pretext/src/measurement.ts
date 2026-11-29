@@ -1,4 +1,4 @@
-import { checkOrThrow, failError, failRange, missing } from './checked.js'
+import { checkOrThrow, failError, failRange } from './checked.js'
 import { findGraphemeEnds, type GraphemeTable } from './graphemes.js'
 import { DEFAULT_IGNORABLE, getBlinkDefaultLocale, hasProperty, MARK } from './line-breaks.js'
 import { webkitGenericFamilies, webkitGenericFamilyNames, webkitScriptLanguages, webkitScriptSubtags } from './generated/webkit-generic-families.js'
@@ -1216,7 +1216,7 @@ function countEmojiGlyphs(text: string, measurement: FontMeasurement): Effects<{
     const grapheme = text.slice(start, ends[i])
     if (!emojiGraphemeRe.test(grapheme)) continue
     // domain guard (regex): emojiGraphemeRe match guarantees non-null emojiStretchRe match
-    for (const stretch of (grapheme.match(emojiStretchRe) ?? missing())) count += getEmojiGlyphs(stretch, measurement)
+    for (const stretch of (grapheme.match(emojiStretchRe) ?? failRange('emoji grapheme missing emoji stretch match'))) count += getEmojiGlyphs(stretch, measurement)
   }
   return count
 }

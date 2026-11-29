@@ -10,7 +10,7 @@
 // Chrome's rules past them: one goes with the cluster before it, or at the start with the one
 // after it, and text of only such characters holds no cluster.
 
-import { failRange, missing } from './checked.js'
+import { failRange } from './checked.js'
 import type { CharTable } from './generated/engine-break-data.js'
 import { getBreakRules, getClass, readCodePoint, START_STATE, type BreakRules } from './line-breaks.js'
 
@@ -50,9 +50,9 @@ function parseGraphemeRules(table: GraphemeTable): Effects<{ "@state": "any" }, 
       // domain guard (packed-table): unpacked ICU grapheme state-table next-state cell lookup
       if (next === undefined) failRange('missing value')
       // domain guard (packed-table): unpacked ICU grapheme accepting-row lookup at next * width
-      transitions[state * rules.catCount + category] = next === 0 || (rows[next * width] ?? missing()) > 1
+      transitions[state * rules.catCount + category] = next === 0 || (rows[next * width] ?? failRange('grapheme accepting-row entry out of range')) > 1
         // domain guard (packed-table): unpacked ICU grapheme start-state transition lookup
-        ? CLUSTER_END | (rows[START_STATE * width + 3 + category] ?? missing())
+        ? CLUSTER_END | (rows[START_STATE * width + 3 + category] ?? failRange('grapheme start-state transition out of range'))
         : next
     }
   }
