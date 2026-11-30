@@ -469,7 +469,10 @@ def slice (A : Ty Tree) (tag : Tag) (q : Bool) (literalOperand : Bool := false) 
   if tag == .isArray && q && G.builtins.isSome then
     return norm (arrayRefine G A (← builtinArrayTy))
   let mut out : Array Tree := #[]
-  for a in BranchRefinement.tagSlice G A tag q do
+  let base := match tag, q with
+    | .hasKey k, true => BranchRefinement.hasKeySlice G (BranchRefinement.tagSlice G A tag q) k
+    | _, _ => BranchRefinement.tagSlice G A tag q
+  for a in base do
     -- `k in x` holding: a record's optional `k` present (a field where the
     -- record states one, else a view); a dictionary not naming `k` states
     -- it as a view of its index.

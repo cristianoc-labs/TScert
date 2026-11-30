@@ -957,6 +957,8 @@ export interface DeclarationObservations {
    * TypeScript reports in each file it examines, each once. */
   seen?: (diagnostic: SeenDiagnostic) => void;
   familySelected?: (selection: ReadonlyMap<string, readonly TagValue[]>) => void;
+  /** The project's `exactOptionalPropertyTypes` under `strictNullChecks`. */
+  exactOptional?: (value: boolean) => void;
 }
 
 export interface DeclarationOptions extends DeclarationInput, DeclarationPolicy, RootRequests, BindingRequests, OperationRequests, TypeRequests, EnumRequests, BindingAnswers, OperationAnswers, TypeAnswers, EnumAnswers, DeclarationObservations {}
@@ -1011,6 +1013,7 @@ export function collectDeclarations(file: string, options: DeclarationOptions = 
   }
   const clientFile = resolve(file);
   return withProject(clientFile, input.tsconfigPath, (checker, client, root, program, probeProgram, exactOptional) => {
+    if (exactOptional.exactOptional !== undefined) observations.exactOptional?.(exactOptional.exactOptional);
     if (input.client && input.client.getFullText() !== client.getFullText())
       throw declarationError([0, 0], "TypeScript client source bytes differ");
     // Whether a node of the client lies in code no run reads (`omitted`).
@@ -1928,15 +1931,17 @@ export function collectDeclarations(file: string, options: DeclarationOptions = 
     const valueScope = (reading: DeclarationReading, node: Node, what: string, binders: string[] = [],
         captured?: (parameter: ts.TypeParameterDeclaration) => TypeTerm): TermScope => {
       const source = node.getSourceFile();
+      const functionRequires = registerFunctionRequires(source, what);
       return {
         source,
         annotation: false,
+        ...(exactOptional.exactOptional === undefined ? {} : { exactOptional: exactOptional.exactOptional }),
         awaited,
         stated: part => statement(reading, part, null),
         fresh: part => statement(reading, part, null, "Fresh"),
         safeInt: safeIntReference,
         dense: denseReference,
-        functionRequires: registerFunctionRequires(source, what),
+        ...(functionRequires ? { functionRequires } : {}),
         associatedAlias: part => {
           const target = ts.isIdentifier(part.typeName) ? targetOf(checker, part.typeName)?.declarations[0]?.resolve() : undefined;
           return target && isTypeAlias(target) && associatedAlias(target) ? target : null;
@@ -5844,6 +5849,7 @@ export function collectDeclarations(file: string, options: DeclarationOptions = 
       enumType: enumTypeAt, enumerated, memberName, identityOf, isBrand, libraryFile, hostType, symbol: symbolOf, literalKey: literalKeyOf, privateName: privateNameOf, partners, library, equation: (owner, node) => equation({ owner, externalReads: 0 }, node),
       libraryInterface, collectionIterator: (owner, element) => collectionIterator({ owner, externalReads: 0 }, element), computed: (owner, node, span, read) => computedType(computedContext({ owner, externalReads: 0 }), node, span, read), family: familyOf,
       guardPromises,
+      exactOptional,
       keys: keyTypeOf, modifiers: mappedModifiersOf, alias: aliasOf, awaited, stated: (part, owner) => statement({ owner, externalReads: 0 }, part, owner),
       fresh: (part, owner) => statement({ owner, externalReads: 0 }, part, owner, "Fresh"),
       safeInt: safeIntReference,
@@ -7447,15 +7453,15 @@ function effectUsesReceiver(effect: CallEffect | undefined): boolean {
  * `Region`; a content class and every location are rooted at none. */
 function regionPosition(r: Region): number | null {
   if (r === "all") return null;
-  if (r.cls !== undefined) return null;
-  if (r.field !== undefined) return r.field.x;
-  if (r.fields !== undefined) return r.fields.x;
-  if (r.cells !== undefined) return r.cells.x;
-  if (r.path !== undefined) return r.path.x;
-  if (r.pathFields !== undefined) return r.pathFields.x;
-  if (r.pathCells !== undefined) return r.pathCells.x;
-  if (r.spine !== undefined) return r.spine.x;
-  if (r.elemSpines !== undefined) return r.elemSpines.x;
+  if ("cls" in r) return null;
+  if ("field" in r) return r.field.x;
+  if ("fields" in r) return r.fields.x;
+  if ("cells" in r) return r.cells.x;
+  if ("path" in r) return r.path.x;
+  if ("pathFields" in r) return r.pathFields.x;
+  if ("pathCells" in r) return r.pathCells.x;
+  if ("spine" in r) return r.spine.x;
+  if ("elemSpines" in r) return r.elemSpines.x;
   const unhandled: never = r;
   return unhandled;
 }
@@ -7578,6 +7584,8 @@ interface DeclarationElaborationContext {
   safeInt: (reference: ts.TypeReferenceNode) => boolean;
   /** Whether a reference names the verifier's `Dense`. */
   dense: (reference: ts.TypeReferenceNode) => boolean;
+  /** The project's `exactOptionalPropertyTypes` under `strictNullChecks`. */
+  exactOptional: ExactOptional;
   /** Records `@requires` clauses on function type nodes inside collected declarations. */
   functionRequires: (source: SourceFile, what: string) => TermScope["functionRequires"];
   /** Refuses `@requires` on a type alias whose body is not a function type. */
@@ -7757,15 +7765,18 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
   };
   // A part of a merged interface binds a prefix of the declaration's
   // parameters, by position: its members are read with only those.
-  const scopeOf = (source: SourceFile, names: readonly string[] = parameterNames): TermScope => ({
+  const scopeOf = (source: SourceFile, names: readonly string[] = parameterNames): TermScope => {
+    const functionRequires = context.functionRequires(source, `${identity.module}#${identity.name}`);
+    return {
     source,
     annotation: false,
+    ...(context.exactOptional.exactOptional === undefined ? {} : { exactOptional: context.exactOptional.exactOptional }),
     awaited: context.awaited,
     stated: part => context.stated(part, key),
     fresh: part => context.fresh(part, key),
     safeInt: context.safeInt,
     dense: context.dense,
-    functionRequires: context.functionRequires(source, `${identity.module}#${identity.name}`),
+    ...(functionRequires ? { functionRequires } : {}),
     ...(body ? { body } : {}),
     symbol,
     literalKey: context.literalKey,
@@ -7791,7 +7802,8 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
         throw Error(`type parameter applied as constructor: ${name.text}`);
       return applied?.args[index] ?? { k: "parameter", index, span: pos };
     },
-  });
+    };
+  };
   const scope = scopeOf(source);
   const parts = partners.get(node) ?? [node];
   const partScope = (part: TypeDeclaration): TermScope =>

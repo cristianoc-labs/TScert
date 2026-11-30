@@ -698,6 +698,11 @@ function receivedBy(type: TypeTerm, receiver: TypeTerm): TypeTerm {
   if (type.k === "function" && type.receiver?.k === "self") return { ...type, receiver };
   if (type.k === "intersection" && type.parts.every(p => p.k === "function" && p.receiver?.k === "self"))
     return { ...type, parts: type.parts.map(p => receivedBy(p, receiver)) };
+  if (type.k === "union") {
+    const parts: TypeTerm[] = [];
+    for (const p of type.parts) parts.push(receivedBy(p, receiver));
+    return { ...type, parts };
+  }
   return type;
 }
 

@@ -211,6 +211,8 @@ export class Gate {
   standardSafeInt: boolean = false;
   /** The file names the verifier's `Dense` (`resolvable.d.ts`). */
   standardDense: boolean = false;
+  /** The project's `exactOptionalPropertyTypes` under `strictNullChecks`. */
+  exactOptional: boolean | undefined = undefined;
   qualificationHeader: boolean = false;
   /** Local spelling to the arity and identity of its declaration root. A
    * reference names the declaration TypeScript resolved the spelling to. */
@@ -745,6 +747,7 @@ export class Gate {
     return {
       source: this.file,
       annotation: true,
+      ...(this.exactOptional === undefined ? {} : { exactOptional: this.exactOptional }),
       awaited: node => this.standardAwaited && ts.isIdentifier(node.typeName) &&
         node.typeName.text === "Awaited" && !this.hasTypeParam("Awaited") && !this.blockTypeAt(node),
       // `Modifies`, where the file names the verifier's and no type parameter,
@@ -2675,7 +2678,7 @@ function lowerFile(file: string, carriesContext: boolean,
     const written: { declaration: DeclarationIdentity; clauses: readonly string[]; parameters: readonly string[] | null;
       invariants: ImportedInvariants }[] = [];
     try {
-      declarations = collectDeclarations(resolutionFile, { tsconfigPath, client: source,
+      declarations = collectDeclarations(resolutionFile, { ...(tsconfigPath !== undefined ? { tsconfigPath } : {}), client: source,
         ...(family.given ? { familySelection: family.given } : {}),
         ...(family.selected ? { familySelected: family.selected } : {}),
         namespaceMembers: [...members.values()].map(m => ({ local: m.local, imported: m.imported,
@@ -2835,6 +2838,7 @@ function lowerFile(file: string, carriesContext: boolean,
         fresh: () => { gate.standardFresh = true; },
         safeInt: () => { gate.standardSafeInt = true; },
         dense: () => { gate.standardDense = true; },
+        exactOptional: value => { gate.exactOptional = value; },
         associatedAlias: (name, identity) => {
           const alias = aliasNodes.find(node => node.name.text === name &&
             node.getStart(source) === identity.span[0] && node.end === identity.span[1]);

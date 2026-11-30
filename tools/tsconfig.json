@@ -12,6 +12,7 @@
     "declaration": true,
     "isolatedDeclarations": true,
     "strict": true,
+    "exactOptionalPropertyTypes": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,

@@ -1543,6 +1543,70 @@ theorem presentSlice_sound {G : NormalGraph ι} {A : Ty ι} {f tag q n W h v fld
       cases q <;> simp at this
     | _ => simp [fieldAnswers] at hans
 
+/-- Whether a record or dictionary clause declares an optional field at `k`
+whose type is uninhabited (a plain empty union): under `HeapOk` at `n + 1`,
+no object of the clause can own `k` (its location would have to hold a value
+of the empty type), and lacking `k` it has no prototype (`optT_no_proto`), so
+`KeyFound k v` is impossible. -/
+@[nospecialize] def absentOptional (G : NormalGraph ι) (k : PropKey) : Clause (Ty ι) → Bool
+  | .refs _ _ _ os _ _ _ | .dict _ _ _ _ os _ _ _ _ =>
+      os.any fun o => decide (o.key = k) && G.plainTy o.type && (expand G o.type).isEmpty
+  | _ => false
+
+theorem absentOptional_impossible {G : NormalGraph ι} {k : PropKey} {c : Clause (Ty ι)} {n W h v}
+    (ha : absentOptional G k c = true)
+    (hc : semWithArgs (excOf G) (meaning G) (argMeaning G) c (n + 1) W v)
+    (hh : HeapOk (n + 1) W h) (hk : KeyFound k v) : False := by
+  have fromOpt : ∀ (os : List (OptionalField (Ty ι))),
+      (os.any fun o => decide (o.key = k) && G.plainTy o.type && (expand G o.type).isEmpty) = true →
+      optT (os.map (·.map (meaning G))) (n + 1) W v → False := by
+    intro os hos hopt
+    simp only [List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq, List.isEmpty_iff] at hos
+    obtain ⟨o, ho, ⟨rfl, hplain⟩, hempty⟩ := hos
+    have hmem : o.map (meaning G) ∈ os.map (·.map (meaning G)) := List.mem_map.mpr ⟨o, ho, rfl⟩
+    have ⟨flds, oid, hv'⟩ : ∃ flds oid, v = .objAt flds .absent oid :=
+      let ⟨flds, oid, hv', _, _, _⟩ := hopt; ⟨flds, oid, hv'⟩
+    subst hv'
+    cases hlk : flds.lookup o.key with
+    | none =>
+      have hnp := optT_no_proto hmem hopt (by simpa [OptionalField.map] using hlk)
+      have hp := hk flds .absent oid rfl hlk
+      rw [hnp] at hp
+      cases hp
+    | some l =>
+      obtain ⟨c', hw, hsc⟩ := optT_present hmem hopt (by simpa [OptionalField.map] using hlk)
+      obtain ⟨u, _, hall⟩ := hh.1.2 l c' hw
+      have hu : meaning G o.type n (trunc n (Nat.le_succ n) W) u :=
+        (hsc n (Nat.lt_succ_self n) (trunc n (Nat.le_succ n) W) u).1 (hall n (Nat.lt_succ_self n))
+      obtain ⟨c₀, hc₀, -⟩ := (expand_sem G o.type hplain n (trunc n (Nat.le_succ n) W) u).mp hu
+      rw [hempty] at hc₀
+      cases hc₀
+  cases c with
+  | refs _ _ _ os _ _ _ => exact fromOpt os ha hc.2.2.1
+  | dict _ _ _ _ os _ _ _ _ => exact fromOpt os ha hc.2.2.2.1
+  | _ => simp [absentOptional] at ha
+
+/-- The labels of `A` an object finding key `k` (`KeyFound k v`) may still
+have: drop every label whose clauses each rule out `k` via an uninhabited
+optional field (`absentOptional`). -/
+@[nospecialize] def hasKeySlice (G : NormalGraph ι) (A : Ty ι) (k : PropKey) : Ty ι :=
+  A.filter fun a => !(G.plain a && (expand G [a]).all fun c => absentOptional G k c)
+
+theorem hasKeySlice_sound {G : NormalGraph ι} {A : Ty ι} {k n W h v}
+    (hv : meaning G A (n + 1) W v) (hh : HeapOk (n + 1) W h) (hk : KeyFound k v) :
+    meaning G (hasKeySlice G A k) (n + 1) W v := by
+  obtain ⟨a, ha, hva⟩ := hv
+  refine ⟨a, List.mem_filter.mpr ⟨ha, ?_⟩, hva⟩
+  cases hd : (G.plain a && (expand G [a]).all fun c => absentOptional G k c) with
+  | false => rfl
+  | true =>
+    exfalso
+    simp only [Bool.and_eq_true, List.all_eq_true] at hd
+    have hm : meaning G [a] (n + 1) W v := ⟨a, by simp, hva⟩
+    rw [expand_sem G [a] (by simp [NormalGraph.plainTy, hd.1])] at hm
+    obtain ⟨c, hc, hcv, -⟩ := hm
+    exact absentOptional_impossible (hd.2 c hc) hcv hh hk
+
 /-- A small, explicit vocabulary of observations established by execution. -/
 inductive Observation where
   | boolean (value : Bool)
@@ -2320,6 +2384,62 @@ theorem impossible_sound [DecidableEq ι] {G : NormalGraph ι} {A o n W v}
     · have := tagClause_sound hb hcv
       cases q <;> simp [tagHolds] at this
 
+/-- A passed `hasKey` test whose `hasKeySlice` is empty: every remaining arm
+rules out the key via an uninhabited optional field, so the edge is never
+taken under `HeapOk` at `n + 1`. -/
+@[nospecialize] def impossibleKey (G : NormalGraph ι) (A : Ty ι) : Observation → Bool
+  | .tag (.hasKey k) true => (hasKeySlice G (tagSlice G A (.hasKey k) true) k).isEmpty
+  | _ => false
+
+theorem impossibleKey_sound {G : NormalGraph ι} {A o n W h v}
+    (himp : impossibleKey G A o = true) (hv : meaning G A (n + 1) W v) (hh : HeapOk (n + 1) W h)
+    (ho : o.holds v) : False := by
+  cases o with
+  | boolean _ => simp [impossibleKey] at himp
+  | tag t q =>
+    cases t <;> cases q <;> simp [impossibleKey, List.isEmpty_iff] at himp
+    rename_i k
+    have hkey : KeyFound k v := by
+      intro flds code oid he hl
+      subst he
+      rcases ho with ho | ho
+      · simp [tagHolds, hl] at ho
+      · simp only [protoFree, hl, Option.isSome_none, Bool.false_or] at ho
+        simpa [Option.isSome_iff_ne_none] using ho
+    obtain ⟨a, ha, _⟩ := hasKeySlice_sound (tagSlice_sound hv ho) hh hkey
+    rw [himp] at ha
+    cases ha
+
+/-- A passed `hasKey` refinement of the tested slot using `hasKeySlice`,
+dropping arms with an uninhabited optional field at `k` under `HeapOk`. -/
+@[nospecialize] def hasKeyRefinementResult [DecidableEq ι] (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (A B : Ty ι) (o : Observation) (p : PositiveCertificates.SubtypeChoices ι) : CheckResult ι Unit :=
+  match o with
+  | .tag (.hasKey k) true =>
+      let S := hasKeySlice G (tagSlice G A (.hasKey k) true) k
+      (ProgramCertificates.checkSubtypeUsing G images S B p).orElse fun _ =>
+        CheckResult.ofBool (promotes G S B k)
+  | _ => failure
+
+@[nospecialize] def hasKeyRefinement [DecidableEq ι] (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (A B : Ty ι) (o : Observation) (p : PositiveCertificates.SubtypeChoices ι) : Bool :=
+  (hasKeyRefinementResult G images A B o p).accepted
+
+theorem hasKeyRefinement_eq [DecidableEq ι] (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (A B : Ty ι) (o : Observation) (p : PositiveCertificates.SubtypeChoices ι) :
+    hasKeyRefinement G images A B o p =
+  match o with
+  | .tag (.hasKey k) true =>
+      let S := hasKeySlice G (tagSlice G A (.hasKey k) true) k
+      PositiveCertificates.checkUsing G images S B p || promotes G S B k
+  | _ => false := by
+  cases o with
+  | boolean _ => rfl
+  | tag t q =>
+    cases t <;> cases q <;>
+      simp only [hasKeyRefinement, hasKeyRefinementResult, CheckResult.accepted_orElse,
+        CheckResult.accepted_ofBool, ProgramCertificates.checkSubtypeUsing_accepted] <;> rfl
+
 /-- One observed edge slot, with alternatives justified by its source facts. -/
 @[nospecialize] def checkObservedSlotResult [DecidableEq ι] (G : NormalGraph ι) (images : InstanceImageCheck G)
     (source target : Option (Ty ι)) (evidence : Option (PositiveCertificates.SubtypeChoices ι))
@@ -2327,7 +2447,8 @@ theorem impossible_sound [DecidableEq ι] {G : NormalGraph ι} {A o n W v}
     (cells : HeapFacts.Facts := []) : CheckResult ι Unit :=
   match source, target, evidence with
   | some A, some B, some p =>
-      if sourceSlot == tested then checkObservedSubResult G images A B o p
+      if sourceSlot == tested then
+        (checkObservedSubResult G images A B o p).orElse fun _ => hasKeyRefinementResult G images A B o p
       else ((((ProgramCertificates.checkSubtypeUsing G images A B p).orElse fun _ =>
         fieldRefinementsResult o (fields ++ optionals) A B sourceSlot G images p).orElse fun _ =>
         CheckResult.ofBool (optionalRefinements o optionals A B sourceSlot G)).orElse fun _ =>
@@ -2342,7 +2463,7 @@ theorem checkObservedSlotResult_accepted [DecidableEq ι] (G : NormalGraph ι) (
     (checkObservedSlotResult G images source target evidence sourceSlot tested o fields optionals cells).accepted =
       match source, target, evidence with
       | some A, some B, some p =>
-          if sourceSlot == tested then checkObservedSubUsing G images A B o p
+          if sourceSlot == tested then checkObservedSubUsing G images A B o p || hasKeyRefinement G images A B o p
           else PositiveCertificates.checkUsing G images A B p ||
             fieldRefinements o (fields ++ optionals) A B sourceSlot G images p ||
             optionalRefinements o optionals A B sourceSlot G ||
@@ -2354,7 +2475,7 @@ theorem checkObservedSlotResult_accepted [DecidableEq ι] (G : NormalGraph ι) (
   all_goals first
     | rfl
     | (split <;> (try simp only [CheckResult.accepted_orElse, CheckResult.accepted_ofBool,
-        ProgramCertificates.checkSubtypeUsing_accepted]) <;> rfl)
+        ProgramCertificates.checkSubtypeUsing_accepted, checkObservedSubResult_accepted, hasKeyRefinement]) <;> rfl)
 
 /-- One mapped-edge checker for all supported observations. Other slots use
 ordinary subtype evidence, or, for an object the tested value was read from
@@ -2365,7 +2486,7 @@ exist, even if forgotten. -/
     (fields : List (Nat × PropKey) := []) (optionals : List (Nat × PropKey) := [])
     (cells : HeapFacts.Facts := []) : CheckResult ι Unit :=
   (CheckResult.ofBool Γ[tested]?.isSome).bind fun _ =>
-  (CheckResult.ofBool ((Γ[tested]?).any (impossible G · o))).orElse fun _ =>
+  (CheckResult.ofBool ((Γ[tested]?).any fun A => impossible G A o || impossibleKey G A o)).orElse fun _ =>
   (CheckResult.ofBool ((match mapping with | none => true | some slots => slots.length == Δ.length) &&
     ps.length == Δ.length)).bind fun _ =>
   CheckResult.all (List.range Δ.length) fun j =>
@@ -2382,12 +2503,12 @@ theorem checkObservedUsing_eq [DecidableEq ι] (G : NormalGraph ι) (images : In
     (fields optionals : List (Nat × PropKey)) (cells : HeapFacts.Facts) :
     checkObservedUsing G images Γ Δ tested o mapping ps fields optionals cells =
   (Γ[tested]?.isSome &&
-  ((Γ[tested]?).any (impossible G · o) ||
+  ((Γ[tested]?).any (fun A => impossible G A o || impossibleKey G A o) ||
   (match mapping with | none => true | some slots => slots.length == Δ.length) &&
   ps.length == Δ.length && (List.range Δ.length).all (fun j =>
     match Γ[slot mapping j]?, Δ[j]?, ps[j]? with
     | some A, some B, some p =>
-      if slot mapping j == tested then checkObservedSubUsing G images A B o p
+      if slot mapping j == tested then checkObservedSubUsing G images A B o p || hasKeyRefinement G images A B o p
       else PositiveCertificates.checkUsing G images A B p ||
         fieldRefinements o (fields ++ optionals) A B (slot mapping j) G images p ||
         optionalRefinements o optionals A B (slot mapping j) G ||
@@ -2401,9 +2522,13 @@ theorem checkObservedUsing_eq [DecidableEq ι] (G : NormalGraph ι) (images : In
 def ObservedCovers [DecidableEq ι] (G : NormalGraph ι) (Γ Δ : List (Ty ι))
     (tested : Nat) (o : Observation) (mapping : Mapping) (fields : List (Nat × PropKey) := [])
     (optionals : List (Nat × PropKey) := []) (cells : HeapFacts.Facts := []) : Prop :=
-  (∃ A, Γ[tested]? = some A ∧ ∀ n W v, meaning G A n W v → o.holds v → False) ∨
+  (∃ A, Γ[tested]? = some A ∧ ∀ n W h v, HeapOk (n+1) W h → meaning G A (n+1) W v → o.holds v → False) ∨
   ∀ j B, Δ[j]? = some B → ∃ A, Γ[slot mapping j]? = some A ∧
-    (if slot mapping j = tested then ObservedSub G A B o
+    (if slot mapping j = tested then
+       ObservedSub G A B o ∨
+       (∃ k, o = .tag (.hasKey k) true ∧
+         (FamLe (meaning G (hasKeySlice G (tagSlice G A (.hasKey k) true) k)) (meaning G B) ∨
+          promotes G (hasKeySlice G (tagSlice G A (.hasKey k) true) k) B k = true))
      else FamLe (meaning G A) (meaning G B) ∨
        (∃ t q f, o = .tag t q ∧ (slot mapping j, f) ∈ fields ++ optionals ∧
          FamLe (meaning G (fieldSlice G A f t q)) (meaning G B)) ∨
@@ -2424,7 +2549,10 @@ theorem checkObserved_sound [DecidableEq ι] {G : NormalGraph ι} {images : Inst
     | none => simp [ht] at hdead
     | some A =>
       rw [ht] at hdead
-      exact ⟨A, rfl, fun n W v hv ho => impossible_sound (by simpa using hdead) hv ho⟩
+      simp only [Option.any_some, Bool.or_eq_true] at hdead
+      rcases hdead with himp | himpk
+      · exact ⟨A, rfl, fun n W _ v _ hv ho => impossible_sound himp hv ho⟩
+      · exact ⟨A, rfl, fun n W h v hh hv ho => impossibleKey_sound himpk hv hh ho⟩
   right
   intro j B hj
   have hc := h.2 j (List.mem_range.mpr (List.getElem?_eq_some_iff.mp hj).1)
@@ -2438,9 +2566,25 @@ theorem checkObserved_sound [DecidableEq ι] {G : NormalGraph ι} {images : Inst
       refine ⟨A,rfl,?_⟩
       simp only [ha,hp] at hc
       by_cases he : slot mapping j = i
-      · simp only [beq_iff_eq,he,↓reduceIte] at hc
+      · simp only [beq_iff_eq,he,↓reduceIte,Bool.or_eq_true] at hc
         simp only [he,↓reduceIte]
-        exact checkObservedSub_sound hc
+        rcases hc with hc | hk
+        · exact .inl (checkObservedSub_sound hc)
+        · right
+          rw [hasKeyRefinement_eq] at hk
+          cases o with
+          | boolean _ => simp at hk
+          | tag t q =>
+            cases t with
+            | hasKey key =>
+              cases q with
+              | false => simp at hk
+              | true =>
+                simp only [Bool.or_eq_true] at hk
+                rcases hk with hsub | hprom
+                · exact ⟨key, rfl, .inl (PositiveCertificates.acceptedUsing hsub)⟩
+                · exact ⟨key, rfl, .inr hprom⟩
+            | _ => cases q <;> simp at hk
       · simp only [beq_iff_eq,he,↓reduceIte,Bool.or_eq_true] at hc
         simp only [he,↓reduceIte]
         rcases hc with (((hc | hc) | hc) | hc) | hc
@@ -2481,7 +2625,7 @@ theorem ObservedCovers.env [DecidableEq ι] {G : NormalGraph ι} {Γ Δ i o mapp
     (hcells : HeapFacts.Holds cells ρ h) :
     EnvOk G Δ (mapEnv mapping ρ) (n+1) W := by
   rcases hc with ⟨A, ha, himp⟩ | hc
-  · exact (himp _ _ _ (he.2 _ A ha) ho).elim
+  · exact (himp _ _ _ _ hh (he.2 _ A ha) ho).elim
   refine ⟨fun j => he.1 (slot mapping j), ?_⟩
   intro j B hj
   obtain ⟨A,ha,h⟩ := hc j B hj
@@ -2489,7 +2633,22 @@ theorem ObservedCovers.env [DecidableEq ι] {G : NormalGraph ι} {Γ Δ i o mapp
   · simp only [hij,↓reduceIte] at h
     change meaning G B (n+1) W (ρ (slot mapping j))
     rw [hij]
-    exact h (n+1) W _ (by simpa [hij] using he.2 _ A ha) ho
+    rcases h with h | ⟨k, rfl, hsub | hprom⟩
+    · exact h (n+1) W _ (by simpa [hij] using he.2 _ A ha) ho
+    · have hkey : KeyFound k (ρ i) := by
+        intro flds code oid he' hl
+        rcases ho with ho | ho
+        · rw [he'] at ho; simp [tagHolds, hl] at ho
+        · rw [he'] at ho; simp only [protoFree, hl, Option.isSome_none, Bool.false_or] at ho
+          simpa [Option.isSome_iff_ne_none] using ho
+      exact hsub (n+1) W _ (hasKeySlice_sound (tagSlice_sound (by simpa [hij] using he.2 _ A ha) ho) hh hkey)
+    · have hkey : KeyFound k (ρ i) := by
+        intro flds code oid he' hl
+        rcases ho with ho | ho
+        · rw [he'] at ho; simp [tagHolds, hl] at ho
+        · rw [he'] at ho; simp only [protoFree, hl, Option.isSome_none, Bool.false_or] at ho
+          simpa [Option.isSome_iff_ne_none] using ho
+      exact promotes_sound hprom (hasKeySlice_sound (tagSlice_sound (by simpa [hij] using he.2 _ A ha) ho) hh hkey) hkey
   · simp only [hij,↓reduceIte] at h
     rcases h with h | ⟨t, q, f, rfl, hf, hs⟩ | ⟨f, hf, hx, hp⟩ | ⟨t, q, f, rfl, hf, hx, hs⟩ | ⟨fct, hm, hslot, hs⟩
     · exact h (n+1) W _ (he.2 _ A ha)

@@ -252,6 +252,8 @@ slot of `Γ` holds `unknown`, whose tests keep its kinds; none otherwise. -/
 @[nospecialize] def tagRefine (A : Ty Tree) (tag : Tag) (q : Bool) : Compiler (Ty Tree) := do
   let G := SourceTypes.graph (← table)
   if tag == .isArray && q then return arrayRefine G A (← builtinArrayTy)
+  else if let (.hasKey k, true) := (tag, q) then
+    return BranchRefinement.hasKeySlice G (BranchRefinement.tagSlice G A tag q) k
   else return BranchRefinement.tagSlice G A tag q
 
 /-- The atom of a test's answer whose refinement of a field's contract `C` is

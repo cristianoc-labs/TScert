@@ -141,11 +141,19 @@ theorem cellRefinements_reassign (cells : HeapFacts.Facts) (A B : List ι) (j : 
   simp only [cellRefinements_eq, check_fun_reassign]
   rfl
 
+theorem hasKeyRefinement_reassign (A B : List ι) (o : Observation) (p : SubtypeChoices ι) :
+    hasKeyRefinement (reassign G η) (images.reassign η) A B o p =
+      hasKeyRefinement G images A B o p := by
+  cases o with
+  | boolean _ => rfl
+  | tag t q =>
+    cases t <;> cases q <;> simp only [hasKeyRefinement_eq, check_reassign] <;> rfl
+
 theorem checkObserved_reassign (Γ Δ : List (List ι)) (tested : Nat) (o : Observation)
     (m : Mapping) (ps : EdgeEvidence ι) (fields optionals : List (Nat × PropKey)) (cells : HeapFacts.Facts) :
     checkObservedUsing (reassign G η) (images.reassign η) Γ Δ tested o m ps fields optionals cells =
       checkObservedUsing G images Γ Δ tested o m ps fields optionals cells := by
-  simp only [checkObservedUsing_eq, checkObservedSub_reassign, check_fun_reassign,
+  simp only [checkObservedUsing_eq, checkObservedSub_reassign, hasKeyRefinement_reassign, check_fun_reassign,
     fieldRefinements_reassign, optionalRefinements_reassign, presentRefinements_reassign, cellRefinements_reassign]
   rfl
 

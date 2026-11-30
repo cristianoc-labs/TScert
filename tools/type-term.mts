@@ -245,9 +245,9 @@ export type TermScope = {
    * states what its equation says, and Lean decides what lowers. */
   annotation: boolean;
   /** The program's `exactOptionalPropertyTypes` under `strictNullChecks`,
-   * which decides what `-?` makes of an optional field's type. A scope
-   * without it reads `-?` only over a field whose type holds no
-   * `undefined`. */
+   * which decides whether an optional property `f?: T` admits `undefined`
+   * (`f?: T | undefined` when `false`, exact `f?: T` when `true`) and what
+   * `-?` makes of an optional field's type. */
   exactOptional?: boolean;
   /** An external declaration's type-level wildcard being read, a type
    * parameter's constraint: the reading of each `any` in it by its span
@@ -416,7 +416,14 @@ const unwrap = (node: TypeNode): Modifies<{ values: "any"; spines: "grow" }, Typ
 
 /** `x?: T` is `T | undefined` where the parameter is read: `undefined` is the
  * value bound when a call omits that position. */
-export function optionalTerm(type: TypeTerm, span: Span): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+export function optionalTerm(type: TypeTerm, span: Span): Modifies<{}, TypeTerm> {
+  if (type.k === "atom" && type.name === "undefined") return type;
+  if (type.k === "union") {
+    for (let i = 0; i < type.parts.length; i++) {
+      const p = type.parts[i];
+      if (p && p.k === "atom" && p.name === "undefined") return type;
+    }
+  }
   return { k: "union", parts: [type, { k: "atom", name: "undefined", span }], span };
 }
 
@@ -737,6 +744,7 @@ function constructorForms(scope: TermScope, node: ts.ConstructorTypeNode | ts.Co
  * nothing is copied, so a `-` modifier states nothing; over `keyof X`, X's
  * are copied where none is written, and each member's are TypeScript's. */
 export type Mapped = { key: TypeTerm; value: TypeTerm; optional: boolean; readonly: boolean;
+  exact?: boolean;
   members?: readonly MappedMember[]; identity?: Identity; transform?: MappedTransform };
 /** A mapped type whose value is `X[P]`, `P` its key and `X` a type that
  * names no `P`: over `keyof X`, X's own members and indexes (`Readonly`,
@@ -877,6 +885,7 @@ export function mapped(scope: TermScope, node: ts.MappedTypeNode): Modifies<{ va
         return { key, value: { k: "atom", name: "never", span: [node.type.pos, node.type.end] },
           optional: plus(node.questionToken, ts.SyntaxKind.QuestionToken),
           readonly: plus(node.readonlyToken, ts.SyntaxKind.ReadonlyKeyword),
+          ...(scope.exactOptional === undefined ? {} : { exact: scope.exactOptional }),
           transform };
       }
     }
@@ -900,7 +909,8 @@ export function mapped(scope: TermScope, node: ts.MappedTypeNode): Modifies<{ va
   const key = parameter.constraint && scope.keys?.(parameter.constraint);
   return { key: key ?? typeTerm(scope, parameter.constraint, parameter), value: typeTerm(scope, node.type),
     optional: plus(node.questionToken, ts.SyntaxKind.QuestionToken),
-    readonly: plus(node.readonlyToken, ts.SyntaxKind.ReadonlyKeyword) };
+    readonly: plus(node.readonlyToken, ts.SyntaxKind.ReadonlyKeyword),
+    ...(scope.exactOptional === undefined ? {} : { exact: scope.exactOptional }) };
 }
 
 /** A mapped type at a known key, as TypeScript expands it: over string and
@@ -932,13 +942,16 @@ export function expandMapped(m: Mapped, span: Span, fail: (message: string) => n
     collect(m.key);
     if (!keys.length) return emptyObject(span);
     const neverTerm: TypeTerm = { k: "atom", name: "never", span };
-    return { k: "object", fields: keys.map(({ name, key }) => ({
-      name,
-      optional: m.optional,
-      readonly: m.readonly,
-      type: transform.apply(neverTerm, key, span),
-      span,
-    })), stringIndex: null, calls: [], span };
+    return { k: "object", fields: keys.map(({ name, key }) => {
+      const value = transform.apply(neverTerm, key, span);
+      return {
+        name,
+        optional: m.optional,
+        readonly: m.readonly,
+        type: m.optional && m.exact === false ? optionalTerm(value, span) : value,
+        span,
+      };
+    }), stringIndex: null, calls: [], span };
   }
   const keys: TypeTerm[] = [];
   const flatten = (t: TypeTerm): void => {
@@ -978,7 +991,8 @@ export function expandMapped(m: Mapped, span: Span, fail: (message: string) => n
   return { k: "object", fields: names.map(name => {
     const member = m.members ? m.members.find(x => x.name === name)
       ?? fail(`TypeScript resolves the mapped type over \`keyof\` with no member ${name}`) : m;
-    return { name, optional: member.optional, readonly: member.readonly, type: m.value, span };
+    const type = member.optional && m.exact === false ? optionalTerm(m.value, span) : m.value;
+    return { name, optional: member.optional, readonly: member.readonly, type, span };
   }), ...indexes, calls: [], span };
 }
 
@@ -1075,11 +1089,13 @@ function mappedKeyofString(id: Identity, x: Extract<TypeTerm, { k: "object" }>, 
   }
   const fields: Extract<TypeTerm, { k: "object" }>["fields"][number][] = [];
   for (const f of x.fields) {
-    if (typeof f.name !== "string") continue;
-    if (String(Number(f.name)) === f.name)
-      return fail(`rule mapped-keyof-string: the key ${f.name} reads as a number, which \`keyof X & string\` keeps only when it is written as a string`);
+    const name = f.name;
+    if (typeof name !== "string") continue;
+    if (String(Number(name)) === name)
+      return fail(`rule mapped-keyof-string: the key ${name} reads as a number, which \`keyof X & string\` keeps only when it is written as a string`);
     const input = f.optional ? optionalTerm(f.type, span) : f.type;
-    fields.push({ ...f, type: value(input, { k: "literal", name: "string", text: f.name, span }), readonly, optional, span });
+    const resultType = value(input, { k: "literal", name: "string", text: name, span });
+    fields.push({ ...f, type: optional && id.exact === false ? optionalTerm(resultType, span) : resultType, readonly, optional, span });
   }
   if (!fields.length) return emptyObject(span);
   return { k: "object", fields, stringIndex: null, calls: [], span };
@@ -1133,7 +1149,11 @@ function expandIdentity(id: Identity, key: TypeTerm, span: Span, fail: (message:
       return { readonly: readonly(idx.readonly), value, span };
     };
     return { k: "object",
-      fields: keepFields.map(f => ({ ...f, type: mapField(f), readonly: readonly(f.readonly), optional: optional(f.optional), span })),
+      fields: keepFields.map(f => {
+        const opt = optional(f.optional);
+        const mappedType = mapField(f);
+        return { ...f, type: opt && id.exact === false ? optionalTerm(mappedType, span) : mappedType, readonly: readonly(f.readonly), optional: opt, span };
+      }),
       stringIndex: x.stringIndex && mapIndex(x.stringIndex, "string"),
       ...(keepNumberIndex ? { numberIndex: mapIndex(keepNumberIndex, "number") } : {}),
       ...(keepSymbolIndex ? { symbolIndex: mapIndex(keepSymbolIndex, "symbol") } : {}),
@@ -1157,7 +1177,11 @@ function expandIdentity(id: Identity, key: TypeTerm, span: Span, fail: (message:
     if (!x.fields.length && !x.stringIndex && !x.numberIndex && !x.symbolIndex) return emptyObject(span);
     const values = x.fields.map(value);
     if (!settled(values)) return deferredIdentity(id, key, span);
-    return { ...x, fields: x.fields.map((f, i) => ({ ...f, type: values[i] ?? f.type, readonly: readonly(f.readonly), optional: optional(f.optional) })),
+    return { ...x, fields: x.fields.map((f, i) => {
+      const opt = optional(f.optional);
+      const t = values[i] ?? f.type;
+      return { ...f, type: opt && id.exact === false ? optionalTerm(t, span) : t, readonly: readonly(f.readonly), optional: opt };
+    }),
       stringIndex: x.stringIndex && { ...x.stringIndex, readonly: readonly(x.stringIndex.readonly) },
       ...(x.numberIndex ? { numberIndex: { ...x.numberIndex, readonly: readonly(x.numberIndex.readonly) } } : {}),
       ...(x.symbolIndex ? { symbolIndex: { ...x.symbolIndex, readonly: readonly(x.symbolIndex.readonly) } } : {}), span };
@@ -1176,7 +1200,11 @@ function expandIdentity(id: Identity, key: TypeTerm, span: Span, fail: (message:
   const fields = names.map(n => x.fields.find(f => f.name === n) ?? fail(`a mapped type's value names its key, and the record has no field ${String(n)}`));
   const values = fields.map(value);
   if (!settled(values)) return deferredIdentity(id, key, span);
-  return { k: "object", fields: fields.map((f, i) => ({ ...f, type: values[i] ?? f.type, readonly: readonly(f.readonly), optional: optional(f.optional), span })),
+  return { k: "object", fields: fields.map((f, i) => {
+    const opt = optional(f.optional);
+    const t = values[i] ?? f.type;
+    return { ...f, type: opt && id.exact === false ? optionalTerm(t, span) : t, readonly: readonly(f.readonly), optional: opt, span };
+  }),
     stringIndex: null, calls: [], span };
 }
 
@@ -1864,8 +1892,10 @@ export function members(scope: TermScope, list: readonly TypeElement[], at: Node
       if (!readonlyOnly(member.modifiers) || !member.type)
         scope.fail(member, message);
       const name = named(member, message);
+      const declared = typeTerm(scope, member.type, member);
       const field = { name, optional, readonly: isReadonly(member.modifiers),
-        type: typeTerm(scope, member.type, member), span: memberSpan };
+        type: optional && scope.exactOptional === false ? optionalTerm(declared, memberSpan) : declared,
+        span: memberSpan };
       fields.push(field);
       properties.add(field);
       // A `@stable` member holds one value for its object's life
@@ -1936,8 +1966,9 @@ export function members(scope: TermScope, list: readonly TypeElement[], at: Node
       const optional = member.postfixToken?.kind === ts.SyntaxKind.QuestionToken;
       if (optional && forms.some(m => m.receiver))
         scope.fail(member, "an optional method with a `this` parameter is outside the fragment: an optional method is an optional field, whose function takes its declaration as receiver");
+      const fnType = oneTerm(forms.map(m => ({ ...m, receiver: hostReceiver(m, memberSpan) })), memberSpan);
       fields.push({ name, optional, readonly: false,
-        type: oneTerm(forms.map(m => ({ ...m, receiver: hostReceiver(m, memberSpan) })), memberSpan),
+        type: optional && scope.exactOptional === false ? optionalTerm(fnType, memberSpan) : fnType,
         span: memberSpan });
     } else if (ts.isCallSignatureDeclaration(member)) {
       if (member.typeParameters?.length || !member.type)

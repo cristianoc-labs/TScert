@@ -3202,10 +3202,12 @@ re-reads across effectful calls:
   `dev/paper-annotations.mts`, `tests/single-pass-controls.mts`):** `Region`,
   `IndexFact`, `LinearFactOf`, `Formula`, `OperationPost`, `Literal`,
   `Witness`, `WitnessSeq`, `StepVar`, `BodyTarget`, `BodyFormula`, and
-  `BodyVariable` declare competing `?: never` fields and narrow with
-  `!== undefined` (avoiding `Array.prototype` key `in` checks on `"length"`
-  and `"every"`, and leaving `f.length` as the fallback arm in
-  `indexFactPositions` and `indexFactText`).
+  `BodyVariable` declare competing `?: never` fields; `tools/tsconfig.json`
+  enables `exactOptionalPropertyTypes: true` so `regionPosition` narrows
+  `Region` directly with `"k" in r` (`BranchRefinement.hasKeySlice`), while
+  `IndexFact` readers narrow with `!== undefined` (avoiding `Array.prototype`
+  key `in` checks on `"length"` and `"every"`, and leaving `f.length` as the
+  fallback arm in `indexFactPositions` and `indexFactText`).
 - **Stated footprints and local captures across tag, type-term, and fragment
   modules (`tools/bound-annotations.mts`, `tools/type-term.mts`,
   `tools/claim-text.mts`, `tools/library-types.mts`,

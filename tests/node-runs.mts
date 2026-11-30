@@ -3707,4 +3707,13 @@ for (const [file, call] of [
     [1, "ok"], "class-generic-method-nullable: constructs nullable-field class and calls generic method");
   assert.equal(runExample(negative("invalid-class-generic-method-nullable"), "broken()"),
     null, "invalid-class-generic-method-nullable: aliasing through generic method clears current to null at number");
+  assert.deepEqual(runPlain(ofKind("in-optional-never-exact-optional", ["positive"]),
+    '[regionPosition("all"), regionPosition({ cls: { value: true } }), regionPosition({ field: { x: 2 } }), regionPosition({ fields: { x: 3 } })]'),
+    [null, null, 2, 3], "in-optional-never-exact-optional: in-narrowing on exact optional-never union");
+  assert.equal(runExample(negative("invalid-in-optional-never"),
+    "getField({ fields: { x: 1 }, field: undefined })"),
+    undefined, "invalid-in-optional-never: in-check passes on field: undefined and returns undefined at { readonly x: number }");
+  assert.deepEqual(runPlain(ofKind("optional-field-undefined-inexact", ["positive"]),
+    "[make().x === undefined, regionPosition({ fields: { x: 1 }, field: undefined }), regionPosition({ field: { x: 4 } })]"),
+    [true, 1, 4], "optional-field-undefined-inexact: undefined in optional field and !== undefined narrowing under inexact optionals");
 }

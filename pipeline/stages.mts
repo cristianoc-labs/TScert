@@ -82,7 +82,7 @@ export type AttemptRecord = {
 export class Recorder {
   readonly records: AttemptRecord[] = [];
   private readonly file: string | null;
-  private readonly progress?: (message: string, unitFinished: boolean) => void;
+  private readonly progress: ((message: string, unitFinished: boolean) => void) | undefined;
   constructor(file: string | null, progress?: (message: string, unitFinished: boolean) => void) {
     this.file = file;
     this.progress = progress;

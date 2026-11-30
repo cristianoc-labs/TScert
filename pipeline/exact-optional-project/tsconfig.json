@@ -9,5 +9,11 @@
     "lib": ["es2022"],
     "types": []
   },
-  "include": ["../examples/*exact-optional*.ts"]
+  "include": [
+    "../examples/*exact-optional*.ts",
+    "../examples/optional-field-present.ts",
+    "../examples/optional-field-undefined-refused.ts",
+    "../examples/optional-key-present.ts",
+    "../examples/invalid-class-optional-field.ts"
+  ]
 }

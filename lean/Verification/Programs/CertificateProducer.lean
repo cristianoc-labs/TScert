@@ -1530,7 +1530,7 @@ observation comes from graph dispatch, never from supplied point annotations. -/
   if let some (tested, o) := observed then
     if Γ[tested]?.isNone then failure
     -- An observation the tested type rules out: the edge is never taken.
-    if (Γ[tested]?).any (BranchRefinement.impossible G · o) then
+    if (Γ[tested]?).any (fun A => BranchRefinement.impossible G A o || BranchRefinement.impossibleKey G A o) then
       return List.replicate c.context.length {}
   if let some slots := target.mapping then
     if slots.length != c.context.length then failure
@@ -1564,7 +1564,13 @@ observation comes from graph dispatch, never from supplied point annotations. -/
             else if BranchRefinement.setSlice G A B t q then some {}
             -- `unknown`: the kinds the test leaves.
             else if BranchRefinement.sourceSlice G A B t q then some {}
-            else none
+            -- A passed `in` test dropping arms with an uninhabited optional field at `k`.
+            else match t, q with
+            | .hasKey k, true =>
+              let S := BranchRefinement.hasKeySlice G (BranchRefinement.tagSlice G A (.hasKey k) true) k
+              (subtypeUsing G images S B).orElse fun _ =>
+                if BranchRefinement.promotes G S B k then some {} else none
+            | _, _ => none
       else ((subtypeUsing G images A B).orElse (fun _ => match o with
         -- An object the tested value was read from keeps the labels whose
         -- field admits the observation.

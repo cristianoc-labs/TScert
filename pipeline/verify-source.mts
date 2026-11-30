@@ -581,7 +581,8 @@ function readRequest(value: unknown): Request {
   const omitted = strings(field(given, "omitted")), select = field(given, "select");
   if (!omitted || !(select === null || strings(select))) throw Error("not a request");
   const units: UnitSelection = { omitted, select: select === null ? null : strings(select) };
-  return { artifacts: value.artifacts, source: value.source, project, typescriptErrors: value.typescriptErrors, subtypeRounds,
+  return { artifacts: value.artifacts, source: value.source, ...(project !== undefined ? { project } : {}),
+    typescriptErrors: value.typescriptErrors, ...(subtypeRounds !== undefined ? { subtypeRounds } : {}),
     retainArtifacts: value.retainArtifacts, units, progress: field(value, "progress") === true };
 }
 const checkRequest = (r: Request): Outcome =>
@@ -733,8 +734,9 @@ export function checkApart(source: string, project?: string, typescriptErrors: b
   runRoot();
   requireDiskSpace();
   return new Promise<Outcome>((done, fail) => {
-    queue.push({ request: { source, project, typescriptErrors, subtypeRounds, retainArtifacts, units, progress: progress !== undefined },
-      done, fail, progress });
+    queue.push({ request: { source, ...(project !== undefined ? { project } : {}), typescriptErrors,
+      ...(subtypeRounds !== undefined ? { subtypeRounds } : {}), retainArtifacts, units, progress: progress !== undefined },
+      done, fail, ...(progress !== undefined ? { progress } : {}) });
     dispatch();
   }).then(result => ownedRun(result, retainArtifacts));
 }
