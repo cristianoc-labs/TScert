@@ -24,7 +24,8 @@ import { fileURLToPath } from "node:url";
 import type { Json, JsonObject } from "./calculus.mts";
 import { fieldOf, ioFailure, ioFailureOf } from "./thrown.mts";
 import { loadObserved, resolutionConditions, resolveWithNode } from "./module-hooks.mts";
-import { pathToFileHref, resolveHref } from "./url-strings.mts";
+import { pathToFileHref, resolveHref, moduleLocation } from "./url-strings.mts";
+export { moduleLocation };
 
 /** `run`, its failure an `IoFailure` of `operation` at `path`. */
 function io<T>(operation: string, path: string, run: () => T): T {
@@ -59,7 +60,10 @@ const byBytes = (a: string, b: string): number =>
  * links followed. */
 export type Operation = "read" | "kind" | "real" | "dirents" | "entries" | "input";
 const operations: readonly Operation[] = ["read", "kind", "real", "dirents", "entries", "input"];
-export const isOperation = (value: unknown): value is Operation => operations.some((o) => o === value);
+export function isOperation(value: unknown): value is Operation {
+  return value === "read" || value === "kind" || value === "real" ||
+    value === "dirents" || value === "entries" || value === "input";
+}
 
 /** An observation: its operation, the absolute path and the answer, null
  * where the path names nothing. */
@@ -834,11 +838,6 @@ function observeResolution(specifier: string, parent: string): boolean {
  * `filename`), checked to be a string (SOURCE-CONTRACTS.md, "Module
  * metadata"): `dirname` and `filename` are absent for a module not loaded
  * from a `file:` URL, and `url` is whatever the module's wrapper held. */
-export function moduleLocation(value: unknown): string {
-  if (typeof value !== "string") throw Error("import.meta holds no string location for this module");
-  return value;
-}
-
 /** The URL Node's own ES module resolver resolves `specifier` to from the
  * module at `parent`, under the conditions it enables in this process: a
  * file URL with no query or fragment, else `null`, as where Node throws.

@@ -9,8 +9,9 @@ import { fileURLToPath } from "node:url";
 import { join, relative, resolve, sep } from "node:path";
 import type { FamilyDescription, GuardEntry, GuardTable } from "./host-families.mts";
 import { guardClosure } from "./guard-closure.mts";
-import { compilerApiFamily, hostEnumModules } from "./compiler-api.mts";
+import { compilerApiFamily } from "./compiler-api.mts";
 import * as ts from "typescript/unstable/ast";
+import * as sync from "typescript/unstable/sync";
 import type { Node } from "typescript/unstable/ast";
 import { openFrontEndCompiler, releaseCompiler } from "./compiler-channel.mts";
 import { toolFailureOf } from "./thrown.mts";
@@ -20,6 +21,14 @@ import { findPackage, listDirectory, loadModule, manifestMember, moduleLocation,
   runtimeConditions, type Remembered } from "./files.mts";
 import { stringOfJson, type Json } from "./calculus.mts";
 export { nodeResolve, runtimeConditions } from "./files.mts";
+
+/** The entry points whose enum exports C1 compares with the audited objects,
+ * each with its exports by name. Binding recognition resolves imports to
+ * these modules through Node. */
+const hostEnumModules: readonly { specifier: string; namespace: ReadonlyMap<string, unknown> }[] = [
+  { specifier: "typescript/unstable/ast", namespace: new Map(Object.entries(ts)) },
+  { specifier: "typescript/unstable/sync", namespace: new Map(Object.entries(sync)) },
+];
 
 /** The reviewed family descriptions the front end activates: each a
  * description of the trusted host contracts, contributed by the contract

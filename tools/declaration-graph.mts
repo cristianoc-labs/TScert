@@ -6775,32 +6775,514 @@ function privateDataViewBuffer(checker: Checker, made: ts.NewExpression,
   return admitted ? firstArg : null;
 }
 
-function selectGlobal(checker: Checker, uses: readonly Identifier[], context: SelectionContext):
-    { definition: TypeDefinition; construct?: never; constant?: never } |
-    { construct: { declaration: DeclarationIdentity; typeParams: ValueRoot["typeParams"]; type: TypeTerm }; constant?: never } |
-    { constant: { declaration: DeclarationIdentity; type: TypeTerm }; definition?: never; construct?: never } |
-    null {
+type SelectedGlobalResult =
+  | { definition: TypeDefinition; construct?: never; constant?: never }
+  | { construct: { declaration: DeclarationIdentity; typeParams: ValueRoot["typeParams"]; type: TypeTerm }; constant?: never }
+  | { constant: { declaration: DeclarationIdentity; type: TypeTerm }; definition?: never; construct?: never }
+  | null;
+
+type ReviewedGlobalForms = { entry: GlobalEntry; forms?: Stated[] };
+type ReviewedGlobalSingle = { entry: GlobalEntry; stated?: Stated };
+type GlobalConstructForm = { binders: string[]; type: TypeTerm };
+
+function globalSpanOf(node: Node): Span {
+  return [node.getStart(node.getSourceFile()), node.end];
+}
+
+function reviewedGlobalForms(context: SelectionContext, name: string, member: string | undefined,
+    node: Node, what: string): ReviewedGlobalForms {
+  const text = node.getText(node.getSourceFile()).trim();
+  const entry = globalEntry(context.overlay, name, member, signature => signature === text,
+    declarationOrigin(node.getSourceFile(), context.libraryFile));
+  if (!entry) throw Error(`${what} is not in the reviewed overlay of library globals: ${text}`);
+  for (const definition of entry.definitions ?? []) context.define(definition);
+  const written = entry.stated;
+  const listed = entry.forms;
+  const stated = typeof written === "function" ? written(context.library, context.view) : written;
+  const several = typeof listed === "function" ? listed(context.library, context.view) : listed;
+  if (stated !== undefined && several !== undefined) throw Error(`${what} states a signature beside its forms`);
+  const forms = several ?? (stated === undefined ? undefined : [stated]);
+  if (forms === undefined) return { entry };
+  const [first] = forms;
+  if (!first) throw Error(`${what} states an empty list of forms`);
+  const firstBinders = JSON.stringify(first.binders);
+  for (const f of forms) {
+    if (JSON.stringify(f.binders) !== firstBinders)
+      throw Error(`${what} states forms under different binders`);
+  }
+  return { entry, forms };
+}
+
+function reviewedGlobalEntry(context: SelectionContext, name: string, member: string | undefined,
+    node: Node, what: string): ReviewedGlobalSingle {
+  const { entry, forms } = reviewedGlobalForms(context, name, member, node, what);
+  if (forms && forms.length > 1) throw Error(`${what} states several forms, read only as construct signatures`);
+  const firstForm = forms?.[0];
+  if (firstForm) return { entry, stated: firstForm };
+  return { entry };
+}
+
+function selectConstructedGlobal(checker: Checker, name: string, declaration: ts.VariableDeclaration,
+    constructed: GlobalEntry, uses: readonly Identifier[], context: SelectionContext): SelectedGlobalResult {
+  const constructedStated = constructed.stated;
+  const constructedForms = constructed.forms;
+  const written = typeof constructedStated === "function" ? constructedStated(context.library, context.view) : constructedStated;
+  const listed = typeof constructedForms === "function" ? constructedForms(context.library, context.view) : constructedForms;
+  if (written !== undefined && listed !== undefined) throw Error(`new ${name}(…) states a signature beside its forms`);
+  const forms = listed ?? (written === undefined ? [] : [written]);
+  if (!forms.length || forms.some(f => f.binders.length || f.rest))
+    throw Error(`new ${name}(…) is reviewed with no construct form`);
+  let most = 0;
+  for (const f of forms) if (f.params.length > most) most = f.params.length;
+  for (const definition of constructed.definitions ?? []) context.define(definition);
+  for (const use of uses) {
+    const parent = use.parent;
+    const typeOfIntrinsic = constructed.typeOf;
+    if (ts.isTypeOfExpression(parent) && typeOfIntrinsic !== undefined) {
+      context.intrinsic(globalSpanOf(parent), typeOfIntrinsic);
+      continue;
+    }
+    if (!ts.isNewExpression(parent) || parent.expression !== use)
+      throw Error(`the global ${name} is only constructed`);
+    if ((parent.arguments?.length ?? 0) > most || parent.arguments?.some(ts.isSpreadElement))
+      throw Error(`new ${name}(…) is read with at most ${most} argument(s)`);
+    const serialized = constructed.serialized;
+    const read = serialized === undefined ? null : hrefRead(parent);
+    if (read && serialized !== undefined) context.intrinsic(globalSpanOf(read), serialized);
+    const privateView = constructed.privateView;
+    const privateBuf = privateView === undefined ? null : privateDataViewBuffer(checker, parent, context.libraryFile);
+    if (privateBuf && privateView !== undefined) {
+      context.intrinsic(globalSpanOf(privateBuf), privateView.buffer);
+      context.intrinsic(globalSpanOf(parent), privateView.view);
+      context.define(typeDefinitions.privateArrayBuffer);
+      context.define(typeDefinitions.privateDataView);
+    }
+  }
+  const source = declaration.getSourceFile();
+  const span: Span = [declaration.getStart(source), declaration.end];
+  // Each form a construct signature, at its own effect where it states one;
+  // several are the meet of their signatures, a construction selecting one.
+  const types: TypeTerm[] = [];
+  for (const f of forms) {
+    types.push({ k: "constructor", effect: f.effect ?? constructed.effect ?? ordinaryEffect,
+      params: f.params, rest: null, result: f.result, span });
+  }
+  const [one] = types;
+  return { construct: { declaration: { module: context.identityOf(source), name, span }, typeParams: [],
+    type: one !== undefined && types.length === 1 ? one : { k: "intersection", parts: types, span } } };
+}
+
+function selectConstantGlobal(name: string, declaration: ts.VariableDeclaration,
+    constructed: GlobalEntry, uses: readonly Identifier[], context: SelectionContext): SelectedGlobalResult {
+  const constantStated = constructed.stated;
+  const written = typeof constantStated === "function" ? constantStated(context.library, context.view) : constantStated;
+  if (!written || written.binders.length || written.params.length || written.rest || constructed.forms)
+    throw Error(`the constant ${name} is reviewed with no one stated type`);
+  for (const definition of constructed.definitions ?? []) context.define(definition);
+  const typeOfIntrinsic = constructed.typeOf;
+  for (const use of uses) {
+    if (isWritten(use)) throw Error(`the global ${name} is written, which the module may not do`);
+    // `typeof X` of a global some hosts do not define
+    // (`GlobalEntry.typeOf`): a call of its intrinsic.
+    if (ts.isTypeOfExpression(use.parent) && typeOfIntrinsic !== undefined)
+      context.intrinsic(globalSpanOf(use.parent), typeOfIntrinsic);
+  }
+  const source = declaration.getSourceFile();
+  return { constant: { declaration: { module: context.identityOf(source), name,
+    span: [declaration.getStart(source), declaration.end] }, type: written.result } };
+}
+
+function resolvedSignatureAmong<T extends Node>(checker: Checker,
+    call: ts.CallExpression | ts.NewExpression, candidates: readonly T[]): T | undefined {
+  const resolved = checker.getResolvedSignature(call)?.declaration?.resolve();
+  if (!resolved) return undefined;
+  const resolvedFile = resolved.getSourceFile().fileName;
+  for (const m of candidates) {
+    if (m.pos === resolved.pos && m.end === resolved.end && m.getSourceFile().fileName === resolvedFile)
+      return m;
+  }
+  return undefined;
+}
+
+function selectGlobalSignatureForms(signature: ts.MethodSignatureDeclaration | ts.CallSignatureDeclaration,
+    key: string, what: string, entry: Pick<GlobalEntry, "admit" | "effect"> | undefined,
+    context: SelectionContext, scopeOf: (member: Node, what: string) => TermScope): FunctionTerm[] {
+  if (signature.typeParameters?.length || (ts.isMethodSignatureDeclaration(signature) &&
+      (signature.postfixToken || signature.modifiers?.length)))
+    throw Error(`${what} is generic, optional or modified`);
+  context.clean(signature, `${context.identityOf(signature.getSourceFile())}#${key}`);
+  const at = globalSpanOf(signature);
+  // `this` as the result is the host: the variable, at this definition.
+  const self: TypeTerm = { k: "self", span: at };
+  const given = signature.type?.kind === ts.SyntaxKind.ThisType ? self : undefined;
+  const raw = signatures(scopeOf(signature, what), signature.parameters, signature.type, signature, at, false, given);
+  const read: FunctionTerm[] = [];
+  for (const form of raw) read.push({ ...form, effect: entry?.effect ?? form.effect });
+  const admit = entry?.admit;
+  if (!admit) return read;
+  let index = -1;
+  for (let i = 0; i < signature.parameters.length; i++) {
+    const p = signature.parameters[i];
+    if (p && ts.isIdentifier(p.name) && p.name.text === admit.parameter) { index = i; break; }
+  }
+  const parameter = signature.parameters[index];
+  if (!parameter || parameter.dotDotDotToken) throw Error(`${what} has no parameter ${admit.parameter}`);
+  const stated: TypeTerm[] = [];
+  for (const atom of admit.safe) stated.push({ k: "atom", name: atom, span: at });
+  if (parameter.questionToken && !admit.safe.includes("undefined"))
+    stated.push({ k: "atom", name: "undefined", span: at });
+  const [only] = stated;
+  const type: TypeTerm = stated.length === 1 && only ? only : { k: "union", parts: stated, span: at };
+  const out: FunctionTerm[] = [];
+  for (const form of read) {
+    const params: TypeTerm[] = [];
+    for (let i = 0; i < form.params.length; i++) {
+      const p = form.params[i];
+      if (p !== undefined) params.push(i === index ? type : p);
+    }
+    out.push({ ...form, params });
+  }
+  return out;
+}
+
+function selectGlobalFields(checker: Checker, name: string, first: Identifier,
+    type: Type, keys: Map<string, ts.PropertyAccessExpression[]>,
+    context: SelectionContext, scopeOf: (member: Node, what: string) => TermScope):
+    Extract<TypeTerm, { k: "object" }>["fields"] {
+  const fields: Extract<TypeTerm, { k: "object" }>["fields"] = [];
+  for (const [key, accesses] of keys) {
+    const what = `${name}.${key}`;
+    const rawDecls = checker.getPropertyOfType(type, key)?.declarations ?? [];
+    const nodes: (Node | undefined)[] = [];
+    const methods: ts.MethodSignatureDeclaration[] = [];
+    for (const d of rawDecls) {
+      const r = d.resolve();
+      nodes.push(r);
+      if (r && ts.isMethodSignatureDeclaration(r)) methods.push(r);
+    }
+    const [property] = nodes;
+    if (methods.length && methods.length === nodes.length) {
+      const chosen = new Map<ts.MethodSignatureDeclaration, ts.CallExpression[]>();
+      for (const access of accesses) {
+        const call = access.parent;
+        // `X.m\`…\`` where the overlay reads the member only as a template
+        // tag (`GlobalEntry.templateTag`): the tagged template is reported,
+        // and the member joins no value for it.
+        if (ts.isTaggedTemplateExpression(call) && call.tag === access) {
+          const [declared, ...others] = methods;
+          if (!declared || others.length || reviewedGlobalForms(context, name, key, declared, what).entry.templateTag !== "raw" ||
+              call.typeArguments?.length || call.questionDotToken)
+            throw Error(`${what} is not read as a template tag`);
+          context.rawTemplate(globalSpanOf(call));
+          continue;
+        }
+        if (!ts.isCallExpression(call) || call.expression !== access || call.questionDotToken)
+          throw Error(`the method ${what} is only called, on its host`);
+        const overload = resolvedSignatureAmong(checker, call, methods);
+        if (!overload) throw Error(`TypeScript resolves the call of ${what} to no overload it declares`);
+        // `X.m(…)?.value` read only as a string (`GlobalEntry.ownString`):
+        // a call of the intrinsic with the call's arguments, the member
+        // joining no value for it.
+        const ownString = reviewedGlobalForms(context, name, key, overload, what).entry.ownString;
+        const read = ownString !== undefined && !call.arguments.some(ts.isSpreadElement) ? ownStringRead(checker, call) : null;
+        if (read && ownString !== undefined) {
+          context.intrinsic(globalSpanOf(read), ownString);
+          continue;
+        }
+        const prev = chosen.get(overload);
+        if (prev) prev.push(call);
+        else chosen.set(overload, [call]);
+      }
+      const selected: (FunctionTerm | Extract<TypeTerm, { k: "scheme" }>)[] = [];
+      for (const [overload, methodCalls] of chosen) {
+        const { entry, forms: stated } = reviewedGlobalForms(context, name, key, overload, what);
+        if (entry.prototypeTest) throw Error(`${what} is read only compared with ${name}.prototype`);
+        if (entry.templateTag) throw Error(`${what} is read only as a template tag`);
+        // A test of the calculus: each call is reported, and the member
+        // joins no value.
+        const entryTest = entry.test;
+        if (entryTest) {
+          for (const call of methodCalls) {
+            const [argument, ...more] = call.arguments;
+            if (!argument || more.length || ts.isSpreadElement(argument) || call.typeArguments?.length)
+              throw Error(`${what} is a test of one argument`);
+            context.test(globalSpanOf(call), entryTest);
+          }
+          continue;
+        }
+        // `Object.freeze` of a fresh object literal of named fields, a call
+        // of `%Freeze:K%` (`freezeIntrinsic`), `K` the fields' names: no
+        // other reference to the literal exists. Any other argument is
+        // refused.
+        if (entry.freezes) {
+          for (const call of methodCalls) {
+            const [argument, ...more] = call.arguments;
+            let literal: Node | undefined = argument;
+            while (literal && ts.isParenthesizedExpression(literal)) literal = literal.expression;
+            if (!literal || more.length || !ts.isObjectLiteralExpression(literal))
+              throw Error(`${what} is admitted of one object literal only, which no other reference holds`);
+            const litKeys: string[] = [];
+            for (const member of literal.properties) {
+              const named = ts.isPropertyAssignment(member) ? member.name : ts.isShorthandPropertyAssignment(member) &&
+                !member.objectAssignmentInitializer ? member.name : undefined;
+              const k = named && (ts.isIdentifier(named) || ts.isStringLiteral(named)) ? named.text : undefined;
+              if (k === undefined || k === "__proto__" || litKeys.includes(k))
+                throw Error(`${what} is admitted of a literal of named fields only: no method, accessor, spread, ` +
+                  "computed key or `__proto__`");
+              litKeys.push(k);
+            }
+            context.intrinsic(globalSpanOf(call), freezeName(litKeys));
+          }
+          continue;
+        }
+        // A call of an intrinsic stating the same step: each call is
+        // reported, with its arguments as written, and the member joins no
+        // value. Explicit type arguments are TypeScript's instance of the
+        // declaration; the intrinsic's is proposed and checked on its own.
+        const entryIntrinsic = entry.intrinsic;
+        if (entryIntrinsic) {
+          for (const call of methodCalls) {
+            if (call.arguments.some(ts.isSpreadElement))
+              throw Error(`${what} is read as an intrinsic, called without spreads`);
+            context.intrinsic(globalSpanOf(call), entryIntrinsic);
+          }
+          continue;
+        }
+        // Signatures the overlay states instead of the declared one: each
+        // one's parameters bound the arguments, as for a construct. Several
+        // are overloads of the one declaration, each the host's steps at the
+        // arguments it states (`Array.from` of an array and of a string).
+        if (stated) {
+          for (const call of methodCalls) for (const form of stated) boundedArguments(call, form, what);
+          const at = globalSpanOf(overload);
+          const sigs: FunctionTerm[] = [];
+          for (const form of stated) {
+            sigs.push({ k: "function", effect: form.effect ?? entry.effect ?? ordinaryEffect,
+              receiver: { k: "self", span: at }, params: form.params, rest: form.rest ?? null, result: form.result, span: at });
+          }
+          // A generic statement is a scheme over its binders, which every
+          // form names alike, as a generic interface method is.
+          const binders = stated[0]?.binders ?? [];
+          if (!binders.length) {
+            for (const sig of sigs) selected.push(sig);
+          } else {
+            const schemeSigs: Extract<TypeTerm, { k: "scheme" }>["signatures"] = [];
+            for (const sig of sigs) schemeSigs.push(sig);
+            const schemeBinders: Extract<TypeTerm, { k: "scheme" }>["binders"] = [];
+            for (const bName of binders) schemeBinders.push({ name: bName, bound: null, resolution: null, default: null, span: at });
+            const scheme: Extract<TypeTerm, { k: "scheme" }> = { k: "scheme", signatures: schemeSigs, span: at, binders: schemeBinders };
+            selected.push(scheme);
+          }
+          continue;
+        }
+        for (const form of selectGlobalSignatureForms(overload, key, what, entry, context, scopeOf)) {
+          if (form.receiver) throw Error(`the method ${what} states its receiver`);
+          selected.push({ ...form, receiver: { k: "self", span: form.span } satisfies TypeTerm });
+        }
+      }
+      if (!selected.length) continue;
+      const span = globalSpanOf(accesses[0] ?? first);
+      // A reviewed method is readonly: neither the global nor a value its
+      // methods return as the receiver (`process.on(…)`) admits replacing it.
+      // Its overloads, generic ones among them, are one term.
+      fields.push({ name: key, optional: false, readonly: true, span, type: overloadTerm(selected, span, what) });
+    } else if (nodes.length === 1 && property && ts.isPropertySignatureDeclaration(property) && property.type &&
+        !property.modifiers?.some(m => m.kind !== ts.SyntaxKind.ReadonlyKeyword)) {
+      const { stated: entryStated } = reviewedGlobalEntry(context, name, key, property, what);
+      context.clean(property, `${context.identityOf(property.getSourceFile())}#${key}`);
+      // A member read at a stated contract is a readonly view: no write of
+      // it is admitted.
+      fields.push({ name: key, optional: property.postfixToken?.kind === ts.SyntaxKind.QuestionToken,
+        readonly: !!entryStated || property.modifiers?.some(m => m.kind === ts.SyntaxKind.ReadonlyKeyword) === true,
+        type: entryStated ? entryStated.result : typeTerm(scopeOf(property, what), property.type, property),
+        span: globalSpanOf(property) });
+    } else throw Error(`${what} is not one property signature or method signatures`);
+  }
+  return fields;
+}
+
+function selectGlobalCalls(checker: Checker, name: string, parts: readonly TypeDeclaration[],
+    calls: readonly ts.CallExpression[], valueUses: readonly Identifier[],
+    context: SelectionContext, scopeOf: (member: Node, what: string) => TermScope):
+    { callForms: FunctionTerm[]; calledConstructs: GlobalConstructForm[] } {
+  // The call signatures the client's calls of the global resolve to, each
+  // once, with the calls that chose it.
+  const declared: ts.CallSignatureDeclaration[] = [];
+  for (const part of parts) {
+    if (!ts.isInterfaceDeclaration(part)) continue;
+    for (const m of part.members) if (ts.isCallSignatureDeclaration(m)) declared.push(m);
+  }
+  const chosen = new Map<ts.CallSignatureDeclaration, ts.CallExpression[]>();
+  for (const call of calls) {
+    const signature = resolvedSignatureAmong(checker, call, declared);
+    if (!signature) throw Error(`TypeScript resolves the call of ${name} to no call signature it declares`);
+    const prev = chosen.get(signature);
+    if (prev) prev.push(call);
+    else chosen.set(signature, [call]);
+  }
+  // A value is every call signature: whoever receives it may call any. A
+  // standard library global is read as one only where the overlay states
+  // each for it (`value`).
+  if (valueUses.length) {
+    if (!declared.length) throw Error(`${name} is read as a value, which declares no call signature`);
+    for (const signature of declared) {
+      if (!reviewedGlobalEntry(context, name, undefined, signature, `${name} as a value`).entry.value)
+        throw Error(`${name} is read as a value only where the overlay states its call signatures for one`);
+      if (!chosen.has(signature)) chosen.set(signature, []);
+    }
+  }
+  const what = `${name}(…)`;
+  // A call the overlay reads as the global's construct, `Error(m)`: each is
+  // reported, and its statement joins the construct signatures.
+  const calledConstructs: GlobalConstructForm[] = [];
+  const callForms: FunctionTerm[] = [];
+  for (const [signature, sigCalls] of chosen) {
+    const { entry, stated: entryStated } = reviewedGlobalEntry(context, name, undefined, signature, what);
+    if (entry.construct) {
+      if (!entryStated) throw Error(`${what} is read as a construct with no statement`);
+      for (const call of sigCalls) {
+        if (call.arguments.length > entryStated.params.length || call.arguments.some(ts.isSpreadElement))
+          throw Error(`${what} is read with at most ${entryStated.params.length} argument(s)`);
+        context.construct(globalSpanOf(call));
+      }
+      const type: Extract<TypeTerm, { k: "constructor" }> = { k: "constructor", effect: entry.effect ?? ordinaryEffect,
+        params: entryStated.params, rest: null, result: entryStated.result, span: globalSpanOf(signature) };
+      calledConstructs.push({ binders: entryStated.binders, type });
+      continue;
+    }
+    // A call signature the overlay states instead of the declared one, as a
+    // member's: its parameters bound the arguments.
+    if (entryStated) {
+      if (entryStated.binders.length) throw Error(`${what} is stated with binders, which a call signature cannot hold`);
+      for (const call of sigCalls) boundedArguments(call, entryStated, what);
+      const at = globalSpanOf(signature);
+      callForms.push({ k: "function", effect: entry.effect ?? ordinaryEffect, receiver: null, params: entryStated.params,
+        rest: entryStated.rest ?? null, result: entryStated.result, span: at });
+      continue;
+    }
+    for (const form of selectGlobalSignatureForms(signature, name, what, entry, context, scopeOf)) {
+      if (form.receiver) throw Error(`${what} states its receiver`);
+      callForms.push(form);
+    }
+  }
+  return { callForms, calledConstructs };
+}
+
+function selectGlobalConstructs(checker: Checker, name: string, parts: readonly TypeDeclaration[],
+    constructs: readonly ts.NewExpression[], calledConstructs: readonly GlobalConstructForm[],
+    context: SelectionContext, scopeOf: (member: Node, what: string) => TermScope): GlobalConstructForm[] {
+  // The construct signatures the client's `new` expressions resolve to, each
+  // read as the overlay states it (`stated`), or, outside the standard
+  // library, as declared. A stated signature's parameters bound the
+  // arguments: the host is stated only at those.
+  const declaredNew: ts.ConstructSignatureDeclaration[] = [];
+  for (const part of parts) {
+    if (!ts.isInterfaceDeclaration(part)) continue;
+    for (const m of part.members) if (ts.isConstructSignatureDeclaration(m)) declaredNew.push(m);
+  }
+  const built = new Map<ts.ConstructSignatureDeclaration, ts.NewExpression[]>();
+  for (const expression of constructs) {
+    const signature = resolvedSignatureAmong(checker, expression, declaredNew);
+    if (!signature) throw Error(`TypeScript resolves \`new ${name}\` to no construct signature it declares`);
+    const prev = built.get(signature);
+    if (prev) prev.push(expression);
+    else built.set(signature, [expression]);
+  }
+  const whatNew = `new ${name}(…)`;
+  const constructForms: GlobalConstructForm[] = [...calledConstructs];
+  for (const [signature, expressions] of built) {
+    const { entry, forms: entryForms } = reviewedGlobalForms(context, name, undefined, signature, whatNew);
+    const span = globalSpanOf(signature);
+    // A construct of an intrinsic stating the same step, `new Promise(e)`:
+    // each is reported, with its arguments as written, and joins no value.
+    const entryIntrinsic = entry.intrinsic;
+    if (entryIntrinsic) {
+      for (const expression of expressions) {
+        if (expression.arguments?.some(ts.isSpreadElement))
+          throw Error(`${whatNew} is read as an intrinsic, constructed without spreads`);
+        context.intrinsic(globalSpanOf(expression), entryIntrinsic);
+      }
+      continue;
+    }
+    // A construct of a length filled at once, `new Array<T>(n).fill(v)`:
+    // the construct is a call of the length check at `n`, and the call of
+    // `fill` a call of the filling intrinsic at it and `v`; both are
+    // reported once every construct is found of that form, and join no
+    // value. Any other construct of this signature is refused.
+    const filled = entry.filled;
+    if (filled) {
+      const reads: { expression: ts.NewExpression; call: ts.CallExpression }[] = [];
+      for (const expression of expressions) {
+        const call = fillCall(checker, expression, context.libraryFile);
+        if (!call || expression.arguments?.length !== 1 || expression.arguments.some(ts.isSpreadElement))
+          throw Error(`${whatNew} of a length makes holes: it is read only as the receiver of the standard ` +
+            "`fill(v)`, of one argument, called directly on it");
+        reads.push({ expression, call });
+      }
+      for (const { expression, call } of reads) {
+        context.intrinsic(globalSpanOf(expression), filled.length);
+        context.intrinsic(globalSpanOf(call), filled.fill);
+      }
+      continue;
+    }
+    if (entryForms) {
+      let most = 0;
+      for (const f of entryForms) if (f.params.length > most) most = f.params.length;
+      for (const expression of expressions)
+        if ((expression.arguments?.length ?? 0) > most || expression.arguments?.some(ts.isSpreadElement))
+          throw Error(`${whatNew} is read with at most ${most} argument(s)`);
+      for (const stated of entryForms) {
+        const type: Extract<TypeTerm, { k: "constructor" }> = { k: "constructor", effect: entry.effect ?? ordinaryEffect,
+          params: stated.params, rest: null, result: stated.result, span };
+        constructForms.push({ binders: stated.binders, type });
+      }
+      continue;
+    }
+    if (signature.typeParameters?.length) throw Error(`${whatNew} is generic`);
+    context.clean(signature, `${context.identityOf(signature.getSourceFile())}#${name}`);
+    for (const form of signatures(scopeOf(signature, whatNew), signature.parameters, signature.type, signature, span, false)) {
+      if (form.receiver) throw Error(`${whatNew} states its receiver`);
+      const type: Extract<TypeTerm, { k: "constructor" }> = { k: "constructor", effect: form.effect, params: form.params,
+        rest: form.rest, result: form.result, span };
+      constructForms.push({ binders: [], type });
+    }
+  }
+  return constructForms;
+}
+
+function selectGlobal(checker: Checker, uses: readonly Identifier[], context: SelectionContext): SelectedGlobalResult {
   const [first] = uses;
   if (!first) throw Error("a global value without a reference");
   const name = first.text;
-  const declarations = (checker.getSymbolAtLocation(first)?.declarations ?? []).map(d => d.resolve());
+  const rawDecls = checker.getSymbolAtLocation(first)?.declarations ?? [];
+  const declarations: (Node | undefined)[] = [];
+  const functions: ts.FunctionDeclaration[] = [];
+  const namespaces: ts.ModuleDeclaration[] = [];
+  const variables: ts.VariableDeclaration[] = [];
+  for (const d of rawDecls) {
+    const r = d.resolve();
+    declarations.push(r);
+    if (r && ts.isFunctionDeclaration(r) && !r.body) functions.push(r);
+    if (r && ts.isModuleDeclaration(r)) namespaces.push(r);
+    if (r && ts.isVariableDeclaration(r) && !!r.type && ts.isIdentifier(r.name)) variables.push(r);
+  }
   // A global declared as a function, `declare function parseInt(…)`, or a
   // function merged with a namespace (`setTimeout` and its `__promisify__`),
   // which is only called: the namespace's members are not read.
-  const functions = declarations.filter((d): d is ts.FunctionDeclaration => !!d && ts.isFunctionDeclaration(d) && !d.body);
-  if (functions.length && declarations.every(d => !!d && (ts.isFunctionDeclaration(d) || ts.isModuleDeclaration(d))))
-    return globalFunction(checker, name, uses, functions, context);
+  if (functions.length && declarations.every(d => !!d && (ts.isFunctionDeclaration(d) || ts.isModuleDeclaration(d)))) {
+    const fn = globalFunction(checker, name, uses, functions, context);
+    return fn ? { definition: fn.definition } : null;
+  }
   // A global declared as a namespace alone, `declare namespace Reflect`.
-  const namespaces = declarations.filter((d): d is ts.ModuleDeclaration => !!d && ts.isModuleDeclaration(d));
-  if (namespaces.length && namespaces.length === declarations.length)
-    return globalNamespace(checker, name, uses, namespaces, context);
-  const variables = declarations.filter((d): d is ts.VariableDeclaration =>
-    !!d && ts.isVariableDeclaration(d) && !!d.type && ts.isIdentifier(d.name));
+  if (namespaces.length && namespaces.length === declarations.length) {
+    const ns = globalNamespace(checker, name, uses, namespaces, context);
+    return ns ? { definition: ns.definition } : null;
+  }
   const [declaration] = variables;
   if (!declaration || declarations.some(d => !d ||
       (!ts.isInterfaceDeclaration(d) && !typesOnly(d) && !variables.some(v => v === d))))
     throw Error(`the global ${name} is not an annotated variable`);
-  const where = (node: Node, key: string) => `${context.identityOf(node.getSourceFile())}#${key}`;
+  const where = (node: Node, key: string): string => `${context.identityOf(node.getSourceFile())}#${key}`;
   for (const variable of variables) context.clean(variable, where(variable, name));
   // Every declaration of the variable comes from an origin its entries
   // admit: one from elsewhere states a value no entry reviews.
@@ -6810,106 +7292,16 @@ function selectGlobal(checker: Checker, uses: readonly Identifier[], context: Se
     if (!admitted.has(origin))
       throw Error(`the global ${name} is declared in ${context.identityOf(variable.getSourceFile())} (${origin}), an origin no reviewed entry admits`);
   }
-  const spanOf = (node: Node): Span => [node.getStart(node.getSourceFile()), node.end];
-  // Every global is read through the reviewed overlay, wherever it is
-  // declared (the standard library, an installed package such as Node's
-  // `process`, a declaration file of the project): a member or signature it
-  // does not list, with exactly the text reviewed, is refused.
-  // An entry stating several forms states construct signatures or a
-  // member's overloads: each form is one, under the entry's binders, which
-  // every form names alike. Read anywhere else, or empty, the list is
-  // refused rather than an arm dropped.
-  const reviewedForms = (member: string | undefined, node: Node, what: string):
-      (Omit<GlobalEntry, "stated" | "forms"> & { forms?: Stated[] }) | undefined => {
-    const text = node.getText(node.getSourceFile()).trim();
-    const entry = globalEntry(context.overlay, name, member, signature => signature === text,
-      declarationOrigin(node.getSourceFile(), context.libraryFile));
-    if (!entry) throw Error(`${what} is not in the reviewed overlay of library globals: ${text}`);
-    for (const definition of entry.definitions ?? []) context.define(definition);
-    const { stated: written, forms: listed, ...rest } = entry;
-    const stated = typeof written === "function" ? written(context.library, context.view) : written;
-    const several = typeof listed === "function" ? listed(context.library, context.view) : listed;
-    if (stated !== undefined && several !== undefined) throw Error(`${what} states a signature beside its forms`);
-    const forms = several ?? (stated === undefined ? undefined : [stated]);
-    if (forms === undefined) return rest;
-    const [first] = forms;
-    if (!first) throw Error(`${what} states an empty list of forms`);
-    if (forms.some(f => JSON.stringify(f.binders) !== JSON.stringify(first.binders)))
-      throw Error(`${what} states forms under different binders`);
-    return { ...rest, forms };
-  };
-  const reviewed = (member: string | undefined, node: Node, what: string):
-      (Omit<GlobalEntry, "stated" | "forms"> & { stated?: Stated }) | undefined => {
-    const entry = reviewedForms(member, node, what);
-    if (!entry) return undefined;
-    const { forms, ...rest } = entry;
-    if (forms && forms.length > 1) throw Error(`${what} states several forms, read only as construct signatures`);
-    return { ...rest, ...(forms?.[0] ? { stated: forms[0] } : {}) };
-  };
   // A global whose declared type is not read (`GlobalEntry.constructs`):
   // its one declaration as reviewed, every use a `new` expression, read at
   // the stated forms.
   const declaredText = declaration.getText(declaration.getSourceFile()).trim();
   const constructed = variables.length === 1 ? globalEntry(context.overlay, name, undefined,
     signature => signature === declaredText, declarationOrigin(declaration.getSourceFile(), context.libraryFile)) : undefined;
-  if (constructed?.constructs) {
-    const written = typeof constructed.stated === "function" ? constructed.stated(context.library, context.view) : constructed.stated;
-    const listed = typeof constructed.forms === "function" ? constructed.forms(context.library, context.view) : constructed.forms;
-    if (written !== undefined && listed !== undefined) throw Error(`new ${name}(…) states a signature beside its forms`);
-    const forms = listed ?? (written === undefined ? [] : [written]);
-    if (!forms.length || forms.some(f => f.binders.length || f.rest))
-      throw Error(`new ${name}(…) is reviewed with no construct form`);
-    const most = Math.max(...forms.map(f => f.params.length));
-    for (const definition of constructed.definitions ?? []) context.define(definition);
-    for (const use of uses) {
-      const parent = use.parent;
-      if (ts.isTypeOfExpression(parent) && constructed.typeOf !== undefined) {
-        context.intrinsic(spanOf(parent), constructed.typeOf);
-        continue;
-      }
-      if (!ts.isNewExpression(parent) || parent.expression !== use)
-        throw Error(`the global ${name} is only constructed`);
-      if ((parent.arguments?.length ?? 0) > most || parent.arguments?.some(ts.isSpreadElement))
-        throw Error(`new ${name}(…) is read with at most ${most} argument(s)`);
-      const read = constructed.serialized === undefined ? null : hrefRead(parent);
-      if (read && constructed.serialized !== undefined) context.intrinsic(spanOf(read), constructed.serialized);
-      const privateBuf = constructed.privateView === undefined ? null
-        : privateDataViewBuffer(checker, parent, context.libraryFile);
-      if (privateBuf && constructed.privateView !== undefined) {
-        context.intrinsic(spanOf(privateBuf), constructed.privateView.buffer);
-        context.intrinsic(spanOf(parent), constructed.privateView.view);
-        context.define(typeDefinitions.privateArrayBuffer);
-        context.define(typeDefinitions.privateDataView);
-      }
-    }
-    const source = declaration.getSourceFile();
-    const span: Span = [declaration.getStart(source), declaration.end];
-    // Each form a construct signature, at its own effect where it states one;
-    // several are the meet of their signatures, a construction selecting one.
-    const types = forms.map((f): TypeTerm => ({ k: "constructor", effect: f.effect ?? constructed.effect ?? ordinaryEffect,
-      params: f.params, rest: null, result: f.result, span }));
-    const [one] = types;
-    return { construct: { declaration: { module: context.identityOf(source), name, span }, typeParams: [],
-      type: one !== undefined && types.length === 1 ? one : { k: "intersection", parts: types, span } } };
-  }
+  if (constructed?.constructs) return selectConstructedGlobal(checker, name, declaration, constructed, uses, context);
   // A constant of the standard library (`GlobalEntry.constant`): its one
   // declaration as reviewed, every reference a read of the value.
-  if (constructed?.constant) {
-    const written = typeof constructed.stated === "function" ? constructed.stated(context.library, context.view) : constructed.stated;
-    if (!written || written.binders.length || written.params.length || written.rest || constructed.forms)
-      throw Error(`the constant ${name} is reviewed with no one stated type`);
-    for (const definition of constructed.definitions ?? []) context.define(definition);
-    for (const use of uses) {
-      if (isWritten(use)) throw Error(`the global ${name} is written, which the module may not do`);
-      // `typeof X` of a global some hosts do not define
-      // (`GlobalEntry.typeOf`): a call of its intrinsic.
-      if (ts.isTypeOfExpression(use.parent) && constructed.typeOf !== undefined)
-        context.intrinsic(spanOf(use.parent), constructed.typeOf);
-    }
-    const source = declaration.getSourceFile();
-    return { constant: { declaration: { module: context.identityOf(source), name,
-      span: [declaration.getStart(source), declaration.end] }, type: written.result } };
-  }
+  if (constructed?.constant) return selectConstantGlobal(name, declaration, constructed, uses, context);
   // The interface the variable is annotated with, a plain or qualified name.
   const annotation = declaration.type;
   const written = annotation && ts.isTypeReferenceNode(annotation)
@@ -6927,39 +7319,6 @@ function selectGlobal(checker: Checker, uses: readonly Identifier[], context: Se
       throw Error(`${what} is inherited from a generic interface`);
     return context.valueScope(member, what);
   };
-  // The declaration among `candidates` TypeScript resolves `call` to.
-  const resolvedAmong = <T extends Node>(call: ts.CallExpression | ts.NewExpression, candidates: readonly T[]):
-      T | undefined => {
-    const resolved = checker.getResolvedSignature(call)?.declaration?.resolve();
-    return candidates.find(m => resolved && m.pos === resolved.pos && m.end === resolved.end &&
-      m.getSourceFile().fileName === resolved.getSourceFile().fileName);
-  };
-  // A method's or call signature's forms. A parameter the overlay restricts
-  // is stated at what the host accepts: its safe part.
-  const forms = (signature: ts.MethodSignatureDeclaration | ts.CallSignatureDeclaration, key: string,
-      what: string, entry: Pick<GlobalEntry, "admit" | "effect"> | undefined) => {
-    if (signature.typeParameters?.length || (ts.isMethodSignatureDeclaration(signature) &&
-        (signature.postfixToken || signature.modifiers?.length)))
-      throw Error(`${what} is generic, optional or modified`);
-    context.clean(signature, where(signature, key));
-    const at = spanOf(signature);
-    // `this` as the result is the host: the variable, at this definition.
-    const self: TypeTerm = { k: "self", span: at };
-    const given = signature.type?.kind === ts.SyntaxKind.ThisType ? self : undefined;
-    const read = signatures(scopeOf(signature, what), signature.parameters, signature.type, signature, at, false,
-      given).map(form => ({ ...form, effect: entry?.effect ?? form.effect }));
-    const admit = entry?.admit;
-    if (!admit) return read;
-    const index = signature.parameters.findIndex(p => ts.isIdentifier(p.name) && p.name.text === admit.parameter);
-    const parameter = signature.parameters[index];
-    if (!parameter || parameter.dotDotDotToken) throw Error(`${what} has no parameter ${admit.parameter}`);
-    const stated: TypeTerm[] = admit.safe.map(atom => ({ k: "atom", name: atom, span: at }));
-    if (parameter.questionToken && !admit.safe.includes("undefined"))
-      stated.push({ k: "atom", name: "undefined", span: at });
-    const [only] = stated;
-    const type: TypeTerm = stated.length === 1 && only ? only : { k: "union", parts: stated, span: at };
-    return read.map(form => ({ ...form, params: form.params.map((p, i) => i === index ? type : p) }));
-  };
   const type = checker.getTypeAtLocation(first);
   if (!type) throw Error(`TypeScript gives ${name} no type`);
   const keys = new Map<string, ts.PropertyAccessExpression[]>();
@@ -6970,9 +7329,10 @@ function selectGlobal(checker: Checker, uses: readonly Identifier[], context: Se
   // `X.m(e) === X.prototype` or `!==`, either side, with `X` this global at
   // both references: the comparison, where the overlay reads `X.m` only so
   // (`GlobalEntry.prototypeTest`), and the call `X.m(e)`.
-  const useKeys = new Set(uses.map(u => spanOf(u).join(":")));
+  const useKeys = new Set<string>();
+  for (const u of uses) useKeys.add(globalSpanOf(u).join(":"));
   const ofThis = (n: Node, key: string): n is ts.PropertyAccessExpression => ts.isPropertyAccessExpression(n) &&
-    !n.questionDotToken && ts.isIdentifier(n.expression) && useKeys.has(spanOf(n.expression).join(":")) &&
+    !n.questionDotToken && ts.isIdentifier(n.expression) && useKeys.has(globalSpanOf(n.expression).join(":")) &&
     ts.isIdentifier(n.name) && n.name.text === key;
   const prototypeComparison = (use: Identifier): { binary: ts.BinaryExpression; call: ts.CallExpression } | null => {
     const access = use.parent;
@@ -6995,21 +7355,27 @@ function selectGlobal(checker: Checker, uses: readonly Identifier[], context: Se
       if (!ts.isPropertyAccessExpression(call.expression)) throw Error(`${name}: a prototype comparison calls a member`);
       const key = call.expression.name.text;
       const what = `${name}.${key}(…) compared with ${name}.prototype`;
-      const methods = (checker.getPropertyOfType(type, key)?.declarations ?? []).map(d => d.resolve())
-        .filter((d): d is ts.MethodSignatureDeclaration => !!d && ts.isMethodSignatureDeclaration(d));
-      const overload = resolvedAmong(call, methods);
+      const methods: ts.MethodSignatureDeclaration[] = [];
+      for (const d of checker.getPropertyOfType(type, key)?.declarations ?? []) {
+        const r = d.resolve();
+        if (r && ts.isMethodSignatureDeclaration(r)) methods.push(r);
+      }
+      const overload = resolvedSignatureAmong(checker, call, methods);
       if (!overload) throw Error(`TypeScript resolves the call of ${name}.${key} to no overload it declares`);
-      const entry = reviewed(key, overload, what);
-      if (!entry?.prototypeTest || call.arguments.length !== 1 || call.arguments.some(ts.isSpreadElement))
+      const { entry } = reviewedGlobalEntry(context, name, key, overload, what);
+      const protoTest = entry.prototypeTest;
+      if (!protoTest || call.arguments.length !== 1 || call.arguments.some(ts.isSpreadElement))
         throw Error(`${what} is not read as a prototype test of one argument`);
-      context.intrinsic(spanOf(binary), entry.prototypeTest);
+      context.intrinsic(globalSpanOf(binary), protoTest);
       continue;
     }
     const parent = use.parent;
     if (ts.isPropertyAccessExpression(parent) && parent.expression === use && !parent.questionDotToken &&
-        ts.isIdentifier(parent.name))
-      keys.set(parent.name.text, [...keys.get(parent.name.text) ?? [], parent]);
-    else if (ts.isCallExpression(parent) && parent.expression === use && !parent.questionDotToken)
+        ts.isIdentifier(parent.name)) {
+      const prev = keys.get(parent.name.text);
+      if (prev) prev.push(parent);
+      else keys.set(parent.name.text, [parent]);
+    } else if (ts.isCallExpression(parent) && parent.expression === use && !parent.questionDotToken)
       calls.push(parent);
     else if (ts.isNewExpression(parent) && parent.expression === use)
       constructs.push(parent);
@@ -7017,269 +7383,20 @@ function selectGlobal(checker: Checker, uses: readonly Identifier[], context: Se
         parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) {
       // `e instanceof X`, read only where the overlay states it as a test of
       // the calculus, against the variable's declaration as reviewed.
-      const entry = reviewed(undefined, declaration, `${name} as the right operand of instanceof`);
+      const { entry } = reviewedGlobalEntry(context, name, undefined, declaration, `${name} as the right operand of instanceof`);
       // A test of the calculus, or an intrinsic stating the Boolean alone.
-      if (entry?.intrinsic) context.intrinsic(spanOf(parent), entry.intrinsic);
-      else if (entry?.test) context.test(spanOf(parent), entry.test);
+      const entryIntrinsic = entry.intrinsic;
+      const entryTest = entry.test;
+      if (entryIntrinsic) context.intrinsic(globalSpanOf(parent), entryIntrinsic);
+      else if (entryTest) context.test(globalSpanOf(parent), entryTest);
       else throw Error(`${name} is not read as an instanceof test`);
     }
     else if (isWritten(use)) throw Error(`the global ${name} is written, which the module may not do`);
     else valueUses.push(use);
   }
-  const fields: Extract<TypeTerm, { k: "object" }>["fields"] = [];
-  for (const [key, accesses] of keys) {
-    const what = `${name}.${key}`;
-    const nodes = (checker.getPropertyOfType(type, key)?.declarations ?? []).map(d => d.resolve());
-    const methods = nodes.filter((d): d is ts.MethodSignatureDeclaration => !!d && ts.isMethodSignatureDeclaration(d));
-    const [property] = nodes;
-    if (methods.length && methods.length === nodes.length) {
-      const chosen = new Map<ts.MethodSignatureDeclaration, ts.CallExpression[]>();
-      for (const access of accesses) {
-        const call = access.parent;
-        // `X.m\`…\`` where the overlay reads the member only as a template
-        // tag (`GlobalEntry.templateTag`): the tagged template is reported,
-        // and the member joins no value for it.
-        if (ts.isTaggedTemplateExpression(call) && call.tag === access) {
-          const [declared, ...others] = methods;
-          if (!declared || others.length || reviewedForms(key, declared, what)?.templateTag !== "raw" ||
-              call.typeArguments?.length || call.questionDotToken)
-            throw Error(`${what} is not read as a template tag`);
-          context.rawTemplate(spanOf(call));
-          continue;
-        }
-        if (!ts.isCallExpression(call) || call.expression !== access || call.questionDotToken)
-          throw Error(`the method ${what} is only called, on its host`);
-        const overload = resolvedAmong(call, methods);
-        if (!overload) throw Error(`TypeScript resolves the call of ${what} to no overload it declares`);
-        // `X.m(…)?.value` read only as a string (`GlobalEntry.ownString`):
-        // a call of the intrinsic with the call's arguments, the member
-        // joining no value for it.
-        const ownString = reviewedForms(key, overload, what)?.ownString;
-        const read = ownString !== undefined && !call.arguments.some(ts.isSpreadElement) ? ownStringRead(checker, call) : null;
-        if (read && ownString !== undefined) {
-          context.intrinsic(spanOf(read), ownString);
-          continue;
-        }
-        chosen.set(overload, [...chosen.get(overload) ?? [], call]);
-      }
-      const selected = [...chosen].flatMap(([overload, calls]): (FunctionTerm | Extract<TypeTerm, { k: "scheme" }>)[] => {
-        const entry = reviewedForms(key, overload, what);
-        if (entry?.prototypeTest) throw Error(`${what} is read only compared with ${name}.prototype`);
-        if (entry?.templateTag) throw Error(`${what} is read only as a template tag`);
-        // A test of the calculus: each call is reported, and the member
-        // joins no value.
-        if (entry?.test) {
-          for (const call of calls) {
-            const [argument, ...more] = call.arguments;
-            if (!argument || more.length || ts.isSpreadElement(argument) || call.typeArguments?.length)
-              throw Error(`${what} is a test of one argument`);
-            context.test(spanOf(call), entry.test);
-          }
-          return [];
-        }
-        // `Object.freeze` of a fresh object literal of named fields, a call
-        // of `%Freeze:K%` (`freezeIntrinsic`), `K` the fields' names: no
-        // other reference to the literal exists. Any other argument is
-        // refused.
-        if (entry?.freezes) {
-          for (const call of calls) {
-            const [argument, ...more] = call.arguments;
-            let literal: Node | undefined = argument;
-            while (literal && ts.isParenthesizedExpression(literal)) literal = literal.expression;
-            if (!literal || more.length || !ts.isObjectLiteralExpression(literal))
-              throw Error(`${what} is admitted of one object literal only, which no other reference holds`);
-            const keys: string[] = [];
-            for (const member of literal.properties) {
-              const named = ts.isPropertyAssignment(member) ? member.name : ts.isShorthandPropertyAssignment(member) &&
-                !member.objectAssignmentInitializer ? member.name : undefined;
-              const key = named && (ts.isIdentifier(named) || ts.isStringLiteral(named)) ? named.text : undefined;
-              if (key === undefined || key === "__proto__" || keys.includes(key))
-                throw Error(`${what} is admitted of a literal of named fields only: no method, accessor, spread, ` +
-                  "computed key or `__proto__`");
-              keys.push(key);
-            }
-            context.intrinsic(spanOf(call), freezeName(keys));
-          }
-          return [];
-        }
-        // A call of an intrinsic stating the same step: each call is
-        // reported, with its arguments as written, and the member joins no
-        // value. Explicit type arguments are TypeScript's instance of the
-        // declaration; the intrinsic's is proposed and checked on its own.
-        if (entry?.intrinsic) {
-          for (const call of calls) {
-            if (call.arguments.some(ts.isSpreadElement))
-              throw Error(`${what} is read as an intrinsic, called without spreads`);
-            context.intrinsic(spanOf(call), entry.intrinsic);
-          }
-          return [];
-        }
-        // Signatures the overlay states instead of the declared one: each
-        // one's parameters bound the arguments, as for a construct. Several
-        // are overloads of the one declaration, each the host's steps at the
-        // arguments it states (`Array.from` of an array and of a string).
-        if (entry?.forms) {
-          const stated = entry.forms;
-          for (const call of calls) for (const form of stated) boundedArguments(call, form, what);
-          const at = spanOf(overload);
-          const signatures: FunctionTerm[] = stated.map(form => ({ k: "function", effect: form.effect ?? entry.effect ?? ordinaryEffect,
-            receiver: { k: "self", span: at }, params: form.params, rest: form.rest ?? null, result: form.result, span: at }));
-          // A generic statement is a scheme over its binders, which every
-          // form names alike, as a generic interface method is.
-          const binders = stated[0]?.binders ?? [];
-          if (!binders.length) return signatures;
-          const scheme: Extract<TypeTerm, { k: "scheme" }> = { k: "scheme", signatures, span: at,
-            binders: binders.map(name => ({ name, bound: null, resolution: null, default: null, span: at })) };
-          return [scheme];
-        }
-        return forms(overload, key, what, entry).map(form => {
-          if (form.receiver) throw Error(`the method ${what} states its receiver`);
-          return { ...form, receiver: { k: "self", span: form.span } satisfies TypeTerm };
-        });
-      });
-      if (!selected.length) continue;
-      const span = spanOf(accesses[0] ?? first);
-      // A reviewed method is readonly: neither the global nor a value its
-      // methods return as the receiver (`process.on(…)`) admits replacing it.
-      // Its overloads, generic ones among them, are one term.
-      fields.push({ name: key, optional: false, readonly: true, span, type: overloadTerm(selected, span, what) });
-    } else if (nodes.length === 1 && property && ts.isPropertySignatureDeclaration(property) && property.type &&
-        !property.modifiers?.some(m => m.kind !== ts.SyntaxKind.ReadonlyKeyword)) {
-      const entry = reviewed(key, property, what);
-      context.clean(property, where(property, key));
-      // A member read at a stated contract is a readonly view: no write of
-      // it is admitted.
-      fields.push({ name: key, optional: property.postfixToken?.kind === ts.SyntaxKind.QuestionToken,
-        readonly: !!entry?.stated || property.modifiers?.some(m => m.kind === ts.SyntaxKind.ReadonlyKeyword) === true,
-        type: entry?.stated ? entry.stated.result : typeTerm(scopeOf(property, what), property.type, property),
-        span: spanOf(property) });
-    } else throw Error(`${what} is not one property signature or method signatures`);
-  }
-  // The call signatures the client's calls of the global resolve to, each
-  // once, with the calls that chose it.
-  const declared = parts.filter(ts.isInterfaceDeclaration)
-    .flatMap(part => part.members.filter(ts.isCallSignatureDeclaration));
-  const chosen = new Map<ts.CallSignatureDeclaration, ts.CallExpression[]>();
-  for (const call of calls) {
-    const signature = resolvedAmong(call, declared);
-    if (!signature) throw Error(`TypeScript resolves the call of ${name} to no call signature it declares`);
-    chosen.set(signature, [...chosen.get(signature) ?? [], call]);
-  }
-  // A value is every call signature: whoever receives it may call any. A
-  // standard library global is read as one only where the overlay states
-  // each for it (`value`).
-  if (valueUses.length) {
-    if (!declared.length) throw Error(`${name} is read as a value, which declares no call signature`);
-    for (const signature of declared) {
-      if (!reviewed(undefined, signature, `${name} as a value`)?.value)
-        throw Error(`${name} is read as a value only where the overlay states its call signatures for one`);
-      if (!chosen.has(signature)) chosen.set(signature, []);
-    }
-  }
-  const what = `${name}(…)`;
-  // A call the overlay reads as the global's construct, `Error(m)`: each is
-  // reported, and its statement joins the construct signatures.
-  type ConstructForm = { binders: string[]; type: TypeTerm };
-  const calledConstructs: ConstructForm[] = [];
-  const callForms = [...chosen].flatMap(([signature, calls]) => {
-    const entry = reviewed(undefined, signature, what);
-    if (entry?.construct) {
-      const stated = entry.stated;
-      if (!stated) throw Error(`${what} is read as a construct with no statement`);
-      for (const call of calls) {
-        if (call.arguments.length > stated.params.length || call.arguments.some(ts.isSpreadElement))
-          throw Error(`${what} is read with at most ${stated.params.length} argument(s)`);
-        context.construct(spanOf(call));
-      }
-      const type: Extract<TypeTerm, { k: "constructor" }> = { k: "constructor", effect: entry.effect ?? ordinaryEffect,
-        params: stated.params, rest: null, result: stated.result, span: spanOf(signature) };
-      calledConstructs.push({ binders: stated.binders, type });
-      return [];
-    }
-    // A call signature the overlay states instead of the declared one, as a
-    // member's: its parameters bound the arguments.
-    if (entry?.stated) {
-      const stated = entry.stated;
-      if (stated.binders.length) throw Error(`${what} is stated with binders, which a call signature cannot hold`);
-      for (const call of calls) boundedArguments(call, stated, what);
-      const at = spanOf(signature);
-      return [{ k: "function", effect: entry.effect ?? ordinaryEffect, receiver: null, params: stated.params,
-        rest: stated.rest ?? null, result: stated.result, span: at } satisfies FunctionTerm];
-    }
-    return forms(signature, name, what, entry).map(form => {
-      if (form.receiver) throw Error(`${what} states its receiver`);
-      return form;
-    });
-  });
-  // The construct signatures the client's `new` expressions resolve to, each
-  // read as the overlay states it (`stated`), or, outside the standard
-  // library, as declared. A stated signature's parameters bound the
-  // arguments: the host is stated only at those.
-  const declaredNew = parts.filter(ts.isInterfaceDeclaration)
-    .flatMap(part => part.members.filter(ts.isConstructSignatureDeclaration));
-  const built = new Map<ts.ConstructSignatureDeclaration, ts.NewExpression[]>();
-  for (const expression of constructs) {
-    const signature = resolvedAmong(expression, declaredNew);
-    if (!signature) throw Error(`TypeScript resolves \`new ${name}\` to no construct signature it declares`);
-    built.set(signature, [...built.get(signature) ?? [], expression]);
-  }
-  const whatNew = `new ${name}(…)`;
-  const constructForms = [...calledConstructs, ...[...built].flatMap(([signature, expressions]) => {
-    const entry = reviewedForms(undefined, signature, whatNew);
-    const span = spanOf(signature);
-    // A construct of an intrinsic stating the same step, `new Promise(e)`:
-    // each is reported, with its arguments as written, and joins no value.
-    if (entry?.intrinsic) {
-      for (const expression of expressions) {
-        if (expression.arguments?.some(ts.isSpreadElement))
-          throw Error(`${whatNew} is read as an intrinsic, constructed without spreads`);
-        context.intrinsic(spanOf(expression), entry.intrinsic);
-      }
-      return [];
-    }
-    // A construct of a length filled at once, `new Array<T>(n).fill(v)`:
-    // the construct is a call of the length check at `n`, and the call of
-    // `fill` a call of the filling intrinsic at it and `v`; both are
-    // reported once every construct is found of that form, and join no
-    // value. Any other construct of this signature is refused.
-    if (entry?.filled) {
-      const filled = entry.filled;
-      const reads = expressions.map(expression => {
-        const call = fillCall(checker, expression, context.libraryFile);
-        if (!call || expression.arguments?.length !== 1 || expression.arguments.some(ts.isSpreadElement))
-          throw Error(`${whatNew} of a length makes holes: it is read only as the receiver of the standard ` +
-            "`fill(v)`, of one argument, called directly on it");
-        return { expression, call };
-      });
-      for (const { expression, call } of reads) {
-        context.intrinsic(spanOf(expression), filled.length);
-        context.intrinsic(spanOf(call), filled.fill);
-      }
-      return [];
-    }
-    if (entry?.forms) {
-      const forms = entry.forms;
-      const most = Math.max(...forms.map(f => f.params.length));
-      for (const expression of expressions)
-        if ((expression.arguments?.length ?? 0) > most || expression.arguments?.some(ts.isSpreadElement))
-          throw Error(`${whatNew} is read with at most ${most} argument(s)`);
-      return forms.map((stated): ConstructForm => {
-        const type: Extract<TypeTerm, { k: "constructor" }> = { k: "constructor", effect: entry.effect ?? ordinaryEffect,
-          params: stated.params, rest: null, result: stated.result, span };
-        return { binders: stated.binders, type };
-      });
-    }
-    if (signature.typeParameters?.length) throw Error(`${whatNew} is generic`);
-    context.clean(signature, where(signature, name));
-    return signatures(scopeOf(signature, whatNew), signature.parameters, signature.type, signature, span, false)
-      .map((form): ConstructForm => {
-        if (form.receiver) throw Error(`${whatNew} states its receiver`);
-        const binders: string[] = [];
-        const type: Extract<TypeTerm, { k: "constructor" }> = { k: "constructor", effect: form.effect, params: form.params,
-          rest: form.rest, result: form.result, span };
-        return { binders, type };
-      });
-  })];
+  const fields = selectGlobalFields(checker, name, first, type, keys, context, scopeOf);
+  const { callForms, calledConstructs } = selectGlobalCalls(checker, name, parts, calls, valueUses, context, scopeOf);
+  const constructForms = selectGlobalConstructs(checker, name, parts, constructs, calledConstructs, context, scopeOf);
   if (valueUses.length && constructForms.length)
     throw Error(`${name} is both constructed and read as a value`);
   const source = declaration.getSourceFile();
@@ -7289,26 +7406,37 @@ function selectGlobal(checker: Checker, uses: readonly Identifier[], context: Se
     if (fields.length || callForms.length)
       throw Error(`${name} is both constructed and read through its members or calls`);
     // Overloads the overlay states alike are one signature.
-    const distinct = [...new Map(constructForms.map((f): [string, ConstructForm] => {
-      return [JSON.stringify([f.binders, termText(f.type)]), f];
-    })).values()];
+    const distinctMap = new Map<string, GlobalConstructForm>();
+    for (const f of constructForms) {
+      distinctMap.set(JSON.stringify([f.binders, termText(f.type)]) ?? "", f);
+    }
+    const distinct: GlobalConstructForm[] = [...distinctMap.values()];
     const [only] = distinct;
-    if (distinct.length === 1 && only)
-      return { construct: { declaration: identity, typeParams: only.binders.map(name => ({ name, bound: null, resolution: null })),
-        type: only.type } };
+    if (distinct.length === 1 && only) {
+      const typeParams: ValueRoot["typeParams"] = [];
+      for (const bName of only.binders) typeParams.push({ name: bName, bound: null, resolution: null });
+      return { construct: { declaration: identity, typeParams, type: only.type } };
+    }
     // Several signatures under the same binders are one generic class's,
     // every instance meeting each; under different ones they are refused.
     const binders = only?.binders ?? [];
-    if (distinct.some(f => JSON.stringify(f.binders) !== JSON.stringify(binders)))
-      throw Error(`${whatNew} selects several signatures under different binders`);
-    const span = spanOf(first);
-    return { construct: { declaration: identity, typeParams: binders.map(name => ({ name, bound: null, resolution: null })),
-      type: { k: "intersection", parts: distinct.map(f => f.type), span } } };
+    const expectedBinders = JSON.stringify(binders);
+    for (const f of distinct) {
+      if (JSON.stringify(f.binders) !== expectedBinders)
+        throw Error(`new ${name}(…) selects several signatures under different binders`);
+    }
+    const span = globalSpanOf(first);
+    const typeParams: ValueRoot["typeParams"] = [];
+    for (const bName of binders) typeParams.push({ name: bName, bound: null, resolution: null });
+    const typeParts: TypeTerm[] = [];
+    for (const f of distinct) typeParts.push(f.type);
+    return { construct: { declaration: identity, typeParams,
+      type: { k: "intersection", parts: typeParts, span } } };
   }
   // A global read only through tests is not a value.
   if (!fields.length && !callForms.length) return null;
   return { definition: { declaration: identity, parameters: [], bases: [],
-    expression: { k: "object", fields, stringIndex: null, calls: callForms, span: spanOf(first) } } };
+    expression: { k: "object", fields, stringIndex: null, calls: callForms, span: globalSpanOf(first) } } };
 }
 
 /**

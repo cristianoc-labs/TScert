@@ -1,5 +1,5 @@
 /** The execution graphs Lean lowers a fragment's functions to (`verifier --lower-control-flow`). */
-import { hasExactly, nat, type Json } from "./calculus.mts";
+import { hasExactly, isJsonList, isJsonObject, nat, type Json, type JsonObject, type JsonRead, type JsonValue } from "./calculus.mts";
 import type { Span } from "./span.mts";
 import { requireWellFormed } from "./wire-strings.mts";
 
@@ -248,245 +248,278 @@ interface FlowGraph {
 }
 type FlowDocument = FlowGraph[];
 
-const invalid: (what: string) => never = (what) => {
+function invalid(what: string): never {
   throw Error(`invalid control-flow document: ${what}`);
-};
-const object = (value: unknown): Record<string, unknown> => {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    return invalid("object required");
-  const entries: [string, unknown][] = Object.entries(value);
-  return Object.fromEntries(entries);
-};
-const exact = (
-  value: Record<string, unknown>,
+}
+function object(value: JsonRead): JsonObject {
+  if (!isJsonObject(value)) return invalid("object required");
+  return value;
+}
+function exact(
+  value: JsonObject,
   fields: readonly string[],
-): void => {
+): void {
   if (!hasExactly(value, fields)) invalid("unexpected or missing fields");
-};
-const array = (value: unknown): unknown[] =>
-  Array.isArray(value) ? value : invalid("array required");
-const span = (value: unknown): Span => {
+}
+function array(value: JsonRead): readonly JsonValue[] {
+  if (!isJsonList(value)) return invalid("array required");
+  return value;
+}
+function span(value: JsonRead): Span {
   const xs = array(value);
   if (xs.length !== 2) invalid("source span");
   const end = nat(xs[1]);
   const start = nat(xs[0]);
   if (end < start) invalid("source span");
   return [start, end];
-};
-const text = (value: unknown): string => {
+}
+function text(value: JsonRead): string {
   if (typeof value !== "string") return invalid("string required");
   return value;
-};
-const bindingOf = (value: unknown): FlowBinding => {
+}
+function bindingOf(value: JsonRead): FlowBinding {
   const b = object(value);
   exact(b, ["name", "source"]);
-  if (typeof b.name !== "string") invalid("binding name");
   const name = b.name;
+  if (typeof name !== "string") invalid("binding name");
   const source = span(b.source);
   return { name, source };
-};
-const scope = (value: unknown): FlowBinding[] => array(value).map(bindingOf);
+}
+function scope(value: JsonRead): FlowBinding[] {
+  const out: FlowBinding[] = [];
+  for (const item of array(value)) out.push(bindingOf(item));
+  return out;
+}
 
-const saved = (value: unknown): SavedValue => {
+function saved(value: JsonRead): SavedValue {
   const b = object(value);
   exact(b, ["id", "name", "source", "role"]);
   const id = nat(b.id);
   const source = span(b.source);
-  if (typeof b.name !== "string" || typeof b.role !== "string")
+  const name = b.name;
+  const role = b.role;
+  if (typeof name !== "string" || typeof role !== "string")
     invalid("saved value");
-  return { id, source, name: b.name, role: b.role };
-};
-const executionEffect = (value: unknown): ExecutionEffect => {
+  return { id, source, name, role };
+}
+function executionEffect(value: JsonRead): ExecutionEffect {
   const e = object(value);
-  switch (e.kind) {
-    case "none":
+  const kind = e.kind;
+  switch (kind) {
+    case "none": {
+      exact(e, ["kind"]);
+      return { kind: "none" };
+    }
     case "havoc": {
       exact(e, ["kind"]);
-      return { kind: e.kind };
+      return { kind: "havoc" };
     }
     case "cellWrite": {
       exact(e, ["kind", "name", "value"]);
-      const value = span(e.value);
-      if (typeof e.name !== "string") invalid("cell write name");
-      return { kind: e.kind, name: e.name, value };
+      const val = span(e.value);
+      const name = e.name;
+      if (typeof name !== "string") invalid("cell write name");
+      return { kind: "cellWrite", name, value: val };
     }
     case "cellUpdate": {
       exact(e, ["kind", "name", "source"]);
       const source = span(e.source);
-      if (typeof e.name !== "string") invalid("cell update name");
-      return { kind: e.kind, name: e.name, source };
+      const name = e.name;
+      if (typeof name !== "string") invalid("cell update name");
+      return { kind: "cellUpdate", name, source };
     }
     default:
       invalid("unknown execution effect");
   }
-};
-const referenceOf = (value: unknown): ExecutionReference => {
+}
+function referenceOf(value: JsonRead): ExecutionReference {
   const ref = object(value);
   const source = span(ref.source);
-  switch (ref.kind) {
+  const kind = ref.kind;
+  switch (kind) {
     case "local": {
       exact(ref, ["kind", "name", "source"]);
-      if (typeof ref.name !== "string") invalid("local reference name");
-      return { kind: ref.kind, name: ref.name, source };
+      const name = ref.name;
+      if (typeof name !== "string") invalid("local reference name");
+      return { kind: "local", name, source };
     }
     case "field": {
       exact(ref, ["kind", "source", "receiver", "key"]);
       const receiver = saved(ref.receiver);
-      const key = ref.key === null ? null : saved(ref.key);
-      return { kind: ref.kind, source, receiver, key };
+      const rawKey = ref.key;
+      const key = rawKey === null ? null : saved(rawKey);
+      return { kind: "field", source, receiver, key };
     }
     default:
       invalid("unknown execution reference");
   }
-};
-const executionResult = (value: unknown): ExecutionResult => {
+}
+function executionResult(value: JsonRead): ExecutionResult {
   const r = object(value);
-  switch (r.kind) {
+  const kind = r.kind;
+  switch (kind) {
     case "unknown": {
       exact(r, ["kind"]);
-      return { kind: r.kind };
+      return { kind: "unknown" };
     }
     case "boolean": {
       exact(r, ["kind", "value"]);
-      if (typeof r.value !== "boolean") invalid("Boolean execution result");
-      return { kind: r.kind, value: r.value };
+      const val = r.value;
+      if (typeof val !== "boolean") invalid("Boolean execution result");
+      return { kind: "boolean", value: val };
     }
-    case "saved":
+    case "saved": {
+      exact(r, ["kind", "name"]);
+      const name = r.name;
+      if (typeof name !== "string") invalid("saved execution result");
+      return { kind: "saved", name };
+    }
     case "negated": {
       exact(r, ["kind", "name"]);
-      if (typeof r.name !== "string") invalid("saved execution result");
-      return { kind: r.kind, name: r.name };
+      const name = r.name;
+      if (typeof name !== "string") invalid("saved execution result");
+      return { kind: "negated", name };
     }
     default:
       invalid("unknown execution result");
   }
-};
-const operationOf = (value: unknown): ExecutionOperation => {
+}
+function operationOf(value: JsonRead): ExecutionOperation {
   const op = object(value);
   const source = span(op.source);
-  switch (op.kind) {
+  const kind = op.kind;
+  switch (kind) {
     case "evaluate": {
       exact(op, ["kind", "source", "effect", "result"]);
       const result = executionResult(op.result);
       const effect = executionEffect(op.effect);
-      return { kind: op.kind, source, effect, result };
+      return { kind: "evaluate", source, effect, result };
     }
     case "methodRead": {
       exact(op, ["kind", "source", "receiver", "key", "call"]);
       const receiver = saved(op.receiver);
-      const key = op.key === null ? null : saved(op.key);
+      const rawKey = op.key;
+      const key = rawKey === null ? null : saved(rawKey);
       const call = span(op.call);
-      return { kind: op.kind, source, receiver, key, call };
+      return { kind: "methodRead", source, receiver, key, call };
     }
     case "invokeSaved": {
       exact(op, ["kind", "source", "receiver", "method"]);
       const receiver = saved(op.receiver);
       const method = saved(op.method);
-      return { kind: op.kind, source, receiver, method };
+      return { kind: "invokeSaved", source, receiver, method };
     }
     case "snapshotSpread": {
       exact(op, ["kind", "source", "value", "call"]);
-      const value = saved(op.value);
+      const val = saved(op.value);
       const call = span(op.call);
-      return { kind: op.kind, source, value, call };
+      return { kind: "snapshotSpread", source, value: val, call };
     }
     case "snapshotObject": {
       exact(op, ["kind", "source", "value"]);
-      const value = saved(op.value);
-      return { kind: op.kind, source, value };
+      const val = saved(op.value);
+      return { kind: "snapshotObject", source, value: val };
     }
     case "referenceRead": {
       exact(op, ["kind", "source", "reference"]);
       const reference = referenceOf(op.reference);
-      return { kind: op.kind, source, reference };
+      return { kind: "referenceRead", source, reference };
     }
     case "referenceWrite": {
       exact(op, ["kind", "source", "reference", "value"]);
       const reference = referenceOf(op.reference);
-      const value = saved(op.value);
-      return { kind: op.kind, source, reference, value };
+      const val = saved(op.value);
+      return { kind: "referenceWrite", source, reference, value: val };
     }
     case "updateSaved": {
       exact(op, ["kind", "source", "reference", "previous", "rhs"]);
       const reference = referenceOf(op.reference);
       const previous = saved(op.previous);
-      const rhs = op.rhs === null ? null : saved(op.rhs);
-      return { kind: op.kind, source, reference, previous, rhs };
+      const rawRhs = op.rhs;
+      const rhs = rawRhs === null ? null : saved(rawRhs);
+      return { kind: "updateSaved", source, reference, previous, rhs };
     }
     case "positionRead": {
       exact(op, ["kind", "source", "array", "index"]);
-      const array = saved(op.array);
+      const arr = saved(op.array);
       const index = nat(op.index);
-      return { kind: op.kind, source, array, index };
+      return { kind: "positionRead", source, array: arr, index };
     }
     case "arrayRest": {
       exact(op, ["kind", "source", "array", "start", "slice"]);
-      const array = saved(op.array);
+      const arr = saved(op.array);
       const start = nat(op.start);
-      if (typeof op.slice !== "boolean") invalid("array rest mode");
-      return { kind: op.kind, source, array, start, slice: op.slice };
+      const slice = op.slice;
+      if (typeof slice !== "boolean") invalid("array rest mode");
+      return { kind: "arrayRest", source, array: arr, start, slice };
     }
     case "emptyObject": {
       exact(op, ["kind", "source"]);
-      return { kind: op.kind, source };
+      return { kind: "emptyObject", source };
     }
     case "addField": {
       exact(op, ["kind", "source", "base", "key", "value", "final"]);
       const base = saved(op.base);
-      const value = saved(op.value);
-      if (typeof op.final !== "boolean") invalid("object completion");
+      const val = saved(op.value);
+      const isFinal = op.final;
+      if (typeof isFinal !== "boolean") invalid("object completion");
+      const rawKey = op.key;
       let key: string | { symbol: number };
-      if (typeof op.key !== "string") {
-        const symbolKey = object(op.key);
+      if (typeof rawKey !== "string") {
+        const symbolKey = object(rawKey);
         exact(symbolKey, ["symbol"]);
         key = { symbol: nat(symbolKey.symbol) };
-      } else key = op.key;
-      return { kind: op.kind, source, base, key, value, final: op.final };
+      } else key = rawKey;
+      return { kind: "addField", source, base, key, value: val, final: isFinal };
     }
     case "mergeObjects": {
       exact(op, ["kind", "source", "left", "right", "final", "assign"]);
       const left = saved(op.left);
       const right = saved(op.right);
-      if (typeof op.final !== "boolean" || typeof op.assign !== "boolean")
+      const isFinal = op.final;
+      const assign = op.assign;
+      if (typeof isFinal !== "boolean" || typeof assign !== "boolean")
         invalid("object merge mode");
       return {
-        kind: op.kind,
+        kind: "mergeObjects",
         source,
         left,
         right,
-        final: op.final,
-        assign: op.assign,
+        final: isFinal,
+        assign,
       };
     }
     case "outcome": {
       exact(op, ["kind", "source", "truth"]);
-      if (typeof op.truth !== "boolean") invalid("condition outcome");
-      return { kind: op.kind, source, truth: op.truth };
+      const truth = op.truth;
+      if (typeof truth !== "boolean") invalid("condition outcome");
+      return { kind: "outcome", source, truth };
     }
     default:
       invalid("unknown execution operation");
   }
-};
-const planOf = (value: unknown): ExecutionPlan => {
+}
+function planOf(value: JsonRead): ExecutionPlan {
   const p = object(value);
   const source = span(p.source);
-  switch (p.kind) {
+  const kind = p.kind;
+  switch (kind) {
     case "observe": {
       exact(p, ["kind", "source", "evaluate"]);
       const evaluate = planOf(p.evaluate);
-      return { kind: p.kind, source, evaluate };
+      return { kind: "observe", source, evaluate };
     }
     case "atom": {
       exact(p, ["kind", "source", "operation"]);
       const operation = operationOf(p.operation);
-      return { kind: p.kind, source, operation };
+      return { kind: "atom", source, operation };
     }
     case "sequence": {
       exact(p, ["kind", "source", "binding", "evaluate", "next"]);
       const binding = saved(p.binding);
       const evaluate = planOf(p.evaluate);
       const next = planOf(p.next);
-      return { kind: p.kind, source, binding, evaluate, next };
+      return { kind: "sequence", source, binding, evaluate, next };
     }
     case "choose": {
       exact(p, [
@@ -500,17 +533,18 @@ const planOf = (value: unknown): ExecutionPlan => {
         "no",
       ]);
       const condition = span(p.condition);
-      if (p.test !== "truthy" && p.test !== "nullish" && p.test !== "defined")
+      const test = p.test;
+      if (test !== "truthy" && test !== "nullish" && test !== "defined")
         invalid("branch test");
       const binding = saved(p.binding);
       const evaluate = planOf(p.evaluate);
       const yes = planOf(p.yes);
       const no = planOf(p.no);
       return {
-        kind: p.kind,
+        kind: "choose",
         source,
         condition,
-        test: p.test,
+        test,
         binding,
         evaluate,
         yes,
@@ -520,41 +554,42 @@ const planOf = (value: unknown): ExecutionPlan => {
     default:
       invalid("unknown execution plan");
   }
-};
-const bindingPlan = (value: unknown): BindingPlan => {
+}
+function bindingPlan(value: JsonRead): BindingPlan {
   const b = object(value);
-  if (b.kind === "finish") {
+  const kind = b.kind;
+  if (kind === "finish") {
     exact(b, ["kind"]);
     return { kind: "finish" };
   }
   const decodedValue = saved(b.value);
-  switch (b.kind) {
+  switch (kind) {
     case "evaluate": {
       exact(b, ["kind", "value", "plan", "next"]);
       const plan = planOf(b.plan);
       const next = bindingPlan(b.next);
-      return { kind: b.kind, value: decodedValue, plan, next };
+      return { kind: "evaluate", value: decodedValue, plan, next };
     }
     case "defaultValue": {
       exact(b, ["kind", "value", "result", "fallback", "next"]);
       const result = saved(b.result);
       const fallback = planOf(b.fallback);
       const next = bindingPlan(b.next);
-      return { kind: b.kind, value: decodedValue, result, fallback, next };
+      return { kind: "defaultValue", value: decodedValue, result, fallback, next };
     }
     case "bind": {
       exact(b, ["kind", "name", "origin", "value", "next"]);
       const name = text(b.name);
       const origin = span(b.origin);
       const next = bindingPlan(b.next);
-      return { kind: b.kind, name, origin, value: decodedValue, next };
+      return { kind: "bind", name, origin, value: decodedValue, next };
     }
     case "input": {
       exact(b, ["kind", "name", "index", "value", "next"]);
       const name = text(b.name);
       const index = nat(b.index);
       const next = bindingPlan(b.next);
-      return { kind: b.kind, name, index, value: decodedValue, next };
+      return { kind: "input", name, index, value: decodedValue, next };
     }
     case "readField": {
       exact(b, ["kind", "source", "receiver", "field", "value", "next"]);
@@ -563,7 +598,7 @@ const bindingPlan = (value: unknown): BindingPlan => {
       const field = text(b.field);
       const next = bindingPlan(b.next);
       return {
-        kind: b.kind,
+        kind: "readField",
         source,
         receiver,
         field,
@@ -574,19 +609,20 @@ const bindingPlan = (value: unknown): BindingPlan => {
     case "readPosition": {
       exact(b, ["kind", "source", "array", "index", "value", "next"]);
       const source = span(b.source);
-      const array = saved(b.array);
+      const arr = saved(b.array);
       const index = nat(b.index);
       const next = bindingPlan(b.next);
-      return { kind: b.kind, source, array, index, value: decodedValue, next };
+      return { kind: "readPosition", source, array: arr, index, value: decodedValue, next };
     }
     case "objectRest": {
       exact(b, ["kind", "source", "receiver", "drop", "value", "next"]);
       const source = span(b.source);
       const receiver = saved(b.receiver);
-      const drop = array(b.drop).map(text);
+      const drop: string[] = [];
+      for (const item of array(b.drop)) drop.push(text(item));
       const next = bindingPlan(b.next);
       return {
-        kind: b.kind,
+        kind: "objectRest",
         source,
         receiver,
         drop,
@@ -597,16 +633,17 @@ const bindingPlan = (value: unknown): BindingPlan => {
     case "arrayRest": {
       exact(b, ["kind", "source", "array", "start", "slice", "value", "next"]);
       const source = span(b.source);
-      const array = saved(b.array);
+      const arr = saved(b.array);
       const start = nat(b.start);
-      if (typeof b.slice !== "boolean") invalid("binding array rest mode");
+      const slice = b.slice;
+      if (typeof slice !== "boolean") invalid("binding array rest mode");
       const next = bindingPlan(b.next);
       return {
-        kind: b.kind,
+        kind: "arrayRest",
         source,
-        array,
+        array: arr,
         start,
-        slice: b.slice,
+        slice,
         value: decodedValue,
         next,
       };
@@ -614,28 +651,29 @@ const bindingPlan = (value: unknown): BindingPlan => {
     default:
       invalid("unknown binding plan");
   }
-};
+}
 
-const flowAction = (
-  value: unknown,
-  edge: (target: unknown) => number,
-): FlowAction => {
+function flowAction(
+  value: JsonRead,
+  edge: (target: JsonRead) => number,
+): FlowAction {
   const action = object(value);
-  switch (action.kind) {
+  const kind = action.kind;
+  switch (kind) {
     case "end": {
       exact(action, ["kind"]);
-      return { kind: action.kind };
+      return { kind: "end" };
     }
     case "jump": {
       exact(action, ["kind", "target"]);
       const target = edge(action.target);
-      return { kind: action.kind, target };
+      return { kind: "jump", target };
     }
     case "stmt": {
       exact(action, ["kind", "statement", "next"]);
       const statement = span(action.statement);
       const next = edge(action.next);
-      return { kind: action.kind, statement, next };
+      return { kind: "stmt", statement, next };
     }
     case "declaration": {
       exact(action, [
@@ -650,67 +688,81 @@ const flowAction = (
       const statement = span(action.statement);
       const name = text(action.name);
       const initializer = span(action.initializer);
-      if (typeof action.mutable !== "boolean")
+      const mutable = action.mutable;
+      if (typeof mutable !== "boolean")
         invalid("declaration storage mode");
-      if (typeof action.early !== "boolean")
+      const early = action.early;
+      if (typeof early !== "boolean")
         invalid("declaration's early flag");
       const next = edge(action.next);
       return {
-        kind: action.kind,
+        kind: "declaration",
         statement,
         name,
         initializer,
-        mutable: action.mutable,
-        early: action.early,
+        mutable,
+        early,
         next,
       };
     }
     case "early": {
       exact(action, ["kind", "bindings", "next"]);
-      const bindings = array(action.bindings).map((b): EarlyBinding => {
+      const bindings: EarlyBinding[] = [];
+      for (const b of array(action.bindings)) {
         const e = object(b);
         exact(e, ["statement", "name", "initializer", "mutable"]);
         const statement = span(e.statement);
         const name = text(e.name);
         const initializer = span(e.initializer);
-        if (typeof e.mutable !== "boolean")
+        const mutable = e.mutable;
+        if (typeof mutable !== "boolean")
           invalid("early binding's storage mode");
-        return { statement, name, initializer, mutable: e.mutable };
-      });
+        bindings.push({ statement, name, initializer, mutable });
+      }
       const next = edge(action.next);
-      return { kind: action.kind, bindings, next };
+      return { kind: "early", bindings, next };
     }
     case "branch": {
       exact(action, ["kind", "statement", "yes", "no"]);
       const statement = span(action.statement);
       const yes = edge(action.yes);
       const no = edge(action.no);
-      return { kind: action.kind, statement, yes, no };
+      return { kind: "branch", statement, yes, no };
     }
     case "return": {
       exact(action, ["kind", "statement"]);
       const statement = span(action.statement);
-      return { kind: action.kind, statement };
+      return { kind: "return", statement };
     }
-    case "returnSave":
+    case "returnSave": {
+      exact(action, ["kind", "statement", "binding", "next"]);
+      const statement = span(action.statement);
+      const binding = bindingOf(action.binding);
+      const next = edge(action.next);
+      return { kind: "returnSave", statement, binding, next };
+    }
     case "iteratorStart": {
       exact(action, ["kind", "statement", "binding", "next"]);
       const statement = span(action.statement);
       const binding = bindingOf(action.binding);
       const next = edge(action.next);
-      return { kind: action.kind, statement, binding, next };
+      return { kind: "iteratorStart", statement, binding, next };
     }
-    case "returnHeld":
+    case "returnHeld": {
+      exact(action, ["kind", "binding"]);
+      const binding = bindingOf(action.binding);
+      return { kind: "returnHeld", binding };
+    }
     case "rethrow": {
       exact(action, ["kind", "binding"]);
       const binding = bindingOf(action.binding);
-      return { kind: action.kind, binding };
+      return { kind: "rethrow", binding };
     }
     case "discardThrow": {
       exact(action, ["kind", "binding", "next"]);
       const binding = bindingOf(action.binding);
       const next = edge(action.next);
-      return { kind: action.kind, binding, next };
+      return { kind: "discardThrow", binding, next };
     }
     case "iteratorStep": {
       exact(action, ["kind", "statement", "binding", "element", "yes", "no"]);
@@ -719,12 +771,12 @@ const flowAction = (
       const element = bindingOf(action.element);
       const yes = edge(action.yes);
       const no = edge(action.no);
-      return { kind: action.kind, statement, binding, element, yes, no };
+      return { kind: "iteratorStep", statement, binding, element, yes, no };
     }
     default:
       invalid("unknown action kind");
   }
-};
+}
 
 export function decodeFlowDocument(value: Json): FlowDocument {
   requireWellFormed(value, "flow document");

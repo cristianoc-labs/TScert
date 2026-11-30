@@ -207,9 +207,13 @@ const binder = (name: string): TypeTerm => ({ k: "binder", name, span });
  * well-known-symbol method. */
 export const dispatchMethods = ["match", "matchAll", "replace", "replaceAll", "search", "split"] as const;
 export type DispatchMethod = typeof dispatchMethods[number];
-export const isDispatchMethod = (name: string): name is DispatchMethod =>
-  dispatchMethods.some(m => m === name);
-export const dispatchName = (method: DispatchMethod): string => `%Dispatch:${method}%`;
+export function isDispatchMethod(name: string): name is DispatchMethod {
+  return name === "match" || name === "matchAll" || name === "replace" ||
+    name === "replaceAll" || name === "search" || name === "split";
+}
+export function dispatchName(method: DispatchMethod): string {
+  return `%Dispatch:${method}%`;
+}
 
 /** `s.m(o, …rest)`, for `String.prototype`'s method `m` and an object `o`,
  * as the intrinsic `%Dispatch:m%(s, o, …rest)`: ECMA-262 requires `s`

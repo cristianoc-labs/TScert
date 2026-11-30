@@ -28,3 +28,10 @@ export function pathToFileHref(path: string): string {
 export function resolveHref(input: string, base: string): string {
   return new URL(input, base).href;
 }
+
+/** A module's `import.meta.dirname` or `import.meta.filename`, checked as a
+ * string. */
+export function moduleLocation(value: unknown): string {
+  if (typeof value !== "string") throw Error("import.meta holds no string location for this module");
+  return value;
+}

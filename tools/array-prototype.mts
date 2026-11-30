@@ -153,23 +153,33 @@ const stableForDensity = closedFootprints.filter((f) => f.spine !== "any");
 /** A callback member's signatures, one per closed footprint `ε`: called at a
  * callback within `ε`, the member is within `ε`, since besides the callback
  * it reads the receiver and allocates only its result. */
-const atEachFootprint = (signature: (effect: CallEffect, footprint: ClosedFootprint) =>
-    Modifies<{}, { params: TypeTerm[]; result: TypeTerm }>, fresh: boolean = false): StatedSignature[] =>
-  closedFootprints.map((footprint): StatedSignature => {
+function atEachFootprint(signature: (effect: CallEffect, footprint: ClosedFootprint) =>
+    Modifies<{}, { params: TypeTerm[]; result: TypeTerm }>, fresh: boolean = false): StatedSignature[] {
+  const out: StatedSignature[] = [];
+  for (const footprint of closedFootprints) {
     const effect = footprintEffect(footprint);
-    return { ...signature(effect, footprint), effect: footprintEffect(footprint, { fresh }) };
-  });
+    const sig = signature(effect, footprint);
+    out.push({ params: sig.params, result: sig.result, effect: footprintEffect(footprint, { fresh }) });
+  }
+  return out;
+}
 
 /** Map allocates at the captured length. A callback preserving spines
  * keeps that length equal to the receiver's final length; growth gives an
  * upper bound on the result instead. Ordinary construction fixes species. */
-const mapEnsures = (spine: ClosedFootprint["spine"]): IndexFact[] => spine === "any" ? [] : [
-  { linear: { fact: { le: { form: [[{ kind: "length", slot: 0, path: [] }, 1],
-    [{ kind: "length", slot: 1, path: [] }, -1]], bound: 0 } } } },
-  ...(spine === "keep" ? [{ linear: { fact: { le: { form: [
-    [{ kind: "length", slot: 0, path: [] }, -1],
-    [{ kind: "length", slot: 1, path: [] }, 1]], bound: 0 } } } }] satisfies IndexFact[] : []),
-];
+function mapEnsures(spine: ClosedFootprint["spine"]): IndexFact[] {
+  if (spine === "any") return [];
+  const out: IndexFact[] = [
+    { linear: { fact: { le: { form: [[{ kind: "length", slot: 0, path: [] }, 1],
+      [{ kind: "length", slot: 1, path: [] }, -1]], bound: 0 } } } },
+  ];
+  if (spine === "keep") {
+    out.push({ linear: { fact: { le: { form: [
+      [{ kind: "length", slot: 0, path: [] }, -1],
+      [{ kind: "length", slot: 1, path: [] }, 1]], bound: 0 } } } });
+  }
+  return out;
+}
 
 export const overlay: readonly OverlayEntry[] = [
   // `forEach` reads the length once and the present elements, data
@@ -1029,7 +1039,7 @@ export function splitSeparators(source: Node): string[] {
  * least one element (SOURCE-CONTRACTS.md, "a non-empty `split`"): ECMA-262's
  * `split` returns `[S]` where the separator does not occur, and `[]` only for
  * a limit whose `ToUint32` is 0 or an empty receiver at an empty separator. */
-const nonEmptySplit = (separators: readonly string[]): StatedSignature[] => {
+function nonEmptySplit(separators: readonly string[]): StatedSignature[] {
   if (!separators.length) return [];
   const parts: TypeTerm[] = [];
   for (const text of separators) parts.push({ k: "literal", name: "string", text, span: at });
@@ -1037,7 +1047,7 @@ const nonEmptySplit = (separators: readonly string[]): StatedSignature[] => {
     params: [{ k: "union", span: at, parts }],
     result: { k: "tuple", presence: "dense", readonly: false, optional: [], span: at,
       required: [atomOf("string")], rest: atomOf("string") } }];
-};
+}
 
 export function primitivePrototype(checker: Checker, at: Node, library: OverlayLibrary,
     kind: PrimitiveKind, separators: readonly string[] = [],

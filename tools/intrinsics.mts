@@ -98,7 +98,7 @@ import type { CallEffect, GuardTag, IndexFact, LinearTerm, SourceTypeParameter, 
 import { resolutionSlots, resolvableSlots } from "./type-term.mts";
 import { emptyFootprint, emptyEffect, footprintEffect, frameEffect, ordinaryEffect, viewWriteFrame } from "./type-graph.mts";
 import { buffer, viewKinds, views, canvasContext, canvasGetters, canvasSetters, domSetters, dateTimeFormat, privateArrayBuffer, privateDataView, segmentData, segmenter, segments } from "./library-types.mts";
-import { moduleLocation } from "./files.mts";
+import { moduleLocation } from "./url-strings.mts";
 import { checkTrust, signatureEffects, throwBound, withinB, type BuiltinTrust } from "./builtin-trust.mts";
 
 export const intrinsicModule = "tscert/intrinsics";

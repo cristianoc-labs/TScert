@@ -124,7 +124,7 @@ const equationReaders = [
 
 // The claim-independent source execution graphs.
 {
-  const ts = declared(["tools/source-flow.mts"], "const invalid");
+  const ts = declared(["tools/source-flow.mts"], "function invalid");
   const keys = read("lean/Verification/Types/Claim.lean")
     .match(/instance : ToJson PropKey where[\s\S]*?(?=instance : FromJson PropKey)/)?.[0] ?? "";
   const writes = new Set([...(read("lean/Verification/Source/FlowJson.lean") +

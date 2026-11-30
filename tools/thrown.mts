@@ -13,25 +13,27 @@ const unreadableMessage = "a thrown object that owns no string message";
  * no getter; an `Error` owning no `message`, as `new Error()`, inherits
  * `Error.prototype`'s, `""`; any other object, whose getter or conversion
  * would run its own code, is the fixed `unreadableMessage`. */
-export const messageOf = (thrown: unknown): string => {
+export function messageOf(thrown: unknown): string {
   if (thrown === null || typeof thrown !== "object" && typeof thrown !== "function") return String(thrown);
   const message: unknown = Object.getOwnPropertyDescriptor(thrown, "message")?.value;
   if (typeof message === "string") return message;
   return thrown instanceof Error && !Object.hasOwn(thrown, "message") ? "" : unreadableMessage;
-};
+}
 
 /** One field of what was thrown, where a caller looks for one a child process
  * attaches — `stderr`, `code`, `killed`. A thrown value is `unknown` until
  * something reads it, and this is that reading. */
-export const fieldOf = (thrown: unknown, key: string): unknown =>
-  !!thrown && typeof thrown === "object" && key in thrown
+export function fieldOf(thrown: unknown, key: string): unknown {
+  return !!thrown && typeof thrown === "object"
     ? Object.getOwnPropertyDescriptor(thrown, key)?.value
     : undefined;
+}
 
 
 /** Whether what was thrown is the engine exhausting the call stack. */
-const stackExhaustion = (thrown: unknown): boolean =>
-  thrown instanceof RangeError && messageOf(thrown) === "Maximum call stack size exceeded";
+function stackExhaustion(thrown: unknown): boolean {
+  return thrown instanceof RangeError && messageOf(thrown) === "Maximum call stack size exceeded";
+}
 
 /** A failure of a request to the compiler: whatever its call into the
  * compiler's package threw (`compiler-channel.mts` makes every request's
@@ -72,8 +74,9 @@ export function ioFailure(operation: string, path: string, cause: unknown): Erro
 
 /** The failure `thrown` is, with what its operation threw; undefined for any
  * other value. */
-export const ioFailureOf = (thrown: unknown): { readonly cause: unknown } | undefined =>
-  thrown !== null && typeof thrown === "object" ? ioFailures.get(thrown) : undefined;
+export function ioFailureOf(thrown: unknown): { readonly cause: unknown } | undefined {
+  return thrown !== null && typeof thrown === "object" ? ioFailures.get(thrown) : undefined;
+}
 
 /** A failure of the tool itself, not a refusal of the source, by kind:
  * - `panic`: the compiler process panicked on a query and replied so;
@@ -89,7 +92,7 @@ export const ioFailureOf = (thrown: unknown): { readonly cause: unknown } | unde
  * code; the reason is the first line of the message. An error carrying a tool
  * failure as its `cause` is that failure. */
 export type ToolFailure = { kind: "panic" | "api" | "stack" | "io"; readable: boolean; query: string; caller: string; reason: string };
-export const toolFailureOf = (thrown: unknown): ToolFailure | null => {
+export function toolFailureOf(thrown: unknown): ToolFailure | null {
   if (!(thrown instanceof Error)) return null;
   const request = thrown instanceof CompilerFailure ? thrown : null;
   const io = thrown instanceof IoFailure;
@@ -98,25 +101,54 @@ export const toolFailureOf = (thrown: unknown): ToolFailure | null => {
     if (inner) return inner;
   }
   const compiler = /[/\\](typescript|@typescript)[/\\]/;
-  const frames = (thrown.stack ?? "").split("\n").map(l => l.trim()).filter(l => l.startsWith("at "));
-  const inCompiler = frames.map(f => compiler.test(f));
+  const rawLines = (thrown.stack ?? "").split("\n");
+  const frames: string[] = [];
+  for (const l of rawLines) {
+    const trimmed = l.trim();
+    if (trimmed.startsWith("at ")) frames.push(trimmed);
+  }
+  const inCompiler: boolean[] = [];
+  for (const f of frames) inCompiler.push(compiler.test(f));
   const own = (f: string): boolean => !compiler.test(f) && !(io && /^at ioFailure \(/.test(f)) && !/compiler-channel\.m[jt]s/.test(f) && /\.m[jt]s:\d+/.test(f);
-  const firstOwn = frames.findIndex(own);
+  let firstOwn = -1;
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    if (f !== undefined && own(f)) {
+      firstOwn = i;
+      break;
+    }
+  }
   const stack = stackExhaustion(thrown) || (request !== null && stackExhaustion(request.cause));
   const panic = thrown.message.startsWith("panic:");
-  if (!request && !stack && !panic && !io && !inCompiler.slice(0, firstOwn < 0 ? frames.length : firstOwn).some(b => b))
+  const limit = firstOwn < 0 ? frames.length : firstOwn;
+  let compilerBeforeOwn = false;
+  for (let i = 0; i < limit; i++) {
+    if (inCompiler[i]) {
+      compilerBeforeOwn = true;
+      break;
+    }
+  }
+  if (!request && !stack && !panic && !io && !compilerBeforeOwn)
     return null;
   const outer = inCompiler.lastIndexOf(true);
   const query = outer >= 0 ? (/^at (\S+)/.exec(frames[outer] ?? "")?.[1] ?? "?") : request?.request ?? "?";
-  const caller = /\/([^/]+:\d+):\d+\)?$/.exec(frames.find((f, i) => i > outer && own(f)) ?? "")?.[1] ?? "?";
+  let callerFrame = "";
+  for (let i = outer + 1; i < frames.length; i++) {
+    const f = frames[i];
+    if (f !== undefined && own(f)) {
+      callerFrame = f;
+      break;
+    }
+  }
+  const caller = /\/([^/]+:\d+):\d+\)?$/.exec(callerFrame)?.[1] ?? "?";
   return { kind: stack ? "stack" : panic ? "panic" : io ? "io" : "api", readable: request ? request.readable : panic || io,
     query, caller, reason: thrown.message.split("\n")[0] ?? "" };
-};
+}
 /** A catch that makes a refusal, an absence or an unknown of what it caught
  * calls this first: a tool failure is none of them, and is thrown on. */
-export const passToolFailure = (thrown: unknown): void => {
+export function passToolFailure(thrown: unknown): void {
   if (toolFailureOf(thrown)) throw thrown;
-};
+}
 /** The compiler's API (typescript 7.0.2) panics writing the type of an empty
  * array literal TypeScript types as a tuple (`[] as const`, or `[]` where a
  * destructuring or a tuple type is its context) into a reply, observed of
@@ -124,11 +156,13 @@ export const passToolFailure = (thrown: unknown): void => {
  * `[]` and a literal with an element. Its report says so. */
 const emptyTuplePanic = "panic: interface conversion: checker.TypeData is *checker.TypeReference, not *checker.TupleType";
 /** The report of a tool failure: no verdict on the source, located. */
-export const toolFailureText = (failure: ToolFailure, at: string): string => failure.kind === "stack"
-  ? `tool failure: the front end exhausted the call stack (at ${failure.caller}${failure.query === "?" ? "" : `, in ${failure.query}`}) ${at}`
-  : failure.kind === "io" ? `tool failure: the file system failed (called from ${failure.caller}): ${failure.reason} ${at}`
-  : failure.reason.startsWith(emptyTuplePanic)
-    ? `tool failure: the compiler's API failed in ${failure.query} (called from ${failure.caller}): a type ` +
-      "TypeScript gives here holds an empty array literal's tuple type (`[] as const`, or `[]` where a " +
-      `destructuring or a tuple type is its context), which the compiler's API cannot write (${failure.reason}) ${at}`
-    : `tool failure: the compiler's API failed in ${failure.query} (called from ${failure.caller}): ${failure.reason} ${at}`;
+export function toolFailureText(failure: ToolFailure, at: string): string {
+  return failure.kind === "stack"
+    ? `tool failure: the front end exhausted the call stack (at ${failure.caller}${failure.query === "?" ? "" : `, in ${failure.query}`}) ${at}`
+    : failure.kind === "io" ? `tool failure: the file system failed (called from ${failure.caller}): ${failure.reason} ${at}`
+    : failure.reason.startsWith(emptyTuplePanic)
+      ? `tool failure: the compiler's API failed in ${failure.query} (called from ${failure.caller}): a type ` +
+        "TypeScript gives here holds an empty array literal's tuple type (`[] as const`, or `[]` where a " +
+        `destructuring or a tuple type is its context), which the compiler's API cannot write (${failure.reason}) ${at}`
+      : `tool failure: the compiler's API failed in ${failure.query} (called from ${failure.caller}): ${failure.reason} ${at}`;
+}

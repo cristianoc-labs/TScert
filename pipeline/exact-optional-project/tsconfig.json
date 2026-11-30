@@ -4,6 +4,8 @@
   "compilerOptions": {
     "strict": true,
     "exactOptionalPropertyTypes": true,
+    "module": "preserve",
+    "moduleResolution": "bundler",
     "noEmit": true,
     "target": "es2022",
     "lib": ["es2022"],
@@ -14,6 +16,7 @@
     "../examples/optional-field-present.ts",
     "../examples/optional-field-undefined-refused.ts",
     "../examples/optional-key-present.ts",
-    "../examples/invalid-class-optional-field.ts"
+    "../examples/invalid-class-optional-field.ts",
+    "../examples/invalid-compiler-api-node-list-trailing-comma.ts"
   ]
 }

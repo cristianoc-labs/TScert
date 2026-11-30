@@ -1448,7 +1448,7 @@ list.
 - **Rewrite:** a table built in the code and looked up at a run-time string
   is a `Map`, read by `get` and `has`, which find only the entries it was
   given: the module exports are a `Map` of each loaded namespace's entries,
-  `hostEnumModules` (`tools/compiler-api.mts`) holds each namespace's, and
+  `hostEnumModules` (`tools/family-activation.mts`) holds each namespace's, and
   the guard table states its helpers as pairs (`GuardTable.helpers`,
   `tools/host-families.mts`; `dev/guard-table.mts` writes them), each key
   once, from which `checkedGuards` builds a `Map` and refuses a table that
@@ -3311,6 +3311,48 @@ re-reads across effectful calls:
   loops, and pushes definitions through a typed `pushDefinition` helper
   (`elaborateDeclaration`, `collect`, `collectFrom`, `collectInstances`,
   `closeDeclarations`: 5/5 verified, 100% statements).
+
+### Module-initialization verification, decoupled pure helpers, and modular global selection
+
+- **Top-level `function` declarations and literal type predicates (`tools/files.mts`,
+  `tools/regexp.mts`, `tools/array-prototype.mts`, `tools/source-flow.mts`,
+  `tools/thrown.mts`, `tools/library-globals.mts`):** `files.mts#isOperation`
+  and `regexp.mts#isDispatchMethod` test their literal union members directly
+  as `function` declarations (`files.mts`: 58/58 + `init` verified, 516/516
+  statements; `regexp.mts`: 14/14 + `init` verified, 76/76 statements).
+  `array-prototype.mts` declares `atEachFootprint`, `mapEnsures`, and
+  `nonEmptySplit` as `function` declarations with `for..of` loops (13/13 +
+  `init` verified, 384/384 statements). `source-flow.mts` declares its 16
+  JSON-document decoder helpers as `function` declarations backed by
+  `isJsonObject` and `isJsonList` with local captures and literal tag fields
+  (17/17 + `init` verified, 388/388 statements). `thrown.mts` declares its
+  error helpers as `function` declarations with explicit loops in
+  `toolFailureOf` (`init` verified, 5/8 functions deep verified).
+  `library-globals.mts` writes the `RegExp`, `WeakMap`, and `Date` entries
+  directly with explicit `: Stated` return annotations (4/4 + `init` verified,
+  105/105 statements).
+- **Decoupled pure guards from host-boundary modules (`tools/url-strings.mts`,
+  `tools/files.mts`, `tools/intrinsics.mts`, `tools/compiler-api.mts`,
+  `tools/family-activation.mts`):** `url-strings.mts` owns the pure string
+  guard `moduleLocation` (re-exported by `files.mts`), keeping
+  `intrinsics.mts` and its importers free of `files.mts`'s `module-hooks.mts`
+  host boundary (`url-strings.mts`: 3/3 verified; `intrinsics.mts`,
+  `library-modules.mts`, `namespace-members.mts`, `shadow-contracts.mts` all
+  100% with `init` verified). `family-activation.mts` owns `hostEnumModules`,
+  its sole consumer, keeping `compiler-api.mts` free of whole-namespace
+  `Object.entries(ts)` reads (`compiler-api.mts`: 7/7 + `init` verified,
+  75/75 statements).
+- **Modular global selection (`tools/declaration-graph.mts`,
+  `tools/fragment-parse.mts`):** `declaration-graph.mts` factors
+  `selectGlobal` into focused module-level helpers (`globalSpanOf`,
+  `reviewedGlobalForms`, `reviewedGlobalEntry`, `selectConstructedGlobal`,
+  `selectConstantGlobal`, `resolvedSignatureAmong`,
+  `selectGlobalSignatureForms`, `selectGlobalFields`, `selectGlobalCalls`,
+  `selectGlobalConstructs`, `selectGlobal`: 11/11 verified, 542/542
+  statements) returning `{ entry, forms }` / `{ entry, stated }` records
+  without `Omit` rest spreads and collecting lists with `for..of` loops.
+  `fragment-parse.mts#Gate.hasTypeParam` scans `typeParamScopes` with
+  `for..of`.
 
 ## Constructs avoided
 

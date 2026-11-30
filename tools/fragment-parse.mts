@@ -495,7 +495,8 @@ export class Gate {
   }
 
   hasTypeParam(name: string): Modifies<{}, boolean> {
-    return this.typeParamScopes.some((scope) => scope.has(name));
+    for (const scope of this.typeParamScopes) if (scope.has(name)) return true;
+    return false;
   }
 
   /** The name a type parameter in scope is emitted under: its spelling, or,

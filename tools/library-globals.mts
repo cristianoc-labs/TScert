@@ -1052,11 +1052,18 @@ export const globalsOverlay: readonly GlobalEntry[] = [
   // not: the result is the native regex of the conservative shape a
   // `RegExp` annotation states (SOURCE-CONTRACTS.md, "Regular
   // expressions"). It writes nothing it did not allocate, on its throw too.
-  ...["new (pattern: RegExp | string, flags?: string): RegExp;", "new (pattern: string, flags?: string): RegExp;",
-    "new (pattern: RegExp | string): RegExp;"].map((signature): GlobalEntry => ({ host: contract, trust: withinB("ECMA-262 sec-regexp-pattern-flags", "footprint"), global: "RegExp", signature,
-      effect: footprintEffect(emptyFootprint, { onThrow: true }),
-      stated: library => ({ binders: [], params: signature.includes("flags")
-        ? [atom("string"), optional(atom("string"))] : [atom("string")], result: library("RegExp", []) }) })),
+  { host: contract, trust: withinB("ECMA-262 sec-regexp-pattern-flags", "footprint"), global: "RegExp",
+    signature: "new (pattern: RegExp | string, flags?: string): RegExp;",
+    effect: footprintEffect(emptyFootprint, { onThrow: true }),
+    stated: (library): Stated => ({ binders: [], params: [atom("string"), optional(atom("string"))], result: library("RegExp", []) }) },
+  { host: contract, trust: withinB("ECMA-262 sec-regexp-pattern-flags", "footprint"), global: "RegExp",
+    signature: "new (pattern: string, flags?: string): RegExp;",
+    effect: footprintEffect(emptyFootprint, { onThrow: true }),
+    stated: (library): Stated => ({ binders: [], params: [atom("string"), optional(atom("string"))], result: library("RegExp", []) }) },
+  { host: contract, trust: withinB("ECMA-262 sec-regexp-pattern-flags", "footprint"), global: "RegExp",
+    signature: "new (pattern: RegExp | string): RegExp;",
+    effect: footprintEffect(emptyFootprint, { onThrow: true }),
+    stated: (library): Stated => ({ binders: [], params: [atom("string")], result: library("RegExp", []) }) },
   // `e instanceof Error` and the standard `NativeError` constructors
   // (`EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`, `TypeError`,
   // `URIError`, and `AggregateError`): none owns a `[Symbol.hasInstance]` and
@@ -1113,20 +1120,23 @@ export const globalsOverlay: readonly GlobalEntry[] = [
   // A further form admits an array or the host view at one element type,
   // including a host set with an empty-array fallback.
   { host: transparent("the array's spine: a node list's table"), trust: withinB("ECMA-262 sec-set-iterable", "top"), global: "Set", signature: "new <T = any>(values?: readonly T[] | null): Set<T>;", effect: emptyEffect,
-    stated: library => ({ binders: ["T"], params: [optional(readonlyArray(binder("T")))],
+    stated: (library): Stated => ({ binders: ["T"], params: [optional(readonlyArray(binder("T")))],
       result: library("Set", [binder("T")]) }) },
   { host: transparent("the array's spine: a node list's table"), trust: withinB("ECMA-262 sec-set-iterable", "top"), global: "Set", signature: "new <T>(iterable?: Iterable<T> | null): Set<T>;", effect: emptyEffect,
-    forms: (library, view) => [
+    forms: (library, view): Stated[] => [
       { binders: ["T"], params: [optional(readonlyArray(binder("T")))], result: library("Set", [binder("T")]) },
       { binders: ["T"], params: [atom("string")], result: library("Set", [atom("string")]) },
       { binders: ["T"], params: [view("Set", [binder("T")])], result: library("Set", [binder("T")]) },
       { binders: ["T"], params: [{ k: "union", parts: [readonlyArray(binder("T")), view("Set", [binder("T")])], span: at }], result: library("Set", [binder("T")]) }] },
   // Only empty construction: no iterator, entry access or overridden adder runs.
-  ...["new <K extends WeakKey = WeakKey, V = any>(entries?: readonly (readonly [K, V])[] | null): WeakMap<K, V>;",
-    "new <K extends WeakKey = WeakKey, V = any>(iterable?: Iterable<readonly [K, V]> | null): WeakMap<K, V>;"]
-    .map((signature): GlobalEntry => ({ host: transparent("empty native collection allocation"), trust: withinB("ECMA-262 sec-weakmap-iterable", "top"), global: "WeakMap", signature,
-      effect: emptyEffect, stated: library => ({ binders: ["K", "V"], params: [],
-        result: library("WeakMap", [binder("K"), binder("V")]) }) })),
+  { host: transparent("empty native collection allocation"), trust: withinB("ECMA-262 sec-weakmap-iterable", "top"), global: "WeakMap",
+    signature: "new <K extends WeakKey = WeakKey, V = any>(entries?: readonly (readonly [K, V])[] | null): WeakMap<K, V>;",
+    effect: emptyEffect, stated: (library): Stated => ({ binders: ["K", "V"], params: [],
+      result: library("WeakMap", [binder("K"), binder("V")]) }) },
+  { host: transparent("empty native collection allocation"), trust: withinB("ECMA-262 sec-weakmap-iterable", "top"), global: "WeakMap",
+    signature: "new <K extends WeakKey = WeakKey, V = any>(iterable?: Iterable<readonly [K, V]> | null): WeakMap<K, V>;",
+    effect: emptyEffect, stated: (library): Stated => ({ binders: ["K", "V"], params: [],
+      result: library("WeakMap", [binder("K"), binder("V")]) }) },
   // `new Map<K, V>(es)` is a fresh map of the array's pairs, each read at
   // its indices 0 and 1, and `new Map()` an empty one, at every `K` and `V`.
   //
@@ -1162,10 +1172,12 @@ export const globalsOverlay: readonly GlobalEntry[] = [
   // stated at the primitives. With several numbers, each is a component.
   // An invalid date is a `Date` all the same, whose getters give `NaN`.
   { host: contract, trust: withinB("ECMA-262 sec-date", "top"), global: "Date", signature: "new (): Date;" },
-  ...["new (value: number | string): Date;", "new (value: number | string | Date): Date;"]
-    .map((signature): GlobalEntry => ({ host: contract, trust: withinB("ECMA-262 sec-date", "top"), global: "Date", signature,
-      stated: library => ({ binders: [], params: [{ k: "union", parts: [atom("number"), atom("string")], span: at }],
-        result: library("Date", []) }) })),
+  { host: contract, trust: withinB("ECMA-262 sec-date", "top"), global: "Date", signature: "new (value: number | string): Date;",
+    stated: (library): Stated => ({ binders: [], params: [{ k: "union", parts: [atom("number"), atom("string")], span: at }],
+      result: library("Date", []) }) },
+  { host: contract, trust: withinB("ECMA-262 sec-date", "top"), global: "Date", signature: "new (value: number | string | Date): Date;",
+    stated: (library): Stated => ({ binders: [], params: [{ k: "union", parts: [atom("number"), atom("string")], span: at }],
+      result: library("Date", []) }) },
   { host: contract, trust: withinB("ECMA-262 sec-date", "top"), global: "Date",
     signature: "new (year: number, monthIndex: number, date?: number, hours?: number, minutes?: number, seconds?: number, ms?: number): Date;" },
   // The current time, a number.

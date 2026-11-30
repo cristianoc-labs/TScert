@@ -1815,7 +1815,7 @@ export const cases: Case[] = [
     project: "pipeline/compiler-api-project" },
   { ...negative("invalid-compiler-api-node-list-trailing-comma", "a node list passed at `{ readonly hasTrailingComma?: boolean }`: it owns the key holding `undefined`, outside the exact optional reading (run under Node)",
     /source expression obligation at \[557,587\): evidence search failed: no derivation of its node-typing claim/),
-    project: "pipeline/compiler-api-project" },
+    project: "pipeline/exact-optional-project" },
   { ...negative("invalid-compiler-api-node-list-flags-write", "a write to a node list's `transformFlags`, declared writable and read as a readonly member (R1; run under Node: the write takes effect)",
     /source expression obligation at \[338,372\): evidence search failed: no derivation of its node-typing claim/),
     project: "pipeline/compiler-api-project" },
