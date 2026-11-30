@@ -35,7 +35,7 @@ import type { Span } from "./span.mts";
 import { requireWellFormedText, wellFormedTextRefusal } from "./wire-strings.mts";
 import { clauseRoots, loopBindings, loopInvariantTags, type ImportedInvariants } from "./bound-annotations.mts";
 // thrown.mts reads what the TypeScript API throws into the message the gate reports, without asserting its type.
-import { fieldOf, messageOf, passToolFailure, toolFailureOf, toolFailureText, type ToolFailure } from "./thrown.mts";
+import { messageOf, passToolFailure, toolFailureOf, toolFailureText, type ToolFailure } from "./thrown.mts";
 // syntax.mts reads the name, modifiers and other children a member or declaration of unasked kind carries, checking each is a node.
 import { childOf, isImport, isStatic, nameOf, isTypeAlias, namedAccess } from "./syntax.mts";
 import { enclosingBinders } from "./computed-types.mts";
@@ -1276,7 +1276,9 @@ export function parseFile(file: string, carriesContext: boolean = false,
     const { ast, modules } = parseModules(file, carriesContext, tsconfigPath, resolutionFile, seen, lowerModule);
     const whole = { ...ast, modules };
     // A source string the wire cannot carry as itself (SOURCE-FRAGMENT.md).
-    requireWellFormedText(JSON.stringify(whole), "gate");
+    const text = JSON.stringify(whole);
+    if (typeof text !== "string") throw Error("tool failure: JSON.stringify produced no text");
+    requireWellFormedText(text, "gate");
     return whole;
   });
 }
@@ -1289,10 +1291,11 @@ export function parseFile(file: string, carriesContext: boolean = false,
  * in document order, as `parseFile` refuses it. */
 export function parseFragment(file: string, tsconfigPath: string | undefined, resolutionFile: string,
   seen: (diagnostic: SeenDiagnostic) => void, lower: (request: ModuleRequest) => LoweredModule<ModuleText>,
-  omitted: ReadonlySet<string> = new Set()): string {
+  omitted: ReadonlySet<string> = new Set<string>()): string {
   return failingAsTool(file, () => {
     const { ast, modules } = parseModules(file, false, tsconfigPath, resolutionFile, seen, lower, omitted);
     const text = JSON.stringify(ast);
+    if (typeof text !== "string") throw Error("tool failure: JSON.stringify produced no text");
     requireWellFormedText(text, "gate");
     for (const m of modules) if (m.illFormed !== null) throw Error(m.illFormed);
     const empty = `,"modules":[]}`;
@@ -1455,13 +1458,16 @@ export function lowerModule(request: ModuleRequest): LoweredModule<ModuleAst> {
     // Each read of the run's selection, by family, is a read of the stage's
     // named input (STAGE-STORE.md, "Shared work").
     // Its declarations are read in the project rooted at the module.
+    const familyArg: { given?: (marker: string) => readonly TagValue[] | undefined;
+      selected?: (selection: ReadonlyMap<string, readonly TagValue[]>) => void } =
+      selection ? { given: (marker: string): readonly TagValue[] | undefined => {
+        const tags = selection.get(marker);
+        noteInput(selectionRead(marker), JSON.stringify(tags ?? null) ?? "null");
+        return tags;
+      } } : {};
     const lowering = (leftOut: ModuleLeftOut): Lowered => rootedAtModule(request.absolute, () =>
       lowerFile(request.absolute, false, request.tsconfigPath,
-        request.absolute, undefined, request.location, selection ? { given: (marker) => {
-          const tags = selection.get(marker);
-          noteInput(selectionRead(marker), JSON.stringify(tags ?? null) ?? "null");
-          return tags;
-        } } : {}, new Set(), leftOut));
+        request.absolute, undefined, request.location, familyArg, new Set<string>(), leftOut));
     // A refusal located in a function declaration leaves that function
     // out, and one located in the module's top-level code leaves that code
     // out; the module is lowered again, until it lowers or a refusal is
@@ -1479,13 +1485,20 @@ export function lowerModule(request: ModuleRequest): LoweredModule<ModuleAst> {
         first ??= refusal;
         const place = rootedAtModule(request.absolute, () => refusedPlace(request.absolute, request.tsconfigPath, refusal));
         release(null);
-        if (place.kind === "function" && !leftOut.functions.has(place.name))
-          leftOut = { ...leftOut, functions: new Map([...leftOut.functions, [place.name, refusal]]) };
-        else if (place.kind === "init" && leftOut.init === null) {
-          if (!leftOut.initSteps.has(place.start))
-            leftOut = { ...leftOut, initSteps: new Map([...leftOut.initSteps, [place.start, refusal]]) };
-          else
-            leftOut = { ...leftOut, init: refusal };
+        if (place.kind === "function" && !leftOut.functions.has(place.name)) {
+          const nextFunctions = new Map<string, string>();
+          for (const [k, v] of leftOut.functions) nextFunctions.set(k, v);
+          nextFunctions.set(place.name, refusal);
+          leftOut = { functions: nextFunctions, initSteps: leftOut.initSteps, init: leftOut.init };
+        } else if (place.kind === "init" && leftOut.init === null) {
+          if (!leftOut.initSteps.has(place.start)) {
+            const nextInitSteps = new Map<number, string>();
+            for (const [k, v] of leftOut.initSteps) nextInitSteps.set(k, v);
+            nextInitSteps.set(place.start, refusal);
+            leftOut = { functions: leftOut.functions, initSteps: nextInitSteps, init: leftOut.init };
+          } else {
+            leftOut = { functions: leftOut.functions, initSteps: leftOut.initSteps, init: refusal };
+          }
         } else return { refused: first };
       }
     }
@@ -1509,6 +1522,7 @@ export function lowerModuleText(request: ModuleRequest): LoweredModule<ModuleTex
   const lowered = lowerModule(request);
   if (lowered.refused !== undefined) return lowered;
   const text = JSON.stringify(lowered.module);
+  if (typeof text !== "string") throw Error("tool failure: JSON.stringify produced no text");
   return { module: { text, illFormed: wellFormedTextRefusal(text, "gate") }, imported: lowered.imported };
 }
 
@@ -1517,7 +1531,7 @@ export function lowerModuleText(request: ModuleRequest): LoweredModule<ModuleTex
  * it, in the order the run reaches it; a module `lower` refuses left out. */
 function parseModules<M>(file: string, carriesContext: boolean, tsconfigPath: string | undefined,
   resolutionFile: string, seen: ((diagnostic: SeenDiagnostic) => void) | undefined,
-  lower: (request: ModuleRequest) => LoweredModule<M>, omitted: ReadonlySet<string> = new Set()):
+  lower: (request: ModuleRequest) => LoweredModule<M>, omitted: ReadonlySet<string> = new Set<string>()):
   { ast: Ast; modules: M[] } {
   // One tag selection of each host family for the run (HOST-FAMILIES.md,
   // "Residuals"): the checked file's, every imported module lowered with it.
@@ -1654,7 +1668,7 @@ function lowerFile(file: string, carriesContext: boolean,
   seen: ((diagnostic: SeenDiagnostic) => void) | undefined, location: string | null,
   family: { given?: (marker: string) => readonly TagValue[] | undefined;
     selected?: (selection: ReadonlyMap<string, readonly TagValue[]>) => void },
-  omitted: ReadonlySet<string> = new Set(), moduleLeftOut: ModuleLeftOut = noneLeftOut): Lowered {
+  omitted: ReadonlySet<string> = new Set<string>(), moduleLeftOut: ModuleLeftOut = noneLeftOut): Lowered {
   const initRefused = moduleLeftOut.init;
   const absolute = resolve(file);
   const text = readText(absolute);
@@ -1674,8 +1688,11 @@ function lowerFile(file: string, carriesContext: boolean,
   // read as a `declare const` at its annotation, and without one is no
   // value. The scans over binding facts (`eval`, `arguments`, shadowing, the
   // names bound) still read every omitted body.
-  const isOmitted = (s: Node): s is FunctionDeclaration & { name: Identifier } =>
-    ts.isFunctionDeclaration(s) && !!s.name && (omitted.has(s.name.text) || moduleLeftOut.functions.has(s.name.text));
+  const isOmitted = (s: Node): s is FunctionDeclaration => {
+    if (!ts.isFunctionDeclaration(s) || !s.name) return false;
+    const text = s.name.text;
+    return omitted.has(text) || moduleLeftOut.functions.has(text);
+  };
   const omittedSteps = new Set([...omitted].flatMap(n => n.startsWith(`${initOmission}@`)
     ? [Number(n.slice(initOmission.length + 1))] : []));
   const unchangeable = (e: Expression | undefined): boolean => {
@@ -1689,12 +1706,9 @@ function lowerFile(file: string, carriesContext: boolean,
   // Whether a declaration is ambient, `declare …`.
   const ambient = (s: FunctionDeclaration | ClassDeclaration | VariableStatement): boolean =>
     !!s.modifiers?.some(m => m.kind === ts.SyntaxKind.DeclareKeyword);
-  // A function expression, through parentheses: evaluating it runs nothing.
-  const functionValue = (e: Expression | undefined): e is ArrowFunction | FunctionExpression => {
-    let x = e;
-    while (x && ts.isParenthesizedExpression(x)) x = x.expression;
-    return !!x && (ts.isArrowFunction(x) || ts.isFunctionExpression(x));
-  };
+  // A function expression: evaluating it runs nothing.
+  const functionValue = (e: Expression | undefined): e is ArrowFunction | FunctionExpression =>
+    !!e && (ts.isArrowFunction(e) || ts.isFunctionExpression(e));
   // A constant whose every initializer is a function writing its parameters' and result's types: a statement that
   // runs nothing, each of whose values has a written signature.
   const written = (f: ArrowFunction | FunctionExpression): boolean => !!f.type && f.parameters.every(p => !!p.type);
@@ -1780,7 +1794,8 @@ function lowerFile(file: string, carriesContext: boolean,
     // reading an omitted binding), or that reads a newly dropped constant.
     for (let changed = true; changed;) {
       changed = false;
-      const omittedNames = new Set<string>(moduleLeftOut.functions.keys());
+      const omittedNames = new Set<string>();
+      for (const k of moduleLeftOut.functions.keys()) omittedNames.add(k);
       for (const s of moduleInitLeftOut.keys()) for (const n of bindingsOfStmt(s)) omittedNames.add(n);
       // Transitively find functions mentioning any omitted name.
       const omittedFnNodes = new Set<Node>();
@@ -1978,7 +1993,8 @@ function lowerFile(file: string, carriesContext: boolean,
       if (s.name && !ambientNames.some(n => n.text === s.name?.text)) ambientNames.push(s.name);
     }
     else if (isOmitted(s)) {
-      if (!ambientNames.some(n => n.text === s.name.text)) ambientNames.push(s.name);
+      const fnName = s.name;
+      if (fnName && !ambientNames.some(n => n.text === fnName.text)) ambientNames.push(fnName);
     }
     else if (ts.isFunctionDeclaration(s)) fnNodes.push(s);
     else if (isImport(s) && !carriesContext) importNodes.push(s);
@@ -2185,7 +2201,8 @@ function lowerFile(file: string, carriesContext: boolean,
   // is given a name of its own (`shadowName`), and every reference
   // TypeScript binds to it reads that name.
   const shadowing = shadowingLocals(source);
-  const shadowedTexts = new Set([...shadowing.values()].map(d => d.text));
+  const shadowedTexts = new Set<string>();
+  for (const d of shadowing.values()) shadowedTexts.add(d.text);
   // Every private name `#x`, a member's and each read, write or call of
   // one: TypeScript binds it to the member declaring it, whose key it is.
   const privateNodes: Node[] = [];
@@ -2215,10 +2232,15 @@ function lowerFile(file: string, carriesContext: boolean,
       const parent = node.parent;
       // `Object.assign(…)` is a call form; `Object.assign` read otherwise is a
       // read of `Object` as a value, which no overlay entry admits.
-      const intrinsic = node.text === "Object" && ts.isPropertyAccessExpression(parent) &&
-        parent.expression === node && parent.name.text === "assign" &&
-        ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
-      if (intrinsic) gate.assignObjects.add(gate.span(node).join(":"));
+      let intrinsic = false;
+      if (node.text === "Object" && parent && ts.isPropertyAccessExpression(parent) &&
+          parent.expression === node && parent.name.text === "assign") {
+        const grand = parent.parent;
+        if (grand && ts.isCallExpression(grand) && grand.expression === parent) {
+          intrinsic = true;
+          gate.assignObjects.add(gate.span(node).join(":"));
+        }
+      }
       if (childOf(parent, "name") !== node && childOf(parent, "propertyName") !== node &&
           childOf(parent, "label") !== node && !intrinsic)
         globalValueNodes.push(node);
@@ -2625,7 +2647,7 @@ function lowerFile(file: string, carriesContext: boolean,
   const computedAliases = new Set(aliasNodes.filter(a => computedAlias(a, localAlias)).map(a => a.name.text));
   const findComputed = (node: Node): void => {
     if (isTypeAlias(node) || ts.isInterfaceDeclaration(node)) return;
-    if (ts.isTypeNode(node) && (computedForm(node) !== null ||
+    if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node) && (computedForm(node) !== null ||
         (ts.isMappedTypeNode(node) && isTransformingMappedNode(node)) ||
         (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && computedAliases.has(node.typeName.text) &&
           !enclosingBinders(node).includes(node.typeName.text)))) {
@@ -2652,7 +2674,10 @@ function lowerFile(file: string, carriesContext: boolean,
     if (ts.isMappedTypeNode(node) && node.typeParameter.constraint) keyTypeNodes.push(node.typeParameter.constraint);
     if (ts.isMappedTypeNode(node) && node.typeParameter.constraint && ts.isTypeOperatorNode(node.typeParameter.constraint) &&
         node.typeParameter.constraint.operator === ts.SyntaxKind.KeyOfKeyword) mappedNodes.push(node);
-    if (ts.isIndexSignatureDeclaration(node) && node.parameters[0]?.type) keyTypeNodes.push(node.parameters[0].type);
+    if (ts.isIndexSignatureDeclaration(node)) {
+      const paramType = node.parameters[0]?.type;
+      if (paramType) keyTypeNodes.push(paramType);
+    }
     if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && !rooted.has(node.typeName.text))
       keyTypeNodes.push(...(node.typeArguments ?? []));
     node.forEachChild(findComputed);
@@ -2887,7 +2912,9 @@ function lowerFile(file: string, carriesContext: boolean,
     gate.tagSymbols = new Set(declarations.symbols.flatMap((s, i) => isTagSymbol(s) ? [i] : []));
     for (const { declaration } of declarations.definitions)
       gate.typeIdentities.add(JSON.stringify([declaration.module, declaration.span, declaration.name]));
-    gate.recordDefinitions = new Map(declarations.definitions.map(d => [definitionKey(d.declaration), d]));
+    const defs = new Map<string, TypeDefinition>();
+    for (const d of declarations.definitions) defs.set(definitionKey(d.declaration), d);
+    gate.recordDefinitions = defs;
     // An imported function's precondition is its signature's, every
     // form's, as its own module reads it (`moduleArrow`): the importer's
     // calls establish it (ARITHMETIC.md, "Preconditions").
@@ -2951,7 +2978,7 @@ function lowerFile(file: string, carriesContext: boolean,
   // names that code binds: each is absent, and a function reading one is
   // left out with it.
   for (const [name, reason] of moduleLeftOut.functions) {
-    const node = source.statements.find((st) => isOmitted(st) && st.name.text === name);
+    const node = source.statements.find((st) => isOmitted(st) && st.name?.text === name);
     if (node && ts.isFunctionDeclaration(node) && node.name)
       absent.push({ name, namePos: gate.span(node.name), reason });
     else {
@@ -3045,7 +3072,7 @@ function lowerFile(file: string, carriesContext: boolean,
   const parsed = lowered.flatMap(({ fns }) => fns);
   // Every enum's members must have values, whether or not it runs.
   for (const e of enumNodes) gate.enumMembers(e.name.text);
-  gate.markEarly(initNodes, new Map());
+  gate.markEarly(initNodes, new Map<FunctionDeclaration, number>());
   const init = initNodes.flatMap((s): Stmt[] => ts.isClassDeclaration(s) ? [gate.classStmt(s)]
     : ts.isEnumDeclaration(s) ? gate.enumStmt(s)
     : ts.isExportAssignment(s) ? [{ k: "effect", pos: gate.span(s), e: gate.expr(s.expression) }]

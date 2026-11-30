@@ -3356,6 +3356,25 @@ re-reads across effectful calls:
   without `Omit` rest spreads and collecting lists with `for..of` loops.
   `fragment-parse.mts#Gate.hasTypeParam` scans `typeParamScopes` with
   `for..of`.
+- **Compiler-channel initialization and fragment-parse lowering repairs
+  (`tools/compiler-channel.mts`, `tools/fragment-parse.mts`):**
+  `compiler-channel.mts` declares its top-level string/confinement and
+  state-reader helpers (`quote`, `named`, `shellQuoted`, `confinement`,
+  `swapCase`, `openDocuments`, `documentKey`, `compilerImplementation`,
+  `compilerChoice`, `launcherForTests`) as `function` declarations so module
+  initialization verifies without cycling through `profile` or `documentKey`
+  (`compiler-channel.mts`: 20/24 + `init` verified, 87/132 statements).
+  `fragment-parse.mts` checks `typeof text === "string"` on `JSON.stringify`
+  results in `parseFile`, `parseFragment`, and `lowerModuleText`; parameterizes
+  `omitted: ReadonlySet<string> = new Set<string>()` and `new Map` / `new Set`
+  constructors explicitly in `lowerModule`, `parseModules`, and `lowerFile`;
+  replaces `functionValue`'s unsound parenthesized-expression type predicate
+  (whose caller already unwraps parentheses) with a direct
+  `ts.isArrowFunction(e) || ts.isFunctionExpression(e)` check; narrows
+  `isOmitted` to `s is FunctionDeclaration` with explicit `.name` checks at
+  call sites; excludes `ExpressionWithTypeArguments` before `computedForm`;
+  captures `node.parameters[0]?.type` locally; and checks `Object.assign`
+  parent chains inline.
 
 ## Constructs avoided
 

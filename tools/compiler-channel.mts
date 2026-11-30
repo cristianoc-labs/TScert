@@ -72,8 +72,12 @@ function guard(api: API): void {
  * wrapper, which counts the files it opens and closes. */
 const documents = new WeakMap<API, Map<string, number>>();
 /** The documents `api` holds open. */
-export const openDocuments = (api: API): string[] => [...(documents.get(api)?.keys() ?? [])];
-const documentKey = (document: unknown): string => typeof document === "string" ? document : String(JSON.stringify(document));
+export function openDocuments(api: API): string[] {
+  return [...(documents.get(api)?.keys() ?? [])];
+}
+function documentKey(document: unknown): string {
+  return typeof document === "string" ? document : String(JSON.stringify(document));
+}
 
 /** A compiler process opened through the API, its requests guarded and the
  * documents it holds open counted. */
@@ -129,8 +133,12 @@ function locate(from: string): Installation {
  * which are denied. The sandbox matches a path as it is named: each of the
  * three is allowed under its real path and under the system's own link to
  * it (`/var`, `/tmp` and `/etc` link into `/private`). */
-const quote = (path: string): string => `"${path.replace(/[\\"]/g, (c) => `\\${c}`)}"`;
-const named = (path: string): string[] => [...new Set([path, path.replace(/^\/private\/(var|tmp|etc)\//, "/$1/")])];
+function quote(path: string): string {
+  return `"${path.replace(/[\\"]/g, (c) => `\\${c}`)}"`;
+}
+function named(path: string): string[] {
+  return [...new Set([path, path.replace(/^\/private\/(var|tmp|etc)\//, "/$1/")])];
+}
 function profile(executablePackage: string, launcher: string, directory: string, home: string): string {
   const probes = `(literal ${quote(join(home, ".CFUserTextEncoding"))}) (subpath "/AppleInternal") ` +
     `(subpath "/Library/Preferences/Logging")`;
@@ -149,7 +157,9 @@ function profile(executablePackage: string, launcher: string, directory: string,
     `(deny file-read* file-test-existence ${probes})`,
   ].join("\n");
 }
-const shellQuoted = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
+function shellQuoted(text: string): string {
+  return `'${text.replace(/'/g, `'\\''`)}'`;
+}
 /** Linux's sandbox, bubblewrap: the compiler installed in
  * `executablePackage` runs in new namespaces (mount, process, network, user,
  * IPC, host name) whose file system holds only that installation, read-only,
@@ -157,15 +167,18 @@ const shellQuoted = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`
  * any other path names nothing, so the compiler reaches the user's files only
  * through the queries the client answers. Its environment is empty. */
 const bubblewrap = "/usr/bin/bwrap";
-const confinement = (executablePackage: string, directory: string): string[] => [
-  "--unshare-all", "--die-with-parent", "--clearenv", "--setenv", "PWD", directory,
-  "--ro-bind", executablePackage, executablePackage, "--ro-bind", directory, directory, "--chdir", directory,
-  "--dev", "/dev", "--proc", "/proc"];
+function confinement(executablePackage: string, directory: string): string[] {
+  return [
+    "--unshare-all", "--die-with-parent", "--clearenv", "--setenv", "PWD", directory,
+    "--ro-bind", executablePackage, executablePackage, "--ro-bind", directory, directory, "--chdir", directory,
+    "--dev", "/dev", "--proc", "/proc"];
+}
 /** The case sensitivity of the executable's file system, as the compiler
  * probes it: whether the executable's path with each letter's case swapped
  * names nothing. */
-const swapCase = (text: string): string =>
-  [...text].map((c) => c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase()).join("");
+function swapCase(text: string): string {
+  return [...text].map((c) => c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase()).join("");
+}
 
 /** The compiler's identity, captured when this module loads: its
  * installation's files, its executable's path, its file system's case
@@ -208,11 +221,14 @@ let using: Current = current(moduleLocation(import.meta.dirname));
  * under one choice is not another's. */
 let choices: number = 0;
 /** The compiler's implementation, as this process loaded it. */
-export const compilerImplementation = (): CompilerImplementation => using.implementation;
+export function compilerImplementation(): CompilerImplementation {
+  return using.implementation;
+}
 /** The compiler's identity as a retained session compares it
  * (`declaration-session.mts`): the installation's choice and identity. */
-export const compilerChoice = (): string =>
-  JSON.stringify([choices, using.implementation.identity !== undefined ? using.implementation.identity : using.implementation.unobserved]);
+export function compilerChoice(): string {
+  return JSON.stringify([choices, using.implementation.identity !== undefined ? using.implementation.identity : using.implementation.unobserved]);
+}
 /** Tests only: the compiler installed in the `node_modules` of `directory`
  * from now on, or the front end's own for null. */
 export function useInstallationForTests(directory: string | null): void {
@@ -237,7 +253,9 @@ function launcher(): string | null {
   return using.launcher;
 }
 /** Tests only: the launcher of the confined compiler, or null. */
-export const launcherForTests = (): string | null => launcher();
+export function launcherForTests(): string | null {
+  return launcher();
+}
 
 /** The front end's compiler, its working directory `cwd`: the texts of
  * `overlay` at their paths, every other file-system query an observation,

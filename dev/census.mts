@@ -38,7 +38,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, posix, relative, resolve } from "node:path";
 import { close as closeParser, initOmission, openText } from "../tools/fragment-parse.mts";
 import { syntax as ts, childrenOf, isTypeAlias } from "../tools/syntax.mts";
 import { checkApart, RunFailure, invocationLog, memberName, stepTimeoutMs, type CheckProgress, type UnitResult } from "../pipeline/verify-source.mts";
@@ -158,18 +158,22 @@ export function sourceModel(root: string, file: string): SourceModel {
           ? bindings.elements.filter((e) => !e.isTypeOnly).map((e) => pair(e.name.text, (e.propertyName ?? e.name).text))
           : [pair(bindings.name.text, "*")])];
       for (const [local, imported] of names) imports.set(local, target(s.moduleSpecifier, imported));
-      const loaded = target(s.moduleSpecifier, "*");
+      // A type-only import is erased at run time and loads no module.
+      const loaded = (!typeOnly && (!clause || names.length > 0)) ? target(s.moduleSpecifier, "*") : null;
       if (loaded) loads.add(loaded.file);
       statements.push({ ...span, kind: "import", names: names.map(([n]) => n) });
     } else if (ts.isExportDeclaration(s) && s.moduleSpecifier) {
-      const loaded = target(s.moduleSpecifier, "*");
-      if (loaded) loads.add(loaded.file);
       const clause = s.exportClause;
-      if (!clause) reexports.push({ name: "*", target: loaded });
-      else if (ts.isNamedExports(clause))
-        for (const e of clause.elements)
-          reexports.push({ name: e.name.text, target: target(s.moduleSpecifier, (e.propertyName ?? e.name).text) });
-      else reexports.push({ name: clause.name.text, target: loaded });
+      const runtimeExport = !s.isTypeOnly && (!clause || !ts.isNamedExports(clause) || clause.elements.some((e) => !e.isTypeOnly));
+      const loaded = runtimeExport ? target(s.moduleSpecifier, "*") : null;
+      if (loaded) loads.add(loaded.file);
+      if (!s.isTypeOnly) {
+        if (!clause) reexports.push({ name: "*", target: loaded });
+        else if (ts.isNamedExports(clause)) {
+          for (const e of clause.elements)
+            if (!e.isTypeOnly) reexports.push({ name: e.name.text, target: target(s.moduleSpecifier, (e.propertyName ?? e.name).text) });
+        } else reexports.push({ name: clause.name.text, target: loaded });
+      }
       // A module declaration, no step: its module loads before this one runs.
       statements.push({ ...span, kind: "other" });
     } else if ((isTypeAlias(s) || ts.isInterfaceDeclaration(s) || ts.isEnumDeclaration(s)) && !runsInInit(s)) {
@@ -368,7 +372,21 @@ function ownResult(runs: ReadonlyMap<string, FileRun>, file: string, name: strin
   if (!u && name === initOmission && !run.initCode)
     return { unit: name, own: { status: "verified", phase: "-", detail: "" }, depends: [] };
   if (!u) return null;
-  const toNode = (d: string): NodeKey => nodeKey(file, d.startsWith("module:") ? d : memberName(d));
+  const toNode = (d: string): NodeKey => {
+    if (!d.startsWith("module:")) return nodeKey(file, memberName(d));
+    if (run.units.some((x) => x.unit === d)) return nodeKey(file, d);
+    const rest = d.slice("module:".length);
+    const hash = rest.indexOf("#");
+    if (hash === -1) return nodeKey(posix.normalize(rest), initOmission);
+    const targetFile = posix.normalize(rest.slice(0, hash));
+    const targetName = memberName(rest.slice(hash + 1));
+    const targetRun = runs.get(targetFile);
+    if (targetRun && targetName !== initOmission && !targetRun.model.some((x) => x.name === targetName) &&
+        !targetRun.omitted.some((o) => o.name === targetName) &&
+        !targetRun.units.some((x) => x.unit === targetName || x.members.some((m) => memberName(m) === targetName)))
+      return nodeKey(targetFile, initOmission);
+    return nodeKey(targetFile, targetName);
+  };
   return { unit: u.unit, own: { status: u.status, phase: u.phase, detail: u.detail }, depends: u.depends.map(toNode) };
 }
 
