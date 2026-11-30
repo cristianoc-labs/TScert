@@ -350,14 +350,22 @@ export function classBody(this: Gate, node: ClassDeclaration, name: ts.Identifie
   if (base && heritageArgs.length !== base.binders.length)
     gate.fail(heritage ?? node, "base construction requires one explicit heritage argument per binder");
   const baseArgs = heritageArgs.map((argument) => gate.typeOf(argument, argument));
-  const baseBindings = new Map(base?.binders.map((binder, i) => [binder.name, baseArgs[i]]));
-  const specialize = (term: TypeTerm, bindings: ReadonlyMap<string, TypeTerm>):
+  const baseBindings = new Map<string, TypeTerm>();
+  if (base) {
+    for (let i = 0; i < base.binders.length; i++) {
+      const binder = base.binders[i];
+      const arg = baseArgs[i];
+      if (binder && arg) baseBindings.set(binder.name, arg);
+    }
+  }
+  const specialize = (term: TypeTerm, bindings: Map<string, TypeTerm>):
       Modifies<{ values: "any"; spines: "grow" }, TypeTerm> => {
     if (term.k === "binder") return bindings.get(term.name) ?? term;
-    if (term.k !== "scheme") return mapTypeParts(term, part => specialize(part, bindings));
+    if (term.k !== "scheme")
+      return mapTypeParts(term, (part: TypeTerm): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> => specialize(part, bindings));
     // Rename nested binders before substitution so a heritage argument's
     // free parameter keeps its meaning inside the inherited signature.
-    const inner = new Map(bindings);
+    const inner = new Map<string, TypeTerm>(bindings);
     const local = term.binders.map((binder, i) => {
       const name = `${binder.name}#heritage${term.span[0]}_${i}`;
       const resolution = binder.resolution && resolutionSlots(name, binder.resolution.result ? "resolvable" : "awaitable");
@@ -369,7 +377,8 @@ export function classBody(this: Gate, node: ClassDeclaration, name: ts.Identifie
       }
       return { ...binder, name, resolution };
     });
-    return mapTypeParts({ ...term, binders: local }, part => specialize(part, inner));
+    return mapTypeParts({ ...term, binders: local },
+      (part: TypeTerm): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> => specialize(part, inner));
   };
 
   const instance: TypeTerm = { k: "reference", reference: { name: name.text, span: gate.span(name),

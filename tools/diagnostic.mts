@@ -149,12 +149,20 @@ function integer(v: Json | undefined): Integer {
   throw Error("a linear fact's integer");
 }
 /** A variable of a quantified fact's body: the index, the element, or a term. */
-export type BodyTarget = { self: { path: string[] } } | { parallel: { slot: number; path: string[]; shift: IndexShift; elemPath: string[] } };
-export type BodyFormula = { form: [BodyVariable, Integer][]; bound: Integer; ne: boolean } |
-  { either: { left: BodyFormula; right: BodyFormula } } |
-  { guarded: { target: BodyTarget; tag: "null" | "undefined" | "true" | "false" | "notNull" | "notUndefined" | "notTrue" | "notFalse"; body: BodyFormula } };
-export type BodyVariable = "index" | "elem" | { offset: { delta: number } } | LinearTerm | { project: LinearTerm } |
-  { parallel: { slot: number; path: string[]; shift: IndexShift; kind: LinearTerm["kind"]; elemPath: string[] } };
+export type BodyTarget =
+  | { self: { path: string[] }; parallel?: never }
+  | { parallel: { slot: number; path: string[]; shift: IndexShift; elemPath: string[] }; self?: never };
+export type BodyFormula =
+  | { form: [BodyVariable, Integer][]; bound: Integer; ne: boolean; either?: never; guarded?: never }
+  | { either: { left: BodyFormula; right: BodyFormula }; form?: never; bound?: never; ne?: never; guarded?: never }
+  | { guarded: { target: BodyTarget; tag: "null" | "undefined" | "true" | "false" | "notNull" | "notUndefined" | "notTrue" | "notFalse"; body: BodyFormula }; form?: never; bound?: never; ne?: never; either?: never };
+export type BodyVariable =
+  | "index"
+  | "elem"
+  | { offset: { delta: number }; project?: never; parallel?: never; kind?: never; slot?: never; path?: never }
+  | (LinearTerm & { offset?: never; project?: never; parallel?: never })
+  | { project: LinearTerm; offset?: never; parallel?: never; kind?: never; slot?: never; path?: never }
+  | { parallel: { slot: number; path: string[]; shift: IndexShift; kind: LinearTerm["kind"]; elemPath: string[] }; offset?: never; project?: never; kind?: never; slot?: never; path?: never };
 /** A linear fact's term: a root slot, the named data fields read from it
  * (`path`), and what it reads of the value they end at: the value, the length
  * of its array spine, or the length of its typed array. */

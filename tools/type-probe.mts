@@ -240,8 +240,12 @@ export function makeProbe(original: { program: Program; checker: Checker }, prob
         return refuse("the probe program does not hold the generated declarations where they were placed");
       const only = (symbol: Symbolic | undefined, node: Node): boolean => {
         const nodes = (symbol?.declarations ?? []).map(d => d.resolve());
-        return nodes.length === 1 && !!nodes[0] && nodes[0].getSourceFile().fileName === node.getSourceFile().fileName &&
-          nodes[0].getStart(nodes[0].getSourceFile()) === node.getStart(node.getSourceFile()) && nodes[0].end === node.end;
+        const first = nodes[0];
+        if (nodes.length !== 1 || !first) return false;
+        const firstFile = first.getSourceFile();
+        const nodeFile = node.getSourceFile();
+        return firstFile.fileName === nodeFile.fileName &&
+          first.getStart(firstFile) === node.getStart(nodeFile) && first.end === node.end;
       };
       if (!only(checker.getSymbolAtLocation(reference), probeAlias) || !only(checker.getSymbolAtLocation(alias.name), alias))
         return null;
@@ -310,7 +314,12 @@ export function makeProbe(original: { program: Program; checker: Checker }, prob
           return unique(mapped);
         });
         if (!term && readReference) {
-          if (isUnionType(type)) return { k: "union", parts: type.getTypes().map(read), span };
+          const ref = readReference;
+          if (isUnionType(type)) {
+            const parts: TypeTerm[] = [];
+            for (const part of type.getTypes()) parts.push(read(part));
+            return { k: "union", parts, span };
+          }
           const nodes = (type.getSymbol()?.declarations ?? []).map(d => d.resolve());
           const [node] = nodes;
           if (node && nodes.length === 1 && (ts.isInterfaceDeclaration(node) || ts.isClassDeclaration(node)) && node.name) {
@@ -321,8 +330,11 @@ export function makeProbe(original: { program: Program; checker: Checker }, prob
             if (!name) return refuse("the computed declaration exists only in the probe");
             if (!isInstanceReference(type))
               return refuse(`TypeScript computes ${checker.typeToString(type)}, which is not an object type reference`);
-            const args = isTypeReference(type) ? checker.getTypeArguments(type).map(read) : [];
-            return readReference(name, args, span);
+            const args: TypeTerm[] = [];
+            if (isTypeReference(type)) {
+              for (const arg of checker.getTypeArguments(type)) args.push(read(arg));
+            }
+            return ref(name, args, span);
           }
         }
         if (!term) {

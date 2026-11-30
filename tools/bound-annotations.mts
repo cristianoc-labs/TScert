@@ -84,18 +84,18 @@ export type ClauseParameter = { name: string; position: number; entry?: number;
 
 /** The text of each `@requires` tag of the last JSDoc comment (`/** … *\/`)
  * in a declaration's leading trivia, with each line's leading `*` removed. */
-export function requiresTags(trivia: string): string[] {
+export function requiresTags(trivia: string): Modifies<{ values: "any"; spines: "grow" }, string[]> {
   return tagsOf(trivia, "requires");
 }
 
 /** The normal-return clauses of a function declaration. */
-export function ensuresTags(trivia: string): string[] {
+export function ensuresTags(trivia: string): Modifies<{ values: "any"; spines: "grow" }, string[]> {
   return tagsOf(trivia, "ensures");
 }
 
 /** The leading JSDoc of a function literal or its binding statement.
  * A statement's clauses apply to each function literal it binds. */
-export function closureRequiresTags(node: ts.Node): string[] {
+export function closureRequiresTags(node: ts.Node): Modifies<{ values: "any"; spines: "grow" }, string[]> {
   const file = node.getSourceFile();
   const own = requiresTags(file.text.slice(node.pos, node.getStart(file)));
   let owner = node;
@@ -111,7 +111,7 @@ export function closureRequiresTags(node: ts.Node): string[] {
  * type alias declaration (when the function type is the alias's body), or its
  * enclosing parameter declaration (when the function type is the parameter's
  * type annotation). */
-export function functionTypeRequiresTags(node: ts.FunctionTypeNode): string[] {
+export function functionTypeRequiresTags(node: ts.FunctionTypeNode): Modifies<{ values: "any"; spines: "grow" }, string[]> {
   const file = node.getSourceFile();
   const own = requiresTags(file.text.slice(node.pos, node.getStart(file)));
   let owner: ts.Node = node;
@@ -125,13 +125,13 @@ export function functionTypeRequiresTags(node: ts.FunctionTypeNode): string[] {
 }
 
 /** The text of each `@invariant` tag in the last leading JSDoc comment. */
-export function invariantTags(trivia: string): string[] {
+export function invariantTags(trivia: string): Modifies<{ values: "any"; spines: "grow" }, string[]> {
   return tagsOf(trivia, "invariant");
 }
 
 /** The text of each `@representation` tag of the last JSDoc comment in a
  * type declaration's leading trivia, alike. */
-export function representationTags(trivia: string): string[] {
+export function representationTags(trivia: string): Modifies<{ values: "any"; spines: "grow" }, string[]> {
   return tagsOf(trivia, "representation");
 }
 
@@ -140,13 +140,13 @@ export function representationTags(trivia: string): string[] {
  * slot holds the call's actual, `undefined` where the call passes none; the
  * default replaces it in the body, after the entry (ARITHMETIC.md,
  * "Preconditions"). */
-export function clauseParameterName(p: ts.ParameterDeclaration): boolean {
+export function clauseParameterName(p: ts.ParameterDeclaration): Modifies<{ values: "any"; spines: "grow" }, boolean> {
   return !p.dotDotDotToken && ts.isIdentifier(p.name);
 }
 
 /** Whether a parameter is a plain required name: no rest, default or `?`,
  * and no pattern. Its input slot holds the call's actual at its position. */
-export function plainParameter(p: ts.ParameterDeclaration): boolean {
+export function plainParameter(p: ts.ParameterDeclaration): Modifies<{ values: "any"; spines: "grow" }, boolean> {
   return !p.dotDotDotToken && !p.initializer && !p.questionToken && ts.isIdentifier(p.name);
 }
 
@@ -156,7 +156,7 @@ export function plainParameter(p: ts.ParameterDeclaration): boolean {
  * a same-named binding of a nested scope's included. The parameter's input
  * slot then holds the call's actual at every return (ARITHMETIC.md,
  * "Type invariants"). */
-export function parameterKept(p: ts.ParameterDeclaration, body: ts.Node | undefined): boolean {
+export function parameterKept(p: ts.ParameterDeclaration, body: ts.Node | undefined): Modifies<{ values: "any"; spines: "grow" }, boolean> {
   if (!ts.isIdentifier(p.name)) return false;
   if (body === undefined) return true;
   const name = p.name.text;
@@ -203,13 +203,13 @@ export type AnnotationTag = (typeof annotationTags)[number];
 
 /** Whether the last JSDoc comment in a leading trivia states the tag `name`,
  * a tag carrying no clause. */
-export function statesTag(trivia: string, name: AnnotationTag): boolean {
+export function statesTag(trivia: string, name: AnnotationTag): Modifies<{ values: "any"; spines: "grow" }, boolean> {
   const open = trivia.lastIndexOf("/**");
   const close = open < 0 ? -1 : trivia.indexOf("*/", open + 3);
   return close >= 0 && new RegExp(`(^|[\\s*])@${name}\\b`).test(trivia.slice(open + 3, close));
 }
 
-function tagsOf(trivia: string, name: AnnotationTag): string[] {
+function tagsOf(trivia: string, name: AnnotationTag): Modifies<{ values: "any"; spines: "grow" }, string[]> {
   const open = trivia.lastIndexOf("/**");
   if (open < 0) return [];
   const close = trivia.indexOf("*/", open + 3);
@@ -230,7 +230,7 @@ function tagsOf(trivia: string, name: AnnotationTag): string[] {
 
 type Token = { k: "num"; v: number } | { k: "name"; v: string } | { k: "op"; v: string };
 
-function tokens(text: string): Token[] | string {
+function tokens(text: string): Modifies<{ values: "any"; spines: "grow" }, Token[] | string> {
   const out: Token[] = [];
   let i = 0;
   while (i < text.length) {
@@ -614,7 +614,7 @@ function computed(e: Linear): Linear {
   return { ...e, steps: [...e.steps, { terms: e.terms, constant: e.constant, steps: [] }] };
 }
 
-function bodyPositions(f: BodyFact): number[] {
+function bodyPositions(f: BodyFact): Modifies<{ values: "any"; spines: "grow" }, number[]> {
   if (f.guarded !== undefined) {
     const t = f.guarded.target;
     const out: number[] = [];
@@ -641,11 +641,11 @@ function bodyPositions(f: BodyFact): number[] {
   return out;
 }
 
-function isBodyClauseOnly(f: BodyFact): boolean {
+function isBodyClauseOnly(f: BodyFact): Modifies<{ values: "any"; spines: "grow" }, boolean> {
   return f.guarded !== undefined || f.bodyEither !== undefined;
 }
 
-function splitMask(key: string): { base: string; mask: number | null } {
+function splitMask(key: string): Modifies<{ values: "any"; spines: "grow" }, { base: string; mask: number | null }> {
   const amp = key.indexOf("&");
   if (amp < 0) return { base: key, mask: null };
   const mask = Number(key.slice(amp + 1));
@@ -655,43 +655,73 @@ function splitMask(key: string): { base: string; mask: number | null } {
 }
 
 /** The positions an index fact names. */
-export function indexFactPositions(f: IndexFact): number[] {
-  if ("either" in f) return [...indexFactPositions(f.either.left), ...indexFactPositions(f.either.right)];
-  if ("guarded" in f) return [f.guarded.slot, ...indexFactPositions(f.guarded.body)];
-  if ("index" in f) return [f.index.slot];
-  if ("int" in f) return [f.int.slot];
-  if ("pastSafe" in f) return [f.pastSafe.slot];
-  if ("length" in f) return [f.length.array, f.length.length];
-  if ("bound" in f) return [f.bound.array, f.bound.index];
-  if ("element" in f) return [f.element.value, f.element.array, ...f.element.index.terms.map(([t]) => t.slot)];
-  if ("fieldRead" in f) return [f.fieldRead.value, f.fieldRead.object];
-  if ("every" in f) return [f.every.slot,
-    ...(f.every.start.base === null ? [] : [f.every.start.base.slot]),
-    ...(f.every.stop.base === null ? [] : [f.every.stop.base.slot]),
-    ...f.every.body.flatMap(bodyPositions)];
-  if ("atIndex" in f) return [f.atIndex.slot, ...f.atIndex.index.terms.map(([t]) => t.slot), ...bodyPositions(f.atIndex.body)];
-  if ("spineApart" in f) return [f.spineApart.slot, f.spineApart.other];
-  if ("elemSpineApart" in f) return [f.elemSpineApart.slot, f.elemSpineApart.other];
-  if ("apart" in f) return [f.apart.slot, f.apart.other];
-  if ("same" in f) return [f.same.slot, f.same.other];
-  const F = f.linear.fact;
-  return ("le" in F ? F.le.form : F.ne.form).map(([t]) => t.slot);
+export function indexFactPositions(f: IndexFact): Modifies<{ values: "any"; spines: "grow" }, number[]> {
+  if (f.either !== undefined) {
+    const either = f.either;
+    const out = indexFactPositions(either.left);
+    for (const p of indexFactPositions(either.right)) out.push(p);
+    return out;
+  }
+  if (f.guarded !== undefined) {
+    const guarded = f.guarded;
+    const out = [guarded.slot];
+    for (const p of indexFactPositions(guarded.body)) out.push(p);
+    return out;
+  }
+  if (f.index !== undefined) return [f.index.slot];
+  if (f.int !== undefined) return [f.int.slot];
+  if (f.pastSafe !== undefined) return [f.pastSafe.slot];
+  if (f.bound !== undefined) return [f.bound.array, f.bound.index];
+  if (f.element !== undefined) {
+    const element = f.element;
+    const out: number[] = [element.value, element.array];
+    for (const [t] of element.index.terms) out.push(t.slot);
+    return out;
+  }
+  if (f.fieldRead !== undefined) return [f.fieldRead.value, f.fieldRead.object];
+  if (f.every !== undefined) {
+    const every = f.every;
+    const out: number[] = [every.slot];
+    if (every.start.base !== null) out.push(every.start.base.slot);
+    if (every.stop.base !== null) out.push(every.stop.base.slot);
+    for (const b of every.body) for (const p of bodyPositions(b)) out.push(p);
+    return out;
+  }
+  if (f.atIndex !== undefined) {
+    const atIndex = f.atIndex;
+    const out: number[] = [atIndex.slot];
+    for (const [t] of atIndex.index.terms) out.push(t.slot);
+    for (const p of bodyPositions(atIndex.body)) out.push(p);
+    return out;
+  }
+  if (f.spineApart !== undefined) return [f.spineApart.slot, f.spineApart.other];
+  if (f.elemSpineApart !== undefined) return [f.elemSpineApart.slot, f.elemSpineApart.other];
+  if (f.apart !== undefined) return [f.apart.slot, f.apart.other];
+  if (f.same !== undefined) return [f.same.slot, f.same.other];
+  if (f.linear !== undefined) {
+    const F = f.linear.fact;
+    const form = F.le !== undefined ? F.le.form : F.ne.form;
+    const out: number[] = [];
+    for (const [t] of form) out.push(t.slot);
+    return out;
+  }
+  return [f.length.array, f.length.length];
 }
 
 /** The names a clause's paths start at, each once, in order: every name not
 read as a field, a `forall`'s index or the clause's own words. A loop
 invariant's clause names the bindings in scope at the loop's head. */
-export function clauseRoots(text: string): string[] {
+export function clauseRoots(text: string): Modifies<{ values: "any"; spines: "grow" }, string[]> {
   return rootsOf(text, false);
 }
 
 /** The names a clause's paths start at in the current state: outside
  * `old(…)`. */
-export function clauseCurrentRoots(text: string): string[] {
+export function clauseCurrentRoots(text: string): Modifies<{ values: "any"; spines: "grow" }, string[]> {
   return rootsOf(text, true);
 }
 
-function rootsOf(text: string, current: boolean): string[] {
+function rootsOf(text: string, current: boolean): Modifies<{ values: "any"; spines: "grow" }, string[]> {
   const ts = tokens(text);
   if (typeof ts === "string") return [];
   const words = new Set(["forall", "in", "safeInteger", "null", "undefined", "true", "false"]);
@@ -743,7 +773,7 @@ function rootsOf(text: string, current: boolean): string[] {
 
 /** The text of each `@invariant` tag of the last JSDoc comment in a loop
  * statement's leading trivia (a loop invariant), alike. */
-export function loopInvariantTags(file: ts.SourceFile, loop: ts.Node): string[] {
+export function loopInvariantTags(file: ts.SourceFile, loop: ts.Node): Modifies<{ values: "any"; spines: "grow" }, string[]> {
   return tagsOf(file.text.slice(loop.pos, loop.getStart(file)), "invariant");
 }
 
@@ -752,7 +782,7 @@ export function loopInvariantTags(file: ts.SourceFile, loop: ts.Node): string[] 
  * each enclosing block's statements before the loop, a `for` initializer
  * around it, and an enclosing function's parameters. A name declared in a
  * pattern is found by its identifier there. */
-export function loopBindings(loop: ts.Node, names: readonly string[]): Map<string, ts.Identifier> {
+export function loopBindings(loop: ts.Node, names: readonly string[]): Modifies<{ values: "any"; spines: "grow" }, Map<string, ts.Identifier>> {
   const found = new Map<string, ts.Identifier>();
   const take = (scope: Map<string, ts.Identifier>): void => {
     for (const [n, id] of scope) if (!found.has(n)) found.set(n, id);
@@ -1380,7 +1410,7 @@ const MAX_SAFE: number = 9007199254740991;
  * position and kind, a position's value, then its length, then its element
  * count, then its string's length, then bitmasks by mask value; then by path,
  * lexicographically, the empty path first. */
-function order(a: LinearTerm, b: LinearTerm): number {
+function order(a: LinearTerm, b: LinearTerm): Modifies<{ values: "any"; spines: "grow" }, number> {
   const kindRank = (k: LinearTerm["kind"]): number =>
     typeof k !== "string" ? 4 + k.bitMask.mask
       : k === "value" ? 0 : k === "length" ? 1 : k === "view" ? 2 : 3;

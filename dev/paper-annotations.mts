@@ -3200,7 +3200,7 @@ function remapLinearFact(f: LinearFact, map: (s: number) => number | null): Line
     }
     return out;
   };
-  if ("le" in f) {
+  if (f.le !== undefined) {
     const form = mapForm(f.le.form);
     return form === null ? null : { le: { form, bound: f.le.bound } };
   }
@@ -3270,35 +3270,35 @@ function remapBodyFact(b: BodyFact, map: (s: number) => number | null): BodyFact
   return form === null ? null : { ne: { form, bound: b.ne.bound } };
 }
 function remapIndexFact(f: IndexFact, map: (s: number) => number | null): IndexFact | null {
-  if ("index" in f) { const s = map(f.index.slot); return s === null ? null : { index: { slot: s } }; }
-  if ("length" in f) {
+  if (f.index !== undefined) { const s = map(f.index.slot); return s === null ? null : { index: { slot: s } }; }
+  if (f.length !== undefined) {
     const a = map(f.length.array); const l = map(f.length.length);
     return a === null || l === null ? null : { length: { array: a, length: l } };
   }
-  if ("bound" in f) {
+  if (f.bound !== undefined) {
     const a = map(f.bound.array); const i = map(f.bound.index);
     return a === null || i === null ? null : { bound: { array: a, index: i, strict: f.bound.strict } };
   }
-  if ("int" in f) { const s = map(f.int.slot); return s === null ? null : { int: { slot: s } }; }
-  if ("pastSafe" in f) { const s = map(f.pastSafe.slot); return s === null ? null : { pastSafe: { slot: s } }; }
-  if ("linear" in f) { const lf = remapLinearFact(f.linear.fact, map); return lf === null ? null : { linear: { fact: lf } }; }
-  if ("either" in f) {
+  if (f.int !== undefined) { const s = map(f.int.slot); return s === null ? null : { int: { slot: s } }; }
+  if (f.pastSafe !== undefined) { const s = map(f.pastSafe.slot); return s === null ? null : { pastSafe: { slot: s } }; }
+  if (f.linear !== undefined) { const lf = remapLinearFact(f.linear.fact, map); return lf === null ? null : { linear: { fact: lf } }; }
+  if (f.either !== undefined) {
     const l = remapIndexFact(f.either.left, map); const r = remapIndexFact(f.either.right, map);
     return l === null || r === null ? null : { either: { left: l, right: r } };
   }
-  if ("guarded" in f) {
+  if (f.guarded !== undefined) {
     const s = map(f.guarded.slot); const b = remapIndexFact(f.guarded.body, map);
     return s === null || b === null ? null : { guarded: { ...f.guarded, slot: s, body: b } };
   }
-  if ("element" in f) {
+  if (f.element !== undefined) {
     const v = map(f.element.value); const a = map(f.element.array); const idx = remapIndexShift(f.element.index, map);
     return v === null || a === null || idx === null ? null : { element: { value: v, array: a, index: idx } };
   }
-  if ("fieldRead" in f) {
+  if (f.fieldRead !== undefined) {
     const v = map(f.fieldRead.value); const o = map(f.fieldRead.object);
     return v === null || o === null ? null : { fieldRead: { ...f.fieldRead, value: v, object: o } };
   }
-  if ("every" in f) {
+  if (f.every !== undefined) {
     const s = map(f.every.slot); const st = remapIndexBound(f.every.start, map); const sp = remapIndexBound(f.every.stop, map);
     if (s === null || st === null || sp === null) return null;
     const body: BodyFact[] = [];
@@ -3309,19 +3309,19 @@ function remapIndexFact(f: IndexFact, map: (s: number) => number | null): IndexF
     }
     return { every: { ...f.every, slot: s, start: st, stop: sp, body } };
   }
-  if ("atIndex" in f) {
+  if (f.atIndex !== undefined) {
     const s = map(f.atIndex.slot); const idx = remapIndexShift(f.atIndex.index, map); const body = remapBodyFact(f.atIndex.body, map);
     return s === null || idx === null || body === null ? null : { atIndex: { ...f.atIndex, slot: s, index: idx, body } };
   }
-  if ("apart" in f) {
+  if (f.apart !== undefined) {
     const s = map(f.apart.slot); const o = map(f.apart.other);
     return s === null || o === null ? null : { apart: { ...f.apart, slot: s, other: o } };
   }
-  if ("same" in f) {
+  if (f.same !== undefined) {
     const s = map(f.same.slot); const o = map(f.same.other);
     return s === null || o === null ? null : { same: { slot: s, other: o } };
   }
-  if ("spineApart" in f) {
+  if (f.spineApart !== undefined) {
     const s = map(f.spineApart.slot); const o = map(f.spineApart.other);
     return s === null || o === null ? null : { spineApart: { ...f.spineApart, slot: s, other: o } };
   }

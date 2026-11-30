@@ -67,14 +67,19 @@ function linear<V>(form: readonly (readonly [V, Integer])[], bound: Integer, ne:
 
 function shiftText(sh: { terms: [LinearTerm, Integer][]; offset: Integer }, base: string | null, name: Namer): string {
   const parts: string[] = base === null ? [] : [base];
-  for (const [t, coeff] of sh.terms) {
-    const c = BigInt(coeff);
-    if (c === 0n) continue;
-    const text = term(t, name);
-    if (c === 1n) parts.push(parts.length === 0 ? text : `+ ${text}`);
-    else if (c === -1n) parts.push(parts.length === 0 ? `-${text}` : `- ${text}`);
-    else if (c > 0n) parts.push(parts.length === 0 ? `${c} * ${text}` : `+ ${c} * ${text}`);
-    else parts.push(parts.length === 0 ? `-${-c} * ${text}` : `- ${-c} * ${text}`);
+  for (const entry of sh.terms) {
+    const t = entry[0];
+    const c = BigInt(entry[1]);
+    if (c > 0n) {
+      const text = term(t, name);
+      const empty = parts.length === 0;
+      parts.push(c === 1n ? (empty ? text : `+ ${text}`) : (empty ? `${c} * ${text}` : `+ ${c} * ${text}`));
+    } else if (c < 0n) {
+      const text = term(t, name);
+      const empty = parts.length === 0;
+      const mag = -c;
+      parts.push(mag === 1n ? (empty ? `-${text}` : `- ${text}`) : (empty ? `-${mag} * ${text}` : `- ${mag} * ${text}`));
+    }
   }
   const off = BigInt(sh.offset);
   if (off > 0n) parts.push(parts.length === 0 ? String(off) : `+ ${off}`);
@@ -87,12 +92,12 @@ function shiftText(sh: { terms: [LinearTerm, Integer][]; offset: Integer }, base
 function bodyVariable(v: BodyVariable, array: string, name: Namer): string {
   if (v === "index") return "k";
   if (v === "elem") return "e";
-  if ("offset" in v) return `${array}[k + ${v.offset.delta}]`;
-  if ("project" in v) {
+  if (v.offset !== undefined) return `${array}[k + ${v.offset.delta}]`;
+  if (v.project !== undefined) {
     const at = ["e", ...v.project.path].join(".");
     return termKindText(v.project.kind, at);
   }
-  if ("parallel" in v) {
+  if (v.parallel !== undefined) {
     const arr = pathText(v.parallel.slot, v.parallel.path, name);
     const at = [`${arr}[${shiftText(v.parallel.shift, "k", name)}]`, ...v.parallel.elemPath].join(".");
     return termKindText(v.parallel.kind, at);
@@ -100,12 +105,12 @@ function bodyVariable(v: BodyVariable, array: string, name: Namer): string {
   return term(v, name);
 }
 function body(f: BodyFormula, array: string, name: Namer): string {
-  if ("guarded" in f) {
+  if (f.guarded !== undefined) {
     const g = f.guarded;
-    const tgt = "self" in g.target ? ["e", ...g.target.self.path].join(".")
+    const tgt = g.target.self !== undefined ? ["e", ...g.target.self.path].join(".")
       : [`${pathText(g.target.parallel.slot, g.target.parallel.path, name)}[${shiftText(g.target.parallel.shift, "k", name)}]`,
         ...g.target.parallel.elemPath].join(".");
-    if (!("guarded" in g.body) && !("either" in g.body) && g.body.form.length === 0 && !g.body.ne &&
+    if (g.body.guarded === undefined && g.body.either === undefined && g.body.form.length === 0 && !g.body.ne &&
         (typeof g.body.bound === "number" ? g.body.bound < 0 : BigInt(g.body.bound) < 0n)) {
       const holds = g.tag === "notNull" ? "!== null" : g.tag === "notUndefined" ? "!== undefined"
         : g.tag === "notTrue" ? "!== true" : g.tag === "notFalse" ? "!== false" : `=== ${g.tag}`;
@@ -115,7 +120,7 @@ function body(f: BodyFormula, array: string, name: Namer): string {
       : g.tag === "notTrue" ? "=== true" : g.tag === "notFalse" ? "=== false" : `!== ${g.tag}`;
     return `${tgt} ${cond} → ${body(g.body, array, name)}`;
   }
-  if ("either" in f) return `(${body(f.either.left, array, name)}) || (${body(f.either.right, array, name)})`;
+  if (f.either !== undefined) return `(${body(f.either.left, array, name)}) || (${body(f.either.right, array, name)})`;
   return linear(f.form, f.bound, f.ne, (v) => bodyVariable(v, array, name)) ?? "true";
 }
 
@@ -170,11 +175,11 @@ export function indexFact(f: IndexFact, name: Namer): string | null {
   const e = f.every;
   const array = pathText(e.slot, e.path, name);
   const boundText = (b: { base: LinearTerm | null; offset: Integer }): string => {
-    const off = typeof b.offset === "number" ? b.offset : BigInt(b.offset);
+    const off = BigInt(b.offset);
     if (b.base === null) return String(b.offset);
     const base = term(b.base, name);
-    if (off === 0 || off === 0n) return base;
-    return off > 0 ? `${base} + ${off}` : `${base} - ${typeof off === "bigint" ? -off : -off}`;
+    if (off === 0n) return base;
+    return off > 0n ? `${base} + ${off}` : `${base} - ${-off}`;
   };
   const range = e.start.base === null && (e.start.offset === 0 || e.start.offset === "0")
     ? `k < ${boundText(e.stop)}`

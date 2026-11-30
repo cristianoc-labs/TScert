@@ -37,16 +37,16 @@ export type Selector = { readonly value: boolean; readonly array: boolean; reado
  * `x`, a content class, every location, the same through the data fields
  * `fields`, and the spine the value through `fields` selects. */
 export type Region =
-  | { readonly field: { readonly x: number; readonly key: Key } }
-  | { readonly fields: { readonly x: number } }
-  | { readonly cells: { readonly x: number } }
-  | { readonly cls: Selector }
+  | { readonly field: { readonly x: number; readonly key: Key }; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never }
+  | { readonly fields: { readonly x: number }; readonly field?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never }
+  | { readonly cells: { readonly x: number }; readonly field?: never; readonly fields?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never }
+  | { readonly cls: Selector; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never }
   | "all"
-  | { readonly path: { readonly x: number; readonly fields: readonly string[]; readonly key: Key } }
-  | { readonly pathFields: { readonly x: number; readonly fields: readonly string[] } }
-  | { readonly pathCells: { readonly x: number; readonly fields: readonly string[] } }
-  | { readonly spine: { readonly x: number; readonly fields: readonly string[] } }
-  | { readonly elemSpines: { readonly x: number; readonly fields: readonly string[] } };
+  | { readonly path: { readonly x: number; readonly fields: readonly string[]; readonly key: Key }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never }
+  | { readonly pathFields: { readonly x: number; readonly fields: readonly string[] }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never }
+  | { readonly pathCells: { readonly x: number; readonly fields: readonly string[] }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly spine?: never; readonly elemSpines?: never }
+  | { readonly spine: { readonly x: number; readonly fields: readonly string[] }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly elemSpines?: never }
+  | { readonly elemSpines: { readonly x: number; readonly fields: readonly string[] }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never };
 /** A frame: the regions an exit may change, each with its change
  * (`Footprints.Footprint`). */
 export type Frame = readonly { readonly region: Region; readonly change: Change }[];
@@ -56,23 +56,29 @@ export type Path = { readonly root: number; readonly fields: readonly string[] }
  * (sixteen lowercase hexadecimal digits), a bigint by its decimal text, a
  * symbol by its identity. */
 export type Literal = "null" | "undefined" | "true" | "false"
-  | { readonly num: { readonly bits: string } } | { readonly str: { readonly value: string } }
-  | { readonly bigint: { readonly value: string } } | { readonly sym: { readonly id: number } };
+  | { readonly num: { readonly bits: string }; readonly str?: never; readonly bigint?: never; readonly sym?: never }
+  | { readonly str: { readonly value: string }; readonly num?: never; readonly bigint?: never; readonly sym?: never }
+  | { readonly bigint: { readonly value: string }; readonly num?: never; readonly str?: never; readonly sym?: never }
+  | { readonly sym: { readonly id: number }; readonly num?: never; readonly str?: never; readonly bigint?: never };
 /** A path or a literal (`Parity.Witness`). */
-export type Witness = { readonly path: Path } | { readonly literal: Literal };
+export type Witness =
+  | { readonly path: Path; readonly literal?: never }
+  | { readonly literal: Literal; readonly path?: never };
 /** A sequence of a call's values: fixed witnesses, the actuals from call
  * position `first` on, or two in turn (`WitnessSeq`). */
 export type WitnessSeq =
-  | { readonly fixed: { readonly xs: readonly Witness[] } }
-  | { readonly restFrom: { readonly first: number } }
-  | { readonly append: { readonly left: WitnessSeq; readonly right: WitnessSeq } };
+  | { readonly fixed: { readonly xs: readonly Witness[] }; readonly restFrom?: never; readonly append?: never }
+  | { readonly restFrom: { readonly first: number }; readonly fixed?: never; readonly append?: never }
+  | { readonly append: { readonly left: WitnessSeq; readonly right: WitnessSeq }; readonly fixed?: never; readonly restFrom?: never };
 /** The names of the entry read at the exit: entry slot `i` is exit slot
  * `i + shift` but for the first override of `i`; with `boxed`, an image
  * reading the heap holds only at a `stable` slot (`TransportSchema`). */
 export type TransportSchema = { readonly shift: number; readonly overrides: readonly (readonly [number, Witness])[];
   readonly boxed: boolean; readonly stable: readonly number[] };
 /** A two-state variable: a term read at the entry or at the exit. */
-export type StepVar = { readonly before: { readonly t: LinearTerm } } | { readonly after: { readonly t: LinearTerm } };
+export type StepVar =
+  | { readonly before: { readonly t: LinearTerm }; readonly after?: never }
+  | { readonly after: { readonly t: LinearTerm }; readonly before?: never };
 /** A binary operator of the calculus by its name (`Arith`). */
 export type Arith = "add" | "sub" | "mul" | "div" | "pow" | "xor" | "rem" | "bitAnd" | "bitOr" | "shl" | "shr" |
   "ushr" | "lt" | "le" | "gt" | "ge" | "eq" | "looseEq";
@@ -80,30 +86,30 @@ export type Arith = "add" | "sub" | "mul" | "div" | "pow" | "xor" | "rem" | "bit
  * position and `exit` an exit position, freshness and `elementsWhen` at exit
  * positions, a fact at its phase's positions raised by `lift`. */
 export type OperationPost =
-  | { readonly arith: { readonly op: Arith; readonly left: Witness; readonly right: Witness; readonly result: Path } }
-  | { readonly stringLength: { readonly string: Path; readonly result: Path } }
-  | { readonly stringRead: { readonly string: Path; readonly index: Witness; readonly result: Path } }
-  | { readonly lengthsKept: { readonly x: number; readonly exit: number } }
-  | { readonly boundedWrite: { readonly x: number; readonly i: number; readonly exit: number } }
-  | { readonly push: { readonly x: number; readonly exit: number; readonly args: WitnessSeq } }
-  | { readonly fact: { readonly phase: "before" | "after"; readonly lift: number; readonly fact: IndexFact } }
-  | { readonly freshSpine: { readonly x: number } }
-  | { readonly freshObject: { readonly x: number } }
-  | { readonly freshRegion: { readonly x: number } }
+  | { readonly arith: { readonly op: Arith; readonly left: Witness; readonly right: Witness; readonly result: Path }; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly stringLength: { readonly string: Path; readonly result: Path }; readonly arith?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly stringRead: { readonly string: Path; readonly index: Witness; readonly result: Path }; readonly arith?: never; readonly stringLength?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly lengthsKept: { readonly x: number; readonly exit: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly boundedWrite: { readonly x: number; readonly i: number; readonly exit: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly push: { readonly x: number; readonly exit: number; readonly args: WitnessSeq }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly fact: { readonly phase: "before" | "after"; readonly lift: number; readonly fact: IndexFact }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly freshSpine: { readonly x: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly freshObject: { readonly x: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshRegion?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly freshRegion: { readonly x: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
   | { readonly elementsWhen: { readonly x: number; readonly value: Literal; readonly y: number;
-      readonly predicate: ElementKinds } }
-  | { readonly spineExtends: { readonly x: number } }
-  | { readonly shallowCopy: { readonly x: number; readonly exit: number } }
-  | { readonly viewWrite: { readonly x: number; readonly i: number; readonly v: number; readonly format: ViewFormat | null } };
+      readonly predicate: ElementKinds }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly spineExtends: { readonly x: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly elementsWhen?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly shallowCopy: { readonly x: number; readonly exit: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly viewWrite?: never }
+  | { readonly viewWrite: { readonly x: number; readonly i: number; readonly v: number; readonly format: ViewFormat | null }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never };
 /** A two-state postcondition of a specification
  * (`FormulaF WitnessSeq TransportSchema`, no assertion-arena node). */
 export type Formula =
-  | { readonly transition: { readonly effect: Frame } }
-  | { readonly operation: { readonly post: OperationPost } }
-  | { readonly linear: { readonly fact: LinearFactOf<StepVar> } }
-  | { readonly defined: { readonly v: StepVar } }
-  | { readonly transport: TransportSchema }
-  | { readonly and: { readonly left: Formula; readonly right: Formula } }
+  | { readonly transition: { readonly effect: Frame }; readonly operation?: never; readonly linear?: never; readonly defined?: never; readonly transport?: never; readonly and?: never }
+  | { readonly operation: { readonly post: OperationPost }; readonly transition?: never; readonly linear?: never; readonly defined?: never; readonly transport?: never; readonly and?: never }
+  | { readonly linear: { readonly fact: LinearFactOf<StepVar> }; readonly transition?: never; readonly operation?: never; readonly defined?: never; readonly transport?: never; readonly and?: never }
+  | { readonly defined: { readonly v: StepVar }; readonly transition?: never; readonly operation?: never; readonly linear?: never; readonly transport?: never; readonly and?: never }
+  | { readonly transport: TransportSchema; readonly transition?: never; readonly operation?: never; readonly linear?: never; readonly defined?: never; readonly and?: never }
+  | { readonly and: { readonly left: Formula; readonly right: Formula }; readonly transition?: never; readonly operation?: never; readonly linear?: never; readonly defined?: never; readonly transport?: never }
   | "truth" | "falsity";
 /** An exit's guarantee: the frame of the old locations it may change and
  * its postconditions (`ExitSchema`). */
@@ -121,7 +127,7 @@ export type CallEffect = {
   readonly promise: CallPromise | null;
   readonly requires: ElementKinds | null;
   readonly pre: readonly IndexFact[];
-} & CanonicalObject;
+};
 /** What a typed array's element write keeps (`CallEffects.ElementWrite`):
  * every location holding no spine and every spine's length (`"spines"`);
  * besides, for an element assignment `b[i] = v` (`"assign"`), the write of
@@ -149,28 +155,28 @@ export type ExactElementWrite = "exactUint8" | "exactUint16" | "exactInt32" | "e
  * the position `slot`, each body fact holds of `i`, the element at it and its
  * terms (`every`, ARITHMETIC.md, "Quantified clauses"). */
 export type IndexFact =
-  | { readonly index: { readonly slot: number } }
-  | { readonly length: { readonly array: number; readonly length: number } }
-  | { readonly bound: { readonly array: number; readonly index: number; readonly strict: boolean } }
-  | { readonly int: { readonly slot: number } }
-  | { readonly pastSafe: { readonly slot: number } }
-  | { readonly linear: { readonly fact: LinearFact } }
-  | { readonly either: { readonly left: IndexFact; readonly right: IndexFact } }
+  | { readonly index: { readonly slot: number }; readonly length?: never; readonly bound?: never; readonly int?: never; readonly pastSafe?: never; readonly linear?: never; readonly either?: never; readonly guarded?: never; readonly element?: never; readonly fieldRead?: never; readonly every?: never; readonly atIndex?: never; readonly apart?: never; readonly same?: never; readonly spineApart?: never; readonly elemSpineApart?: never }
+  | { readonly length: { readonly array: number; readonly length: number }; readonly index?: never; readonly bound?: never; readonly int?: never; readonly pastSafe?: never; readonly linear?: never; readonly either?: never; readonly guarded?: never; readonly element?: never; readonly fieldRead?: never; readonly every?: never; readonly atIndex?: never; readonly apart?: never; readonly same?: never; readonly spineApart?: never; readonly elemSpineApart?: never }
+  | { readonly bound: { readonly array: number; readonly index: number; readonly strict: boolean }; readonly index?: never; readonly length?: never; readonly int?: never; readonly pastSafe?: never; readonly linear?: never; readonly either?: never; readonly guarded?: never; readonly element?: never; readonly fieldRead?: never; readonly every?: never; readonly atIndex?: never; readonly apart?: never; readonly same?: never; readonly spineApart?: never; readonly elemSpineApart?: never }
+  | { readonly int: { readonly slot: number }; readonly index?: never; readonly length?: never; readonly bound?: never; readonly pastSafe?: never; readonly linear?: never; readonly either?: never; readonly guarded?: never; readonly element?: never; readonly fieldRead?: never; readonly every?: never; readonly atIndex?: never; readonly apart?: never; readonly same?: never; readonly spineApart?: never; readonly elemSpineApart?: never }
+  | { readonly pastSafe: { readonly slot: number }; readonly index?: never; readonly length?: never; readonly bound?: never; readonly int?: never; readonly linear?: never; readonly either?: never; readonly guarded?: never; readonly element?: never; readonly fieldRead?: never; readonly every?: never; readonly atIndex?: never; readonly apart?: never; readonly same?: never; readonly spineApart?: never; readonly elemSpineApart?: never }
+  | { readonly linear: { readonly fact: LinearFact }; readonly index?: never; readonly length?: never; readonly bound?: never; readonly int?: never; readonly pastSafe?: never; readonly either?: never; readonly guarded?: never; readonly element?: never; readonly fieldRead?: never; readonly every?: never; readonly atIndex?: never; readonly apart?: never; readonly same?: never; readonly spineApart?: never; readonly elemSpineApart?: never }
+  | { readonly either: { readonly left: IndexFact; readonly right: IndexFact }; readonly index?: never; readonly length?: never; readonly bound?: never; readonly int?: never; readonly pastSafe?: never; readonly linear?: never; readonly guarded?: never; readonly element?: never; readonly fieldRead?: never; readonly every?: never; readonly atIndex?: never; readonly apart?: never; readonly same?: never; readonly spineApart?: never; readonly elemSpineApart?: never }
   | { readonly guarded: { readonly slot: number; readonly path: readonly string[]; readonly tag: GuardTag;
-      readonly body: IndexFact } }
-  | { readonly element: { readonly value: number; readonly array: number; readonly index: IndexShift } }
-  | { readonly fieldRead: { readonly value: number; readonly object: number; readonly field: string } }
+      readonly body: IndexFact }; readonly index?: never; readonly length?: never; readonly bound?: never; readonly int?: never; readonly pastSafe?: never; readonly linear?: never; readonly either?: never; readonly element?: never; readonly fieldRead?: never; readonly every?: never; readonly atIndex?: never; readonly apart?: never; readonly same?: never; readonly spineApart?: never; readonly elemSpineApart?: never }
+  | { readonly element: { readonly value: number; readonly array: number; readonly index: IndexShift }; readonly index?: never; readonly length?: never; readonly bound?: never; readonly int?: never; readonly pastSafe?: never; readonly linear?: never; readonly either?: never; readonly guarded?: never; readonly fieldRead?: never; readonly every?: never; readonly atIndex?: never; readonly apart?: never; readonly same?: never; readonly spineApart?: never; readonly elemSpineApart?: never }
+  | { readonly fieldRead: { readonly value: number; readonly object: number; readonly field: string }; readonly index?: never; readonly length?: never; readonly bound?: never; readonly int?: never; readonly pastSafe?: never; readonly linear?: never; readonly either?: never; readonly guarded?: never; readonly element?: never; readonly every?: never; readonly atIndex?: never; readonly apart?: never; readonly same?: never; readonly spineApart?: never; readonly elemSpineApart?: never }
   | { readonly every: { readonly slot: number; readonly path: readonly string[]; readonly start: IndexBound;
-      readonly stop: IndexBound; readonly body: readonly BodyFact[] } }
+      readonly stop: IndexBound; readonly body: readonly BodyFact[] }; readonly index?: never; readonly length?: never; readonly bound?: never; readonly int?: never; readonly pastSafe?: never; readonly linear?: never; readonly either?: never; readonly guarded?: never; readonly element?: never; readonly fieldRead?: never; readonly atIndex?: never; readonly apart?: never; readonly same?: never; readonly spineApart?: never; readonly elemSpineApart?: never }
   | { readonly atIndex: { readonly slot: number; readonly path: readonly string[]; readonly index: IndexShift;
-      readonly guard: GuardTag | null; readonly body: BodyFact } }
+      readonly guard: GuardTag | null; readonly body: BodyFact }; readonly index?: never; readonly length?: never; readonly bound?: never; readonly int?: never; readonly pastSafe?: never; readonly linear?: never; readonly either?: never; readonly guarded?: never; readonly element?: never; readonly fieldRead?: never; readonly every?: never; readonly apart?: never; readonly same?: never; readonly spineApart?: never; readonly elemSpineApart?: never }
   | { readonly apart: { readonly slot: number; readonly path: readonly string[]; readonly other: number;
-      readonly otherPath: readonly string[] } }
-  | { readonly same: { readonly slot: number; readonly other: number } }
+      readonly otherPath: readonly string[] }; readonly index?: never; readonly length?: never; readonly bound?: never; readonly int?: never; readonly pastSafe?: never; readonly linear?: never; readonly either?: never; readonly guarded?: never; readonly element?: never; readonly fieldRead?: never; readonly every?: never; readonly atIndex?: never; readonly same?: never; readonly spineApart?: never; readonly elemSpineApart?: never }
+  | { readonly same: { readonly slot: number; readonly other: number }; readonly index?: never; readonly length?: never; readonly bound?: never; readonly int?: never; readonly pastSafe?: never; readonly linear?: never; readonly either?: never; readonly guarded?: never; readonly element?: never; readonly fieldRead?: never; readonly every?: never; readonly atIndex?: never; readonly apart?: never; readonly spineApart?: never; readonly elemSpineApart?: never }
   | { readonly spineApart: { readonly slot: number; readonly path: readonly string[]; readonly other: number;
-      readonly otherPath: readonly string[] } }
+      readonly otherPath: readonly string[] }; readonly index?: never; readonly length?: never; readonly bound?: never; readonly int?: never; readonly pastSafe?: never; readonly linear?: never; readonly either?: never; readonly guarded?: never; readonly element?: never; readonly fieldRead?: never; readonly every?: never; readonly atIndex?: never; readonly apart?: never; readonly same?: never; readonly elemSpineApart?: never }
   | { readonly elemSpineApart: { readonly slot: number; readonly path: readonly string[]; readonly other: number;
-      readonly otherPath: readonly string[] } };
+      readonly otherPath: readonly string[] }; readonly index?: never; readonly length?: never; readonly bound?: never; readonly int?: never; readonly pastSafe?: never; readonly linear?: never; readonly either?: never; readonly guarded?: never; readonly element?: never; readonly fieldRead?: never; readonly every?: never; readonly atIndex?: never; readonly apart?: never; readonly same?: never; readonly spineApart?: never };
 /** An affine bound `base + offset` (or constant `offset` when `base` is null)
  * of a quantified index interval (`HeapKnowledge.IndexBound`). */
 export type IndexBound = { readonly base: LinearTerm | null; readonly offset: number };
@@ -221,8 +227,8 @@ export type LinearFact = LinearFactOf<LinearTerm>;
 export type Integer = number | string;
 /** A linear fact over variables `V`. */
 export type LinearFactOf<V> =
-  | { readonly le: { readonly form: readonly (readonly [V, Integer])[]; readonly bound: Integer } }
-  | { readonly ne: { readonly form: readonly (readonly [V, Integer])[]; readonly bound: Integer } };
+  | { readonly le: { readonly form: readonly (readonly [V, Integer])[]; readonly bound: Integer }; readonly ne?: never }
+  | { readonly ne: { readonly form: readonly (readonly [V, Integer])[]; readonly bound: Integer }; readonly le?: never };
 /** What a linear term reads of the value its path ends at (`HeapKnowledge.Term.Kind`):
  * the safe integer it is, the length of its array spine, the length of the
  * typed array it is, the length of the string it is, or the masked 32-bit

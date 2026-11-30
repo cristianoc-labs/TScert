@@ -900,7 +900,7 @@ control("forged fragment: a quantified precondition removed", async (): Promise<
   const artifacts = run("bounds-quantified-invariant");
   const ast = fragmentAst(artifacts);
   const fn = must(ast.functions.find((f) => f.name === "read"), "read's contract");
-  assert.ok(fn.requires.some((f) => "every" in f));
+  assert.ok(fn.requires.some((f) => f.every !== undefined));
   honest("bounds-quantified-invariant", unitOf(ast, "read"));
   fn.requires = [];
   refused(pass(forged(artifacts, "without-quantified-precondition", ast)), unitOf(ast, "read"), "forged");
@@ -939,7 +939,7 @@ control("forged fragment: a closure's written precondition removed", async (): P
 type Stated = NonNullable<Ast["functions"][number]["stated"]>;
 /** The spine regions a statement's normal frame states. */
 const statedRegions = (stated: Stated): SpineRegion[] => stated.normal.frame.flatMap(({ region, change }) =>
-  typeof region === "object" && "path" in region && region.path.key === "[]" && change === "any"
+  typeof region === "object" && region.path !== undefined && region.path.key === "[]" && change === "any"
     ? [{ position: region.path.x, path: [...region.path.fields], key: "[]", change: "any" as const }] : []);
 function forgedStatement(artifacts: string, name: string, document: string, stated: StatedFrame,
     expected?: SpineRegion[]): Pass {

@@ -3181,6 +3181,79 @@ re-reads across effectful calls:
   `callPosition`; `fragment-classes.mts#classStmt` collects heritage uses with
   explicit `readonly ts.TypeNode[]` loops (`classStmt` verified).
 
+### Typed effect serialization, disjoint union fields, and stated module-interface footprints
+
+- **Typed canonical `CallEffect` serialization and exported function
+  declarations (`tools/declaration-types.mts`, `tools/type-graph.mts`):**
+  `CallEffect` drops its `& CanonicalObject` intersection, which prevented
+  open-record parameters (`Exits<ExitSchema>`, `IndexFact`) from meeting the
+  indexed-object contract inside `effect`. `effectText` serializes every
+  `CallEffect` component directly in canonical alphabetical key order with
+  `Modifies<{}, string>`, and the effect builders (`classFrame`, `exitSchema`,
+  `effect`, `factPost`, `transportPost`, `pushPost`, `frameEffect`,
+  `footprintEffect`, `statedExits`, `withPromise`, `withPosts`,
+  `withConditions`, `effectText`, `sameEffect`, `promiseEffect`) are declared
+  as `function` declarations so `type-graph.mts`'s module interface exports
+  their established `Modifies<{}>` footprints (`type-graph.mts`: 60/63 + `init`
+  verified, 0 omitted).
+- **Disjoint `?: never` union markers (`tools/declaration-types.mts`,
+  `tools/diagnostic.mts`, `tools/bound-annotations.mts`, `tools/fact-text.mts`,
+  `tools/declaration-graph.mts`, `pipeline/verify-source.mts`,
+  `dev/paper-annotations.mts`, `tests/single-pass-controls.mts`):** `Region`,
+  `IndexFact`, `LinearFactOf`, `Formula`, `OperationPost`, `Literal`,
+  `Witness`, `WitnessSeq`, `StepVar`, `BodyTarget`, `BodyFormula`, and
+  `BodyVariable` declare competing `?: never` fields and narrow with
+  `!== undefined` (avoiding `Array.prototype` key `in` checks on `"length"`
+  and `"every"`, and leaving `f.length` as the fallback arm in
+  `indexFactPositions` and `indexFactText`).
+- **Stated footprints and local captures across tag, type-term, and fragment
+  modules (`tools/bound-annotations.mts`, `tools/type-term.mts`,
+  `tools/claim-text.mts`, `tools/library-types.mts`,
+  `tools/fragment-expressions.mts`, `tools/fragment-statements.mts`,
+  `tools/fragment-classes.mts`):** `bound-annotations.mts` states
+  `Modifies<{ values: "any"; spines: "grow" }>` on its tag, root, and binding
+  helpers (27/27 + `init` verified, 100% statements), allowing importers to
+  consume their established footprints (`type-term.mts`, `fragment-statements.mts`).
+  `type-term.mts` states `Modifies<{ values: "any"; spines: "grow" }>` on
+  `TermScope.functionRequires`, declares `statedEffect` as a `function`,
+  captures `scope.computed`, `scope.functionRequires`, and `scope.associated`
+  before calls in `readTypeTerm`, and builds guarded signatures with a `for..of`
+  loop (71/71 + `init` verified, 100% statements), unblocking
+  `fragment-classes.mts#classBody` (20/20, 100% statements) and
+  `fragment-guards.mts#guardOf` (2/2, 100% statements). `claim-text.mts`
+  compares `canonicalText(effect) === effectText(ordinaryEffect)`, declares
+  `isOrdinary`/`allOrdinary`/`encoding` as `function` declarations with
+  `Modifies`, and uses indexed `for` loops (15/15 + `init` verified, 100%
+  statements). `library-types.mts#namesView` states `Modifies` and uses a
+  `for..of` loop (3/3 + `init` verified). `fragment-expressions.mts#expr`
+  branches on `spreads.length` and `typeArgs` without conditional spreads and
+  `template` states `Modifies` on its `text` callback; `fragment-statements.mts`
+  replaces `.map` in `functionDecl` with a `for` loop and verifies
+  `functionDeclarations`; `fragment-classes.mts` replaces `.map` in
+  `baseBindings` and types `specialize`'s binding map and callbacks.
+- **Dense loops, concrete record spreads, and `RegExp` loop guards
+  (`tools/computed-types.mts`, `tools/type-probe.mts`,
+  `tools/host-families.mts`, `tools/compiler-api.mts`, `tools/fact-text.mts`,
+  `tools/named-record.mts`, `tools/written-applications.mts`,
+  `tools/declaration-graph.mts`):** `computed-types.mts` replaces `.find`,
+  `.filter`, `.map`, and IIFEs in `distributed` and `evaluateConditionalOnTerm`
+  with explicit loops and typed locals (35/35 + `init` verified, 100%
+  statements); `type-probe.mts` captures `readReference`, `nodes[0]`, and
+  `getSourceFile()` and replaces `.map` with `for..of` (4/4 + `init` verified,
+  100% statements); `host-families.mts#footprintReading` (3/3 + `init`),
+  `compiler-api.mts#requestReading` (7/7), and
+  `written-applications.mts#parameterKinds` (20/21) replace `.map`/`Array.from`
+  with `for`/`for..of` loops; `fact-text.mts` branches `shiftText` on `c > 0n`
+  / `c < 0n` and normalizes `indexFact` offsets via `BigInt` (12/13, 0
+  rejected); `named-record.mts#settleDocument` uses concrete
+  `SourceTypeParameter<TypeTerm>` records, branches without conditional spread,
+  and replaces `.map` with `for..of` (21/22 + `init` verified);
+  `declaration-graph.mts` annotates `settleDeclarations`'s callbacks with
+  `Modifies` and skips already-consumed matches in `withoutBounds` via
+  `if (m.index < i) continue` without writing `header.lastIndex` (`regionPosition`,
+  `effectUsesReceiver`, `overlaidInterface`, `withoutBounds`,
+  `settleDeclarations` verified).
+
 ## Constructs avoided
 
 Constructs TScert's code once used, refused because sound support is not

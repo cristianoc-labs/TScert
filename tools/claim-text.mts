@@ -13,12 +13,12 @@ import {
 } from "./calculus.mts";
 import { passToolFailure } from "./thrown.mts";
 import {
+  canonicalText,
+  effectText,
   numberOfBits,
   isArrayPresence,
-  decodeCallEffect,
   ordinaryEffect,
   presencePrefix,
-  sameEffect,
   type ClauseKey,
   type StringClause,
 } from "./type-graph.mts";
@@ -40,10 +40,21 @@ const members = (v: JsonValue): readonly JsonValue[] =>
         : [];
 /** An ordinary arrow's effect, the one a structural function atom states. */
 /** Whether a value states the ordinary effect (`sameEffect`). */
-const isOrdinary = (effect: JsonRead): boolean => {
-  const d = decodeCallEffect(effect);
-  return d !== undefined && sameEffect(d, ordinaryEffect);
-};
+const ordinaryEffectText: string = effectText(ordinaryEffect);
+function isOrdinary(effect: JsonRead): Modifies<{}, boolean> {
+  return effect !== undefined && canonicalText(effect) === ordinaryEffectText;
+}
+function allOrdinary(fixed: readonly JsonValue[], variadic: readonly JsonValue[]): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+  for (let i = 0; i < fixed.length; i++) {
+    const s = fixed[i];
+    if (s === undefined || !isJsonObject(s) || !isOrdinary(s.effect)) return false;
+  }
+  for (let i = 0; i < variadic.length; i++) {
+    const s = variadic[i];
+    if (s === undefined || !isJsonObject(s) || !isOrdinary(s.effect)) return false;
+  }
+  return true;
+}
 /** The atoms whose kind is all there is to them, read off `Atom` rather than
  * restated: the members whose only field is `a`. */
 type BareKind<A> = A extends { a: infer K }
@@ -474,7 +485,7 @@ const rowAt = (types: Table, label: JsonValue): JsonRead => {
 };
 
 // A tag set's literal clauses; any other clause, itself.
-function setLiterals(clause: JsonValue): JsonValue[] {
+function setLiterals(clause: JsonValue): Modifies<{ values: "any"; spines: "grow" }, JsonValue[]> {
   if (isJsonObject(clause) && isJsonObject(clause.numIn) && isJsonList(clause.numIn.bits))
     return clause.numIn.bits.map((bits) => ({ numLit: { bits } }));
   if (isJsonObject(clause) && isJsonObject(clause.strIn) && isJsonList(clause.strIn.values))
@@ -485,7 +496,9 @@ function setLiterals(clause: JsonValue): JsonValue[] {
 /** A clause's encoding, which a report shows where the surface has no form
  * for it. A `JsonValue` serializes to a string; `undefined` is TypeScript's
  * result for other values. */
-const encoding = (clause: JsonValue): string => JSON.stringify(clause) ?? "";
+function encoding(clause: JsonValue): Modifies<{}, string> {
+  return JSON.stringify(clause) ?? "";
+}
 
 function liftClause(
   types: Table,
@@ -632,9 +645,7 @@ function liftClause(
     const rest: readonly JsonValue[] = isJsonList(c.rest) ? c.rest : [];
     const fixed: readonly JsonValue[] = isJsonList(c.arrows) ? c.arrows : [];
     const variadic: readonly JsonValue[] = isJsonList(c.variadic) ? c.variadic : [];
-    if (
-      [...fixed, ...variadic].some((s) => !isJsonObject(s) || !isOrdinary(s.effect))
-    )
+    if (!allOrdinary(fixed, variadic))
       return encoding(clause);
     const signatures = liftSignatures(types, c.arrows, c.variadic, depth);
     const [signature] = signatures;
@@ -652,9 +663,7 @@ function liftClause(
     const variadic: readonly JsonValue[] = isJsonList(arrs.variadic)
       ? arrs.variadic
       : [];
-    if (
-      [...fixed, ...variadic].some((s) => !isJsonObject(s) || !isOrdinary(s.effect))
-    )
+    if (!allOrdinary(fixed, variadic))
       return encoding(clause);
     const arrows = liftSignatures(types, arrs.arrows, arrs.variadic, depth);
     const [arrow] = arrows;

@@ -6166,8 +6166,9 @@ function appendDocumentDefinitions(definitions: TypeDefinition[], selections: re
 /** Settle the complete graph, retaining the definition and value arrays. */
 function settleDeclarations(parts: { definitions: TypeDefinition[]; values: ValueRoot[]; applications: WrittenApplication[] },
     records: Set<string>, refused: (where: string, error: unknown) => never,
-    transform?: (id: string) => MappedTransform | undefined): WrittenApplication[] {
-  const settledDocument = settleDocument(parts, id => records.has(definitionKey(id)), refused, transform);
+    transform?: (id: string) => Modifies<{ values: "any"; spines: "grow" }, MappedTransform | undefined>): WrittenApplication[] {
+  const isRecord = (id: DeclarationIdentity): Modifies<{}, boolean> => records.has(definitionKey(id));
+  const settledDocument = transform ? settleDocument(parts, isRecord, refused, transform) : settleDocument(parts, isRecord, refused);
   parts.definitions.splice(0, parts.definitions.length, ...settledDocument.definitions);
   parts.values.splice(0, parts.values.length, ...settledDocument.values);
   return settledDocument.applications;
@@ -7446,15 +7447,15 @@ function effectUsesReceiver(effect: CallEffect | undefined): boolean {
  * `Region`; a content class and every location are rooted at none. */
 function regionPosition(r: Region): number | null {
   if (r === "all") return null;
-  if ("cls" in r) return null;
-  if ("field" in r) return r.field.x;
-  if ("fields" in r) return r.fields.x;
-  if ("cells" in r) return r.cells.x;
-  if ("path" in r) return r.path.x;
-  if ("pathFields" in r) return r.pathFields.x;
-  if ("pathCells" in r) return r.pathCells.x;
-  if ("spine" in r) return r.spine.x;
-  if ("elemSpines" in r) return r.elemSpines.x;
+  if (r.cls !== undefined) return null;
+  if (r.field !== undefined) return r.field.x;
+  if (r.fields !== undefined) return r.fields.x;
+  if (r.cells !== undefined) return r.cells.x;
+  if (r.path !== undefined) return r.path.x;
+  if (r.pathFields !== undefined) return r.pathFields.x;
+  if (r.pathCells !== undefined) return r.pathCells.x;
+  if (r.spine !== undefined) return r.spine.x;
+  if (r.elemSpines !== undefined) return r.elemSpines.x;
   const unhandled: never = r;
   return unhandled;
 }
@@ -8268,6 +8269,7 @@ export function withoutBounds(text: string): string {
   let i = 0;
   const header = /(?:^|\n)type [A-Za-z_$][\w$]*</g;
   for (let m = header.exec(text); m !== null; m = header.exec(text)) {
+    if (m.index < i) continue;
     const open = m.index + m[0].length;
     out += text.slice(i, open);
     let depth = 0;
@@ -8301,7 +8303,6 @@ export function withoutBounds(text: string): string {
       if (!erasing) out += c;
     }
     i = j;
-    header.lastIndex = Math.max(j, header.lastIndex);
   }
   return out + text.slice(i);
 }

@@ -311,7 +311,7 @@ export type TermScope = {
    * enclosing type alias / parameter declaration) onto its signatures. */
   functionRequires?: (node: ts.FunctionTypeNode, clauses: readonly string[],
     forms: Extract<TypeTerm, { k: "function" }>[], paramNames: readonly string[],
-    hasReceiver: boolean) => Extract<TypeTerm, { k: "function" }>[];
+    hasReceiver: boolean) => Modifies<{ values: "any"; spines: "grow" }, Extract<TypeTerm, { k: "function" }>[]>;
 };
 
 /** The hooks of a scope its readers pass on or implement apart from it:
@@ -581,8 +581,9 @@ function readTypeTerm(scope: TermScope, node: TypeNode | undefined, at: Node | n
   if (ts.isTypeLiteralNode(node))
     return members(scope, node.members, node, span, node === scope.body ? true : "nested");
   if (ts.isMappedTypeNode(node)) {
-    if (!scope.mappedTransform && scope.computed && isTransformingMappedNode(node))
-      return scope.computed(node, span, part => typeTerm(scope, part));
+    const computed = scope.computed;
+    if (!scope.mappedTransform && computed && isTransformingMappedNode(node))
+      return computed(node, span, part => typeTerm(scope, part));
     return expandMapped(mapped(scope, node), span, message => scope.fail(node, message), scope.record, scope.alias);
   }
   if (ts.isFunctionTypeNode(node)) {
@@ -601,13 +602,14 @@ function readTypeTerm(scope: TermScope, node: TypeNode | undefined, at: Node | n
     }
     if (!typeParameters?.length) {
       let forms = signatures(scope, node.parameters, node.type, node, span);
-      if (reqClauses.length > 0 && scope.functionRequires) {
+      const functionRequires = scope.functionRequires;
+      if (reqClauses.length > 0 && functionRequires) {
         if (node.parameters.some(p => !clauseParameterName(p)))
           scope.fail(node, "a precondition (`@requires`) on a function type whose parameters are not named, or one with a rest parameter");
         const head = node.parameters[0];
         const hasReceiver = !!head && ts.isIdentifier(head.name) && head.name.text === "this";
         const paramNames = node.parameters.map(p => ts.isIdentifier(p.name) ? p.name.text : "");
-        forms = scope.functionRequires(node, reqClauses, forms, paramNames, hasReceiver);
+        forms = functionRequires(node, reqClauses, forms, paramNames, hasReceiver);
       }
       return oneTerm(forms, span);
     }
@@ -659,8 +661,9 @@ function readTypeTerm(scope: TermScope, node: TypeNode | undefined, at: Node | n
     if (scope.awaited?.(node)) {
       const [argument, ...others] = node.typeArguments ?? [];
       if (!argument || others.length) return scope.fail(node, "Awaited requires one type argument");
-      if (!scope.associated) return scope.fail(node, "Awaited requires a resolution-qualified scope");
-      return scope.associated(typeTerm(scope, argument), span, node);
+      const associated = scope.associated;
+      if (!associated) return scope.fail(node, "Awaited requires a resolution-qualified scope");
+      return associated(typeTerm(scope, argument), span, node);
     }
     const alias = scope.associatedAlias?.(node);
     if (alias) {
@@ -698,8 +701,9 @@ function readTypeTerm(scope: TermScope, node: TypeNode | undefined, at: Node | n
     }
     return scope.named(node, span, part => typeTerm(scope, part));
   }
-  if (computedForm(node) !== null && scope.computed)
-    return scope.computed(node, span, part => typeTerm(scope, part));
+  const computed = scope.computed;
+  if (computedForm(node) !== null && computed)
+    return computed(node, span, part => typeTerm(scope, part));
   // `x is T` and `asserts x is T` are a signature's result only, which
   // `signatures` reads as a promise signature beside the plain one.
   if (ts.isTypePredicateNode(node))
@@ -1371,8 +1375,9 @@ export function reduceLiteralIntersection(parts: readonly TypeTerm[], span: Span
 }
 
 function intersection(scope: TermScope, node: ts.IntersectionTypeNode, span: Span): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
-  if (computedForm(node) !== null && scope.computed)
-    return scope.computed(node, span, part => typeTerm(scope, part));
+  const computed = scope.computed;
+  if (computedForm(node) !== null && computed)
+    return computed(node, span, part => typeTerm(scope, part));
   const operands = intersectionOperands(node);
   const parts = operands.map(operand => typeTerm(scope, operand));
   const reduced = reduceLiteralIntersection(parts, span);
@@ -1515,10 +1520,11 @@ export function signatures(scope: TermScope, parameters: readonly ts.ParameterDe
   const forms = (alternatives ?? [[]]).map((positions): FunctionTerm =>
     ({ k: "function", effect, receiver, params: [...params, ...positions], rest, result: resultTerm, span }));
   // A guard's statement bounds both signatures: they run the same code.
-  return predicate
-    ? [...forms, ...forms.map((f): FunctionTerm =>
-        ({ ...f, effect: withPromise(effect, predicate.effect.promise), result: predicate.type }))]
-    : forms;
+  if (!predicate) return forms;
+  const out: FunctionTerm[] = [...forms];
+  for (const f of forms)
+    out.push({ ...f, effect: withPromise(effect, predicate.effect.promise), result: predicate.type });
+  return out;
 }
 
 /** Where `Modifies` may stand: the refusal of any other place. */
@@ -1532,9 +1538,10 @@ export const FRESH_PLACE = "`Fresh` states a written signature's fresh result, a
  * statement with spine regions gives its frame's closed approximation,
  * letting every location change (`StatedEffect.footprint`): the
  * regions are read only from a unit's own statement. */
-export const statedEffect = (stated: StatedFrame): Modifies<{ values: "any"; spines: "grow" }, CallEffect> =>
-  (footprintEffect(stated.regions.length ? { value: "any", spine: "any" } : stated.footprint,
-    { onThrow: stated.onThrow, fresh: stated.fresh }));
+export function statedEffect(stated: StatedFrame): Modifies<{ values: "any"; spines: "grow" }, CallEffect> {
+  return footprintEffect(stated.regions.length ? { value: "any", spine: "any" } : stated.footprint,
+    { onThrow: stated.onThrow, fresh: stated.fresh });
+}
 
 /** A result annotation's statement of its signature's frame,
  * `Modifies<P, T>` with `Modifies` the verifier's (SOURCE-ELABORATION.md,

@@ -146,16 +146,15 @@ export function expr(this: Gate, node: Expression): Modifies<{ values: "any"; sp
       spreads.push(i);
       return gate.spreadOperand(arg);
     });
-    return {
-      k: "new",
-      pos: gate.span(node),
-      callee: gate.selfConstruction(node) ?? gate.expr(node.expression),
-      args,
-      ...(spreads.length ? { spreads } : {}),
-      ...(node.typeArguments?.length
-        ? { typeArgs: gate.typeArgumentsOf(node, (t) => t) }
-        : {}),
-    };
+    const callee = gate.selfConstruction(node) ?? gate.expr(node.expression);
+    const pos = gate.span(node);
+    const hasSpreads = spreads.length > 0;
+    const typeArgs = node.typeArguments?.length ? gate.typeArgumentsOf(node, (t) => t) : undefined;
+    if (hasSpreads && typeArgs !== undefined)
+      return { k: "new", pos, callee, args, spreads, typeArgs };
+    if (hasSpreads) return { k: "new", pos, callee, args, spreads };
+    if (typeArgs !== undefined) return { k: "new", pos, callee, args, typeArgs };
+    return { k: "new", pos, callee, args };
   }
 
   if (node.kind === ts.SyntaxKind.ThisKeyword) {
@@ -1593,7 +1592,7 @@ export function update(this: Gate,
  * its last part, so every node has a span of its own and the whole has the
  * template's. */
 export function template(this: Gate, node: ts.TemplateExpression,
-    text: (part: ts.TemplateLiteralLikeNode) => string = part => part.text): Modifies<{ values: "any"; spines: "grow" }, Expr> {
+    text: (part: ts.TemplateLiteralLikeNode) => Modifies<{ values: "any"; spines: "grow" }, string> = part => part.text): Modifies<{ values: "any"; spines: "grow" }, Expr> {
   const gate: Gate = this;
   const start = node.getStart(gate.file);
   const head: Expr = { k: "lit", pos: gate.span(node.head), lit: { a: "stringlit", v: text(node.head) } };

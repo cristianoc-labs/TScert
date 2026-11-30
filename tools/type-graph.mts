@@ -3,7 +3,7 @@
  * A row and a label list both denote unions. Contracts within one clause are
  * simultaneous requirements (including all arrows of an overload).
  */
-import type { CallEffect, CallPromise, CanonicalValue, Change, ClosedFootprint, ElementKind, ElementKinds, ElementWrite, ExactElementWrite, Exits, ExitSchema, Formula, Frame, IndexFact, LinearTerm, OperationPost, PropertyKey, Selector, TransportSchema, WitnessSeq } from "./declaration-types.mts";
+import type { BodyFact, BodyVariable, CallEffect, CallPromise, CanonicalValue, Change, ClosedFootprint, ElementKind, ElementKinds, ElementWrite, ElemTarget, ExactElementWrite, Exits, ExitSchema, Formula, Frame, IndexBound, IndexFact, IndexShift, Integer, Key, LinearFactOf, LinearTerm, LinearTermKind, Literal, OperationPost, Path, PropertyKey, Region, Selector, StepVar, TransportSchema, Witness, WitnessSeq } from "./declaration-types.mts";
 import { requireWellFormed } from "./wire-strings.mts";
 import {
   hasExactly,
@@ -120,9 +120,11 @@ const arraysClass: Selector = { value: false, array: true, view: false };
 const viewsClass: Selector = { value: false, array: false, view: true };
 /** **A closed footprint's frame** (`Closed.fp`): one entry per content class,
  * its spine change on both spine classes (`Closed.ofSpines`). */
-export const classFrame = (c: ClosedFootprint): Modifies<{}, Frame> => [
-  { region: { cls: valuesClass }, change: c.value }, { region: { cls: arraysClass }, change: c.spine },
-  { region: { cls: viewsClass }, change: c.view ?? c.spine }];
+export function classFrame(c: ClosedFootprint): Modifies<{}, Frame> {
+  return [
+    { region: { cls: valuesClass }, change: c.value }, { region: { cls: arraysClass }, change: c.spine },
+    { region: { cls: viewsClass }, change: c.view ?? c.spine }];
+}
 /** The frame letting every location change: the note's `⊤`. */
 export const topFrame: Frame = classFrame(topFootprint);
 /** **The frame of a write through a typed array** (the note *Tolerant
@@ -140,25 +142,29 @@ export const viewWriteFrame: Frame = [
 export const receiverExtendFrame: Frame = [
   { region: { field: { x: 0, key: "[]" } }, change: "extend" }];
 /** **An exit's guarantee**: its frame and its postconditions (`ExitSchema`). */
-export const exitSchema = (frame: Frame, ensures: readonly Formula[] = []): Modifies<{}, ExitSchema> =>
-  ({ frame, ensures });
+export function exitSchema(frame: Frame, ensures: readonly Formula[] = []): Modifies<{}, ExitSchema> {
+  return { frame, ensures };
+}
 /** **An effect of its exits** (`CallEffects.Effect`), its promise and its
  * preconditions. */
-export const effect = (exits: Exits<ExitSchema>,
+export function effect(exits: Exits<ExitSchema>,
     o?: { readonly promise?: CallPromise | null; readonly requires?: ElementKinds | null; readonly pre?: readonly IndexFact[] }):
-    Modifies<{}, CallEffect> =>
-  ({ exits, promise: o?.promise ?? null, requires: o?.requires ?? null, pre: [...(o?.pre ?? [])] });
+    Modifies<{}, CallEffect> {
+  return { exits, promise: o?.promise ?? null, requires: o?.requires ?? null, pre: [...(o?.pre ?? [])] };
+}
 /** A postcondition stating an index fact in phase `phase`, its positions
  * raised by `lift`. */
-export const factPost = (phase: "before" | "after", lift: number, fact: IndexFact): Modifies<{}, Formula> =>
-  ({ operation: { post: { fact: { phase, lift, fact } } } });
+export function factPost(phase: "before" | "after", lift: number, fact: IndexFact): Modifies<{}, Formula> {
+  return { operation: { post: { fact: { phase, lift, fact } } } };
+}
 /** A postcondition stating the transport of names `t`. */
-export const transportPost = (t: TransportSchema): Modifies<{}, Formula> => ({ transport: t });
+export function transportPost(t: TransportSchema): Modifies<{}, Formula> { return { transport: t }; }
 /** A postcondition stating the append of `args` to the array at entry
  * position `x`, the exit position `exit` holding it. */
-export const pushPost = (x: number, exit: number, args: WitnessSeq): Modifies<{}, Formula> =>
-  ({ operation: { post: { push: { x, exit, args } } } });
-const operation = (post: OperationPost): Formula => ({ operation: { post } });
+export function pushPost(x: number, exit: number, args: WitnessSeq): Modifies<{}, Formula> {
+  return { operation: { post: { push: { x, exit, args } } } };
+}
+function operation(post: OperationPost): Modifies<{}, Formula> { return { operation: { post } }; }
 /** The written result of an element write: entry position 3 read at exit
  * position 0, every other entry position `i` at `i + 1`
  * (`writtenResultSchema`). */
@@ -185,7 +191,7 @@ const receiverSpineEntry: Frame[number] = { region: { field: { x: 0, key: "[]" }
  * where `onThrow`, `⊤` otherwise, with no postcondition. An exact element
  * write states its range in its preconditions (`exactWritePre`); an effect
  * without it is refused. */
-export const frameEffect = (stated: Frame, options?: EffectOptions): Modifies<{}, CallEffect> => {
+export function frameEffect(stated: Frame, options?: EffectOptions): Modifies<{}, CallEffect> {
   const elementWrite = options?.elementWrite ?? null;
   const pre = options?.pre ?? [];
   const emptyExits: Exits<ExitSchema> = { normal: exitSchema([]), exceptional: exitSchema([]) };
@@ -209,40 +215,42 @@ export const frameEffect = (stated: Frame, options?: EffectOptions): Modifies<{}
     ...(elementWrite === null ? [] : writePosts(elementWrite))];
   return effect({ normal: exitSchema(frame, ensures), exceptional: options?.onThrow ? exitSchema(frame) : exitSchema(topFrame) },
     { promise: options?.promise ?? null, requires: options?.requires ?? null, pre });
-};
+}
 /** **A signature effect of a closed footprint and its options**: the
  * effect of its frame (`classFrame`, `frameEffect`). */
-export const footprintEffect = (footprint: ClosedFootprint, options?: EffectOptions): Modifies<{}, CallEffect> =>
-  frameEffect(classFrame(footprint), options);
+export function footprintEffect(footprint: ClosedFootprint, options?: EffectOptions): Modifies<{}, CallEffect> {
+  return frameEffect(classFrame(footprint), options);
+}
 /** **A statement's exits** (`Exits.ofStated`): the closed footprint's frame
  * and the spine regions at `any`, a fresh result spine where it states one,
  * and on a throw the same frame where it states `onThrow`, `⊤` otherwise. */
-export const statedExits = (s: StatedFrame): Modifies<{}, Exits<ExitSchema>> => {
+export function statedExits(s: StatedFrame): Modifies<{}, Exits<ExitSchema>> {
   const frame: Frame = [...classFrame(s.footprint),
     ...s.regions.map((r): Frame[number] => r.key === null
       ? { region: { pathFields: { x: r.position, fields: r.path } }, change: r.change }
       : { region: { path: { x: r.position, fields: r.path, key: r.key } }, change: r.change })];
   return { normal: exitSchema(frame, s.fresh ? [operation({ freshSpine: { x: 0 } })] : []),
     exceptional: s.onThrow ? exitSchema(frame) : exitSchema(topFrame) };
-};
+}
 /** An effect with a replacement promise and every other guarantee retained. */
-export const withPromise = (e: CallEffect, promise: CallPromise | null): Modifies<{}, CallEffect> =>
-  effect(e.exits, { promise, requires: e.requires, pre: e.pre });
+export function withPromise(e: CallEffect, promise: CallPromise | null): Modifies<{}, CallEffect> {
+  return effect(e.exits, { promise, requires: e.requires, pre: e.pre });
+}
 /** An effect with further postconditions at one exit, every other guarantee
  * retained. */
-export const withPosts = (e: CallEffect, exit: "normal" | "exceptional", posts: readonly Formula[]): Modifies<{}, CallEffect> => {
+export function withPosts(e: CallEffect, exit: "normal" | "exceptional", posts: readonly Formula[]): Modifies<{}, CallEffect> {
   const at = (q: ExitSchema): ExitSchema => exitSchema(q.frame, [...q.ensures, ...posts]);
   return effect(exit === "normal" ? { normal: at(e.exits.normal), exceptional: e.exits.exceptional }
     : { normal: e.exits.normal, exceptional: at(e.exits.exceptional) }, { promise: e.promise, requires: e.requires, pre: e.pre });
-};
+}
 /** An effect with further preconditions and further facts a normal return
  * states (`fact after 0`), every other guarantee retained: a declaration's
  * `@requires` and `@ensures`. */
-export const withConditions = (e: CallEffect, pre: readonly IndexFact[], ensures: readonly IndexFact[]):
-    Modifies<{}, CallEffect> => {
+export function withConditions(e: CallEffect, pre: readonly IndexFact[], ensures: readonly IndexFact[]):
+    Modifies<{}, CallEffect> {
   const posted = withPosts(e, "normal", ensures.map(f => factPost("after", 0, f)));
   return effect(posted.exits, { promise: posted.promise, requires: posted.requires, pre: [...posted.pre, ...pre] });
-};
+}
 function isCanonicalList(v: CanonicalValue): v is Modifies<{}, readonly CanonicalValue[]> {
   return Array.isArray(v);
 }
@@ -284,19 +292,246 @@ export function canonicalText(v: CanonicalValue): Modifies<{}, string> {
   if (v === undefined) return "null";
   return JSON.stringify(v);
 }
+function stringsText(xs: readonly string[]): Modifies<{}, string> {
+  let out = "[";
+  for (let i = 0; i < xs.length; i++) out += `${i === 0 ? "" : ","}${JSON.stringify(xs[i])}`;
+  return `${out}]`;
+}
+function numbersText(xs: readonly number[]): Modifies<{}, string> {
+  let out = "[";
+  for (let i = 0; i < xs.length; i++) out += `${i === 0 ? "" : ","}${JSON.stringify(xs[i])}`;
+  return `${out}]`;
+}
+function regionKeyText(k: Key): Modifies<{}, string> {
+  return typeof k === "string" ? JSON.stringify(k) : `{"symbol":${JSON.stringify(k.symbol)}}`;
+}
+function pathText(p: Path): Modifies<{}, string> {
+  return `{"fields":${stringsText(p.fields)},"root":${JSON.stringify(p.root)}}`;
+}
+function literalText(l: Literal): Modifies<{}, string> {
+  if (typeof l === "string") return JSON.stringify(l);
+  if (l.num !== undefined) return `{"num":{"bits":${JSON.stringify(l.num.bits)}}}`;
+  if (l.str !== undefined) return `{"str":{"value":${JSON.stringify(l.str.value)}}}`;
+  if (l.bigint !== undefined) return `{"bigint":{"value":${JSON.stringify(l.bigint.value)}}}`;
+  return `{"sym":{"id":${JSON.stringify(l.sym.id)}}}`;
+}
+function witnessText(w: Witness): Modifies<{}, string> {
+  return w.path !== undefined ? `{"path":${pathText(w.path)}}` : `{"literal":${literalText(w.literal)}}`;
+}
+function witnessSeqText(s: WitnessSeq): Modifies<{}, string> {
+  if (s.fixed !== undefined) {
+    let out = "[";
+    for (let i = 0; i < s.fixed.xs.length; i++) {
+      const item = s.fixed.xs[i];
+      if (item !== undefined) out += `${i === 0 ? "" : ","}${witnessText(item)}`;
+    }
+    return `{"fixed":{"xs":${out}]}}`;
+  }
+  if (s.restFrom !== undefined) return `{"restFrom":{"first":${JSON.stringify(s.restFrom.first)}}}`;
+  return `{"append":{"left":${witnessSeqText(s.append.left)},"right":${witnessSeqText(s.append.right)}}}`;
+}
+function linearTermKindText(k: LinearTermKind): Modifies<{}, string> {
+  return typeof k === "string" ? JSON.stringify(k) : `{"bitMask":{"mask":${JSON.stringify(k.bitMask.mask)}}}`;
+}
+function linearTermText(t: LinearTerm): Modifies<{}, string> {
+  const prefix = t.atEntry !== undefined ? `"atEntry":true,` : "";
+  return `{${prefix}"kind":${linearTermKindText(t.kind)},"path":${stringsText(t.path)},"slot":${JSON.stringify(t.slot)}}`;
+}
+function stepVarText(v: StepVar): Modifies<{}, string> {
+  return v.before !== undefined ? `{"before":{"t":${linearTermText(v.before.t)}}}` : `{"after":{"t":${linearTermText(v.after.t)}}}`;
+}
+function integerText(n: Integer): Modifies<{}, string> {
+  return JSON.stringify(n);
+}
+function linearFormText<V>(form: readonly (readonly [V, Integer])[], item: (v: V) => Modifies<{}, string>): Modifies<{}, string> {
+  let out = "[";
+  for (let i = 0; i < form.length; i++) {
+    const pair = form[i];
+    if (pair !== undefined) out += `${i === 0 ? "" : ","}[${item(pair[0])},${integerText(pair[1])}]`;
+  }
+  return `${out}]`;
+}
+function linearFactText<V>(f: LinearFactOf<V>, item: (v: V) => Modifies<{}, string>): Modifies<{}, string> {
+  if (f.le !== undefined) return `{"le":{"bound":${integerText(f.le.bound)},"form":${linearFormText(f.le.form, item)}}}`;
+  return `{"ne":{"bound":${integerText(f.ne.bound)},"form":${linearFormText(f.ne.form, item)}}}`;
+}
+function indexBoundText(b: IndexBound): Modifies<{}, string> {
+  return `{"base":${b.base === null ? "null" : linearTermText(b.base)},"offset":${JSON.stringify(b.offset)}}`;
+}
+function indexShiftText(s: IndexShift): Modifies<{}, string> {
+  return `{"offset":${integerText(s.offset)},"terms":${linearFormText(s.terms, linearTermText)}}`;
+}
+function bodyVarText(v: BodyVariable): Modifies<{}, string> {
+  if (typeof v === "string") return JSON.stringify(v);
+  if (v.offset !== undefined) return `{"offset":{"delta":${JSON.stringify(v.offset.delta)}}}`;
+  if (v.project !== undefined) return `{"project":{"kind":${linearTermKindText(v.project.kind)},"path":${stringsText(v.project.path)}}}`;
+  if (v.parallel !== undefined) {
+    const p = v.parallel;
+    return `{"parallel":{"elemPath":${stringsText(p.elemPath)},"kind":${linearTermKindText(p.kind)},"path":${stringsText(p.path)},"shift":${indexShiftText(p.shift)},"slot":${JSON.stringify(p.slot)}}}`;
+  }
+  return `{"free":{"t":${linearTermText(v.free.t)}}}`;
+}
+function elemTargetText(t: ElemTarget): Modifies<{}, string> {
+  if (t.self !== undefined) return `{"self":{"path":${stringsText(t.self.path)}}}`;
+  const p = t.parallel;
+  return `{"parallel":{"elemPath":${stringsText(p.elemPath)},"path":${stringsText(p.path)},"shift":${indexShiftText(p.shift)},"slot":${JSON.stringify(p.slot)}}}`;
+}
+function bodyFactText(b: BodyFact): Modifies<{}, string> {
+  if (b.guarded !== undefined) {
+    const g = b.guarded;
+    return `{"guarded":{"body":${bodyFactText(g.body)},"tag":${JSON.stringify(g.tag)},"target":${elemTargetText(g.target)}}}`;
+  }
+  if (b.bodyEither !== undefined) return `{"bodyEither":{"left":${bodyFactText(b.bodyEither.left)},"right":${bodyFactText(b.bodyEither.right)}}}`;
+  if (b.either !== undefined) return `{"either":{"left":${bodyFactText(b.either.left)},"right":${bodyFactText(b.either.right)}}}`;
+  if (b.le !== undefined) return `{"le":{"bound":${integerText(b.le.bound)},"form":${linearFormText(b.le.form, bodyVarText)}}}`;
+  return `{"ne":{"bound":${integerText(b.ne.bound)},"form":${linearFormText(b.ne.form, bodyVarText)}}}`;
+}
+function indexFactText(f: IndexFact): Modifies<{}, string> {
+  if (f.index !== undefined) return `{"index":{"slot":${JSON.stringify(f.index.slot)}}}`;
+  if (f.bound !== undefined) return `{"bound":{"array":${JSON.stringify(f.bound.array)},"index":${JSON.stringify(f.bound.index)},"strict":${JSON.stringify(f.bound.strict)}}}`;
+  if (f.int !== undefined) return `{"int":{"slot":${JSON.stringify(f.int.slot)}}}`;
+  if (f.pastSafe !== undefined) return `{"pastSafe":{"slot":${JSON.stringify(f.pastSafe.slot)}}}`;
+  if (f.linear !== undefined) return `{"linear":{"fact":${linearFactText(f.linear.fact, linearTermText)}}}`;
+  if (f.either !== undefined) return `{"either":{"left":${indexFactText(f.either.left)},"right":${indexFactText(f.either.right)}}}`;
+  if (f.guarded !== undefined) {
+    const g = f.guarded;
+    return `{"guarded":{"body":${indexFactText(g.body)},"path":${stringsText(g.path)},"slot":${JSON.stringify(g.slot)},"tag":${JSON.stringify(g.tag)}}}`;
+  }
+  if (f.element !== undefined) {
+    const e = f.element;
+    return `{"element":{"array":${JSON.stringify(e.array)},"index":${indexShiftText(e.index)},"value":${JSON.stringify(e.value)}}}`;
+  }
+  if (f.fieldRead !== undefined) {
+    const r = f.fieldRead;
+    return `{"fieldRead":{"field":${JSON.stringify(r.field)},"object":${JSON.stringify(r.object)},"value":${JSON.stringify(r.value)}}}`;
+  }
+  if (f.every !== undefined) {
+    const e = f.every;
+    let body = "[";
+    for (let i = 0; i < e.body.length; i++) {
+      const item = e.body[i];
+      if (item !== undefined) body += `${i === 0 ? "" : ","}${bodyFactText(item)}`;
+    }
+    return `{"every":{"body":${body}],"path":${stringsText(e.path)},"slot":${JSON.stringify(e.slot)},"start":${indexBoundText(e.start)},"stop":${indexBoundText(e.stop)}}}`;
+  }
+  if (f.atIndex !== undefined) {
+    const a = f.atIndex;
+    return `{"atIndex":{"body":${bodyFactText(a.body)},"guard":${a.guard === null ? "null" : JSON.stringify(a.guard)},"index":${indexShiftText(a.index)},"path":${stringsText(a.path)},"slot":${JSON.stringify(a.slot)}}}`;
+  }
+  if (f.apart !== undefined) {
+    const a = f.apart;
+    return `{"apart":{"other":${JSON.stringify(a.other)},"otherPath":${stringsText(a.otherPath)},"path":${stringsText(a.path)},"slot":${JSON.stringify(a.slot)}}}`;
+  }
+  if (f.same !== undefined) return `{"same":{"other":${JSON.stringify(f.same.other)},"slot":${JSON.stringify(f.same.slot)}}}`;
+  if (f.spineApart !== undefined) {
+    const a = f.spineApart;
+    return `{"spineApart":{"other":${JSON.stringify(a.other)},"otherPath":${stringsText(a.otherPath)},"path":${stringsText(a.path)},"slot":${JSON.stringify(a.slot)}}}`;
+  }
+  if (f.elemSpineApart !== undefined) {
+    const a = f.elemSpineApart;
+    return `{"elemSpineApart":{"other":${JSON.stringify(a.other)},"otherPath":${stringsText(a.otherPath)},"path":${stringsText(a.path)},"slot":${JSON.stringify(a.slot)}}}`;
+  }
+  return `{"length":{"array":${JSON.stringify(f.length.array)},"length":${JSON.stringify(f.length.length)}}}`;
+}
+function regionText(r: Region): Modifies<{}, string> {
+  if (r === "all") return '"all"';
+  if (r.field !== undefined) return `{"field":{"key":${regionKeyText(r.field.key)},"x":${JSON.stringify(r.field.x)}}}`;
+  if (r.fields !== undefined) return `{"fields":{"x":${JSON.stringify(r.fields.x)}}}`;
+  if (r.cells !== undefined) return `{"cells":{"x":${JSON.stringify(r.cells.x)}}}`;
+  if (r.cls !== undefined) return `{"cls":{"array":${JSON.stringify(r.cls.array)},"value":${JSON.stringify(r.cls.value)},"view":${JSON.stringify(r.cls.view)}}}`;
+  if (r.path !== undefined) return `{"path":{"fields":${stringsText(r.path.fields)},"key":${regionKeyText(r.path.key)},"x":${JSON.stringify(r.path.x)}}}`;
+  if (r.pathFields !== undefined) return `{"pathFields":{"fields":${stringsText(r.pathFields.fields)},"x":${JSON.stringify(r.pathFields.x)}}}`;
+  if (r.pathCells !== undefined) return `{"pathCells":{"fields":${stringsText(r.pathCells.fields)},"x":${JSON.stringify(r.pathCells.x)}}}`;
+  if (r.spine !== undefined) return `{"spine":{"fields":${stringsText(r.spine.fields)},"x":${JSON.stringify(r.spine.x)}}}`;
+  return `{"elemSpines":{"fields":${stringsText(r.elemSpines.fields)},"x":${JSON.stringify(r.elemSpines.x)}}}`;
+}
+function frameText(frame: Frame): Modifies<{}, string> {
+  let out = "[";
+  for (let i = 0; i < frame.length; i++) {
+    const item = frame[i];
+    if (item !== undefined) out += `${i === 0 ? "" : ","}{"change":${JSON.stringify(item.change)},"region":${regionText(item.region)}}`;
+  }
+  return `${out}]`;
+}
+function transportText(t: TransportSchema): Modifies<{}, string> {
+  let overrides = "[";
+  for (let i = 0; i < t.overrides.length; i++) {
+    const pair = t.overrides[i];
+    if (pair !== undefined) overrides += `${i === 0 ? "" : ","}[${JSON.stringify(pair[0])},${witnessText(pair[1])}]`;
+  }
+  return `{"boxed":${JSON.stringify(t.boxed)},"overrides":${overrides}],"shift":${JSON.stringify(t.shift)},"stable":${numbersText(t.stable)}}`;
+}
+function operationPostText(p: OperationPost): Modifies<{}, string> {
+  if (p.arith !== undefined) {
+    const a = p.arith;
+    return `{"arith":{"left":${witnessText(a.left)},"op":${JSON.stringify(a.op)},"result":${pathText(a.result)},"right":${witnessText(a.right)}}}`;
+  }
+  if (p.stringLength !== undefined) return `{"stringLength":{"result":${pathText(p.stringLength.result)},"string":${pathText(p.stringLength.string)}}}`;
+  if (p.stringRead !== undefined) {
+    const s = p.stringRead;
+    return `{"stringRead":{"index":${witnessText(s.index)},"result":${pathText(s.result)},"string":${pathText(s.string)}}}`;
+  }
+  if (p.lengthsKept !== undefined) return `{"lengthsKept":{"exit":${JSON.stringify(p.lengthsKept.exit)},"x":${JSON.stringify(p.lengthsKept.x)}}}`;
+  if (p.boundedWrite !== undefined) {
+    const b = p.boundedWrite;
+    return `{"boundedWrite":{"exit":${JSON.stringify(b.exit)},"i":${JSON.stringify(b.i)},"x":${JSON.stringify(b.x)}}}`;
+  }
+  if (p.push !== undefined) return `{"push":{"args":${witnessSeqText(p.push.args)},"exit":${JSON.stringify(p.push.exit)},"x":${JSON.stringify(p.push.x)}}}`;
+  if (p.fact !== undefined) return `{"fact":{"fact":${indexFactText(p.fact.fact)},"lift":${JSON.stringify(p.fact.lift)},"phase":${JSON.stringify(p.fact.phase)}}}`;
+  if (p.freshSpine !== undefined) return `{"freshSpine":{"x":${JSON.stringify(p.freshSpine.x)}}}`;
+  if (p.freshObject !== undefined) return `{"freshObject":{"x":${JSON.stringify(p.freshObject.x)}}}`;
+  if (p.freshRegion !== undefined) return `{"freshRegion":{"x":${JSON.stringify(p.freshRegion.x)}}}`;
+  if (p.elementsWhen !== undefined) {
+    const e = p.elementsWhen;
+    return `{"elementsWhen":{"predicate":${stringsText(e.predicate)},"value":${literalText(e.value)},"x":${JSON.stringify(e.x)},"y":${JSON.stringify(e.y)}}}`;
+  }
+  if (p.spineExtends !== undefined) return `{"spineExtends":{"x":${JSON.stringify(p.spineExtends.x)}}}`;
+  if (p.shallowCopy !== undefined) return `{"shallowCopy":{"exit":${JSON.stringify(p.shallowCopy.exit)},"x":${JSON.stringify(p.shallowCopy.x)}}}`;
+  const v = p.viewWrite;
+  return `{"viewWrite":{"format":${v.format === null ? "null" : JSON.stringify(v.format)},"i":${JSON.stringify(v.i)},"v":${JSON.stringify(v.v)},"x":${JSON.stringify(v.x)}}}`;
+}
+function formulaText(f: Formula): Modifies<{}, string> {
+  if (typeof f === "string") return JSON.stringify(f);
+  if (f.transition !== undefined) return `{"transition":{"effect":${frameText(f.transition.effect)}}}`;
+  if (f.operation !== undefined) return `{"operation":{"post":${operationPostText(f.operation.post)}}}`;
+  if (f.linear !== undefined) return `{"linear":{"fact":${linearFactText(f.linear.fact, stepVarText)}}}`;
+  if (f.defined !== undefined) return `{"defined":{"v":${stepVarText(f.defined.v)}}}`;
+  if (f.transport !== undefined) return `{"transport":${transportText(f.transport)}}}`;
+  return `{"and":{"left":${formulaText(f.and.left)},"right":${formulaText(f.and.right)}}}`;
+}
+function exitSchemaText(q: ExitSchema): Modifies<{}, string> {
+  let ensures = "[";
+  for (let i = 0; i < q.ensures.length; i++) {
+    const item = q.ensures[i];
+    if (item !== undefined) ensures += `${i === 0 ? "" : ","}${formulaText(item)}`;
+  }
+  return `{"ensures":${ensures}],"frame":${frameText(q.frame)}}`;
+}
+function promiseText(p: CallPromise | null): Modifies<{}, string> {
+  if (p === null) return "null";
+  return p.guards !== undefined ? `{"guards":{"param":${JSON.stringify(p.guards.param)}}}` : `{"asserts":{"param":${JSON.stringify(p.asserts.param)}}}`;
+}
 /** **An effect's text**, the one serialization of an effect's syntax
  * (`canonicalText`): type identity and the comparison of effects read it. */
-export const effectText = (e: CallEffect): Modifies<{}, string> => canonicalText(e);
+export function effectText(e: CallEffect): Modifies<{}, string> {
+  let pre = "[";
+  for (let i = 0; i < e.pre.length; i++) {
+    const item = e.pre[i];
+    if (item !== undefined) pre += `${i === 0 ? "" : ","}${indexFactText(item)}`;
+  }
+  return `{"exits":{"exceptional":${exitSchemaText(e.exits.exceptional)},"normal":${exitSchemaText(e.exits.normal)}},"pre":${pre}],"promise":${promiseText(e.promise)},"requires":${e.requires === null ? "null" : stringsText(e.requires)}}`;
+}
 /** **Whether two effects are the same**: the same text (`effectText`). */
-export const sameEffect = (a: CallEffect, b: CallEffect): Modifies<{}, boolean> => effectText(a) === effectText(b);
+export function sameEffect(a: CallEffect, b: CallEffect): Modifies<{}, boolean> { return effectText(a) === effectText(b); }
 /** Heap preservation: no location may change, no promise. */
 export const emptyEffect: CallEffect = footprintEffect(emptyFootprint);
 /** An ordinary arrow's effect: every location may change, no promise. */
 export const ordinaryEffect: CallEffect = footprintEffect(topFootprint);
 /** A promise signature: a guard's or an assertion function's, about `param`,
  * whose code may change every location. */
-export const promiseEffect = (asserts: boolean, param: number): Modifies<{}, CallEffect> =>
-  footprintEffect(topFootprint, { promise: asserts ? { asserts: { param } } : { guards: { param } } });
+export function promiseEffect(asserts: boolean, param: number): Modifies<{}, CallEffect> {
+  return footprintEffect(topFootprint, { promise: asserts ? { asserts: { param } } : { guards: { param } } });
+}
 
 /** **The serialized effect's grammar** (REQUEST-PROTOCOL.md, "The serialized
  * effect"), as data: a shape is a scalar, a list, a pair, a nullable value, a
@@ -523,7 +758,8 @@ export function effectError(v: JsonRead): Modifies<{}, string | null> {
  * serialized effect (`effectError`). */
 export function decodeCallEffect(v: JsonRead): Modifies<{}, CallEffect | undefined> {
   if (effectError(v) !== null) return undefined;
-  return v as CallEffect; // asserted: effectError checked the value field by field against the effect's grammar
+  const checked: unknown = v;
+  return checked as CallEffect; // asserted: effectError checked the value field by field against the effect's grammar
 }
 /** One contract representation; every operand mapping must retain its effect. */
 type CallContract<Receiver, Arguments, L = number> = {

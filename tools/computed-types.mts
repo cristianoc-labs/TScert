@@ -340,22 +340,23 @@ function distributed(context: ComputedContext, node: TypeReferenceNode, alias: T
   }
   const bareRef = isBareReferenceConditional(body);
   if (isReferenceInferConditional(body) || (bareRef && context.conditionalTarget?.(bareRef))) {
-    const checkTerm = decided
-      ? (() => {
-          const ms = unionMembers(context, decided.node, decided.read, new Set<Node>(), decided.params).map(m => m.read(m.node));
-          const [only] = ms;
-          return !only ? { k: "atom" as const, name: "never" as const, span } : ms.length === 1 ? only : { k: "union" as const, parts: ms, span };
-        })()
-      : atArguments(body.checkType);
+    let checkTerm: TypeTerm;
+    if (decided) {
+      const ms = unionMembers(context, decided.node, decided.read, new Set<Node>(), decided.params).map(m => m.read(m.node));
+      const [only] = ms;
+      checkTerm = !only ? { k: "atom", name: "never", span } : ms.length === 1 ? only : { k: "union", parts: ms, span };
+    } else {
+      checkTerm = atArguments(body.checkType);
+    }
     return evaluateConditionalOnTerm({
       body,
       checkTerm,
       distributive: !!decided,
       span,
-      readBranch: (branch, bindings) =>
+      readBranch: (branch: TypeNode, bindings: ReadonlyMap<string, TypeTerm>): TypeTerm =>
         context.withBindings ? context.withBindings(branch, bindings, atArguments) : atArguments(branch),
-      targetInfo: ref => context.conditionalTarget?.(ref) ?? null,
-      memberInfo: ref => context.conditionalMember?.(ref) ?? null,
+      targetInfo: (ref: TypeReferenceNode): ConditionalTargetInfo | null => context.conditionalTarget?.(ref) ?? null,
+      memberInfo: (ref: Extract<TypeTerm, { k: "reference" }>): MemberReferenceInfo | null => context.conditionalMember?.(ref) ?? null,
     });
   }
   const type = checker.getTypeFromTypeNode(node);
@@ -1116,7 +1117,8 @@ export function evaluateConditionalOnTerm(options: ConditionalEvalOptions): Type
           return { kind: "ambiguous", reason: `cannot decide disjointness from library wrapper ${target.identity.name}` };
         if (target.hasNominalMember) return { kind: "disjoint" };
         if (member.stringIndex === null) {
-          const owned = new Set(member.fields.filter(f => typeof f.name === "string").map(f => String(f.name)));
+          const owned = new Set<string>();
+          for (const f of member.fields) if (typeof f.name === "string") owned.add(f.name);
           if (target.requiredProps.some(req => !owned.has(req))) return { kind: "disjoint" };
         }
         return { kind: "ambiguous", reason: `record structurally overlaps ${target.identity.name} without nominal match` };
@@ -1158,7 +1160,8 @@ export function evaluateConditionalOnTerm(options: ConditionalEvalOptions): Type
   if (!parts.length) {
     // In TypeScript, `never extends Ref<infer P_1, ...>` takes the true branch
     // with each `P_i` falling back to `Ref`'s parameter constraint (or `unknown`).
-    const fallback = target.paramBounds.map(b => b ?? { k: "atom" as const, name: "unknown" as const, span });
+    const fallback: TypeTerm[] = [];
+    for (const b of target.paramBounds) fallback.push(b ?? { k: "atom", name: "unknown", span });
     return readBranch(body.trueType, makeBindings(fallback));
   }
   // Refuse if any member is an open type parameter/binder.
@@ -1166,17 +1169,26 @@ export function evaluateConditionalOnTerm(options: ConditionalEvalOptions): Type
     if (part.k === "binder" || part.k === "parameter")
       throw Error(`conditional \`infer\` over ${target.identity.name} on an open type parameter is evaluated only at a concrete instance`);
   }
-  const outcomes = parts.map(part => matchSingle(part, 0));
-  if (outcomes.some(o => o.kind === "disjoint"))
-    return readBranch(body.falseType, new Map());
-  const ambiguous = outcomes.find((o): o is { kind: "ambiguous"; reason: string } => o.kind === "ambiguous");
-  if (ambiguous)
-    throw Error(`conditional \`infer\` over ${target.identity.name} is ambiguous: ${ambiguous.reason}`);
-  const matched = outcomes.filter((o): o is { kind: "match"; args: readonly TypeTerm[] } => o.kind === "match");
-  const [first, ...rest] = matched;
-  if (!first || rest.some(m => !sameTermList(m.args, first.args)))
+  const outcomes: MatchOutcome[] = [];
+  for (const part of parts) outcomes.push(matchSingle(part, 0));
+  const matched: (readonly TypeTerm[])[] = [];
+  for (const o of outcomes) {
+    if (o.kind === "disjoint") return readBranch(body.falseType, new Map());
+  }
+  for (const o of outcomes) {
+    if (o.kind === "ambiguous")
+      throw Error(`conditional \`infer\` over ${target.identity.name} is ambiguous: ${o.reason}`);
+    if (o.kind === "match") matched.push(o.args);
+  }
+  const first = matched[0];
+  if (!first)
     throw Error(`conditional \`infer\` over ${target.identity.name} on a union of distinct instantiations is ambiguous`);
-  return readBranch(body.trueType, makeBindings(first.args));
+  for (let i = 1; i < matched.length; i++) {
+    const args = matched[i];
+    if (args && !sameTermList(args, first))
+      throw Error(`conditional \`infer\` over ${target.identity.name} on a union of distinct instantiations is ambiguous`);
+  }
+  return readBranch(body.trueType, makeBindings(first));
 }
 
 /** Pure `TypeTerm`-level `keyof` for records, empty objects, intersections, unions,

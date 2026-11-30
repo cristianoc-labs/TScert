@@ -775,13 +775,17 @@ export function parameterKinds(parts: readonly Node[],
     part.forEachChild(visit);
     return kind;
   };
-  const answer = Array.from({ length: count }, (_, index): ParameterKind => {
-    const found = parts.map(part => {
+  const answer: ParameterKind[] = [];
+  for (let index = 0; index < count; index++) {
+    let best: ParameterKind = "none";
+    for (const part of parts) {
       const parameter = childParameters(part)[index];
-      return parameter ? kindIn(part, parameter.name.text) : "none";
-    });
-    return found.includes("meaning") ? "meaning" : found.includes("frame") ? "frame" : "none";
-  });
+      const found = parameter ? kindIn(part, parameter.name.text) : "none";
+      if (found === "meaning") { best = "meaning"; break; }
+      if (found === "frame") best = "frame";
+    }
+    answer.push(best);
+  }
   kinds.set(first, answer);
   return answer;
 }

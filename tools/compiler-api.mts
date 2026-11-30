@@ -430,12 +430,18 @@ export const statedGuards: readonly { name: string; text: string; implementation
  * that an array result's spine is allocated by the call. */
 export function requestReading(type: TypeTerm, fresh: boolean): TypeTerm {
   const effect: CallEffect = footprintEffect({ value: "any", spine: "grow" });
-  const at = (t: TypeTerm): TypeTerm =>
-    t.k === "function" && t.effect.promise === null
-      ? { ...t, effect: footprintEffect({ value: "any", spine: "grow" }, { fresh: fresh && t.result.k === "array" }) }
-    : t.k === "intersection" ? { ...t, parts: t.parts.map(at) }
-    : t.k === "scheme" ? { ...t, signatures: t.signatures.map(s => s.k === "function" && s.effect.promise === null ? { ...s, effect } : s) }
-    : t;
+  const at = (t: TypeTerm): TypeTerm => {
+    if (t.k === "function" && t.effect.promise === null)
+      return { ...t, effect: footprintEffect({ value: "any", spine: "grow" }, { fresh: fresh && t.result.k === "array" }) };
+    if (t.k === "intersection") {
+      const parts: TypeTerm[] = [];
+      for (const p of t.parts) parts.push(at(p));
+      return { ...t, parts };
+    }
+    if (t.k === "scheme")
+      return { ...t, signatures: t.signatures.map(s => s.k === "function" && s.effect.promise === null ? { ...s, effect } : s) };
+    return t;
+  };
   return at(type);
 }
 

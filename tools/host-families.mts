@@ -105,12 +105,16 @@ export function footprintReading(kind: FootprintMember["kind"], type: TypeTerm):
   const callback = (t: TypeTerm, effect: CallEffect): TypeTerm =>
     t.k === "function" && t.effect.promise === null ? { ...t, effect }
     : t.k === "union" ? { ...t, parts: t.parts.map(p => callback(p, effect)) } : t;
-  const each = (s: Extract<TypeTerm, { k: "function" }>): Extract<TypeTerm, { k: "function" }>[] =>
-    s.effect.promise !== null ? [s] : closedFootprints.map(footprint => {
+  const each = (s: Extract<TypeTerm, { k: "function" }>): Extract<TypeTerm, { k: "function" }>[] => {
+    if (s.effect.promise !== null) return [s];
+    const out: Extract<TypeTerm, { k: "function" }>[] = [];
+    for (const footprint of closedFootprints) {
       const effect = footprintEffect(footprint);
-      return { ...s, effect, params: s.params.map(p => callback(p, effect)),
-        rest: s.rest && callback(s.rest, effect) };
-    });
+      out.push({ ...s, effect, params: s.params.map(p => callback(p, effect)),
+        rest: s.rest && callback(s.rest, effect) });
+    }
+    return out;
+  };
   if (type.k === "scheme")
     return { ...type, signatures: type.signatures.flatMap((s): Extract<TypeTerm, { k: "function" | "constructor" }>[] =>
       s.k === "function" ? each(s) : [s]) };

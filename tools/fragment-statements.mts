@@ -2282,9 +2282,17 @@ export function functionDecl(this: Gate, node: FunctionDeclaration, signature: F
     if (post.length > 0) {
       if (isAsync || signature !== node || !ts.isSourceFile(node.parent) || node.parameters.some(p => p.dotDotDotToken || !ts.isIdentifier(p.name)))
         gate.fail(node, "a postcondition (`@ensures`) requires a synchronous module function declaration with named non-rest parameters and one signature");
-      const written = postcondition(gate, post, clauses, node.parameters.map((p, i) => ({
-        name: ts.isIdentifier(p.name) ? p.name.text : "", type: parameterTypes[i], kept: plainParameter(p) && parameterKept(p, node.body)
-      })), !!receiverParam, retType);
+      const postParams: { name: string; type: TypeTerm | undefined; kept: boolean }[] = [];
+      for (let i = 0; i < node.parameters.length; i++) {
+        const p = node.parameters[i];
+        if (!p) continue;
+        postParams.push({
+          name: ts.isIdentifier(p.name) ? p.name.text : "",
+          type: parameterTypes[i],
+          kept: plainParameter(p) && parameterKept(p, node.body),
+        });
+      }
+      const written = postcondition(gate, post, clauses, postParams, !!receiverParam, retType);
       if (typeof written === "string") gate.fail(node, written);
       else ensures.push(...written);
     }

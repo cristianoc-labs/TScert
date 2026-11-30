@@ -4,7 +4,7 @@
  * definitions they reach were complete. Both readers use it: the
  * declaration graph once its collection ends, and the gate for the file's
  * annotations, read after the declaration document is complete. */
-import type { CallEffect, CallPromise, DeclarationDocument, ElementKinds, DeclarationIdentity, GuardTag, IndexFact, PropertyKey, TypeDefinition, TypeTerm, ValueRoot, WrittenApplication } from "./declaration-types.mts";
+import type { CallEffect, CallPromise, DeclarationDocument, ElementKinds, DeclarationIdentity, GuardTag, IndexFact, PropertyKey, SourceTypeParameter, TypeDefinition, TypeTerm, ValueRoot, WrittenApplication } from "./declaration-types.mts";
 import type { Ast, ModuleAst } from "./fragment.mts";
 import type { Span } from "./span.mts";
 import { astHolds, documentHolds, moduleHolds } from "./fragment-parts.mts";
@@ -213,16 +213,13 @@ export function settleDocument(document: { definitions: TypeDefinition[]; values
   const byKey = new Map(document.definitions.map(d => [definitionKey(d.declaration), d] as const));
   const settled = new Map<string, TypeDefinition>();
   const settling = new Set<string>();
-  const records: NamedRecords = {
-    record,
-    ...(transform ? { transform } : {}),
-    definition: (id, fail) => {
-      const key = definitionKey(id);
-      if (settling.has(key)) return fail(`${PREFIX} whose shape is read while its own definition is settled: ${id.module}#${id.name}`);
-      const found = byKey.get(key);
-      return found && settle(found);
-    },
+  const definition = (id: DeclarationIdentity, fail: Fail): Modifies<{ values: "any"; spines: "grow" }, TypeDefinition | undefined> => {
+    const key = definitionKey(id);
+    if (settling.has(key)) return fail(`${PREFIX} whose shape is read while its own definition is settled: ${id.module}#${id.name}`);
+    const found = byKey.get(key);
+    return found && settle(found);
   };
+  const records: NamedRecords = transform ? { record, transform, definition } : { record, definition };
   const term = (t: TypeTerm, where: string): TypeTerm => settleTerm(t, records, where, refused);
   const settle = (d: TypeDefinition): TypeDefinition => {
     const key = definitionKey(d.declaration);
@@ -235,14 +232,31 @@ export function settleDocument(document: { definitions: TypeDefinition[]; values
     settled.set(key, result);
     return result;
   };
-  const definitions = document.definitions.map(settle);
-  const parameter = <P extends { bound: TypeTerm | null },>(p: P, where: string): P => ({ ...p, bound: p.bound && term(p.bound, where) });
-  const values = document.values.map(v => {
+  const definitions: TypeDefinition[] = [];
+  for (const d of document.definitions) definitions.push(settle(d));
+  const parameter = (p: SourceTypeParameter<TypeTerm>, where: string): SourceTypeParameter<TypeTerm> =>
+    ({ ...p, bound: p.bound && term(p.bound, where) });
+  const values: ValueRoot[] = [];
+  for (const v of document.values) {
     const where = `the type of ${v.binding.local}`;
-    return { ...v, typeParams: v.typeParams.map(p => parameter(p, where)), type: term(v.type, where) };
-  });
-  const applications = document.applications.map(a => ({ ...a, scope: a.scope.map(g => g.map(p => parameter(p, a.site))),
-    args: a.args.map(t => term(t, a.site)), bounds: a.bounds.map(t => t && term(t, a.site)) }));
+    const typeParams: SourceTypeParameter<TypeTerm>[] = [];
+    for (const p of v.typeParams) typeParams.push(parameter(p, where));
+    values.push({ ...v, typeParams, type: term(v.type, where) });
+  }
+  const applications: WrittenApplication[] = [];
+  for (const a of document.applications) {
+    const scope: SourceTypeParameter<TypeTerm>[][] = [];
+    for (const g of a.scope) {
+      const group: SourceTypeParameter<TypeTerm>[] = [];
+      for (const p of g) group.push(parameter(p, a.site));
+      scope.push(group);
+    }
+    const args: TypeTerm[] = [];
+    for (const t of a.args) args.push(term(t, a.site));
+    const bounds: (TypeTerm | null)[] = [];
+    for (const t of a.bounds) bounds.push(t && term(t, a.site));
+    applications.push({ ...a, scope, args, bounds });
+  }
   return { definitions, values, applications };
 }
 

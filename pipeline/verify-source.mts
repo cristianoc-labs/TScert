@@ -1143,10 +1143,10 @@ class TypeTexts {
    * allocated as `Fresh<R>`. */
   effect(e: CallEffect, result: string): string {
     const normal = e.exits.normal;
-    const fresh = normal.ensures.some((f) => typeof f === "object" && "operation" in f &&
-      (("freshSpine" in f.operation.post && f.operation.post.freshSpine.x === 0) ||
-       ("freshObject" in f.operation.post && f.operation.post.freshObject.x === 0) ||
-       ("freshRegion" in f.operation.post && f.operation.post.freshRegion.x === 0)));
+    const fresh = normal.ensures.some((f) => typeof f === "object" && f.operation !== undefined &&
+      ((f.operation.post.freshSpine !== undefined && f.operation.post.freshSpine.x === 0) ||
+       (f.operation.post.freshObject !== undefined && f.operation.post.freshObject.x === 0) ||
+       (f.operation.post.freshRegion !== undefined && f.operation.post.freshRegion.x === 0)));
     const shown = fresh ? `Fresh<${result}>` : result;
     const changes = normal.frame.filter((c) => c.change !== "keep").map((c) => `${JSON.stringify(regionText(c.region))}: "${c.change}"`);
     const frame = changes.length === 0 ? "{}" : `{ ${changes.join("; ")} }`;
@@ -1190,27 +1190,27 @@ function factOf(f: StatedFact): IndexFact {
     if (b.either !== undefined) return { either: { left: body(b.either.left), right: body(b.either.right) } };
     return b.le !== undefined ? { form: form(b.le.form, variable), bound: b.le.bound, ne: false } : { form: form(b.ne.form, variable), bound: b.ne.bound, ne: true };
   };
-  if ("linear" in f) {
+  if (f.linear !== undefined) {
     const fact = f.linear.fact;
-    return { linear: { fact: "le" in fact ? { le: { form: form(fact.le.form, term), bound: fact.le.bound } }
+    return { linear: { fact: fact.le !== undefined ? { le: { form: form(fact.le.form, term), bound: fact.le.bound } }
       : { ne: { form: form(fact.ne.form, term), bound: fact.ne.bound } } } };
   }
-  if ("either" in f) return { either: { left: factOf(f.either.left), right: factOf(f.either.right) } };
-  if ("guarded" in f) return { guarded: { ...f.guarded, path: [...f.guarded.path], body: factOf(f.guarded.body) } };
-  if ("element" in f) return { element: { value: f.element.value, array: f.element.array, index: shiftOf(f.element.index) } };
-  if ("every" in f) {
+  if (f.either !== undefined) return { either: { left: factOf(f.either.left), right: factOf(f.either.right) } };
+  if (f.guarded !== undefined) return { guarded: { ...f.guarded, path: [...f.guarded.path], body: factOf(f.guarded.body) } };
+  if (f.element !== undefined) return { element: { value: f.element.value, array: f.element.array, index: shiftOf(f.element.index) } };
+  if (f.every !== undefined) {
     const e = f.every;
     const bound = (b: { readonly base: LinearTerm | null; readonly offset: number }) =>
       ({ base: b.base === null ? null : term(b.base), offset: b.offset });
     return { every: { slot: e.slot, path: [...e.path], start: bound(e.start), stop: bound(e.stop), body: e.body.map(body) } };
   }
-  if ("atIndex" in f) {
+  if (f.atIndex !== undefined) {
     const e = f.atIndex;
     return { atIndex: { slot: e.slot, path: [...e.path], index: shiftOf(e.index), guard: e.guard, body: body(e.body) } };
   }
-  if ("apart" in f) return { apart: { ...f.apart, path: [...f.apart.path], otherPath: [...f.apart.otherPath] } };
-  if ("spineApart" in f) return { spineApart: { ...f.spineApart, path: [...f.spineApart.path], otherPath: [...f.spineApart.otherPath] } };
-  if ("elemSpineApart" in f) return { elemSpineApart: { ...f.elemSpineApart, path: [...f.elemSpineApart.path], otherPath: [...f.elemSpineApart.otherPath] } };
+  if (f.apart !== undefined) return { apart: { ...f.apart, path: [...f.apart.path], otherPath: [...f.apart.otherPath] } };
+  if (f.spineApart !== undefined) return { spineApart: { ...f.spineApart, path: [...f.spineApart.path], otherPath: [...f.spineApart.otherPath] } };
+  if (f.elemSpineApart !== undefined) return { elemSpineApart: { ...f.elemSpineApart, path: [...f.elemSpineApart.path], otherPath: [...f.elemSpineApart.otherPath] } };
   // (the others hold positions and flags alone)
   return f;
 }
@@ -1225,14 +1225,14 @@ const selectorText = (s: Selector): string =>
 /** A region of a frame (`Region`), by the call's entry positions. */
 function regionText(r: Region): string {
   if (r === "all") return "all";
-  if ("field" in r) return `${positionText(r.field.x)}.${regionKey(r.field.key)}`;
-  if ("fields" in r) return `${positionText(r.fields.x)}.*`;
-  if ("cells" in r) return `${positionText(r.cells.x)}[*]`;
-  if ("cls" in r) return selectorText(r.cls);
-  if ("path" in r) return `${pathText(r.path.x, r.path.fields)}.${regionKey(r.path.key)}`;
-  if ("pathFields" in r) return `${pathText(r.pathFields.x, r.pathFields.fields)}.*`;
-  if ("pathCells" in r) return `${pathText(r.pathCells.x, r.pathCells.fields)}[*]`;
-  if ("elemSpines" in r) return `${pathText(r.elemSpines.x, r.elemSpines.fields)}[*] spines`;
+  if (r.field !== undefined) return `${positionText(r.field.x)}.${regionKey(r.field.key)}`;
+  if (r.fields !== undefined) return `${positionText(r.fields.x)}.*`;
+  if (r.cells !== undefined) return `${positionText(r.cells.x)}[*]`;
+  if (r.cls !== undefined) return selectorText(r.cls);
+  if (r.path !== undefined) return `${pathText(r.path.x, r.path.fields)}.${regionKey(r.path.key)}`;
+  if (r.pathFields !== undefined) return `${pathText(r.pathFields.x, r.pathFields.fields)}.*`;
+  if (r.pathCells !== undefined) return `${pathText(r.pathCells.x, r.pathCells.fields)}[*]`;
+  if (r.elemSpines !== undefined) return `${pathText(r.elemSpines.x, r.elemSpines.fields)}[*] spines`;
   return `${pathText(r.spine.x, r.spine.fields)} spine`;
 }
 

@@ -692,11 +692,15 @@ const library = "library";
 /** Whether a type term names a view of bytes: a reference to the
  * declaration of a definition an entry of the overlay states as one
  * (`TypeEntry.view`). */
-export function namesView(t: TypeTerm): boolean {
+export function namesView(t: TypeTerm): Modifies<{ values: "any"; spines: "grow" }, boolean> {
   if (t.k !== "reference") return false;
   const target = t.reference.target;
-  return typesOverlay.some(e => e.view === "bytes" &&
-    e.definition.declaration.module === target.module && e.definition.declaration.name === target.name);
+  for (const e of typesOverlay) {
+    if (e.view === "bytes" &&
+      e.definition.declaration.module === target.module && e.definition.declaration.name === target.name)
+      return true;
+  }
+  return false;
 }
 
 export const typesOverlay: readonly TypeEntry[] = [
