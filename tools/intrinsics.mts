@@ -688,12 +688,14 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
       type: { ...fn([privateArrayBuffer, either(atom("number"), atom("undefined")), either(atom("number"), atom("undefined"))],
         privateDataView), effect: emptyEffect } }),
     [newSegmenterName]: () => {
-      const literals = (...texts: string[]): TypeTerm =>
-        either(...texts.map((text): TypeTerm => ({ k: "literal", name: "string", text, span })), atom("undefined"));
-      const option = (name: string, type: TypeTerm) => ({ name, optional: true, readonly: true, type, span });
-      const options: TypeTerm = { k: "object", stringIndex: null, calls: [], span, fields: [
-        option("localeMatcher", literals("best fit", "lookup")),
-        option("granularity", literals("grapheme", "word", "sentence"))] };
+      const lit = (text: string): TypeTerm => ({ k: "literal", name: "string", text, span });
+      const fields: Extract<TypeTerm, { k: "object" }>["fields"] = [
+        { name: "localeMatcher", optional: true, readonly: true, span,
+          type: either(lit("best fit"), lit("lookup"), atom("undefined")) },
+        { name: "granularity", optional: true, readonly: true, span,
+          type: either(lit("grapheme"), lit("word"), lit("sentence"), atom("undefined")) },
+      ];
+      const options: TypeTerm = { k: "object", stringIndex: null, calls: [], span, fields };
       return { typeParams: [], type: { ...fn([either(atom("undefined"), atom("string")), either(options, atom("undefined"))],
         segmenter), effect: emptyEffect } };
     },
@@ -934,20 +936,6 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
       type: { ...fn([], either(literalOf("undefined"), literalOf("object"))), effect: emptyEffect } }),
     [typeOfOffscreenCanvasName]: () => ({ typeParams: [],
       type: { ...fn([], either(literalOf("undefined"), literalOf("function"))), effect: emptyEffect } }),
-    // A 2D context's getter (`canvasGetters`): it serializes the context's
-    // state, runs no code and writes nothing.
-    ...Object.fromEntries(canvasGetters.map(g => [g.intrinsic, () => ({ typeParams: [],
-      type: { ...fn([canvasContext], g.type), effect: emptyEffect } })])),
-    // An element's setter (`domSetters`): it changes the element's style
-    // attribute or children, host slots, and answers the value.
-    ...Object.fromEntries(domSetters.map(s => [s.intrinsic, () => ({ typeParams: [],
-      type: { ...fn([s.receiver, s.value], s.value), effect: emptyEffect } })])),
-    // A 2D context's setter (`canvasSetters`): Web IDL converts the value,
-    // a string, to a DOMString, which runs no code, and the setter changes
-    // the context's state alone, which the model holds no location of. It
-    // answers the value, the value the assignment is.
-    ...Object.fromEntries(canvasSetters.map(s => [s.intrinsic, () => ({ typeParams: [],
-      type: { ...fn([canvasContext, s.value], s.value), effect: emptyEffect } })])),
     // Two signatures: any read, an element or `undefined`; and a read at an
     // index below the length of the array's spine, the element at that
     // index, which a readable spine holds at its element type, a hole only
@@ -957,7 +945,7 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
     // return's positions: 0 the result, 2 the array, 3 the index): an
     // ordinary array's element read runs no code (DESIGN.md, "Trust surface").
     [elementAtName]: () => {
-      const params = [{ k: "array", presence: "readable", readonly: true, element: binder, span } as const, atom("number")];
+      const params: TypeTerm[] = [{ k: "array", presence: "readable", readonly: true, element: binder, span }, atom("number")];
       return { typeParams: [{ name: "T", bound: null, resolution: null }],
         type: { k: "intersection", span, parts: [
           { ...fn(params, either(binder, atom("undefined"))), effect: emptyEffect },
@@ -968,6 +956,20 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
   };
   // Each needed name is looked up in a Map, which holds no inherited member.
   const byName = new Map(Object.entries(definitions));
+  // A 2D context's getter (`canvasGetters`): it serializes the context's
+  // state, runs no code and writes nothing.
+  for (const g of canvasGetters)
+    byName.set(g.intrinsic, () => ({ typeParams: [], type: { ...fn([canvasContext], g.type), effect: emptyEffect } }));
+  // An element's setter (`domSetters`): it changes the element's style
+  // attribute or children, host slots, and answers the value.
+  for (const s of domSetters)
+    byName.set(s.intrinsic, () => ({ typeParams: [], type: { ...fn([s.receiver, s.value], s.value), effect: emptyEffect } }));
+  // A 2D context's setter (`canvasSetters`): Web IDL converts the value,
+  // a string, to a DOMString, which runs no code, and the setter changes
+  // the context's state alone, which the model holds no location of. It
+  // answers the value, the value the assignment is.
+  for (const s of canvasSetters)
+    byName.set(s.intrinsic, () => ({ typeParams: [], type: { ...fn([canvasContext, s.value], s.value), effect: emptyEffect } }));
   const names = [...needed];
   const made: { name: string; typeParams: SourceTypeParameter<TypeTerm>[]; type: TypeTerm }[] = [];
   for (const name of names) {

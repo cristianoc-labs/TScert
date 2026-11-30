@@ -25,7 +25,7 @@ import { noteInput, readText, realPath, writeText } from "./files.mts";
 import { dirname, relative, resolve, sep } from "node:path";
 // declaration-session.mts names the project a module is lowered in, rooted at the module.
 import { moduleProject, moduleProjectText } from "./declaration-session.mts";
-import type { DeclarationIdentity, ResolutionSlots, TypeDefinition, TypeTerm, ValueRoot } from "./declaration-types.mts";
+import type { DeclarationIdentity, IndexFact, ResolutionSlots, TypeDefinition, TypeTerm, ValueRoot } from "./declaration-types.mts";
 import type { StatedFrame } from "./type-graph.mts";
 import { withConditions } from "./type-graph.mts";
 import { deepPartMap, mapDocument, mapFunctionParts } from "./fragment-parts.mts";
@@ -1413,17 +1413,30 @@ function refusedPlace(absolute: string, tsconfigPath: string | undefined, refusa
   if (!at) return { kind: "other" };
   const line = Number(at[1]) - 1, col = Number(at[2]) - 1;
   const { file } = openFile(absolute, readText(absolute), tsconfigPath);
-  const before = (p: { line: number; character: number }): boolean =>
+  const before = (p: { readonly line: number; readonly character: number }): boolean =>
     p.line < line || (p.line === line && p.character <= col);
-  const s = file.statements.find((st) => before(file.getLineAndCharacterOfPosition(st.getStart(file))) &&
-    !before(file.getLineAndCharacterOfPosition(st.end)));
+  let s: Statement | undefined;
+  for (const st of file.statements) {
+    if (before(file.getLineAndCharacterOfPosition(st.getStart(file))) &&
+        !before(file.getLineAndCharacterOfPosition(st.end))) {
+      s = st;
+      break;
+    }
+  }
   if (!s || isImport(s) || isTypeAlias(s) || ts.isInterfaceDeclaration(s) || ts.isExportDeclaration(s) ||
       ts.isModuleDeclaration(s)) return { kind: "other" };
   if (ts.isFunctionDeclaration(s)) return s.name && s.body ? { kind: "function", name: s.name.text } : { kind: "other" };
   const constFns = certifiableConstFunctionStmt(s);
   if (constFns) {
-    const hit = constFns.find((c) => before(file.getLineAndCharacterOfPosition(c.decl.getStart(file))) &&
-      !before(file.getLineAndCharacterOfPosition(c.decl.end))) ?? (constFns.length === 1 ? constFns[0] : undefined);
+    let hit: CertifiableConstFunction | undefined;
+    for (const c of constFns) {
+      if (before(file.getLineAndCharacterOfPosition(c.decl.getStart(file))) &&
+          !before(file.getLineAndCharacterOfPosition(c.decl.end))) {
+        hit = c;
+        break;
+      }
+    }
+    if (!hit && constFns.length === 1) hit = constFns[0];
     if (hit) return { kind: "function", name: hit.name.text };
   }
   return { kind: "init", start: s.getStart(file) };
@@ -3156,38 +3169,65 @@ function writtenImport(gate: Gate, value: ValueRoot, clauses: readonly string[],
   const what = `${value.declaration.module}#${value.declaration.name}`;
   if (parameters === null && clauses.length > 0)
     return gate.fail(at ?? null, `an imported precondition (\`@requires\`) on an async function, one with a rest parameter or one whose parameters are not named: ${what}`);
-  const forms = value.type.k === "function" ? [value.type]
-    : value.type.k === "intersection" ? value.type.parts.flatMap(p => p.k === "function" ? [p] : []) : [];
-  const plain = forms.find(f => f.effect.promise === null);
-  const one = plain !== undefined && !(value.type.k === "intersection" && forms.length !== value.type.parts.length);
+  const valueType = value.type;
+  const forms: Extract<TypeTerm, { k: "function" }>[] = [];
+  if (valueType.k === "function") forms.push(valueType);
+  else if (valueType.k === "intersection") {
+    for (const p of valueType.parts) if (p.k === "function") forms.push(p);
+  }
+  let plain: Extract<TypeTerm, { k: "function" }> | undefined;
+  for (const f of forms) if (f.effect.promise === null) { plain = f; break; }
+  const one = plain !== undefined && !(valueType.k === "intersection" && forms.length !== valueType.parts.length);
   const receiver = invariants.receiver;
-  const types = plain === undefined ? [] : receiver ? [plain.receiver ?? undefined, ...plain.params] : plain.params;
+  const types: (TypeTerm | undefined)[] = [];
+  if (plain !== undefined) {
+    if (receiver) types.push(plain.receiver ?? undefined);
+    for (const p of plain.params) types.push(p);
+  }
   // The invariants of the record types its parameters and result name, read
   // as its own module's unit reads them (`typeInvariants`).
-  const contract = !one || plain === undefined ? { pre: [], ensures: [] } :
-    statements.typeInvariants(gate, invariants.params.map((read, i) =>
-      ({ type: read ? types[i] : undefined, kept: read && (invariants.kept[i] ?? false) })), receiver,
-      invariants.result ? plain.result : undefined);
+  let contract: { pre: IndexFact[]; ensures: IndexFact[] } | string = { pre: [], ensures: [] };
+  if (one && plain !== undefined) {
+    const invParams: { type: TypeTerm | undefined; kept: boolean }[] = [];
+    for (let i = 0; i < invariants.params.length; i++) {
+      const read = invariants.params[i] ?? false;
+      invParams.push({ type: read ? types[i] : undefined, kept: read && (invariants.kept[i] ?? false) });
+    }
+    contract = statements.typeInvariants(gate, invParams, receiver, invariants.result ? plain.result : undefined);
+  }
   if (typeof contract === "string") return gate.fail(at ?? null, `${contract}: ${what}`);
-  if (clauses.length === 0 && invariants.ensures.length === 0 && contract.pre.length === 0 && contract.ensures.length === 0) return value.type;
+  if (clauses.length === 0 && invariants.ensures.length === 0 && contract.pre.length === 0 && contract.ensures.length === 0) return valueType;
   if (!one || plain === undefined)
     return gate.fail(at ?? null, `an imported precondition (\`@requires\`) on a function whose signature is not one function's: ${what}`);
   if (parameters !== null && types.length !== parameters.length)
     return gate.fail(at ?? null, `an imported precondition (\`@requires\`) whose signature's parameters are not its declaration's: ${what}`);
-  const written = parameters === null ? [] :
-    statements.precondition(gate, clauses, parameters.map((name, i) => ({ name, type: types[i] })), receiver);
+  let written: IndexFact[] | string = [];
+  if (parameters !== null) {
+    const reqParams: { name: string; type: TypeTerm | undefined }[] = [];
+    for (let i = 0; i < parameters.length; i++) {
+      const name = parameters[i];
+      if (name !== undefined) reqParams.push({ name, type: types[i] });
+    }
+    written = statements.precondition(gate, clauses, reqParams, receiver);
+  }
   if (typeof written === "string") return gate.fail(at ?? null, `${written}: ${what}`);
   const pre = [...written, ...contract.pre];
   const postNames = invariants.ensuresParameters;
   if (invariants.ensures.length > 0 && (postNames === null || postNames.length !== types.length))
     return gate.fail(at ?? null, `an imported postcondition (\`@ensures\`) requires synchronous named non-rest parameters: ${what}`);
-  const post = postNames === null || invariants.ensures.length === 0 ? [] :
-    statements.postcondition(gate, invariants.ensures, clauses, postNames.map((name, i) =>
-      ({ name, type: types[i], kept: invariants.kept[i] ?? false })), receiver, plain.result);
+  let post: IndexFact[] | string = [];
+  if (postNames !== null && invariants.ensures.length > 0) {
+    const postParams: { name: string; type: TypeTerm | undefined; kept: boolean }[] = [];
+    for (let i = 0; i < postNames.length; i++) {
+      const name = postNames[i];
+      if (name !== undefined) postParams.push({ name, type: types[i], kept: invariants.kept[i] ?? false });
+    }
+    post = statements.postcondition(gate, invariants.ensures, clauses, postParams, receiver, plain.result);
+  }
   if (typeof post === "string") return gate.fail(at ?? null, `${post}: ${what}`);
   const ensures = [...contract.ensures, ...post];
-  const stated = (f: Extract<TypeTerm, { k: "function" }>): Extract<TypeTerm, { k: "function" }> =>
-    ({ ...f, effect: withConditions(f.effect, pre, ensures) });
-  if (value.type.k === "function") return stated(value.type);
-  return { k: "intersection", parts: forms.map(stated), span: value.type.span };
+  if (valueType.k === "function") return { ...valueType, effect: withConditions(valueType.effect, pre, ensures) };
+  const parts: TypeTerm[] = [];
+  for (const f of forms) parts.push({ ...f, effect: withConditions(f.effect, pre, ensures) });
+  return { k: "intersection", parts, span: valueType.span };
 }

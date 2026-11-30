@@ -123,20 +123,23 @@ export interface HeapKnowledge {
   indices: {fact: IndexFact; cond?: number; negated: boolean}[];
 }
 export type IndexBound = { base: LinearTerm | null; offset: Integer };
-export type IndexFact = { index: { slot: number } } | { length: { array: number; length: number } } |
-  { bound: { array: number; index: number; strict: boolean } } | { int: { slot: number } } |
-  { pastSafe: { slot: number } } |
-  { linear: { fact: { le: { form: [LinearTerm, Integer][]; bound: Integer } } | { ne: { form: [LinearTerm, Integer][]; bound: Integer } } } } |
-  { either: { left: IndexFact; right: IndexFact } } |
-  { guarded: { slot: number; path: string[]; tag: "null" | "undefined" | "true" | "false" | "notNull" | "notUndefined" | "notTrue" | "notFalse"; body: IndexFact } } |
-  { element: { value: number; array: number; index: IndexShift } } |
-  { fieldRead: { value: number; object: number; field: string } } |
-  { every: { slot: number; path: string[]; start: IndexBound; stop: IndexBound; body: BodyFormula[] } } |
-  { atIndex: { slot: number; path: string[]; index: IndexShift; guard: "null" | "undefined" | "true" | "false" | "notNull" | "notUndefined" | "notTrue" | "notFalse" | null; body: BodyFormula } } |
-  { apart: { slot: number; path: string[]; other: number; otherPath: string[] } } |
-  { same: { slot: number; other: number } } |
-  { spineApart: { slot: number; path: string[]; other: number; otherPath: string[] } } |
-  { elemSpineApart: { slot: number; path: string[]; other: number; otherPath: string[] } };
+export type IndexFact =
+  | { index: { slot: number }; length?: never; bound?: never; int?: never; pastSafe?: never; linear?: never; either?: never; guarded?: never; element?: never; fieldRead?: never; every?: never; atIndex?: never; apart?: never; same?: never; spineApart?: never; elemSpineApart?: never }
+  | { length: { array: number; length: number }; index?: never; bound?: never; int?: never; pastSafe?: never; linear?: never; either?: never; guarded?: never; element?: never; fieldRead?: never; every?: never; atIndex?: never; apart?: never; same?: never; spineApart?: never; elemSpineApart?: never }
+  | { bound: { array: number; index: number; strict: boolean }; index?: never; length?: never; int?: never; pastSafe?: never; linear?: never; either?: never; guarded?: never; element?: never; fieldRead?: never; every?: never; atIndex?: never; apart?: never; same?: never; spineApart?: never; elemSpineApart?: never }
+  | { int: { slot: number }; index?: never; length?: never; bound?: never; pastSafe?: never; linear?: never; either?: never; guarded?: never; element?: never; fieldRead?: never; every?: never; atIndex?: never; apart?: never; same?: never; spineApart?: never; elemSpineApart?: never }
+  | { pastSafe: { slot: number }; index?: never; length?: never; bound?: never; int?: never; linear?: never; either?: never; guarded?: never; element?: never; fieldRead?: never; every?: never; atIndex?: never; apart?: never; same?: never; spineApart?: never; elemSpineApart?: never }
+  | { linear: { fact: { le: { form: [LinearTerm, Integer][]; bound: Integer }; ne?: never } | { ne: { form: [LinearTerm, Integer][]; bound: Integer }; le?: never } }; index?: never; length?: never; bound?: never; int?: never; pastSafe?: never; either?: never; guarded?: never; element?: never; fieldRead?: never; every?: never; atIndex?: never; apart?: never; same?: never; spineApart?: never; elemSpineApart?: never }
+  | { either: { left: IndexFact; right: IndexFact }; index?: never; length?: never; bound?: never; int?: never; pastSafe?: never; linear?: never; guarded?: never; element?: never; fieldRead?: never; every?: never; atIndex?: never; apart?: never; same?: never; spineApart?: never; elemSpineApart?: never }
+  | { guarded: { slot: number; path: string[]; tag: "null" | "undefined" | "true" | "false" | "notNull" | "notUndefined" | "notTrue" | "notFalse"; body: IndexFact }; index?: never; length?: never; bound?: never; int?: never; pastSafe?: never; linear?: never; either?: never; element?: never; fieldRead?: never; every?: never; atIndex?: never; apart?: never; same?: never; spineApart?: never; elemSpineApart?: never }
+  | { element: { value: number; array: number; index: IndexShift }; index?: never; length?: never; bound?: never; int?: never; pastSafe?: never; linear?: never; either?: never; guarded?: never; fieldRead?: never; every?: never; atIndex?: never; apart?: never; same?: never; spineApart?: never; elemSpineApart?: never }
+  | { fieldRead: { value: number; object: number; field: string }; index?: never; length?: never; bound?: never; int?: never; pastSafe?: never; linear?: never; either?: never; guarded?: never; element?: never; every?: never; atIndex?: never; apart?: never; same?: never; spineApart?: never; elemSpineApart?: never }
+  | { every: { slot: number; path: string[]; start: IndexBound; stop: IndexBound; body: BodyFormula[] }; index?: never; length?: never; bound?: never; int?: never; pastSafe?: never; linear?: never; either?: never; guarded?: never; element?: never; fieldRead?: never; atIndex?: never; apart?: never; same?: never; spineApart?: never; elemSpineApart?: never }
+  | { atIndex: { slot: number; path: string[]; index: IndexShift; guard: "null" | "undefined" | "true" | "false" | "notNull" | "notUndefined" | "notTrue" | "notFalse" | null; body: BodyFormula }; index?: never; length?: never; bound?: never; int?: never; pastSafe?: never; linear?: never; either?: never; guarded?: never; element?: never; fieldRead?: never; every?: never; apart?: never; same?: never; spineApart?: never; elemSpineApart?: never }
+  | { apart: { slot: number; path: string[]; other: number; otherPath: string[] }; index?: never; length?: never; bound?: never; int?: never; pastSafe?: never; linear?: never; either?: never; guarded?: never; element?: never; fieldRead?: never; every?: never; atIndex?: never; same?: never; spineApart?: never; elemSpineApart?: never }
+  | { same: { slot: number; other: number }; index?: never; length?: never; bound?: never; int?: never; pastSafe?: never; linear?: never; either?: never; guarded?: never; element?: never; fieldRead?: never; every?: never; atIndex?: never; apart?: never; spineApart?: never; elemSpineApart?: never }
+  | { spineApart: { slot: number; path: string[]; other: number; otherPath: string[] }; index?: never; length?: never; bound?: never; int?: never; pastSafe?: never; linear?: never; either?: never; guarded?: never; element?: never; fieldRead?: never; every?: never; atIndex?: never; apart?: never; same?: never; elemSpineApart?: never }
+  | { elemSpineApart: { slot: number; path: string[]; other: number; otherPath: string[] }; index?: never; length?: never; bound?: never; int?: never; pastSafe?: never; linear?: never; either?: never; guarded?: never; element?: never; fieldRead?: never; every?: never; atIndex?: never; apart?: never; same?: never; spineApart?: never };
 /** An affine index shift (`HeapKnowledge.IndexShift`). */
 export type IndexShift = { terms: [LinearTerm, Integer][]; offset: Integer };
 /** An integer of a linear fact, its bound or a coefficient: a safe integer,
@@ -712,7 +715,7 @@ function indexFact(f: Json | undefined): IndexFact {
         const e = record(record(b,["either"]).either,["left","right"]);
         return { either: { left: bodyFormula(e.left), right: bodyFormula(e.right) } };
       }
-      const { form, bound, ne } = linearForm<BodyVariable>(b, (x) => {
+      const bodyVar = (x: Json | undefined): BodyVariable => {
         if (x === "index" || x === "elem") return x;
         if (typeof x === "object" && x !== null && !Array.isArray(x) && "offset" in x) return { offset: { delta: nat(record(record(x,["offset"]).offset,["delta"]).delta) } };
         if (typeof x === "object" && x !== null && !Array.isArray(x) && "project" in x) {
@@ -724,9 +727,21 @@ function indexFact(f: Json | undefined): IndexFact {
           const k = linearTerm({ kind: p.kind ?? null, path: p.elemPath ?? null, slot: 0 }).kind;
           return { parallel: { slot: nat(p.slot), path: strs(p.path), shift: indexShift(p.shift), kind: k, elemPath: strs(p.elemPath) } };
         }
-        return linearTerm(record(record(x,["free"]).free,["t"]).t);
-      });
-      return { form, bound, ne };
+        const lt = linearTerm(record(record(x,["free"]).free,["t"]).t);
+        return lt.atEntry === true ? { kind: lt.kind, slot: lt.slot, path: lt.path, atEntry: true }
+          : { kind: lt.kind, slot: lt.slot, path: lt.path };
+      };
+      const le = isParsedObject(b) && "le" in b;
+      const F = record(b, le ? ["le"] : ["ne"]);
+      const lbody = record(le ? F.le : F.ne, ["form","bound"]);
+      if (!Array.isArray(lbody.form)) throw Error("a linear fact's form and bound");
+      const bound = integer(lbody.bound);
+      const form: [BodyVariable, Integer][] = [];
+      for (const t of lbody.form) {
+        if (!Array.isArray(t) || t.length !== 2) throw Error("a linear fact's term");
+        form.push([bodyVar(t[0]), integer(t[1])]);
+      }
+      return { form, bound, ne: !le };
     };
     if (Object.hasOwn(f, "every")) {
       const e = record(record(f,["every"]).every,["slot","path","start","stop","body"]);
@@ -953,39 +968,52 @@ export function readDiagnostic(
       return undefined;
     const phase: Phase = d.phase === "proof-search" ? "proof-search" :
       d.phase === "certificate-check" ? "certificate-check" : "request-validation";
-    const common: Common = { phase, outcome, fuel, types: wireTypes,
-      ...(d.names === undefined ? {} : { names }),
-      ...(requiredResult === undefined ? {} : { requiredResult }),
-      ...(candidatesLeftOut === undefined ? {} : { candidatesLeftOut }) };
+    const namesOpt = d.names === undefined ? undefined : names;
     if (kind === "production-failure" && typeof d.failure === "string") {
-      const result: ProductionFailure = { ...common, kind: "production-failure", failure: d.failure };
-      return result;
+      return { phase, outcome, fuel, types: wireTypes, kind: "production-failure", failure: d.failure,
+        ...(namesOpt === undefined ? {} : { names: namesOpt }),
+        ...(requiredResult === undefined ? {} : { requiredResult }),
+        ...(candidatesLeftOut === undefined ? {} : { candidatesLeftOut }) };
     }
     const id = d.id;
     if (typeof id !== "string") return undefined;
     if (kind === "node-typing" && source && sequent) {
-      const result: NodeTyping = { ...common, kind: "node-typing", id, source, sequent,
-        ...(d.preconditions === undefined ? {} : { preconditions: stepPreconditions(d.preconditions) }),
-        ...(d.postcondition === undefined ? {} : { postcondition: returnFacts(d.postcondition) }) };
-      return result;
+      const pre = d.preconditions === undefined ? undefined : stepPreconditions(d.preconditions);
+      const post = d.postcondition === undefined ? undefined : returnFacts(d.postcondition);
+      return { phase, outcome, fuel, types: wireTypes, kind: "node-typing", id, source, sequent,
+        ...(namesOpt === undefined ? {} : { names: namesOpt }),
+        ...(requiredResult === undefined ? {} : { requiredResult }),
+        ...(candidatesLeftOut === undefined ? {} : { candidatesLeftOut }),
+        ...(pre === undefined ? {} : { preconditions: pre }),
+        ...(post === undefined ? {} : { postcondition: post }) };
     }
     if (kind === "expression-claim" && map && sequent) {
-      const result: ExpressionClaimFailure = { ...common, kind: "expression-claim", id, sourceMap: map, sequent };
-      return result;
+      return { phase, outcome, fuel, types: wireTypes, kind: "expression-claim", id, sourceMap: map, sequent,
+        ...(namesOpt === undefined ? {} : { names: namesOpt }),
+        ...(requiredResult === undefined ? {} : { requiredResult }),
+        ...(candidatesLeftOut === undefined ? {} : { candidatesLeftOut }) };
     }
     if (kind === "direct-obligation" && map && judgment) {
-      const result: DirectObligationFailure = { ...common, kind: "direct-obligation", id, sourceMap: map, judgment };
-      return result;
+      return { phase, outcome, fuel, types: wireTypes, kind: "direct-obligation", id, sourceMap: map, judgment,
+        ...(namesOpt === undefined ? {} : { names: namesOpt }),
+        ...(requiredResult === undefined ? {} : { requiredResult }),
+        ...(candidatesLeftOut === undefined ? {} : { candidatesLeftOut }) };
     }
     if (kind === "source-refusal" && map && typeof d.reason === "string") {
-      const result: SourceRefusal = { ...common, kind: "source-refusal", id, sourceMap: map, reason: d.reason };
-      return result;
+      return { phase, outcome, fuel, types: wireTypes, kind: "source-refusal", id, sourceMap: map, reason: d.reason,
+        ...(namesOpt === undefined ? {} : { names: namesOpt }),
+        ...(requiredResult === undefined ? {} : { requiredResult }),
+        ...(candidatesLeftOut === undefined ? {} : { candidatesLeftOut }) };
     }
     if (kind === "edge-coverage" && source && destinationNode && decodedTransfer) {
-      const result: EdgeCoverage = { ...common, kind: "edge-coverage", id, edgeIndex: nat(d.edgeIndex), source,
+      const edgeIndex = nat(d.edgeIndex);
+      const ef = d.edgeFacts === undefined ? undefined : edgeFacts(d.edgeFacts);
+      return { phase, outcome, fuel, types: wireTypes, kind: "edge-coverage", id, edgeIndex, source,
         destination: destinationNode, transfer: decodedTransfer,
-        ...(d.edgeFacts === undefined ? {} : { edgeFacts: edgeFacts(d.edgeFacts) }) };
-      return result;
+        ...(namesOpt === undefined ? {} : { names: namesOpt }),
+        ...(requiredResult === undefined ? {} : { requiredResult }),
+        ...(candidatesLeftOut === undefined ? {} : { candidatesLeftOut }),
+        ...(ef === undefined ? {} : { edgeFacts: ef }) };
     }
     return undefined;
   } catch (error) {

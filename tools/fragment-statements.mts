@@ -10,7 +10,7 @@ import type { ArrowFunction, Expression, FunctionDeclaration, FunctionExpression
 import type { BindingAst, Expr, FunctionAst, FunctionParamAst, Guard, LoopInvariant, PatternAst, PatternElemAst, PatternPropAst, Stmt } from "./fragment.mts";
 import type { Span } from "./span.mts";
 import type { DeclarationIdentity, GuardTag, IndexFact, TypeTerm } from "./declaration-types.mts";
-import { statedExits, type StatedFrame } from "./type-graph.mts";
+import { indexFactText, statedExits, type StatedFrame } from "./type-graph.mts";
 import { assertionFailureName, asyncCompleteName, asyncReturnName, forInName, iterateForInName, iterateName } from "./intrinsics.mts";
 import { GENERATOR, SPREAD_POSITION, UNCLOSABLE, booleanForm, booleanReturn, bindingScope, firstOptional, capturesLoopLet, continueBlock, continueLabel, continueTarget, type Loop, forInEntryReads, labeledTarget, statementLabel, freeOffsets, iterationLabel, jumpTarget, nameSlot, namesRead, parameterName, patternNames, skipParentheses, switchLabel, TYPEOF_SHAPES } from "./fragment-support.mts";
 import type { Gate } from "./fragment-parse.mts";
@@ -19,7 +19,7 @@ import { literalDefaultName } from "./type-term.mts";
 import { clauseCurrentRoots, clauseParameterName, clauseRoots, closureRequiresTags, elaborateRequires, ensuresTags, indexFactPositions, loopBindings, loopInvariantTags, parameterKept, plainParameter,
   requiresTags, type ClauseParameter } from "./bound-annotations.mts";
 import { namesView } from "./library-types.mts";
-import { aliasMeaning, clauseParameterWithRecords, definitionKey, elaboratePreconditionWithRecords, recordShape } from "./named-record.mts";
+import { aliasMeaning, clauseParameterWithRecords, definitionKey, elaboratePreconditionWithRecords, recordShape, tryAliasMeaning } from "./named-record.mts";
 import { isImport, isTypeAlias } from "./syntax.mts";
 
 /** The declarator `d` of a pattern, the statement `node` holds it, lowered
@@ -2550,16 +2550,20 @@ export function precondition(gate: Gate, clauses: readonly string[],
  * "Two-state postconditions"). Preconditions supply integrality only. */
 export function postcondition(gate: Gate, clauses: readonly string[], requires: readonly string[],
     parameters: readonly { name: string; type: TypeTerm | undefined; kept: boolean }[],
-    receiver: boolean, result: TypeTerm | undefined): IndexFact[] | string {
-  if (parameters.some(p => p.name === "result")) return "a postcondition (`@ensures`) reserves the name result";
+    receiver: boolean, result: TypeTerm | undefined): Modifies<{ values: "any"; spines: "grow" }, IndexFact[] | string> {
+  for (const p of parameters) if (p.name === "result") return "a postcondition (`@ensures`) reserves the name result";
   const roots: string[] = [];
   for (const clause of clauses) roots.push(...clauseCurrentRoots(clause));
   for (const p of parameters)
     if (roots.includes(p.name) && !p.kept)
       return `a postcondition (\`@ensures\`) names reassigned parameter or nonplain parameter ${p.name}; entry values require an unchanged plain parameter binding`;
-  const named = [clauseParameter(gate, "result", 0, result),
-    ...parameters.map(({ name, type }, i) => ({ ...clauseParameter(gate, name, receiver ? i + 1 : i + 2, type),
-      entry: receiver ? i : i + 1 }))];
+  const named: ClauseParameter[] = [clauseParameter(gate, "result", 0, result)];
+  for (let i = 0; i < parameters.length; i++) {
+    const param = parameters[i];
+    if (!param) continue;
+    const base = clauseParameter(gate, param.name, receiver ? i + 1 : i + 2, param.type);
+    named.push({ name: base.name, position: base.position, at: base.at, entry: receiver ? i : i + 1 });
+  }
   const elaborated = elaborateRequires(clauses, named, requires);
   return elaborated.refused !== undefined ? `a postcondition (\`@ensures\`): ${elaborated.refused}` : elaborated.facts;
 }
@@ -2578,14 +2582,17 @@ function callPosition(f: ts.FunctionLikeDeclaration, p: ts.ParameterDeclaration)
  * the loop's head named as the fragment names it, its paths read through the
  * binding's written annotation, else the type TypeScript gives its
  * declaration (`loopBindings`). Null where the loop states none. */
-function loopInvariant(gate: Gate, loop: ts.Statement): LoopInvariant | null {
+function loopInvariant(gate: Gate, loop: ts.Statement): Modifies<{ values: "any"; spines: "grow" }, LoopInvariant | null> {
   const clauses = loopInvariantTags(gate.file, loop);
   if (clauses.length === 0) return null;
   const namesSet = new Set<string>();
   for (const clause of clauses) for (const root of clauseRoots(clause)) namesSet.add(root);
   const names = [...namesSet];
   const bindings = loopBindings(loop, names);
-  const params = names.map((name, i): ClauseParameter => {
+  const params: ClauseParameter[] = [];
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    if (name === undefined) continue;
     const id = bindings.get(name);
     if (id === undefined) gate.fail(loop, `a loop invariant (\`@invariant\`) names ${name}, which no binding in scope at the loop declares`);
     const answered = gate.staticTypes.get(gate.span(id).join(":"));
@@ -2606,16 +2613,19 @@ function loopInvariant(gate: Gate, loop: ts.Statement): LoopInvariant | null {
     const written = (ts.isVariableDeclaration(declaration) || ts.isParameterDeclaration(declaration)) &&
       declaration.type !== undefined ? gate.typeOf(declaration.type) : undefined;
     const type = written ?? (answered?.ok ? answered.value : undefined);
-    return { ...clauseParameter(gate, name, i, type), ...(entry === undefined ? {} : { entry }) };
-  });
+    const base = clauseParameter(gate, name, i, type);
+    params.push(entry === undefined ? base : { name: base.name, position: base.position, at: base.at, entry });
+  }
   const elaborated = elaborateRequires(clauses, params);
   if (elaborated.refused !== undefined) gate.fail(loop, `a loop invariant (\`@invariant\`): ${elaborated.refused}`);
   // Each position names its binding as the fragment does: a local shadowing
   // an enclosing binding by its own name (`shadowName`).
-  return { names: names.map((name) => {
+  const outNames: string[] = [];
+  for (const name of names) {
     const id = bindings.get(name);
-    return id === undefined ? name : gate.local(id);
-  }), facts: elaborated.facts };
+    outNames.push(id === undefined ? name : gate.local(id));
+  }
+  return { names: outNames, facts: elaborated.facts };
 }
 
 /** A name a clause may use for a call position, each path's kind read
@@ -2623,7 +2633,7 @@ function loopInvariant(gate: Gate, loop: ts.Statement): LoopInvariant | null {
  * tags a guard excludes of it (`withoutTags`), an optional field read where
  * `undefined` is excluded of it or, at the path's end, where `optionalLast`
  * (ARITHMETIC.md, "Guarded clauses"). */
-function clauseParameter(gate: Gate, name: string, position: number, type: TypeTerm | undefined): ClauseParameter {
+function clauseParameter(gate: Gate, name: string, position: number, type: TypeTerm | undefined): Modifies<{ values: "any"; spines: "grow" }, ClauseParameter> {
   return clauseParameterWithRecords(gate.namedRecords(), name, position, type);
 }
 
@@ -2637,32 +2647,38 @@ function clauseParameter(gate: Gate, name: string, position: number, type: TypeT
  * result; none of a type `undefined` stands for. The refusal's message where
  * a clause is refused. */
 export function typeInvariants(gate: Gate, params: readonly { type: TypeTerm | undefined; kept: boolean }[],
-    receiver: boolean, result: TypeTerm | undefined): { pre: IndexFact[]; ensures: IndexFact[] } | string {
-  const facts = (type: TypeTerm | undefined, position: number): IndexFact[] | string => {
+    receiver: boolean, result: TypeTerm | undefined): Modifies<{ values: "any"; spines: "grow" }, { pre: IndexFact[]; ensures: IndexFact[] } | string> {
+  const facts = (type: TypeTerm | undefined, position: number): Modifies<{ values: "any"; spines: "grow" }, IndexFact[] | string> => {
     const named = type === undefined ? [] : invariantsNamed(gate, type);
     if (typeof named === "string") return named;
     const out: IndexFact[] = [];
+    const seen = new Set<string>();
     for (const { declaration, clauses, through } of named) {
       const elaborated = elaborateRequires(clauses, [clauseParameter(gate, "this", position, through)]);
       if (elaborated.refused !== undefined)
         return `a type invariant (\`@invariant\`) of ${declaration.name}: ${elaborated.refused}`;
       // A fact two named invariants state alike is stated once.
-      for (const f of elaborated.facts)
-        if (!out.some(g => JSON.stringify(g) === JSON.stringify(f))) out.push(f);
+      for (const f of elaborated.facts) {
+        const key = indexFactText(f);
+        if (!seen.has(key)) { seen.add(key); out.push(f); }
+      }
     }
     return out;
   };
   const pre: IndexFact[] = [];
   const kept: IndexFact[] = [];
-  for (const [i, { type, kept: returned }] of params.entries()) {
+  for (let i = 0; i < params.length; i++) {
+    const param = params[i];
+    if (!param) continue;
+    const { type, kept: returned } = param;
     const position = receiver ? i : i + 1;
     const stated = facts(type, position);
     if (typeof stated === "string") return stated;
-    pre.push(...stated);
+    for (const f of stated) pre.push(f);
     if (returned && stated.length > 0) {
       const after = facts(type, position + 1);
       if (typeof after === "string") return after;
-      kept.push(...after);
+      for (const f of after) kept.push(f);
     }
   }
   const ensures = facts(result, 0);
@@ -2682,10 +2698,10 @@ type NamedInvariant = { declaration: DeclarationIdentity; clauses: readonly stri
  * part's of an intersection; those every arm of a union names. A generic
  * record or interface reference and every other type name none. The refusal's
  * message where a named declaration's representation is no record type. */
-function invariantsNamed(gate: Gate, t: TypeTerm, depth: number = 0): NamedInvariant[] | string {
+function invariantsNamed(gate: Gate, t: TypeTerm, depth: number = 0): Modifies<{ values: "any"; spines: "grow" }, NamedInvariant[] | string> {
   const records = gate.namedRecords();
   if (records === null || depth > 16) return [];
-  const all = (parts: readonly TypeTerm[]): NamedInvariant[][] | string => {
+  const all = (parts: readonly TypeTerm[]): Modifies<{ values: "any"; spines: "grow" }, NamedInvariant[][] | string> => {
     const out: NamedInvariant[][] = [];
     for (const p of parts) {
       const named = invariantsNamed(gate, p, depth + 1);
@@ -2694,33 +2710,48 @@ function invariantsNamed(gate: Gate, t: TypeTerm, depth: number = 0): NamedInvar
     }
     return out;
   };
-  const key = (n: NamedInvariant): string => definitionKey(n.declaration);
-  const distinct = (named: readonly NamedInvariant[]): NamedInvariant[] =>
-    named.filter((n, i) => named.findIndex(m => key(m) === key(n)) === i);
+  const distinct = (named: readonly NamedInvariant[]): Modifies<{ values: "any"; spines: "grow" }, NamedInvariant[]> => {
+    const seen = new Set<string>();
+    const out: NamedInvariant[] = [];
+    for (const n of named) {
+      const k = definitionKey(n.declaration);
+      if (!seen.has(k)) { seen.add(k); out.push(n); }
+    }
+    return out;
+  };
   if (t.k === "intersection") {
     const parts = all(t.parts);
-    return typeof parts === "string" ? parts : distinct(parts.flat());
+    if (typeof parts === "string") return parts;
+    const flat: NamedInvariant[] = [];
+    for (const part of parts) for (const n of part) flat.push(n);
+    return distinct(flat);
   }
   if (t.k === "union") {
     const arms = all(t.parts);
     if (typeof arms === "string") return arms;
     const [first, ...rest] = arms;
-    return (first ?? []).filter(n => rest.every(arm => arm.some(m => key(m) === key(n))));
+    const out: NamedInvariant[] = [];
+    for (const n of first ?? []) {
+      const nk = definitionKey(n.declaration);
+      let inAll = true;
+      for (const arm of rest) {
+        let found = false;
+        for (const m of arm) if (definitionKey(m.declaration) === nk) { found = true; break; }
+        if (!found) { inAll = false; break; }
+      }
+      if (inAll) out.push(n);
+    }
+    return out;
   }
   if (t.k !== "reference") return [];
   if (t.args.length > 0) {
     // Follow a generic type alias to its instantiated equation (e.g. wrapper
     // aliases such as `Effects<P, T> = T` or `Fresh<T> = T`).
-    try {
-      const meaning = aliasMeaning(t, records, (): never => { throw new UnresolvedField(); });
-      return meaning === "record" ? [] : invariantsNamed(gate, meaning, depth + 1);
-    } catch (e) {
-      if (e instanceof UnresolvedField) return [];
-      throw e;
-    }
+    const meaning = tryAliasMeaning(t, records);
+    return meaning === null || meaning === "record" ? [] : invariantsNamed(gate, meaning, depth + 1);
   }
   const target = t.reference.target;
-  const reference = (id: DeclarationIdentity): TypeTerm =>
+  const reference = (id: DeclarationIdentity): Modifies<{}, TypeTerm> =>
     ({ k: "reference", reference: { name: id.name, span: t.span, arguments: [], target: id }, args: [], span: t.span });
   const own: NamedInvariant[] = [];
   const stated = gate.invariants.get(definitionKey(target));
@@ -2746,15 +2777,20 @@ function invariantsNamed(gate: Gate, t: TypeTerm, depth: number = 0): NamedInvar
  * each of whose parts is a record type literal or a reference without
  * arguments to such a declaration; a value of the intersection has the fields
  * of every part, a path reading a field one part states (`fieldType`). */
-function representable(gate: Gate, id: DeclarationIdentity, depth: number = 0): boolean {
+function representable(gate: Gate, id: DeclarationIdentity, depth: number = 0): Modifies<{ values: "any"; spines: "grow" }, boolean> {
   const records = gate.namedRecords();
   if (records === null || depth > 16) return false;
   if (records.record(id)) return true;
   const definition = records.definition(id, (message: string): never => gate.fail(null, message));
   if (definition === undefined || definition.parameters.length > 0) return false;
   const e = definition.expression;
-  return e !== null && e.k === "intersection" && e.parts.every(p => p.k === "object" ||
-    (p.k === "reference" && p.args.length === 0 && representable(gate, p.reference.target, depth + 1)));
+  if (e === null || e.k !== "intersection") return false;
+  for (const p of e.parts) {
+    if (p.k === "object") continue;
+    if (p.k === "reference" && p.args.length === 0 && representable(gate, p.reference.target, depth + 1)) continue;
+    return false;
+  }
+  return true;
 }
 
 /** The type of the required data field `f` of a value of type `t`, where a

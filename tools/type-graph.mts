@@ -3,7 +3,7 @@
  * A row and a label list both denote unions. Contracts within one clause are
  * simultaneous requirements (including all arrows of an overload).
  */
-import type { BodyFact, BodyVariable, CallEffect, CallPromise, CanonicalValue, Change, ClosedFootprint, ElementKind, ElementKinds, ElementWrite, ElemTarget, ExactElementWrite, Exits, ExitSchema, Formula, Frame, IndexBound, IndexFact, IndexShift, Integer, Key, LinearFactOf, LinearTerm, LinearTermKind, Literal, OperationPost, Path, PropertyKey, Region, Selector, StepVar, TransportSchema, Witness, WitnessSeq } from "./declaration-types.mts";
+import type { Arith, BodyFact, BodyVariable, CallEffect, CallPromise, CanonicalValue, Change, ClosedFootprint, ElementKind, ElementKinds, ElementWrite, ElemTarget, ExactElementWrite, Exits, ExitSchema, Formula, Frame, GuardTag, IndexBound, IndexFact, IndexShift, Integer, Key, LinearFactOf, LinearTerm, LinearTermKind, Literal, OperationPost, Path, PropertyKey, Region, Selector, StepVar, TransportSchema, Witness, WitnessSeq } from "./declaration-types.mts";
 import { requireWellFormed } from "./wire-strings.mts";
 import {
   hasExactly,
@@ -333,7 +333,7 @@ function witnessSeqText(s: WitnessSeq): Modifies<{}, string> {
 function linearTermKindText(k: LinearTermKind): Modifies<{}, string> {
   return typeof k === "string" ? JSON.stringify(k) : `{"bitMask":{"mask":${JSON.stringify(k.bitMask.mask)}}}`;
 }
-function linearTermText(t: LinearTerm): Modifies<{}, string> {
+export function linearTermText(t: LinearTerm): Modifies<{}, string> {
   const prefix = t.atEntry !== undefined ? `"atEntry":true,` : "";
   return `{${prefix}"kind":${linearTermKindText(t.kind)},"path":${stringsText(t.path)},"slot":${JSON.stringify(t.slot)}}`;
 }
@@ -386,7 +386,7 @@ function bodyFactText(b: BodyFact): Modifies<{}, string> {
   if (b.le !== undefined) return `{"le":{"bound":${integerText(b.le.bound)},"form":${linearFormText(b.le.form, bodyVarText)}}}`;
   return `{"ne":{"bound":${integerText(b.ne.bound)},"form":${linearFormText(b.ne.form, bodyVarText)}}}`;
 }
-function indexFactText(f: IndexFact): Modifies<{}, string> {
+export function indexFactText(f: IndexFact): Modifies<{}, string> {
   if (f.index !== undefined) return `{"index":{"slot":${JSON.stringify(f.index.slot)}}}`;
   if (f.bound !== undefined) return `{"bound":{"array":${JSON.stringify(f.bound.array)},"index":${JSON.stringify(f.bound.index)},"strict":${JSON.stringify(f.bound.strict)}}}`;
   if (f.int !== undefined) return `{"int":{"slot":${JSON.stringify(f.int.slot)}}}`;
@@ -754,12 +754,569 @@ function shapeError(shape: Shape, v: JsonRead, at: string, depth: number): Modif
 export function effectError(v: JsonRead): Modifies<{}, string | null> {
   return shapeError(ref("effect"), v, "effect", nestingLimit);
 }
+function decodeStrings(v: JsonRead): Modifies<{}, string[] | undefined> {
+  if (!isJsonList(v)) return undefined;
+  const out: string[] = [];
+  for (let i = 0; i < v.length; i++) {
+    const item = v[i];
+    if (typeof item !== "string") return undefined;
+    out.push(item);
+  }
+  return out;
+}
+function decodeNumbers(v: JsonRead): Modifies<{}, number[] | undefined> {
+  if (!isJsonList(v)) return undefined;
+  const out: number[] = [];
+  for (let i = 0; i < v.length; i++) {
+    const item = v[i];
+    if (typeof item !== "number") return undefined;
+    out.push(item);
+  }
+  return out;
+}
+function decodeInteger(v: JsonRead): Modifies<{}, Integer | undefined> {
+  return typeof v === "number" || typeof v === "string" ? v : undefined;
+}
+function decodeChange(v: JsonRead): Modifies<{}, Change | undefined> {
+  return v === "keep" || v === "init" || v === "scalar" || v === "extend" || v === "grow" || v === "any" ? v : undefined;
+}
+function decodeKey(v: JsonRead): Modifies<{}, Key | undefined> {
+  if (typeof v === "string") return v;
+  if (isJsonObject(v) && typeof v.symbol === "number") return { symbol: v.symbol };
+  return undefined;
+}
+function decodeSelector(v: JsonRead): Modifies<{}, Selector | undefined> {
+  if (!isJsonObject(v) || typeof v.value !== "boolean" || typeof v.array !== "boolean" || typeof v.view !== "boolean")
+    return undefined;
+  return { value: v.value, array: v.array, view: v.view };
+}
+function decodeRegion(v: JsonRead): Modifies<{}, Region | undefined> {
+  if (v === "all") return "all";
+  if (!isJsonObject(v)) return undefined;
+  if (isJsonObject(v.field) && typeof v.field.x === "number") {
+    const key = decodeKey(v.field.key);
+    return key !== undefined ? { field: { x: v.field.x, key } } : undefined;
+  }
+  if (isJsonObject(v.fields) && typeof v.fields.x === "number") return { fields: { x: v.fields.x } };
+  if (isJsonObject(v.cells) && typeof v.cells.x === "number") return { cells: { x: v.cells.x } };
+  if (v.cls !== undefined) {
+    const cls = decodeSelector(v.cls);
+    return cls !== undefined ? { cls } : undefined;
+  }
+  if (isJsonObject(v.path) && typeof v.path.x === "number") {
+    const fields = decodeStrings(v.path.fields), key = decodeKey(v.path.key);
+    return fields !== undefined && key !== undefined ? { path: { x: v.path.x, fields, key } } : undefined;
+  }
+  if (isJsonObject(v.pathFields) && typeof v.pathFields.x === "number") {
+    const fields = decodeStrings(v.pathFields.fields);
+    return fields !== undefined ? { pathFields: { x: v.pathFields.x, fields } } : undefined;
+  }
+  if (isJsonObject(v.pathCells) && typeof v.pathCells.x === "number") {
+    const fields = decodeStrings(v.pathCells.fields);
+    return fields !== undefined ? { pathCells: { x: v.pathCells.x, fields } } : undefined;
+  }
+  if (isJsonObject(v.spine) && typeof v.spine.x === "number") {
+    const fields = decodeStrings(v.spine.fields);
+    return fields !== undefined ? { spine: { x: v.spine.x, fields } } : undefined;
+  }
+  if (isJsonObject(v.elemSpines) && typeof v.elemSpines.x === "number") {
+    const fields = decodeStrings(v.elemSpines.fields);
+    return fields !== undefined ? { elemSpines: { x: v.elemSpines.x, fields } } : undefined;
+  }
+  return undefined;
+}
+function decodeFrame(v: JsonRead): Modifies<{}, Frame | undefined> {
+  if (!isJsonList(v)) return undefined;
+  const out: { readonly region: Region; readonly change: Change }[] = [];
+  for (let i = 0; i < v.length; i++) {
+    const item = v[i];
+    if (!isJsonObject(item)) return undefined;
+    const region = decodeRegion(item.region), change = decodeChange(item.change);
+    if (region === undefined || change === undefined) return undefined;
+    out.push({ region, change });
+  }
+  return out;
+}
+function decodePath(v: JsonRead): Modifies<{}, Path | undefined> {
+  if (!isJsonObject(v) || typeof v.root !== "number") return undefined;
+  const fields = decodeStrings(v.fields);
+  return fields !== undefined ? { root: v.root, fields } : undefined;
+}
+function decodeLiteral(v: JsonRead): Modifies<{}, Literal | undefined> {
+  if (v === "null" || v === "undefined" || v === "true" || v === "false") return v;
+  if (!isJsonObject(v)) return undefined;
+  if (isJsonObject(v.num) && typeof v.num.bits === "string") return { num: { bits: v.num.bits } };
+  if (isJsonObject(v.str) && typeof v.str.value === "string") return { str: { value: v.str.value } };
+  if (isJsonObject(v.bigint) && typeof v.bigint.value === "string") return { bigint: { value: v.bigint.value } };
+  if (isJsonObject(v.sym) && typeof v.sym.id === "number") return { sym: { id: v.sym.id } };
+  return undefined;
+}
+function decodeWitness(v: JsonRead): Modifies<{}, Witness | undefined> {
+  if (!isJsonObject(v)) return undefined;
+  if (v.path !== undefined) { const path = decodePath(v.path); return path !== undefined ? { path } : undefined; }
+  if (v.literal !== undefined) { const literal = decodeLiteral(v.literal); return literal !== undefined ? { literal } : undefined; }
+  return undefined;
+}
+function decodeWitnessSeq(v: JsonRead): Modifies<{}, WitnessSeq | undefined> {
+  if (!isJsonObject(v)) return undefined;
+  const fixed = v.fixed;
+  if (isJsonObject(fixed)) {
+    const rawXs = fixed.xs;
+    if (!isJsonList(rawXs)) return undefined;
+    const xs: Witness[] = [];
+    for (let i = 0; i < rawXs.length; i++) {
+      const w = decodeWitness(rawXs[i]);
+      if (w === undefined) return undefined;
+      xs.push(w);
+    }
+    return { fixed: { xs } };
+  }
+  const restFrom = v.restFrom;
+  if (isJsonObject(restFrom) && typeof restFrom.first === "number") return { restFrom: { first: restFrom.first } };
+  const append = v.append;
+  if (isJsonObject(append)) {
+    const left = decodeWitnessSeq(append.left), right = decodeWitnessSeq(append.right);
+    return left !== undefined && right !== undefined ? { append: { left, right } } : undefined;
+  }
+  return undefined;
+}
+function decodeLinearTermKind(v: JsonRead): Modifies<{}, LinearTermKind | undefined> {
+  if (v === "value" || v === "length" || v === "view" || v === "strLength") return v;
+  if (isJsonObject(v) && isJsonObject(v.bitMask) && typeof v.bitMask.mask === "number")
+    return { bitMask: { mask: v.bitMask.mask } };
+  return undefined;
+}
+function decodeLinearTerm(v: JsonRead): Modifies<{}, LinearTerm | undefined> {
+  if (!isJsonObject(v) || typeof v.slot !== "number") return undefined;
+  const kind = decodeLinearTermKind(v.kind), path = decodeStrings(v.path);
+  if (kind === undefined || path === undefined) return undefined;
+  return v.atEntry === true ? { kind, slot: v.slot, path, atEntry: true } : { kind, slot: v.slot, path };
+}
+function decodeStepVar(v: JsonRead): Modifies<{}, StepVar | undefined> {
+  if (!isJsonObject(v)) return undefined;
+  if (isJsonObject(v.before)) { const t = decodeLinearTerm(v.before.t); return t !== undefined ? { before: { t } } : undefined; }
+  if (isJsonObject(v.after)) { const t = decodeLinearTerm(v.after.t); return t !== undefined ? { after: { t } } : undefined; }
+  return undefined;
+}
+function decodeGuardTag(v: JsonRead): Modifies<{}, GuardTag | undefined> {
+  return v === "null" || v === "undefined" || v === "true" || v === "false" ||
+    v === "notNull" || v === "notUndefined" || v === "notTrue" || v === "notFalse" ? v : undefined;
+}
+function decodeElementKind(v: JsonRead): Modifies<{}, ElementKind | undefined> {
+  return v === "null" || v === "undefined" || v === "boolean" || v === "number" ||
+    v === "string" || v === "bigint" || v === "symbol" || v === "object" ? v : undefined;
+}
+function decodeElementKinds(v: JsonRead): Modifies<{}, ElementKinds | undefined> {
+  if (!isJsonList(v)) return undefined;
+  const out: ElementKind[] = [];
+  for (let i = 0; i < v.length; i++) {
+    const k = decodeElementKind(v[i]);
+    if (k === undefined) return undefined;
+    out.push(k);
+  }
+  return out;
+}
+function decodeIndexShift(v: JsonRead): Modifies<{}, IndexShift | undefined> {
+  if (!isJsonObject(v)) return undefined;
+  const rawTerms = v.terms;
+  if (!isJsonList(rawTerms)) return undefined;
+  const offset = decodeInteger(v.offset);
+  if (offset === undefined) return undefined;
+  const terms: (readonly [LinearTerm, Integer])[] = [];
+  for (let i = 0; i < rawTerms.length; i++) {
+    const pair = rawTerms[i];
+    if (!isJsonList(pair) || pair.length !== 2) return undefined;
+    const t = decodeLinearTerm(pair[0]), c = decodeInteger(pair[1]);
+    if (t === undefined || c === undefined) return undefined;
+    terms.push([t, c]);
+  }
+  return { terms, offset };
+}
+function decodeIndexBound(v: JsonRead): Modifies<{}, IndexBound | undefined> {
+  if (!isJsonObject(v) || typeof v.offset !== "number") return undefined;
+  if (v.base === null) return { base: null, offset: v.offset };
+  const base = decodeLinearTerm(v.base);
+  return base !== undefined ? { base, offset: v.offset } : undefined;
+}
+function decodeBodyVariable(v: JsonRead): Modifies<{}, BodyVariable | undefined> {
+  if (v === "index" || v === "elem") return v;
+  if (!isJsonObject(v)) return undefined;
+  if (isJsonObject(v.offset) && typeof v.offset.delta === "number") return { offset: { delta: v.offset.delta } };
+  if (isJsonObject(v.project)) {
+    const kind = decodeLinearTermKind(v.project.kind), path = decodeStrings(v.project.path);
+    return kind !== undefined && path !== undefined ? { project: { kind, path } } : undefined;
+  }
+  if (isJsonObject(v.parallel) && typeof v.parallel.slot === "number") {
+    const path = decodeStrings(v.parallel.path), shift = decodeIndexShift(v.parallel.shift),
+      kind = decodeLinearTermKind(v.parallel.kind), elemPath = decodeStrings(v.parallel.elemPath);
+    return path !== undefined && shift !== undefined && kind !== undefined && elemPath !== undefined
+      ? { parallel: { slot: v.parallel.slot, path, shift, kind, elemPath } } : undefined;
+  }
+  if (isJsonObject(v.free)) {
+    const t = decodeLinearTerm(v.free.t);
+    return t !== undefined ? { free: { t } } : undefined;
+  }
+  return undefined;
+}
+function decodeElemTarget(v: JsonRead): Modifies<{}, ElemTarget | undefined> {
+  if (!isJsonObject(v)) return undefined;
+  if (isJsonObject(v.self)) {
+    const path = decodeStrings(v.self.path);
+    return path !== undefined ? { self: { path } } : undefined;
+  }
+  if (isJsonObject(v.parallel) && typeof v.parallel.slot === "number") {
+    const path = decodeStrings(v.parallel.path), shift = decodeIndexShift(v.parallel.shift),
+      elemPath = decodeStrings(v.parallel.elemPath);
+    return path !== undefined && shift !== undefined && elemPath !== undefined
+      ? { parallel: { slot: v.parallel.slot, path, shift, elemPath } } : undefined;
+  }
+  return undefined;
+}
+function decodeBodyPairs(v: JsonRead): Modifies<{}, (readonly [BodyVariable, Integer])[] | undefined> {
+  if (!isJsonList(v)) return undefined;
+  const out: (readonly [BodyVariable, Integer])[] = [];
+  for (let i = 0; i < v.length; i++) {
+    const pair = v[i];
+    if (!isJsonList(pair) || pair.length !== 2) return undefined;
+    const x = decodeBodyVariable(pair[0]), c = decodeInteger(pair[1]);
+    if (x === undefined || c === undefined) return undefined;
+    out.push([x, c]);
+  }
+  return out;
+}
+function decodeBodyFact(v: JsonRead): Modifies<{}, BodyFact | undefined> {
+  if (!isJsonObject(v)) return undefined;
+  if (isJsonObject(v.guarded)) {
+    const target = decodeElemTarget(v.guarded.target), tag = decodeGuardTag(v.guarded.tag), body = decodeBodyFact(v.guarded.body);
+    return target !== undefined && tag !== undefined && body !== undefined ? { guarded: { target, tag, body } } : undefined;
+  }
+  if (isJsonObject(v.bodyEither)) {
+    const left = decodeBodyFact(v.bodyEither.left), right = decodeBodyFact(v.bodyEither.right);
+    return left !== undefined && right !== undefined ? { bodyEither: { left, right } } : undefined;
+  }
+  if (isJsonObject(v.either)) {
+    const left = decodeBodyFact(v.either.left), right = decodeBodyFact(v.either.right);
+    return left !== undefined && right !== undefined ? { either: { left, right } } : undefined;
+  }
+  if (isJsonObject(v.le)) {
+    const form = decodeBodyPairs(v.le.form), bound = decodeInteger(v.le.bound);
+    return form !== undefined && bound !== undefined ? { le: { form, bound } } : undefined;
+  }
+  if (isJsonObject(v.ne)) {
+    const form = decodeBodyPairs(v.ne.form), bound = decodeInteger(v.ne.bound);
+    return form !== undefined && bound !== undefined ? { ne: { form, bound } } : undefined;
+  }
+  return undefined;
+}
+function decodeLinearTermPairs(arr: JsonRead): Modifies<{}, (readonly [LinearTerm, Integer])[] | undefined> {
+  if (!isJsonList(arr)) return undefined;
+  const out: (readonly [LinearTerm, Integer])[] = [];
+  for (let i = 0; i < arr.length; i++) {
+    const pair = arr[i];
+    if (!isJsonList(pair) || pair.length !== 2) return undefined;
+    const t = decodeLinearTerm(pair[0]), c = decodeInteger(pair[1]);
+    if (t === undefined || c === undefined) return undefined;
+    out.push([t, c]);
+  }
+  return out;
+}
+function decodeLinearTermFact(v: JsonRead): Modifies<{}, LinearFactOf<LinearTerm> | undefined> {
+  if (!isJsonObject(v)) return undefined;
+  const le = v.le;
+  if (isJsonObject(le)) {
+    const form = decodeLinearTermPairs(le.form), bound = decodeInteger(le.bound);
+    return form !== undefined && bound !== undefined ? { le: { form, bound } } : undefined;
+  }
+  const ne = v.ne;
+  if (isJsonObject(ne)) {
+    const form = decodeLinearTermPairs(ne.form), bound = decodeInteger(ne.bound);
+    return form !== undefined && bound !== undefined ? { ne: { form, bound } } : undefined;
+  }
+  return undefined;
+}
+function decodeStepVarPairs(arr: JsonRead): Modifies<{}, (readonly [StepVar, Integer])[] | undefined> {
+  if (!isJsonList(arr)) return undefined;
+  const out: (readonly [StepVar, Integer])[] = [];
+  for (let i = 0; i < arr.length; i++) {
+    const pair = arr[i];
+    if (!isJsonList(pair) || pair.length !== 2) return undefined;
+    const sv = decodeStepVar(pair[0]), c = decodeInteger(pair[1]);
+    if (sv === undefined || c === undefined) return undefined;
+    out.push([sv, c]);
+  }
+  return out;
+}
+function decodeStepLinearFact(v: JsonRead): Modifies<{}, LinearFactOf<StepVar> | undefined> {
+  if (!isJsonObject(v)) return undefined;
+  const le = v.le;
+  if (isJsonObject(le)) {
+    const form = decodeStepVarPairs(le.form), bound = decodeInteger(le.bound);
+    return form !== undefined && bound !== undefined ? { le: { form, bound } } : undefined;
+  }
+  const ne = v.ne;
+  if (isJsonObject(ne)) {
+    const form = decodeStepVarPairs(ne.form), bound = decodeInteger(ne.bound);
+    return form !== undefined && bound !== undefined ? { ne: { form, bound } } : undefined;
+  }
+  return undefined;
+}
+function decodeIndexFact(v: JsonRead): Modifies<{}, IndexFact | undefined> {
+  if (!isJsonObject(v)) return undefined;
+  const idx = v.index;
+  if (isJsonObject(idx)) {
+    const slot = idx.slot;
+    if (typeof slot === "number") return { index: { slot } };
+  }
+  const len = v.length;
+  if (isJsonObject(len)) {
+    const array = len.array, length = len.length;
+    if (typeof array === "number" && typeof length === "number") return { length: { array, length } };
+  }
+  const bnd = v.bound;
+  if (isJsonObject(bnd)) {
+    const array = bnd.array, index = bnd.index, strict = bnd.strict;
+    if (typeof array === "number" && typeof index === "number" && typeof strict === "boolean")
+      return { bound: { array, index, strict } };
+  }
+  const intV = v.int;
+  if (isJsonObject(intV)) {
+    const slot = intV.slot;
+    if (typeof slot === "number") return { int: { slot } };
+  }
+  const pastSafe = v.pastSafe;
+  if (isJsonObject(pastSafe)) {
+    const slot = pastSafe.slot;
+    if (typeof slot === "number") return { pastSafe: { slot } };
+  }
+  const lin = v.linear;
+  if (isJsonObject(lin)) {
+    const fact = decodeLinearTermFact(lin.fact);
+    return fact !== undefined ? { linear: { fact } } : undefined;
+  }
+  const eith = v.either;
+  if (isJsonObject(eith)) {
+    const left = decodeIndexFact(eith.left), right = decodeIndexFact(eith.right);
+    return left !== undefined && right !== undefined ? { either: { left, right } } : undefined;
+  }
+  const grd = v.guarded;
+  if (isJsonObject(grd)) {
+    const slot = grd.slot;
+    if (typeof slot === "number") {
+      const path = decodeStrings(grd.path), tag = decodeGuardTag(grd.tag), body = decodeIndexFact(grd.body);
+      return path !== undefined && tag !== undefined && body !== undefined ? { guarded: { slot, path, tag, body } } : undefined;
+    }
+  }
+  const elem = v.element;
+  if (isJsonObject(elem)) {
+    const value = elem.value, array = elem.array;
+    if (typeof value === "number" && typeof array === "number") {
+      const index = decodeIndexShift(elem.index);
+      return index !== undefined ? { element: { value, array, index } } : undefined;
+    }
+  }
+  const fr = v.fieldRead;
+  if (isJsonObject(fr)) {
+    const value = fr.value, object = fr.object, field = fr.field;
+    if (typeof value === "number" && typeof object === "number" && typeof field === "string")
+      return { fieldRead: { value, object, field } };
+  }
+  const ev = v.every;
+  if (isJsonObject(ev)) {
+    const slot = ev.slot, rawBody = ev.body;
+    if (typeof slot === "number" && isJsonList(rawBody)) {
+      const path = decodeStrings(ev.path), start = decodeIndexBound(ev.start), stop = decodeIndexBound(ev.stop);
+      if (path === undefined || start === undefined || stop === undefined) return undefined;
+      const body: BodyFact[] = [];
+      for (let i = 0; i < rawBody.length; i++) {
+        const bf = decodeBodyFact(rawBody[i]);
+        if (bf === undefined) return undefined;
+        body.push(bf);
+      }
+      return { every: { slot, path, start, stop, body } };
+    }
+  }
+  const ai = v.atIndex;
+  if (isJsonObject(ai)) {
+    const slot = ai.slot;
+    if (typeof slot === "number") {
+      const path = decodeStrings(ai.path), index = decodeIndexShift(ai.index), body = decodeBodyFact(ai.body);
+      const guard = ai.guard === null ? null : decodeGuardTag(ai.guard);
+      return path !== undefined && index !== undefined && guard !== undefined && body !== undefined
+        ? { atIndex: { slot, path, index, guard, body } } : undefined;
+    }
+  }
+  const ap = v.apart;
+  if (isJsonObject(ap)) {
+    const slot = ap.slot, other = ap.other;
+    if (typeof slot === "number" && typeof other === "number") {
+      const path = decodeStrings(ap.path), otherPath = decodeStrings(ap.otherPath);
+      return path !== undefined && otherPath !== undefined ? { apart: { slot, path, other, otherPath } } : undefined;
+    }
+  }
+  const sm = v.same;
+  if (isJsonObject(sm)) {
+    const slot = sm.slot, other = sm.other;
+    if (typeof slot === "number" && typeof other === "number") return { same: { slot, other } };
+  }
+  const sa = v.spineApart;
+  if (isJsonObject(sa)) {
+    const slot = sa.slot, other = sa.other;
+    if (typeof slot === "number" && typeof other === "number") {
+      const path = decodeStrings(sa.path), otherPath = decodeStrings(sa.otherPath);
+      return path !== undefined && otherPath !== undefined ? { spineApart: { slot, path, other, otherPath } } : undefined;
+    }
+  }
+  const esa = v.elemSpineApart;
+  if (isJsonObject(esa)) {
+    const slot = esa.slot, other = esa.other;
+    if (typeof slot === "number" && typeof other === "number") {
+      const path = decodeStrings(esa.path), otherPath = decodeStrings(esa.otherPath);
+      return path !== undefined && otherPath !== undefined ? { elemSpineApart: { slot, path, other, otherPath } } : undefined;
+    }
+  }
+  return undefined;
+}
+function decodeArith(v: JsonRead): Modifies<{}, Arith | undefined> {
+  return v === "add" || v === "sub" || v === "mul" || v === "div" || v === "pow" || v === "xor" || v === "rem" ||
+    v === "bitAnd" || v === "bitOr" || v === "shl" || v === "shr" || v === "ushr" || v === "lt" || v === "le" ||
+    v === "gt" || v === "ge" || v === "eq" || v === "looseEq" ? v : undefined;
+}
+function decodeViewFormat(v: JsonRead): Modifies<{}, ViewFormat | undefined> {
+  return v === "uint8" || v === "uint16" || v === "int32" || v === "float64" ? v : undefined;
+}
+function decodeOperationPost(v: JsonRead): Modifies<{}, OperationPost | undefined> {
+  if (!isJsonObject(v)) return undefined;
+  if (isJsonObject(v.arith)) {
+    const op = decodeArith(v.arith.op), left = decodeWitness(v.arith.left),
+      right = decodeWitness(v.arith.right), result = decodePath(v.arith.result);
+    return op !== undefined && left !== undefined && right !== undefined && result !== undefined
+      ? { arith: { op, left, right, result } } : undefined;
+  }
+  if (isJsonObject(v.stringLength)) {
+    const str = decodePath(v.stringLength.string), result = decodePath(v.stringLength.result);
+    return str !== undefined && result !== undefined ? { stringLength: { string: str, result } } : undefined;
+  }
+  if (isJsonObject(v.stringRead)) {
+    const str = decodePath(v.stringRead.string), index = decodeWitness(v.stringRead.index), result = decodePath(v.stringRead.result);
+    return str !== undefined && index !== undefined && result !== undefined ? { stringRead: { string: str, index, result } } : undefined;
+  }
+  if (isJsonObject(v.lengthsKept) && typeof v.lengthsKept.x === "number" && typeof v.lengthsKept.exit === "number")
+    return { lengthsKept: { x: v.lengthsKept.x, exit: v.lengthsKept.exit } };
+  if (isJsonObject(v.boundedWrite) && typeof v.boundedWrite.x === "number" && typeof v.boundedWrite.i === "number" && typeof v.boundedWrite.exit === "number")
+    return { boundedWrite: { x: v.boundedWrite.x, i: v.boundedWrite.i, exit: v.boundedWrite.exit } };
+  if (isJsonObject(v.push) && typeof v.push.x === "number" && typeof v.push.exit === "number") {
+    const args = decodeWitnessSeq(v.push.args);
+    return args !== undefined ? { push: { x: v.push.x, exit: v.push.exit, args } } : undefined;
+  }
+  if (isJsonObject(v.fact) && (v.fact.phase === "before" || v.fact.phase === "after") && typeof v.fact.lift === "number") {
+    const fact = decodeIndexFact(v.fact.fact);
+    return fact !== undefined ? { fact: { phase: v.fact.phase, lift: v.fact.lift, fact } } : undefined;
+  }
+  if (isJsonObject(v.freshSpine) && typeof v.freshSpine.x === "number") return { freshSpine: { x: v.freshSpine.x } };
+  if (isJsonObject(v.freshObject) && typeof v.freshObject.x === "number") return { freshObject: { x: v.freshObject.x } };
+  if (isJsonObject(v.freshRegion) && typeof v.freshRegion.x === "number") return { freshRegion: { x: v.freshRegion.x } };
+  if (isJsonObject(v.elementsWhen) && typeof v.elementsWhen.x === "number" && typeof v.elementsWhen.y === "number") {
+    const value = decodeLiteral(v.elementsWhen.value), predicate = decodeElementKinds(v.elementsWhen.predicate);
+    return value !== undefined && predicate !== undefined ? { elementsWhen: { x: v.elementsWhen.x, value, y: v.elementsWhen.y, predicate } } : undefined;
+  }
+  if (isJsonObject(v.spineExtends) && typeof v.spineExtends.x === "number") return { spineExtends: { x: v.spineExtends.x } };
+  if (isJsonObject(v.shallowCopy) && typeof v.shallowCopy.x === "number" && typeof v.shallowCopy.exit === "number")
+    return { shallowCopy: { x: v.shallowCopy.x, exit: v.shallowCopy.exit } };
+  if (isJsonObject(v.viewWrite) && typeof v.viewWrite.x === "number" && typeof v.viewWrite.i === "number" && typeof v.viewWrite.v === "number") {
+    const format = v.viewWrite.format === null ? null : decodeViewFormat(v.viewWrite.format);
+    return format !== undefined ? { viewWrite: { x: v.viewWrite.x, i: v.viewWrite.i, v: v.viewWrite.v, format } } : undefined;
+  }
+  return undefined;
+}
+function decodeTransportSchema(v: JsonRead): Modifies<{}, TransportSchema | undefined> {
+  if (!isJsonObject(v)) return undefined;
+  const shift = v.shift, boxed = v.boxed, rawOverrides = v.overrides;
+  if (typeof shift !== "number" || typeof boxed !== "boolean" || !isJsonList(rawOverrides))
+    return undefined;
+  const stable = decodeNumbers(v.stable);
+  if (stable === undefined) return undefined;
+  const overrides: (readonly [number, Witness])[] = [];
+  for (let i = 0; i < rawOverrides.length; i++) {
+    const pair = rawOverrides[i];
+    if (!isJsonList(pair) || pair.length !== 2) return undefined;
+    const pos = pair[0];
+    if (typeof pos !== "number") return undefined;
+    const w = decodeWitness(pair[1]);
+    if (w === undefined) return undefined;
+    overrides.push([pos, w]);
+  }
+  return { shift, overrides, boxed, stable };
+}
+function decodeFormula(v: JsonRead): Modifies<{}, Formula | undefined> {
+  if (v === "truth" || v === "falsity") return v;
+  if (!isJsonObject(v)) return undefined;
+  if (isJsonObject(v.transition)) {
+    const effect = decodeFrame(v.transition.effect);
+    return effect !== undefined ? { transition: { effect } } : undefined;
+  }
+  if (isJsonObject(v.operation)) {
+    const post = decodeOperationPost(v.operation.post);
+    return post !== undefined ? { operation: { post } } : undefined;
+  }
+  if (isJsonObject(v.linear)) {
+    const fact = decodeStepLinearFact(v.linear.fact);
+    return fact !== undefined ? { linear: { fact } } : undefined;
+  }
+  if (isJsonObject(v.defined)) {
+    const sv = decodeStepVar(v.defined.v);
+    return sv !== undefined ? { defined: { v: sv } } : undefined;
+  }
+  if (v.transport !== undefined) {
+    const transport = decodeTransportSchema(v.transport);
+    return transport !== undefined ? { transport } : undefined;
+  }
+  if (isJsonObject(v.and)) {
+    const left = decodeFormula(v.and.left), right = decodeFormula(v.and.right);
+    return left !== undefined && right !== undefined ? { and: { left, right } } : undefined;
+  }
+  return undefined;
+}
+function decodeExitSchema(v: JsonRead): Modifies<{}, ExitSchema | undefined> {
+  if (!isJsonObject(v)) return undefined;
+  const rawEnsures = v.ensures;
+  if (!isJsonList(rawEnsures)) return undefined;
+  const frame = decodeFrame(v.frame);
+  if (frame === undefined) return undefined;
+  const ensures: Formula[] = [];
+  for (let i = 0; i < rawEnsures.length; i++) {
+    const f = decodeFormula(rawEnsures[i]);
+    if (f === undefined) return undefined;
+    ensures.push(f);
+  }
+  return { frame, ensures };
+}
+function decodeCallPromise(v: JsonRead): Modifies<{}, CallPromise | undefined> {
+  if (!isJsonObject(v)) return undefined;
+  const guards = v.guards;
+  if (isJsonObject(guards) && typeof guards.param === "number") return { guards: { param: guards.param } };
+  const asserts = v.asserts;
+  if (isJsonObject(asserts) && typeof asserts.param === "number") return { asserts: { param: asserts.param } };
+  return undefined;
+}
 /** **The effect a value states**, or `undefined` where it is not exactly the
  * serialized effect (`effectError`). */
 export function decodeCallEffect(v: JsonRead): Modifies<{}, CallEffect | undefined> {
-  if (effectError(v) !== null) return undefined;
-  const checked: unknown = v;
-  return checked as CallEffect; // asserted: effectError checked the value field by field against the effect's grammar
+  if (effectError(v) !== null || !isJsonObject(v)) return undefined;
+  const exits = v.exits, rawPre = v.pre;
+  if (!isJsonObject(exits) || !isJsonList(rawPre)) return undefined;
+  const normal = decodeExitSchema(exits.normal), exceptional = decodeExitSchema(exits.exceptional);
+  if (normal === undefined || exceptional === undefined) return undefined;
+  const promise = v.promise === null ? null : decodeCallPromise(v.promise);
+  if (promise === undefined) return undefined;
+  const requires = v.requires === null ? null : decodeElementKinds(v.requires);
+  if (requires === undefined) return undefined;
+  const pre: IndexFact[] = [];
+  for (let i = 0; i < rawPre.length; i++) {
+    const f = decodeIndexFact(rawPre[i]);
+    if (f === undefined) return undefined;
+    pre.push(f);
+  }
+  return { exits: { normal, exceptional }, promise, requires, pre };
 }
 /** One contract representation; every operand mapping must retain its effect. */
 type CallContract<Receiver, Arguments, L = number> = {

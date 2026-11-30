@@ -124,45 +124,53 @@ function body(f: BodyFormula, array: string, name: Namer): string {
   return linear(f.form, f.bound, f.ne, (v) => bodyVariable(v, array, name)) ?? "true";
 }
 
+function boundText(b: { base: LinearTerm | null; offset: Integer }, name: Namer): string {
+  if (b.base === null) return String(b.offset);
+  const base = term(b.base, name);
+  const off = BigInt(b.offset);
+  if (off > 0n) return `${base} + ${off}`;
+  if (off < 0n) return `${base} - ${-off}`;
+  return base;
+}
+
 /** An index fact over the point's binding names; null for a tautology. */
 export function indexFact(f: IndexFact, name: Namer): string | null {
-  if ("linear" in f) {
+  if (f.linear !== undefined) {
     const F = f.linear.fact;
-    return "le" in F ? linear(F.le.form, F.le.bound, false, (t) => term(t, name))
+    return F.le !== undefined ? linear(F.le.form, F.le.bound, false, (t) => term(t, name))
       : linear(F.ne.form, F.ne.bound, true, (t) => term(t, name));
   }
-  if ("int" in f) return `safeInteger(${name(f.int.slot)})`;
-  if ("pastSafe" in f) return `pastSafe(${name(f.pastSafe.slot)})`;
-  if ("index" in f) return `index(${name(f.index.slot)})`;
-  if ("length" in f) return `${name(f.length.length)} === ${asOperand(name(f.length.array))}.length`;
-  if ("bound" in f)
+  if (f.int !== undefined) return `safeInteger(${name(f.int.slot)})`;
+  if (f.pastSafe !== undefined) return `pastSafe(${name(f.pastSafe.slot)})`;
+  if (f.index !== undefined) return `index(${name(f.index.slot)})`;
+  if (f.bound !== undefined)
     return `index(${name(f.bound.index)}) && ${name(f.bound.index)} ${f.bound.strict ? "<" : "<="} ${asOperand(name(f.bound.array))}.length`;
-  if ("either" in f)
+  if (f.either !== undefined)
     return `(${indexFact(f.either.left, name) ?? "true"}) || (${indexFact(f.either.right, name) ?? "true"})`;
-  if ("guarded" in f) {
+  if (f.guarded !== undefined) {
     const g = f.guarded;
     const cond = g.tag === "notNull" ? "=== null" : g.tag === "notUndefined" ? "=== undefined"
       : g.tag === "notTrue" ? "=== true" : g.tag === "notFalse" ? "=== false" : `!== ${g.tag}`;
     return `${pathText(g.slot, g.path, name)} ${cond} → ${indexFact(g.body, name) ?? "true"}`;
   }
-  if ("element" in f)
+  if (f.element !== undefined)
     return `${name(f.element.value)} === ${asOperand(name(f.element.array))}[${shiftText(f.element.index, null, name)}]`;
-  if ("fieldRead" in f)
+  if (f.fieldRead !== undefined)
     return `${name(f.fieldRead.value)} === ${asOperand(name(f.fieldRead.object))}.${f.fieldRead.field}`;
-  if ("apart" in f) {
+  if (f.apart !== undefined) {
     const a = f.apart;
     return `apart(${pathText(a.slot, a.path, name)}, ${pathText(a.other, a.otherPath, name)})`;
   }
-  if ("same" in f) return `${name(f.same.slot)} === ${name(f.same.other)}`;
-  if ("spineApart" in f) {
+  if (f.same !== undefined) return `${name(f.same.slot)} === ${name(f.same.other)}`;
+  if (f.spineApart !== undefined) {
     const a = f.spineApart;
     return `apart(${pathText(a.slot, a.path, name)}, ${pathText(a.other, a.otherPath, name)})`;
   }
-  if ("elemSpineApart" in f) {
+  if (f.elemSpineApart !== undefined) {
     const a = f.elemSpineApart;
     return `elemSpineApart(${pathText(a.slot, a.path, name)}, ${pathText(a.other, a.otherPath, name)})`;
   }
-  if ("atIndex" in f) {
+  if (f.atIndex !== undefined) {
     const e = f.atIndex;
     const array = pathText(e.slot, e.path, name);
     const elem = `${array}[${shiftText(e.index, null, name)}]`;
@@ -172,19 +180,15 @@ export function indexFact(f: IndexFact, name: Namer): string | null {
       : e.guard === "notTrue" ? "=== true" : e.guard === "notFalse" ? "=== false" : `!== ${e.guard}`;
     return `${elem} ${cond} → ${b}`;
   }
-  const e = f.every;
-  const array = pathText(e.slot, e.path, name);
-  const boundText = (b: { base: LinearTerm | null; offset: Integer }): string => {
-    const off = BigInt(b.offset);
-    if (b.base === null) return String(b.offset);
-    const base = term(b.base, name);
-    if (off === 0n) return base;
-    return off > 0n ? `${base} + ${off}` : `${base} - ${-off}`;
-  };
-  const range = e.start.base === null && (e.start.offset === 0 || e.start.offset === "0")
-    ? `k < ${boundText(e.stop)}`
-    : `${boundText(e.start)} <= k < ${boundText(e.stop)}`;
-  return `every element e at ${range} of ${array}: ${e.body.map((b) => body(b, array, name)).join(" && ")}`;
+  if (f.every !== undefined) {
+    const e = f.every;
+    const array = pathText(e.slot, e.path, name);
+    const range = e.start.base === null && (e.start.offset === 0 || e.start.offset === "0")
+      ? `k < ${boundText(e.stop, name)}`
+      : `${boundText(e.start, name)} <= k < ${boundText(e.stop, name)}`;
+    return `every element e at ${range} of ${array}: ${e.body.map((b) => body(b, array, name)).join(" && ")}`;
+  }
+  return `${name(f.length.length)} === ${asOperand(name(f.length.array))}.length`;
 }
 
 /** A property key: a string, or a well-known symbol by its number. */

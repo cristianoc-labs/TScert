@@ -10,7 +10,7 @@ import type { Span } from "./span.mts";
 import { astHolds, documentHolds, moduleHolds } from "./fragment-parts.mts";
 import { effectText } from "./type-graph.mts";
 import { DEFERRED_MODULE, deferredOf, expandMapped, mapTypeParts, substitute, type AliasHook, type MappedTransform, type RecordHook } from "./type-term.mts";
-import { elaborateRequires, indexFactPositions, type ClauseParameter } from "./bound-annotations.mts";
+import { elaborateRequires, indexFactPositions, type ClauseParameter, type PathType } from "./bound-annotations.mts";
 import { namesView } from "./library-types.mts";
 
 type Reference = Extract<TypeTerm, { k: "reference" }>;
@@ -317,75 +317,140 @@ export function deferredInModule(module: ModuleAst): Modifies<{ values: "any"; s
 
 class UnresolvedClauseField extends Error {}
 
-function unwrapClauseAlias(records: NamedRecords | null, t: TypeTerm, depth: number = 0): TypeTerm {
-  if (depth > 16 || t.k !== "reference" || namesView(t) || records === null) return t;
-  try {
-    const meaning = aliasMeaning(t, records, (): never => { throw new UnresolvedClauseField(); });
-    return meaning === "record" ? t : unwrapClauseAlias(records, meaning, depth + 1);
-  } catch (e) {
-    if (e instanceof UnresolvedClauseField) return t;
-    throw e;
-  }
+export function tryAliasMeaning(reference: Reference, records: NamedRecords): Modifies<{ values: "any"; spines: "grow" }, TypeTerm | "record" | null> {
+  const target = reference.reference.target;
+  const definition = records.definition(target, () => { throw new UnresolvedClauseField(); });
+  if (!definition || definition.parameters.length !== reference.args.length || !definition.expression) return null;
+  if (records.record(target) && definition.expression.k === "object") return "record";
+  return substitute(definition.expression, reference.args);
 }
 
-function clauseWithoutTags(t: TypeTerm, tags: readonly GuardTag[]): TypeTerm {
+function tryRecordShape(reference: Reference, records: NamedRecords): Modifies<{ values: "any"; spines: "grow" }, ObjectTerm | null> {
+  const inherit = (own: ObjectTerm, base: ObjectTerm): Modifies<{ values: "any"; spines: "grow" }, ObjectTerm | null> => {
+    const fields = [...own.fields];
+    for (const field of base.fields) {
+      const k = keyText(field.name);
+      let declared: ObjectTerm["fields"][number] | undefined;
+      for (const f of fields) { if (keyText(f.name) === k) { declared = f; break; } }
+      if (!declared) fields.push(field);
+      else if (fieldText(declared) !== fieldText(field)) return null;
+    }
+    const mergeIndex = (mine: Index | null | undefined, theirs: Index | null | undefined): Modifies<{}, Index | null | "conflict"> => {
+      if (!theirs) return mine ?? null;
+      if (!mine) return theirs;
+      if (indexText(mine) !== indexText(theirs)) return "conflict";
+      return mine;
+    };
+    const stringIndex = mergeIndex(own.stringIndex, base.stringIndex);
+    const numberIndex = mergeIndex(own.numberIndex, base.numberIndex);
+    const symbolIndex = mergeIndex(own.symbolIndex, base.symbolIndex);
+    if (stringIndex === "conflict" || numberIndex === "conflict" || symbolIndex === "conflict") return null;
+    if (numberIndex && symbolIndex) return { ...own, fields, stringIndex, numberIndex, symbolIndex };
+    if (numberIndex) return { ...own, fields, stringIndex, numberIndex };
+    if (symbolIndex) return { ...own, fields, stringIndex, symbolIndex };
+    return { ...own, fields, stringIndex };
+  };
+  const outer = (term: TypeTerm, path: readonly string[]): Modifies<{ values: "any"; spines: "grow" }, ObjectTerm | null> => {
+    if (term.k === "reference") {
+      if (deferredOf(term)) return null;
+      return named(term, path);
+    }
+    if (term.k !== "object") return null;
+    if (term.calls.length || term.prototype || term.host || term.view) return null;
+    return term;
+  };
+  const named = (ref: Reference, path: readonly string[]): Modifies<{ values: "any"; spines: "grow" }, ObjectTerm | null> => {
+    const target = ref.reference.target;
+    const key = definitionKey(target);
+    if (path.includes(key) || !records.record(target)) return null;
+    const definition = records.definition(target, () => { throw new UnresolvedClauseField(); });
+    if (!definition || definition.parameters.length !== ref.args.length || !definition.expression) return null;
+    const inner = [...path, key];
+    const first = outer(substitute(definition.expression, ref.args), inner);
+    if (first === null) return null;
+    let shape: ObjectTerm = first;
+    for (const base of definition.bases) {
+      const baseShape = outer(substitute(base, ref.args), inner);
+      if (baseShape === null) return null;
+      const merged = inherit(shape, baseShape);
+      if (merged === null) return null;
+      shape = merged;
+    }
+    return shape;
+  };
+  return named(reference, []);
+}
+
+function unwrapClauseAlias(records: NamedRecords | null, t: TypeTerm, depth: number = 0): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+  if (depth > 16 || t.k !== "reference" || namesView(t) || records === null) return t;
+  const meaning = tryAliasMeaning(t, records);
+  return meaning === null || meaning === "record" ? t : unwrapClauseAlias(records, meaning, depth + 1);
+}
+
+function clauseWithoutTags(t: TypeTerm, tags: readonly GuardTag[]): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
   if (tags.length === 0 || t.k !== "union") return t;
-  const parts = t.parts.filter(p => !(p.k === "atom" && (p.name === "null" || p.name === "undefined") &&
-    tags.includes(p.name)) && !(p.k === "literal" && (p.name === "true" || p.name === "false") && tags.includes(p.name)));
+  const parts: TypeTerm[] = [];
+  for (const p of t.parts) {
+    if (p.k === "atom" && (p.name === "null" || p.name === "undefined") && tags.includes(p.name)) continue;
+    if (p.k === "literal" && (p.name === "true" || p.name === "false") && tags.includes(p.name)) continue;
+    parts.push(p);
+  }
   return parts.length === 1 ? parts[0] ?? t : { ...t, parts };
 }
 
-function clauseIntegral(records: NamedRecords | null, t: TypeTerm, depth: number = 0): boolean {
+function clauseIntegral(records: NamedRecords | null, t: TypeTerm, depth: number = 0): Modifies<{ values: "any"; spines: "grow" }, boolean> {
   if (depth > 16) return false;
   if (t.k === "atom") return t.name === "safeInt";
   if (t.k === "literal") return t.name === "number" && Number.isSafeInteger(Number(t.text));
-  if (t.k === "union") return t.parts.length > 0 && t.parts.every(p => clauseIntegral(records, p, depth + 1));
+  if (t.k === "union") {
+    if (t.parts.length === 0) return false;
+    for (const p of t.parts) if (!clauseIntegral(records, p, depth + 1)) return false;
+    return true;
+  }
   if (t.k === "reference" && records !== null) {
-    try {
-      const meaning = aliasMeaning(t, records, (): never => { throw new UnresolvedClauseField(); });
-      return meaning !== "record" && clauseIntegral(records, meaning, depth + 1);
-    } catch (e) {
-      if (e instanceof UnresolvedClauseField) return false;
-      throw e;
-    }
+    const meaning = tryAliasMeaning(t, records);
+    return meaning !== null && meaning !== "record" && clauseIntegral(records, meaning, depth + 1);
   }
   return false;
 }
 
-function clauseFieldType(records: NamedRecords | null, t: TypeTerm, f: string, depth: number = 0, optional: boolean = false): TypeTerm | null {
+function clauseFieldType(records: NamedRecords | null, t: TypeTerm, f: string, depth: number = 0, optional: boolean = false): Modifies<{ values: "any"; spines: "grow" }, TypeTerm | null> {
   if (records === null || depth > 16) return null;
-  const refused = (): never => { throw new UnresolvedClauseField(); };
-  try {
-    if (f === "[]" && t.k === "array") return t.element;
-    if (t.k === "object") {
-      const field = t.fields.find(x => x.name === f);
-      return field !== undefined && (optional || !field.optional) ? field.type : null;
+  if (f === "[]" && t.k === "array") return t.element;
+  if (t.k === "object") {
+    for (const x of t.fields) {
+      if (x.name === f) return optional || !x.optional ? x.type : null;
     }
-    if (t.k === "intersection") {
-      const found = t.parts.flatMap(p => { const r = clauseFieldType(records, p, f, depth + 1, optional); return r === null ? [] : [r]; });
-      return found.length === 1 ? found[0] ?? null : null;
+    return null;
+  }
+  if (t.k === "intersection") {
+    const found: TypeTerm[] = [];
+    for (const p of t.parts) {
+      const r = clauseFieldType(records, p, f, depth + 1, optional);
+      if (r !== null) found.push(r);
     }
-    if (t.k === "reference") {
-      const meaning = aliasMeaning(t, records, refused);
-      return clauseFieldType(records, meaning === "record" ? recordShape(t, records, refused) : meaning,
-        f, depth + 1, optional);
-    }
-  } catch (e) {
-    if (e instanceof UnresolvedClauseField) return null;
-    throw e;
+    return found.length === 1 ? found[0] ?? null : null;
+  }
+  if (t.k === "reference") {
+    const meaning = tryAliasMeaning(t, records);
+    if (meaning === null) return null;
+    const next = meaning === "record" ? tryRecordShape(t, records) : meaning;
+    return next === null ? null : clauseFieldType(records, next, f, depth + 1, optional);
   }
   return null;
 }
 
 /** A clause parameter whose field paths resolve through `records`. */
-export function clauseParameterWithRecords(records: NamedRecords | null, name: string, position: number, type: TypeTerm | undefined): ClauseParameter {
+export function clauseParameterWithRecords(records: NamedRecords | null, name: string, position: number, type: TypeTerm | undefined): Modifies<{ values: "any"; spines: "grow" }, ClauseParameter> {
   return {
     name,
     position,
-    at: (path, excluded = () => [], optionalLast = false) => {
+    at: (path, excluded = () => [], optionalLast = false): Modifies<{ values: "any"; spines: "grow" }, PathType> => {
       let t: TypeTerm | null = type === undefined ? null : clauseWithoutTags(unwrapClauseAlias(records, type), excluded(0));
-      for (const [i, f] of path.entries()) {
+      for (let i = 0; i < path.length; i++) {
         if (t === null) break;
+        const f = path[i];
+        if (f === undefined) break;
         const out = excluded(i + 1);
         const field = clauseFieldType(records, t, f, 0, out.includes("undefined") || (optionalLast && i === path.length - 1));
         t = field === null ? null : clauseWithoutTags(unwrapClauseAlias(records, field), out);
@@ -402,11 +467,21 @@ export function clauseParameterWithRecords(records: NamedRecords | null, name: s
  * `records` to resolve record field paths and type aliases. */
 export function elaboratePreconditionWithRecords(records: NamedRecords | null, clauses: readonly string[],
     parameters: readonly { name: string; type: TypeTerm | undefined }[], receiver: boolean): Modifies<{ values: "any"; spines: "grow" }, IndexFact[] | string> {
-  const named = parameters.map(({ name, type }, i): ClauseParameter =>
-    ({ ...clauseParameterWithRecords(records, name, receiver ? i : i + 1, type), entry: receiver ? i : i + 1 }));
+  const named: ClauseParameter[] = [];
+  for (let i = 0; i < parameters.length; i++) {
+    const param = parameters[i];
+    if (!param) continue;
+    const pos = receiver ? i : i + 1;
+    const base = clauseParameterWithRecords(records, param.name, pos, param.type);
+    named.push({ name: base.name, position: base.position, at: base.at, entry: pos });
+  }
   const elaborated = elaborateRequires(clauses, named);
   if (elaborated.refused !== undefined) return `a precondition (\`@requires\`): ${elaborated.refused}`;
-  if (!receiver && elaborated.facts.some(f => indexFactPositions(f).includes(0)))
-    return "a precondition (`@requires`) names the receiver, which the function does not declare";
+  if (!receiver) {
+    for (const f of elaborated.facts) {
+      if (indexFactPositions(f).includes(0))
+        return "a precondition (`@requires`) names the receiver, which the function does not declare";
+    }
+  }
   return elaborated.facts;
 }

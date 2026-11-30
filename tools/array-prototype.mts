@@ -77,7 +77,7 @@ export type OverlayEntry = {
   /** A reviewed replacement signature: restrict implicit client hooks (e.g.
    * split on strings only), or correct explicit callback arguments (find
    * visits missing positions with undefined). The receiver is the prototype's. */
-  stated?: StatedSignature[];
+  stated?: readonly StatedSignature[];
   /** The effect the member's signatures state, where reviewed: the member,
    * called at them, runs no client code beyond callbacks whose own
    * signatures state the same effect, and writes no location the call did not
@@ -154,8 +154,8 @@ const stableForDensity = closedFootprints.filter((f) => f.spine !== "any");
  * callback within `ε`, the member is within `ε`, since besides the callback
  * it reads the receiver and allocates only its result. */
 const atEachFootprint = (signature: (effect: CallEffect, footprint: ClosedFootprint) =>
-    Modifies<{}, { params: TypeTerm[]; result: TypeTerm }>, fresh: boolean = false): EffectSignature[] =>
-  closedFootprints.map((footprint) => {
+    Modifies<{}, { params: TypeTerm[]; result: TypeTerm }>, fresh: boolean = false): StatedSignature[] =>
+  closedFootprints.map((footprint): StatedSignature => {
     const effect = footprintEffect(footprint);
     return { ...signature(effect, footprint), effect: footprintEffect(footprint, { fresh }) };
   });
@@ -1029,20 +1029,36 @@ export function splitSeparators(source: Node): string[] {
  * least one element (SOURCE-CONTRACTS.md, "a non-empty `split`"): ECMA-262's
  * `split` returns `[S]` where the separator does not occur, and `[]` only for
  * a limit whose `ToUint32` is 0 or an empty receiver at an empty separator. */
-const nonEmptySplit = (separators: readonly string[]): { params: TypeTerm[]; result: TypeTerm }[] => separators.length ? [{
-  params: [{ k: "union", span: at, parts: separators.map((text): TypeTerm => ({ k: "literal", name: "string", text, span: at })) }],
-  result: { k: "tuple", presence: "dense", readonly: false, optional: [], span: at,
-    required: [atomOf("string")], rest: atomOf("string") } }] : [];
+const nonEmptySplit = (separators: readonly string[]): StatedSignature[] => {
+  if (!separators.length) return [];
+  const parts: TypeTerm[] = [];
+  for (const text of separators) parts.push({ k: "literal", name: "string", text, span: at });
+  return [{
+    params: [{ k: "union", span: at, parts }],
+    result: { k: "tuple", presence: "dense", readonly: false, optional: [], span: at,
+      required: [atomOf("string")], rest: atomOf("string") } }];
+};
 
 export function primitivePrototype(checker: Checker, at: Node, library: OverlayLibrary,
     kind: PrimitiveKind, separators: readonly string[] = [],
     entries: readonly OverlayEntry[] = primitiveOverlay[kind]): TypeDefinition {
   // A string's own keys are its `length` and its indices: never the prototype's.
-  const owned = entries.find(e => kind === "string" && (e.name === "length" || /^\d/.test(e.name)));
-  if (owned) throw Error(`a string owns '${owned.name}'; String.prototype's does not answer for it`);
-  entries = entries.map(e => kind === "string" && e.name === "split" && e.stated
-    ? { ...e, stated: [...nonEmptySplit(separators), ...e.stated] } : e);
-  return prototype(checker, at, library, { identity: primitiveProtoIdentity(kind), binders: [], entries,
+  for (const e of entries) {
+    if (kind === "string" && (e.name === "length" || /^\d/.test(e.name)))
+      throw Error(`a string owns '${e.name}'; String.prototype's does not answer for it`);
+  }
+  const updated: OverlayEntry[] = [];
+  for (const e of entries) {
+    const existing = e.stated;
+    if (kind === "string" && e.name === "split" && existing !== undefined) {
+      const stated: StatedSignature[] = [...nonEmptySplit(separators), ...existing];
+      const next: OverlayEntry = { ...e, stated };
+      updated.push(next);
+    } else {
+      updated.push(e);
+    }
+  }
+  return prototype(checker, at, library, { identity: primitiveProtoIdentity(kind), binders: [], entries: updated,
     effect: emptyEffect, receiver: () => ({ k: "atom", name: kind, span: [0, 0] }) });
 }
 
@@ -1213,7 +1229,8 @@ export function mergeRefusal(checker: Checker, libraryFile: (file: ts.SourceFile
   // The overlay's reviewed signatures, read as one interface over the
   // library declaration's binders.
   const entries = reviewedEntries(parts[0]?.name.text ?? "");
-  const library = parts.find(isLibrary);
+  let library: ts.InterfaceDeclaration | undefined;
+  for (const part of parts) if (isLibrary(part)) { library = part; break; }
   const binderList = (library?.typeParameters ?? []).map(p => p.name.text).join(", ");
   const contracts = entries.length && library
     ? reviewed(`${binderList ? `<${binderList}>` : ""} {\n${entries.map(e => e.signature).join("\n")}\n}`,

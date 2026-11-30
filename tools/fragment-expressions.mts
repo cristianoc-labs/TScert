@@ -2342,9 +2342,11 @@ export function lambda(this: Gate,
     const clauses = closureRequiresTags(node);
     if (clauses.length && (isAsync || !node.parameters.every(plainParameter)))
       gate.fail(node, "a precondition (`@requires`) needs a synchronous closure with plain required parameters");
-    const requires = precondition(gate, clauses, node.parameters.map(p => ({
-      name: ts.isIdentifier(p.name) ? p.name.text : "", type: gate.closureParamType(p),
-    })), receiverParam !== null);
+    const reqParams: { name: string; type: TypeTerm | undefined }[] = [];
+    for (const p of node.parameters) {
+      reqParams.push({ name: ts.isIdentifier(p.name) ? p.name.text : "", type: gate.closureParamType(p) });
+    }
+    const requires = precondition(gate, clauses, reqParams, receiverParam !== null);
     if (typeof requires === "string") gate.fail(node, requires);
     const arrow = ts.isArrowFunction(node) ? gate.span(node.equalsGreaterThanToken) : null;
     const keyword = modifiers[0];

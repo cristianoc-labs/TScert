@@ -3256,6 +3256,62 @@ re-reads across effectful calls:
   `effectUsesReceiver`, `overlaidInterface`, `withoutBounds`,
   `settleDeclarations` verified).
 
+### Non-throwing elaboration, typed effect decoders, and explicit collection loops
+
+- **Zero-`try/catch` clause parsing and elaboration (`tools/bound-annotations.mts`,
+  `tools/named-record.mts`, `tools/fragment-statements.mts`):** `bound-annotations.mts`
+  parses `@requires`, `@ensures`, and `@invariant` clauses with a plain
+  `parseClause` function holding explicit `error: string | null` state,
+  `isGroupedDisjunction` lookahead, and a `Modifies<{}>` `getError()` reader
+  instead of a throwing `Parser` class. `elaborateRequires` reports refusals
+  through `refused: string | null` and `getRefused()`, uses typed
+  `linearTermText` and `indexFactText` serializers, uses mutable `Set`/`Map`
+  collections, and states `Modifies<{ values: "any"; spines: "grow" }>` on
+  its elaboration helpers (28/28 + `init` verified, 100% statements).
+  `named-record.mts` exposes non-throwing `tryAliasMeaning` and
+  `tryRecordShape` (24/24 + `init` verified, 100% statements), and
+  `fragment-statements.mts` calls `tryAliasMeaning` and `indexFactText`,
+  states `Modifies<{ values: "any"; spines: "grow" }>` on its invariant and
+  postcondition readers, and collects statement lists with `for..of` loops
+  (63/63 + `init` verified, 100% statements).
+- **Zero-assertion `CallEffect` decoding and typed local captures
+  (`tools/type-graph.mts`, `tools/diagnostic.mts`, `tools/fact-text.mts`,
+  `tools/intrinsics.mts`):** `type-graph.mts#decodeCallEffect` constructs
+  every `CallEffect` field through typed decoders without a closing `as`
+  assertion, binds property reads to locals before type guards, exports
+  `linearTermText` and `indexFactText`, and hoists `decodeLinearTermPairs`
+  and `decodeStepVarPairs` (99/99 + `init` verified, 100% statements).
+  `diagnostic.mts` adds competing `?: never` markers to `IndexFact`, iterates
+  linear terms directly in `indexFact`, and constructs `readDiagnostic`
+  variants as direct object literals with inline conditional spreads (23/23 +
+  `init` verified, 100% statements). `fact-text.mts` narrows `indexFact` with
+  `!== undefined` and hoists `boundText` branching on `b.base === null` and
+  signed `BigInt` comparisons (14/14 + `init` verified, 100% statements).
+  `intrinsics.mts` populates `definitions` via `for..of` loops and typed
+  object literals (11/11 + `init` verified, 100% statements).
+- **Explicit loops, typed hooks, and local property captures across overlay,
+  application, and declaration modules (`tools/array-prototype.mts`,
+  `tools/written-applications.mts`, `tools/fragment-expressions.mts`,
+  `tools/fragment-parse.mts`, `tools/declaration-graph.mts`):**
+  `array-prototype.mts` uses `readonly StatedSignature[]` on `OverlayEntry`,
+  `for..of` loops, and local capture of `e.stated` before spreading (10/10
+  verified, 11/11 units). `written-applications.mts` walks types via
+  `typeParts` and `for..of` loops, checks node shapes via `nameOf`/`childOf`/
+  `hasBody`, captures `form?.name`, uses `Set<Node>` in `Env`, and inlines
+  the `withoutMeaning` loop (21/21 + `init` verified, 100% statements).
+  `fragment-expressions.mts#lambda` collects parameter bindings with a
+  `for..of` loop (32/32 verified, 100% statements). `fragment-parse.mts`
+  verifies `writtenImport` with `for..of` loops, local `value.type` capture,
+  and inlined condition merging, and marks `refusedPlace`'s `before`
+  parameters `readonly`.
+  `declaration-graph.mts` states `Modifies<{ values: "any"; spines: "grow" }>`
+  on `DeclarationElaborationContext`'s `TermScope` hooks, binds typed hook
+  locals before `scopeOf`'s inline conditional spreads, wraps `withoutMeaning`'s
+  callback at arity 2, collects host/promise/heritage lists with `for..of`
+  loops, and pushes definitions through a typed `pushDefinition` helper
+  (`elaborateDeclaration`, `collect`, `collectFrom`, `collectInstances`,
+  `closeDeclarations`: 5/5 verified, 100% statements).
+
 ## Constructs avoided
 
 Constructs TScert's code once used, refused because sound support is not

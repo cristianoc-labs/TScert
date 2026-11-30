@@ -61,6 +61,7 @@
 // its result (`typeInvariants`, fragment-statements.mts).
 import * as ts from "typescript/unstable/ast";
 import type { BodyFact, BodyVariable, ElemTarget, GuardTag, IndexBound, IndexFact, IndexShift, LinearFact, LinearTerm } from "./declaration-types.mts";
+import { indexFactText, linearTermText } from "./type-graph.mts";
 
 /** What a path's type names: an array, whose `length` is its spine's length;
  * a typed array, whose `length` is its typed-array length (`view`); a string,
@@ -71,7 +72,7 @@ import type { BodyFact, BodyVariable, ElemTarget, GuardTag, IndexBound, IndexFac
 export type PathType = "array" | "view" | "string" | "int" | "other" | null;
 /** The tags a clause's guards exclude of a path's prefix of `depth` fields,
  * where the clause holds past them. */
-export type Excluded = (depth: number) => readonly GuardTag[];
+export type Excluded = (depth: number) => Modifies<{ values: "any"; spines: "grow" }, readonly GuardTag[]>;
 /** A parameter a clause may name: its name, its call position, and the type
  * a path of fields read from it has (`at`, the parameter's own at `[]`), each
  * prefix's type without the tags `excluded` names, an optional field read
@@ -80,7 +81,7 @@ export type Excluded = (depth: number) => readonly GuardTag[];
 /** A name a clause reads: its position, and, where the clause may read it in
  * the entry state (`old(…)`), the entry's position holding it. */
 export type ClauseParameter = { name: string; position: number; entry?: number;
-  at: (path: readonly string[], excluded?: Excluded, optionalLast?: boolean) => PathType };
+  at: (path: readonly string[], excluded?: Excluded, optionalLast?: boolean) => Modifies<{ values: "any"; spines: "grow" }, PathType> };
 
 /** The text of each `@requires` tag of the last JSDoc comment (`/** … *\/`)
  * in a declaration's leading trivia, with each line's leading `*` removed. */
@@ -271,266 +272,102 @@ type Atom = { k: "safeInteger"; of: string } | { k: "compare"; op: string; left:
 type Guard = { path: string; tag: GuardTag };
 type Clause = { guards: Guard[]; atoms: Atom[] };
 
-class ClauseError extends Error {}
-
-class Parser {
-  private at: number = 0;
-  private readonly ts: Token[];
-  private readonly indexExprs: Map<string, Linear>;
-  constructor(ts: Token[], indexExprs: Map<string, Linear> = new Map()) { this.ts = ts; this.indexExprs = indexExprs; }
-  private peek(): Token | undefined { return this.ts[this.at]; }
-  private take(): Token | undefined { return this.ts[this.at++]; }
-  private isOp(v: string): boolean { const t = this.peek(); return t !== undefined && t.k === "op" && t.v === v; }
-  private expect(v: string): void {
-    if (!this.isOp(v)) throw new ClauseError(`the clause expects ${v}`);
-    this.at++;
-  }
-  done(): boolean { return this.at === this.ts.length; }
-  /** A clause: its guards `p === null ||`, `p === undefined ||`, then a
-   * conjunction. */
-  clause(): Clause[] {
-    const guards: Guard[] = [];
-    for (;;) {
-      const saved = this.at;
-      const g = this.guard();
-      if (g === null) { this.at = saved; break; }
-      guards.push(g);
+function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
+    Modifies<{ values: "any"; spines: "grow" }, { clauses: Clause[]; error?: never } | { error: string; clauses?: never }> {
+  let at: number = 0;
+  let error: string | null = null;
+  const getError = (): Modifies<{}, string | null> => error;
+  const fail = (msg: string): Modifies<{ values: "any"; spines: "grow" }, null> => {
+    if (error === null) error = msg;
+    return null;
+  };
+  const peek = (): Modifies<{}, Token | undefined> => ts[at];
+  const take = (): Modifies<{ values: "any"; spines: "grow" }, Token | undefined> => ts[at++];
+  const isOp = (v: string): Modifies<{}, boolean> => { const t = peek(); return t !== undefined && t.k === "op" && t.v === v; };
+  const expect = (v: string): Modifies<{ values: "any"; spines: "grow" }, boolean> => {
+    if (!isOp(v)) { fail(`the clause expects ${v}`); return false; }
+    at++;
+    return true;
+  };
+  const done = (): Modifies<{}, boolean> => at === ts.length;
+  const isGroupedDisjunction = (): Modifies<{}, boolean> => {
+    if (!isOp("(")) return false;
+    let depth = 0;
+    for (let i = at; i < ts.length; i++) {
+      const tok = ts[i];
+      if (!tok) break;
+      if (tok.k === "op" && tok.v === "(") { depth++; continue; }
+      if (tok.k === "op" && tok.v === ")") { depth--; if (depth === 0) return false; continue; }
+      if (tok.k === "op" && (tok.v === "&&" || tok.v === "||" || tok.v === "!" ||
+          tok.v === "<" || tok.v === "<=" || tok.v === ">" || tok.v === ">=" ||
+          tok.v === "===" || tok.v === "!==")) return true;
+      if (tok.k === "name" && (tok.v === "forall" || tok.v === "safeInteger")) return true;
     }
-    const alternatives = this.disjunction();
-    if (!this.done()) throw new ClauseError("unexpected token after the clause");
-    return alternatives.map(atoms => ({ guards, atoms }));
-  }
-  private disjunction(): Atom[][] {
-    let out = this.booleanConjunction();
-    while (this.isOp("||")) { this.at++; out = [...out, ...this.booleanConjunction()]; }
-    if (out.length > 64) throw new ClauseError("the clause has more than 64 alternatives");
-    return out;
-  }
-  private booleanConjunction(): Atom[][] {
-    let out = this.booleanPrimary();
-    while (this.isOp("&&")) {
-      this.at++;
-      const right = this.booleanPrimary();
-      if (out.length * right.length > 64) throw new ClauseError("the clause has more than 64 alternatives");
-      out = out.flatMap(a => right.map(b => [...a, ...b]));
-    }
-    return out;
-  }
-  private booleanPrimary(): Atom[][] {
-    if (this.isOp("!")) {
-      this.at++;
-      const body = this.booleanPrimary();
-      let out: Atom[][] = [[]];
-      for (const conjunction of body) {
-        const negated = conjunction.flatMap((a): Atom[] => {
-          if (a.k === "elemTag") return [{ ...a, negated: !a.negated }];
-          if (a.k !== "compare") throw new ClauseError("negation requires linear comparisons");
-          if (a.op === "===") return [{ ...a, op: "<" }, { ...a, op: ">" }];
-          const op = a.op === "<" ? ">=" : a.op === "<=" ? ">" : a.op === ">" ? "<="
-            : a.op === ">=" ? "<" : a.op === "!==" ? "===" : undefined;
-          if (op === undefined) throw new ClauseError("unsupported negated comparison");
-          return [{ ...a, op }];
-        });
-        if (out.length * negated.length > 64) throw new ClauseError("the clause has more than 64 alternatives");
-        out = out.flatMap(a => negated.map(b => [...a, b]));
-      }
-      return out;
-    }
-    const saved = this.at;
-    try { return [[this.atom()]]; }
-    catch (e) {
-      if (!(e instanceof ClauseError)) throw e;
-      this.at = saved;
-      if (!this.isOp("(")) throw e;
-      this.at++;
-      const out = this.disjunction();
-      this.expect(")");
-      return out;
-    }
-  }
-  private guard(): Guard | null {
-    const x = this.peek();
-    if (!x || x.k !== "name" || x.v === "safeInteger") return null;
-    const path = this.variable();
-    const eq = this.isOp("===");
-    const ne = !eq && this.isOp("!==");
-    if (!eq && !ne) return null;
-    this.at++;
-    const v = this.take();
-    if (!v || v.k !== "name") return null;
-    const val = v.v;
-    if (val !== "null" && val !== "undefined" && val !== "true" && val !== "false") return null;
-    if (!this.isOp("||")) return null;
-    this.at++;
-    const tag: GuardTag = eq ? val
-      : val === "null" ? "notNull" : val === "undefined" ? "notUndefined" : val === "true" ? "notTrue" : "notFalse";
-    return { path, tag };
-  }
-  private elemGuard(): Guard | null {
-    const x = this.peek();
-    if (!x || x.k !== "name" || x.v === "safeInteger") return null;
-    const path = this.element(this.variable());
-    if (!path.includes("[")) return null;
-    if (!this.isOp("===")) return null;
-    this.at++;
-    const v = this.take();
-    if (!v || v.k !== "name") return null;
-    const val = v.v;
-    if (val !== "null" && val !== "undefined" && val !== "true" && val !== "false") return null;
-    if (!this.isOp("||")) return null;
-    this.at++;
-    return { path, tag: val };
-  }
-  private atom(): Atom {
-    const t = this.peek();
-    // `forall [lo <=] i [< hi of | in] p: C`: the rest of the clause is its body.
-    if (t && t.k === "name" && t.v === "forall") {
-      this.at++;
-      let start: BoundExpr | null = null;
-      let binder: string;
-      const first = this.peek();
-      const next = this.ts[this.at + 1];
-      if (first && first.k === "name" && ((next?.k === "name" && next.v === "in") || (next?.k === "op" && next.v === "<"))) {
-        this.at++;
-        binder = first.v;
-      } else {
-        start = this.boundExpr();
-        this.expect("<=");
-        const b = this.take();
-        if (!b || b.k !== "name") throw new ClauseError("`forall` names its index after `<=`");
-        binder = b.v;
-      }
-      const stop = this.isOp("<") ? (this.at++, this.boundExpr()) : null;
-      const word = this.take();
-      if (!word || word.k !== "name" || word.v !== (stop === null ? "in" : "of"))
-        throw new ClauseError("`forall` expects `in P` or `< bound of P`");
-      const array = this.variable();
-      this.expect(":");
-      const elemGuards: Guard[] = [];
-      for (;;) {
-        const saved = this.at;
-        const g = this.elemGuard();
-        if (g === null) { this.at = saved; break; }
-        elemGuards.push(g);
-      }
-      const body = this.disjunction();
-      if (body.some(bs => bs.some(a => a.k === "forall"))) throw new ClauseError("a `forall` body states no `forall`");
-      return { k: "forall", binder, array, start, stop, elemGuards, body };
-    }
-    if (t && t.k === "name" && t.v === "safeInteger") {
-      this.at++;
-      this.expect("(");
-      const x = this.peek();
-      if (!x || x.k !== "name") throw new ClauseError("`safeInteger` takes a parameter's path");
-      const of = this.element(this.variable());
-      this.expect(")");
-      return { k: "safeInteger", of };
-    }
-    // `p !== q` of two array paths (ARITHMETIC.md, "Spine separation"), or
-    // `p[q] === tag` / `p[q] !== tag` on an indexed array element.
-    if (t && t.k === "name") {
-      const saved = this.at;
-      const left = this.element(this.variable());
-      if (this.isOp("!==")) {
-        this.at++;
-        const r = this.peek();
-        if (left.includes("[")) {
-          if (r && r.k === "name" && (r.v === "null" || r.v === "undefined" || r.v === "true" || r.v === "false")) {
-            this.at++;
-            return { k: "elemTag", elem: left, tag: r.v, negated: true };
-          }
-        } else if (r && r.k === "name") {
-          const right = this.variable();
-          if (!this.isOp("+") && !this.isOp("-") && !this.isOp("[") && !this.isOp("&"))
-            return { k: "distinct", left, right };
-        }
-      } else if (left.includes("[") && this.isOp("===")) {
-        this.at++;
-        const r = this.peek();
-        if (r && r.k === "name" && (r.v === "null" || r.v === "undefined" || r.v === "true" || r.v === "false")) {
-          this.at++;
-          return { k: "elemTag", elem: left, tag: r.v, negated: false };
-        }
-      }
-      this.at = saved;
-    }
-    const left = this.sum();
-    const op = this.take();
-    if (!op || op.k !== "op" || !["<", "<=", ">", ">=", "===", "!=="].includes(op.v))
-      throw new ClauseError("an atom compares two terms with <, <=, >, >=, === or !==");
-    const right = this.sum();
-    return { k: "compare", op: op.v, left, right };
-  }
-  private sum(): Linear {
-    let e = this.product();
-    while (this.isOp("+") || this.isOp("-")) {
-      const sign = this.isOp("+") ? 1 : -1;
-      this.at++;
-      e = computed(add(e, this.product(), sign));
-    }
-    return e;
-  }
+    return false;
+  };
   /** A path: a parameter and the field names read from it, `.`-separated. */
-  private variable(): string {
-    const x = this.take();
-    if (!x || x.k !== "name") throw new ClauseError("a product is an integer literal times a parameter's path");
+  const variable = (): Modifies<{ values: "any"; spines: "grow" }, string | null> => {
+    const x = take();
+    if (!x || x.k !== "name") return fail("a product is an integer literal times a parameter's path");
     const names = [x.v];
-    while (this.isOp(".")) {
-      this.at++;
-      const f = this.take();
-      if (!f || f.k !== "name") throw new ClauseError("a path reads named fields");
+    while (isOp(".")) {
+      at++;
+      const f = take();
+      if (!f || f.k !== "name") return fail("a path reads named fields");
       names.push(f.v);
     }
     return names.join(".");
-  }
+  };
+  /** A prefix clause's base term: a path, or `old(p)`, the path read in the
+   * entry state. */
+  const stop = (): Modifies<{ values: "any"; spines: "grow" }, string | null> => {
+    const t = peek();
+    if (t?.k === "name" && t.v === "old" && ts[at + 1]?.k === "op" && ts[at + 1]?.v === "(") {
+      at += 2;
+      const inner = variable();
+      if (inner === null || !expect(")")) return null;
+      return `old(${inner})`;
+    }
+    return variable();
+  };
   /** An affine interval bound: an integer literal `c` or `-c`, or a path /
    * `old(p)` optionally shifted by `+ c` or `- c`. */
-  private boundExpr(): BoundExpr {
-    const t = this.peek();
-    if (!t) throw new ClauseError("the clause ends inside a `forall` bound");
-    if (this.isOp("-")) {
-      this.at++;
-      const n = this.take();
-      if (!n || n.k !== "num") throw new ClauseError("a `forall` bound after `-` expects an integer literal");
+  const boundExpr = (): Modifies<{ values: "any"; spines: "grow" }, BoundExpr | null> => {
+    const t = peek();
+    if (!t) return fail("the clause ends inside a `forall` bound");
+    if (isOp("-")) {
+      at++;
+      const n = take();
+      if (!n || n.k !== "num") return fail("a `forall` bound after `-` expects an integer literal");
       return { base: null, offset: -n.v };
     }
     if (t.k === "num") {
-      this.at++;
+      at++;
       return { base: null, offset: t.v };
     }
-    const base = this.stop();
+    const base = stop();
+    if (base === null) return null;
     let offset = 0;
-    if (this.isOp("+") || this.isOp("-")) {
-      const sign = this.isOp("+") ? 1 : -1;
-      this.at++;
-      const n = this.take();
-      if (!n || n.k !== "num") throw new ClauseError("a `forall` bound offset expects an integer literal");
+    if (isOp("+") || isOp("-")) {
+      const sign = isOp("+") ? 1 : -1;
+      at++;
+      const n = take();
+      if (!n || n.k !== "num") return fail("a `forall` bound offset expects an integer literal");
       offset = sign * n.v;
     }
     return { base, offset };
-  }
-  /** A prefix clause's base term: a path, or `old(p)`, the path read in the
-   * entry state. */
-  private stop(): string {
-    const t = this.peek();
-    if (t?.k === "name" && t.v === "old" && this.ts[this.at + 1]?.k === "op" && this.ts[this.at + 1]?.v === "(") {
-      this.at += 2;
-      const inner = this.variable();
-      this.expect(")");
-      return `old(${inner})`;
-    }
-    return this.variable();
-  }
+  };
   /** A path, or the element `p[expr]` a path's array holds at an index path or an affine `forall` index. */
-  private element(path: string): string {
-    if (!this.isOp("[")) return path;
-    this.at++;
-    const idx = this.sum();
-    this.expect("]");
+  const element = (path: string): Modifies<{ values: "any"; spines: "grow" }, string | null> => {
+    if (!isOp("[")) return path;
+    at++;
+    const idx = sum();
+    if (idx === null || !expect("]")) return null;
     for (const k of idx.terms.keys()) {
-      if (k.includes("[")) throw new ClauseError("an array index expression cannot contain another index");
+      if (k.includes("[")) return fail("an array index expression cannot contain another index");
     }
-    const entries = [...idx.terms].filter(([, c]) => c !== 0);
+    const entries: [string, number][] = [];
+    for (const [k, c] of idx.terms) if (c !== 0) entries.push([k, c]);
     const only = entries.length === 1 ? entries[0] : undefined;
     let inside: string;
     if (only !== undefined && only[1] === 1 && idx.constant === 0) {
@@ -545,72 +382,306 @@ class Parser {
       if (idx.constant !== 0 || parts.length === 0) parts.push(String(idx.constant));
       inside = parts.join("+");
     }
-    this.indexExprs.set(inside, idx);
+    indexExprs.set(inside, idx);
     let out = `${path}[${inside}]`;
-    while (this.isOp(".")) {
-      this.at++;
-      const f = this.take();
-      if (!f || f.k !== "name") throw new ClauseError("an element path reads named fields");
+    while (isOp(".")) {
+      at++;
+      const f = take();
+      if (!f || f.k !== "name") return fail("an element path reads named fields");
       out += `.${f.v}`;
     }
     return out;
-  }
-  private product(): Linear {
-    if (this.isOp("-")) { this.at++; return scale(this.product(), -1); }
-    if (this.isOp("(")) {
-      this.at++;
-      const e = this.sum();
-      if (this.isOp("&")) {
-        this.at++;
-        const m = this.take();
+  };
+  const product = (): Modifies<{ values: "any"; spines: "grow" }, Linear | null> => {
+    if (isOp("-")) {
+      at++;
+      const p = product();
+      return p === null ? null : scale(p, -1);
+    }
+    if (isOp("(")) {
+      at++;
+      const e = sum();
+      if (e === null) return null;
+      if (isOp("&")) {
+        at++;
+        const m = take();
         if (!m || m.k !== "num" || !Number.isInteger(m.v) || m.v < 0 || m.v >= 0x80000000)
-          throw new ClauseError("a bitmask is a nonnegative 31-bit integer literal");
-        this.expect(")");
+          return fail("a bitmask is a nonnegative 31-bit integer literal");
+        if (!expect(")")) return null;
         const entries = [...e.terms];
         const first = entries[0];
         if (e.constant !== 0 || entries.length !== 1 || first === undefined || first[1] !== 1)
-          throw new ClauseError("`&` applies to a single term");
-        if (first[0].includes("&")) throw new ClauseError("nested bitmasks are not supported");
+          return fail("`&` applies to a single term");
+        if (first[0].includes("&")) return fail("nested bitmasks are not supported");
         return { terms: new Map([[`${first[0]}&${m.v}`, 1]]), constant: 0, steps: [] };
       }
-      this.expect(")");
+      if (!expect(")")) return null;
       return e;
     }
-    const t = this.peek();
-    if (!t) throw new ClauseError("the clause ends inside a term");
+    const t = peek();
+    if (!t) return fail("the clause ends inside a term");
     if (t.k === "num") {
-      this.at++;
-      if (this.isOp("*")) {
-        this.at++;
-        return computed({ terms: new Map([[this.element(this.variable()), t.v]]), constant: 0, steps: [] });
+      at++;
+      if (isOp("*")) {
+        at++;
+        const v = variable();
+        if (v === null) return null;
+        const el = element(v);
+        if (el === null) return null;
+        return computed({ terms: new Map([[el, t.v]]), constant: 0, steps: [] });
       }
       return { terms: new Map(), constant: t.v, steps: [] };
     }
     // `old(p)`: the term `p` in the entry state (ARITHMETIC.md, "Two-state
     // postconditions"), a path or its length.
-    if (t.k === "name" && t.v === "old" && this.ts[this.at + 1]?.k === "op" && this.ts[this.at + 1]?.v === "(") {
-      this.at += 2;
-      const inner = this.variable();
-      this.expect(")");
+    if (t.k === "name" && t.v === "old" && ts[at + 1]?.k === "op" && ts[at + 1]?.v === "(") {
+      at += 2;
+      const inner = variable();
+      if (inner === null || !expect(")")) return null;
       return { terms: new Map([[`old(${inner})`, 1]]), constant: 0, steps: [] };
     }
-    if (t.k === "name") return { terms: new Map([[this.element(this.variable()), 1]]), constant: 0, steps: [] };
-    throw new ClauseError(`the clause has ${t.v} where a term is expected`);
+    if (t.k === "name") {
+      const v = variable();
+      if (v === null) return null;
+      const el = element(v);
+      if (el === null) return null;
+      return { terms: new Map([[el, 1]]), constant: 0, steps: [] };
+    }
+    return fail(`the clause has ${t.v} where a term is expected`);
+  };
+  const sum = (): Modifies<{ values: "any"; spines: "grow" }, Linear | null> => {
+    let e = product();
+    if (e === null) return null;
+    while (isOp("+") || isOp("-")) {
+      const sign = isOp("+") ? 1 : -1;
+      at++;
+      const p = product();
+      if (p === null) return null;
+      e = computed(add(e, p, sign));
+    }
+    return e;
+  };
+  const guard = (): Modifies<{ values: "any"; spines: "grow" }, Guard | null> => {
+    const x = peek();
+    if (!x || x.k !== "name" || x.v === "safeInteger") return null;
+    const path = variable();
+    if (path === null) return null;
+    const eq = isOp("===");
+    const ne = !eq && isOp("!==");
+    if (!eq && !ne) return null;
+    at++;
+    const v = take();
+    if (!v || v.k !== "name") return null;
+    const val = v.v;
+    if (val !== "null" && val !== "undefined" && val !== "true" && val !== "false") return null;
+    if (!isOp("||")) return null;
+    at++;
+    const tag: GuardTag = eq ? val
+      : val === "null" ? "notNull" : val === "undefined" ? "notUndefined" : val === "true" ? "notTrue" : "notFalse";
+    return { path, tag };
+  };
+  const elemGuard = (): Modifies<{ values: "any"; spines: "grow" }, Guard | null> => {
+    const x = peek();
+    if (!x || x.k !== "name" || x.v === "safeInteger") return null;
+    const base = variable();
+    if (base === null) return null;
+    const path = element(base);
+    if (path === null) return null;
+    if (!path.includes("[")) return null;
+    if (!isOp("===")) return null;
+    at++;
+    const v = take();
+    if (!v || v.k !== "name") return null;
+    const val = v.v;
+    if (val !== "null" && val !== "undefined" && val !== "true" && val !== "false") return null;
+    if (!isOp("||")) return null;
+    at++;
+    return { path, tag: val };
+  };
+  const atom = (): Modifies<{ values: "any"; spines: "grow" }, Atom | null> => {
+    const t = peek();
+    // `forall [lo <=] i [< hi of | in] p: C`: the rest of the clause is its body.
+    if (t && t.k === "name" && t.v === "forall") {
+      at++;
+      let start: BoundExpr | null = null;
+      let binder: string;
+      const first = peek();
+      const next = ts[at + 1];
+      if (first && first.k === "name" && ((next?.k === "name" && next.v === "in") || (next?.k === "op" && next.v === "<"))) {
+        at++;
+        binder = first.v;
+      } else {
+        start = boundExpr();
+        if (start === null || !expect("<=")) return null;
+        const b = take();
+        if (!b || b.k !== "name") return fail("`forall` names its index after `<=`");
+        binder = b.v;
+      }
+      let stopBound: BoundExpr | null = null;
+      if (isOp("<")) {
+        at++;
+        stopBound = boundExpr();
+        if (stopBound === null) return null;
+      }
+      const word = take();
+      if (!word || word.k !== "name" || word.v !== (stopBound === null ? "in" : "of"))
+        return fail("`forall` expects `in P` or `< bound of P`");
+      const array = variable();
+      if (array === null || !expect(":")) return null;
+      const elemGuards: Guard[] = [];
+      for (;;) {
+        const saved = at;
+        const g = elemGuard();
+        if (getError() !== null) return null;
+        if (g === null) { at = saved; break; }
+        elemGuards.push(g);
+      }
+      const body = disjunction();
+      if (body === null) return null;
+      for (const bs of body) for (const a of bs) if (a.k === "forall") return fail("a `forall` body states no `forall`");
+      return { k: "forall", binder, array, start, stop: stopBound, elemGuards, body };
+    }
+    if (t && t.k === "name" && t.v === "safeInteger") {
+      at++;
+      if (!expect("(")) return null;
+      const x = peek();
+      if (!x || x.k !== "name") return fail("`safeInteger` takes a parameter's path");
+      const v = variable();
+      if (v === null) return null;
+      const of = element(v);
+      if (of === null || !expect(")")) return null;
+      return { k: "safeInteger", of };
+    }
+    // `p !== q` of two array paths (ARITHMETIC.md, "Spine separation"), or
+    // `p[q] === tag` / `p[q] !== tag` on an indexed array element.
+    if (t && t.k === "name") {
+      const saved = at;
+      const v = variable();
+      if (v === null) return null;
+      const left = element(v);
+      if (left === null) return null;
+      if (isOp("!==")) {
+        at++;
+        const r = peek();
+        if (left.includes("[")) {
+          if (r && r.k === "name" && (r.v === "null" || r.v === "undefined" || r.v === "true" || r.v === "false")) {
+            at++;
+            return { k: "elemTag", elem: left, tag: r.v, negated: true };
+          }
+        } else if (r && r.k === "name") {
+          const right = variable();
+          if (right === null) return null;
+          if (!isOp("+") && !isOp("-") && !isOp("[") && !isOp("&"))
+            return { k: "distinct", left, right };
+        }
+      } else if (left.includes("[") && isOp("===")) {
+        at++;
+        const r = peek();
+        if (r && r.k === "name" && (r.v === "null" || r.v === "undefined" || r.v === "true" || r.v === "false")) {
+          at++;
+          return { k: "elemTag", elem: left, tag: r.v, negated: false };
+        }
+      }
+      at = saved;
+    }
+    const left = sum();
+    if (left === null) return null;
+    const op = take();
+    if (!op || op.k !== "op" || !["<", "<=", ">", ">=", "===", "!=="].includes(op.v))
+      return fail("an atom compares two terms with <, <=, >, >=, === or !==");
+    const right = sum();
+    if (right === null) return null;
+    return { k: "compare", op: op.v, left, right };
+  };
+  const booleanPrimary = (): Modifies<{ values: "any"; spines: "grow" }, Atom[][] | null> => {
+    if (isOp("!")) {
+      at++;
+      const body = booleanPrimary();
+      if (body === null) return null;
+      let out: Atom[][] = [[]];
+      for (const conjunction of body) {
+        const negated: Atom[] = [];
+        for (const a of conjunction) {
+          if (a.k === "elemTag") { negated.push({ ...a, negated: !a.negated }); continue; }
+          if (a.k !== "compare") return fail("negation requires linear comparisons");
+          if (a.op === "===") { negated.push({ ...a, op: "<" }, { ...a, op: ">" }); continue; }
+          const op = a.op === "<" ? ">=" : a.op === "<=" ? ">" : a.op === ">" ? "<="
+            : a.op === ">=" ? "<" : a.op === "!==" ? "===" : undefined;
+          if (op === undefined) return fail("unsupported negated comparison");
+          negated.push({ ...a, op });
+        }
+        if (out.length * negated.length > 64) return fail("the clause has more than 64 alternatives");
+        const next: Atom[][] = [];
+        for (const a of out) for (const b of negated) next.push([...a, b]);
+        out = next;
+      }
+      return out;
+    }
+    if (isGroupedDisjunction()) {
+      at++;
+      const out = disjunction();
+      if (out === null || !expect(")")) return null;
+      return out;
+    }
+    const a = atom();
+    return a === null ? null : [[a]];
+  };
+  const booleanConjunction = (): Modifies<{ values: "any"; spines: "grow" }, Atom[][] | null> => {
+    let out = booleanPrimary();
+    if (out === null) return null;
+    while (isOp("&&")) {
+      at++;
+      const right = booleanPrimary();
+      if (right === null) return null;
+      if (out.length * right.length > 64) return fail("the clause has more than 64 alternatives");
+      const next: Atom[][] = [];
+      for (const a of out) for (const b of right) next.push([...a, ...b]);
+      out = next;
+    }
+    return out;
+  };
+  const disjunction = (): Modifies<{ values: "any"; spines: "grow" }, Atom[][] | null> => {
+    let out = booleanConjunction();
+    if (out === null) return null;
+    while (isOp("||")) {
+      at++;
+      const more = booleanConjunction();
+      if (more === null) return null;
+      out = [...out, ...more];
+    }
+    if (out.length > 64) return fail("the clause has more than 64 alternatives");
+    return out;
+  };
+  const guards: Guard[] = [];
+  for (;;) {
+    const saved = at;
+    const g = guard();
+    const err = getError();
+    if (err !== null) return { error: err };
+    if (g === null) { at = saved; break; }
+    guards.push(g);
   }
+  const alternatives = disjunction();
+  if (alternatives === null) return { error: getError() ?? "invalid clause" };
+  if (!done()) return { error: "unexpected token after the clause" };
+  const clauses: Clause[] = [];
+  for (const atoms of alternatives) clauses.push({ guards, atoms });
+  return { clauses };
 }
 
-function add(a: Linear, b: Linear, sign: number): Linear {
+function add(a: Linear, b: Linear, sign: number): Modifies<{ values: "any"; spines: "grow" }, Linear> {
   const terms = new Map(a.terms);
   for (const [x, c] of b.terms) terms.set(x, (terms.get(x) ?? 0) + sign * c);
   return { terms, constant: a.constant + sign * b.constant, steps: [...a.steps, ...b.steps] };
 }
 /** `-e`, which JavaScript computes exactly. */
-function scale(a: Linear, k: number): Linear {
-  return { terms: new Map([...a.terms].map(([x, c]): [string, number] => [x, k * c])), constant: k * a.constant,
-    steps: a.steps };
+function scale(a: Linear, k: number): Modifies<{ values: "any"; spines: "grow" }, Linear> {
+  const terms = new Map<string, number>();
+  for (const [x, c] of a.terms) terms.set(x, k * c);
+  return { terms, constant: k * a.constant, steps: a.steps };
 }
 /** A subexpression JavaScript computes, recorded among its steps. */
-function computed(e: Linear): Linear {
+function computed(e: Linear): Modifies<{ values: "any"; spines: "grow" }, Linear> {
   return { ...e, steps: [...e.steps, { terms: e.terms, constant: e.constant, steps: [] }] };
 }
 
@@ -645,12 +716,11 @@ function isBodyClauseOnly(f: BodyFact): Modifies<{ values: "any"; spines: "grow"
   return f.guarded !== undefined || f.bodyEither !== undefined;
 }
 
-function splitMask(key: string): Modifies<{ values: "any"; spines: "grow" }, { base: string; mask: number | null }> {
+function splitMask(key: string): Modifies<{ values: "any"; spines: "grow" }, { base: string; mask: number | null } | null> {
   const amp = key.indexOf("&");
   if (amp < 0) return { base: key, mask: null };
   const mask = Number(key.slice(amp + 1));
-  if (!Number.isInteger(mask) || mask < 0 || mask >= 0x80000000)
-    throw new ClauseError("a bitmask is a nonnegative 31-bit integer literal");
+  if (!Number.isInteger(mask) || mask < 0 || mask >= 0x80000000) return null;
   return { base: key.slice(0, amp), mask };
 }
 
@@ -822,379 +892,460 @@ export function loopBindings(loop: ts.Node, names: readonly string[]): Modifies<
  * assumptions permit safe-integer value terms in postconditions; their facts
  * are not part of the result, whose facts the return obligation proves. */
 export function elaborateRequires(clauses: readonly string[], params: readonly ClauseParameter[], assumptions: readonly string[] = []):
-    { facts: IndexFact[]; refused?: never } | { refused: string; facts?: never } {
-  try {
-    const indexExprs = new Map<string, Linear>();
-    const parsed: Clause[][] = [];
-    for (const text of clauses) {
-      const ts = tokens(text);
-      if (typeof ts === "string") throw new ClauseError(ts);
-      parsed.push(new Parser(ts, indexExprs).clause());
+    Modifies<{ values: "any"; spines: "grow" }, { facts: IndexFact[]; refused?: never } | { refused: string; facts?: never }> {
+  let refused: string | null = null;
+  const getRefused = (): Modifies<{}, string | null> => refused;
+  const fail = (msg: string): Modifies<{ values: "any"; spines: "grow" }, null> => {
+    if (refused === null) refused = msg;
+    return null;
+  };
+  const indexExprs = new Map<string, Linear>();
+  const parsed: Clause[][] = [];
+  for (const text of clauses) {
+    const ts = tokens(text);
+    if (typeof ts === "string") return { refused: ts };
+    const parsedClause = parseClause(ts, indexExprs);
+    if (parsedClause.error !== undefined) return { refused: parsedClause.error };
+    parsed.push(parsedClause.clauses);
+  }
+  let hasUndefinedGuard = false;
+  for (const cs of parsed)
+    for (const c of cs)
+      for (const g of c.guards)
+        if (g.tag === "undefined" || g.tag === "notUndefined") hasUndefinedGuard = true;
+  if (hasUndefinedGuard && params.some(q => q.name === "undefined"))
+    return { refused: "the clause's `undefined` is shadowed by a parameter" };
+  const param = (name: string): Modifies<{ values: "any"; spines: "grow" }, ClauseParameter | null> => {
+    const p = params.find(q => q.name === name);
+    if (!p) return fail(`the clause names ${name}, which is no parameter of the declaration`);
+    return p;
+  };
+  const parseElemKey = (key: string): Modifies<{ values: "any"; spines: "grow" }, { elem: string; array: string; index: string; tail: string[] } | null> => {
+    const open = key.indexOf("[");
+    if (open < 0) return null;
+    const close = key.indexOf("]", open + 1);
+    if (close < 0) return fail(`invalid indexed element ${key}`);
+    const array = key.slice(0, open);
+    const index = key.slice(open + 1, close);
+    const idxLin = indexExprs.get(index);
+    if (idxLin !== undefined) {
+      const entries = [...idxLin.terms].filter(([, c]) => c !== 0);
+      const only = entries.length === 1 ? entries[0] : undefined;
+      if (only === undefined || only[1] !== 1 || idxLin.constant !== 0)
+        return fail(`element offset ${key} is only permitted inside \`forall\``);
+    } else if (index.includes("+") || index.includes("-") || index.includes("*")) {
+      return fail(`element offset ${key} is only permitted inside \`forall\``);
     }
-    let hasUndefinedGuard = false;
-    for (const cs of parsed)
-      for (const c of cs)
-        for (const g of c.guards)
-          if (g.tag === "undefined" || g.tag === "notUndefined") hasUndefinedGuard = true;
-    if (hasUndefinedGuard && params.some(q => q.name === "undefined"))
-      throw new ClauseError("the clause's `undefined` is shadowed by a parameter");
-    const param = (name: string): ClauseParameter => {
-      const p = params.find(q => q.name === name);
-      if (!p) throw new ClauseError(`the clause names ${name}, which is no parameter of the declaration`);
-      return p;
-    };
-    const parseElemKey = (key: string): { elem: string; array: string; index: string; tail: string[] } | null => {
-      const open = key.indexOf("[");
-      if (open < 0) return null;
-      const close = key.indexOf("]", open + 1);
-      if (close < 0) throw new ClauseError(`invalid indexed element ${key}`);
-      const array = key.slice(0, open);
-      const index = key.slice(open + 1, close);
-      const idxLin = indexExprs.get(index);
-      if (idxLin !== undefined) {
-        const entries = [...idxLin.terms].filter(([, c]) => c !== 0);
-        const only = entries.length === 1 ? entries[0] : undefined;
-        if (only === undefined || only[1] !== 1 || idxLin.constant !== 0)
-          throw new ClauseError(`element offset ${key} is only permitted inside \`forall\``);
-      } else if (index.includes("+") || index.includes("-") || index.includes("*")) {
-        throw new ClauseError(`element offset ${key} is only permitted inside \`forall\``);
-      }
-      const rest = key.slice(close + 1);
-      if (rest !== "" && !rest.startsWith(".")) throw new ClauseError(`invalid indexed element path ${key}`);
-      const tail: string[] = rest === "" ? [] : rest.slice(1).split(".");
-      return { elem: key.slice(0, close + 1), array, index, tail };
-    };
-    const atomsMentionElem = (atoms: readonly Atom[], elem: string): boolean => atoms.some(a => {
-      if (a.k === "safeInteger") return a.of === elem || a.of.startsWith(`${elem}.`);
-      if (a.k === "elemTag") return a.elem === elem;
-      if (a.k === "compare") {
-        const has = (e: Linear): boolean => [...e.terms.keys()].some(k => k === elem || k.startsWith(`${elem}.`)) ||
-          e.steps.some(has);
-        return has(a.left) || has(a.right);
-      }
-      return false;
+    const rest = key.slice(close + 1);
+    if (rest !== "" && !rest.startsWith(".")) return fail(`invalid indexed element path ${key}`);
+    const tail: string[] = rest === "" ? [] : rest.slice(1).split(".");
+    return { elem: key.slice(0, close + 1), array, index, tail };
+  };
+  const atomsMentionElem = (atoms: readonly Atom[], elem: string): boolean => atoms.some(a => {
+    if (a.k === "safeInteger") return a.of === elem || a.of.startsWith(`${elem}.`);
+    if (a.k === "elemTag") return a.elem === elem;
+    if (a.k === "compare") {
+      const has = (e: Linear): boolean => [...e.terms.keys()].some(k => k === elem || k.startsWith(`${elem}.`)) ||
+        e.steps.some(has);
+      return has(a.left) || has(a.right);
+    }
+    return false;
+  });
+  /** The tags the guards before the `i`-th exclude of the prefix of
+   * `depth` fields of the parameter `x`'s path. */
+  const excludedBy = (guards: readonly Guard[], i: number, x: string): Excluded => (depth) =>
+    guards.slice(0, i).flatMap(g => {
+      const [y = "", ...fields] = g.path.split(".");
+      return y === x && fields.length === depth ? [g.tag] : [];
     });
-    /** The tags the guards before the `i`-th exclude of the prefix of
-     * `depth` fields of the parameter `x`'s path. */
-    const excludedBy = (guards: readonly Guard[], i: number, x: string): Excluded => (depth) =>
-      guards.slice(0, i).flatMap(g => {
-        const [y = "", ...fields] = g.path.split(".");
-        return y === x && fields.length === depth ? [g.tag] : [];
-      });
-    /** The parameter and fields a path names, each field resolved past
-     * the guards before the `i`-th. */
-    const pathAt = (guards: readonly Guard[], i: number, key: string, optionalLast = false): { p: ClauseParameter; path: string[] } => {
-      const [x = "", ...fields] = key.split(".");
-      const p = param(x);
-      if (fields.length > 0 && p.at(fields, excludedBy(guards, i, x), optionalLast) === null)
-        throw new ClauseError(`the path ${key} reads a field no record type of ${x} declares as a required data field`);
-      return { p, path: fields };
+  /** The parameter and fields a path names, each field resolved past
+   * the guards before the `i`-th. */
+  const pathAt = (guards: readonly Guard[], i: number, key: string, optionalLast = false): Modifies<{ values: "any"; spines: "grow" }, { p: ClauseParameter; path: string[] } | null> => {
+    const [x = "", ...fields] = key.split(".");
+    const p = param(x);
+    if (p === null) return null;
+    if (fields.length > 0 && p.at(fields, excludedBy(guards, i, x), optionalLast) === null)
+      return fail(`the path ${key} reads a field no record type of ${x} declares as a required data field`);
+    return { p, path: fields };
+  };
+  /** The outer guard wrapper for a clause's disjunction. */
+  const outerWrapper = (guards: readonly Guard[]): Modifies<{ values: "any"; spines: "grow" }, ((f: IndexFact) => Modifies<{ values: "any"; spines: "grow" }, IndexFact>) | null> => {
+    const resolved: { slot: number; path: string[]; tag: GuardTag }[] = [];
+    for (let i = 0; i < guards.length; i++) {
+      const g = guards[i];
+      if (g === undefined) continue;
+      const hit = pathAt(guards, i, g.path, g.tag === "undefined" || g.tag === "notUndefined");
+      if (hit === null) return null;
+      resolved.unshift({ slot: hit.p.position, path: hit.path, tag: g.tag });
+    }
+    return (f: IndexFact): Modifies<{ values: "any"; spines: "grow" }, IndexFact> => {
+      let body: IndexFact = f;
+      for (const g of resolved) body = { guarded: { slot: g.slot, path: g.path, tag: g.tag, body } };
+      return body;
     };
-    /** The outer guard wrapper for a clause's disjunction. */
-    const outerWrapper = (guards: readonly Guard[]): ((f: IndexFact) => IndexFact) => {
-      const resolved: { slot: number; path: string[]; tag: GuardTag }[] = [];
-      for (let i = 0; i < guards.length; i++) {
-        const g = guards[i];
-        if (g === undefined) continue;
-        const { p, path: fields } = pathAt(guards, i, g.path, g.tag === "undefined" || g.tag === "notUndefined");
-        resolved.unshift({ slot: p.position, path: fields, tag: g.tag });
+  };
+  /** The facts each atom of a clause states (unwrapped by outer guards, which
+   * are applied once around the clause's disjunction). */
+  const elaborate = (clause: Clause, unguarded: Set<string>, elemGuards: Map<string, GuardTag>): Modifies<{ values: "any"; spines: "grow" }, IndexFact[] | null> => {
+    const { guards, atoms } = clause;
+    const intFacts: IndexFact[] = [];
+    const compared: IndexFact[] = [];
+    const path = (key: string): Modifies<{ values: "any"; spines: "grow" }, { p: ClauseParameter; path: string[] } | null> => pathAt(guards, guards.length, key);
+    /** Whether a path's type, past the clause's guards, is a safe integer. */
+    const integral = (key: string): Modifies<{ values: "any"; spines: "grow" }, boolean | null> => {
+      const hit = path(key);
+      if (hit === null) return null;
+      return hit.p.at(hit.path, excludedBy(guards, guards.length, key.split(".")[0] ?? "")) === "int";
+    };
+    const value = (key: string): Modifies<{ values: "any"; spines: "grow" }, LinearTerm | null> => {
+      const hit = path(key);
+      if (hit === null) return null;
+      return { kind: "value", slot: hit.p.position, path: hit.path };
+    };
+    const ints = new Set<string>(unguarded);
+    for (const a of atoms) {
+      if (a.k === "safeInteger" && !a.of.includes("[")) {
+        const v = value(a.of);
+        if (v === null) return null;
+        ints.add(linearTermText(v));
       }
-      return (f: IndexFact): IndexFact => {
-        let body: IndexFact = f;
-        for (const g of resolved) body = { guarded: { slot: g.slot, path: g.path, tag: g.tag, body } };
-        return body;
-      };
+    }
+    const term = (rawKey: string): Modifies<{ values: "any"; spines: "grow" }, LinearTerm | null> => {
+      const sm = splitMask(rawKey);
+      if (sm === null) return fail("a bitmask is a nonnegative 31-bit integer literal");
+      const { base: key, mask } = sm;
+      if (mask !== null) {
+        const inner = term(key);
+        if (inner === null) return null;
+        if (inner.kind !== "value") return fail("`&` applies to a numeric value term");
+        return inner.atEntry === true
+          ? { kind: { bitMask: { mask } }, slot: inner.slot, path: inner.path, atEntry: true }
+          : { kind: { bitMask: { mask } }, slot: inner.slot, path: inner.path };
+      }
+      // `old(p)`: the term `p` read in the entry state, at the entry's
+      // position holding `p`'s root.
+      if (key.startsWith("old(") && key.endsWith(")")) {
+        const inner = term(key.slice(4, -1));
+        if (inner === null) return null;
+        const root = param(key.slice(4, -1).split(".")[0] ?? "");
+        if (root === null) return null;
+        if (root.entry === undefined) return fail(`\`old(…)\` reads ${root.name} in the entry state, which the clause has none of`);
+        return { kind: inner.kind, slot: root.entry, path: inner.path, atEntry: true };
+      }
+      const names = key.split(".");
+      // `p.length` of an array, a typed array or a string path is its
+      // length; of any other, the field `length` read from it.
+      if (names.length > 1 && names[names.length - 1] === "length") {
+        const prefix = names.slice(0, -1).join(".");
+        const hit = path(prefix);
+        if (hit === null) return null;
+        const at = hit.p.at(hit.path, excludedBy(guards, guards.length, names[0] ?? ""));
+        if (at === "array") return { kind: "length", slot: hit.p.position, path: hit.path };
+        if (at === "view") return { kind: "view", slot: hit.p.position, path: hit.path };
+        if (at === "string") return { kind: "strLength", slot: hit.p.position, path: hit.path };
+      }
+      const t = value(key);
+      if (t === null) return null;
+      if (!ints.has(linearTermText(t))) {
+        const isInt = integral(key);
+        if (isInt === null) return null;
+        if (!isInt) return fail(`the comparison names ${key}, which neither its type nor the clause states a safe integer`);
+      }
+      return t;
     };
-    /** The facts each atom of a clause states (unwrapped by outer guards, which
-     * are applied once around the clause's disjunction). */
-    const elaborate = (clause: Clause, unguarded: ReadonlySet<string>, elemGuards: ReadonlyMap<string, GuardTag>): IndexFact[] => {
-      const { guards, atoms } = clause;
-      const intFacts: IndexFact[] = [];
-      const compared: IndexFact[] = [];
-      const path = (key: string): { p: ClauseParameter; path: string[] } => pathAt(guards, guards.length, key);
-      /** Whether a path's type, past the clause's guards, is a safe integer. */
-      const integral = (key: string): boolean => {
-        const { p, path: fields } = path(key);
-        return p.at(fields, excludedBy(guards, guards.length, key.split(".")[0] ?? "")) === "int";
-      };
-      const value = (key: string): LinearTerm => {
-        const { p, path: fields } = path(key);
-        return { kind: "value", slot: p.position, path: fields };
-      };
-      const ints = new Set([...unguarded,
-        ...atoms.flatMap(a => a.k === "safeInteger" && !a.of.includes("[") ? [JSON.stringify(value(a.of))] : [])]);
-      const term = (rawKey: string): LinearTerm => {
-        const { base: key, mask } = splitMask(rawKey);
+    const negElemTags = new Map<string, GuardTag[]>();
+    for (const a of atoms) {
+      if (a.k !== "elemTag") continue;
+      if (!a.elem.endsWith("]"))
+        return fail("an element guard tests the indexed element itself (`p[q] !== tag`)");
+      if (!a.negated)
+        return fail(`\`${a.elem} === ${a.tag}\` may only appear as a guard disjunction \`${a.elem} === ${a.tag} || ...\``);
+      const list = negElemTags.get(a.elem) ?? [];
+      if (!list.includes(a.tag)) list.push(a.tag);
+      negElemTags.set(a.elem, list);
+    }
+    const guardedHere = [...elemGuards.keys()].filter(e => atomsMentionElem(atoms, e));
+    if (guardedHere.length > 1)
+      return fail("a conjunction may reference at most one guarded indexed element");
+    const activeGuardElem = guardedHere[0] ?? null;
+    type ElemSpec = { elem: string; slot: number; path: string[]; index: LinearTerm; guard: GuardTag | null;
+      p: ClauseParameter; elemExcl: Excluded };
+    const elemSpecCache = new Map<string, ElemSpec>();
+    const resolveElem = (elem: string): Modifies<{ values: "any"; spines: "grow" }, ElemSpec | null> => {
+      const cached = elemSpecCache.get(elem);
+      if (cached !== undefined) return cached;
+      const parsedElem = parseElemKey(elem);
+      if (getRefused() !== null) return null;
+      if (parsedElem === null || parsedElem.tail.length > 0) return fail(`invalid indexed element ${elem}`);
+      const root = parsedElem.array.split(".")[0] ?? "";
+      const hit = path(parsedElem.array);
+      if (hit === null) return null;
+      const { p, path: fields } = hit;
+      const ranged = p.at(fields, excludedBy(guards, guards.length, root));
+      if (ranged !== "array")
+        return fail(`indexed element \`${elem}\` requires an array, which ${parsedElem.array} is not`);
+      const index = term(parsedElem.index);
+      if (index === null) return null;
+      const guard = elemGuards.get(elem) ?? null;
+      const extraTags: GuardTag[] = [...(negElemTags.get(elem) ?? []), ...(guard !== null ? [guard] : [])];
+      const elemDepth = fields.length + 1;
+      const baseExcl = excludedBy(guards, guards.length, root);
+      const elemExcl: Excluded = (depth) => depth === elemDepth ? [...baseExcl(depth), ...extraTags] : baseExcl(depth);
+      const spec: ElemSpec = { elem, slot: p.position, path: fields, index, guard, p, elemExcl };
+      elemSpecCache.set(elem, spec);
+      return spec;
+    };
+    const elemVar = (spec: ElemSpec, rawKey: string): Modifies<{ values: "any"; spines: "grow" }, BodyVariable | null> => {
+      const sm = splitMask(rawKey);
+      if (sm === null) return fail("a bitmask is a nonnegative 31-bit integer literal");
+      const { base: key, mask } = sm;
+      const parsedKey = parseElemKey(key);
+      if (getRefused() !== null) return null;
+      if (parsedKey !== null) {
+        if (parsedKey.elem !== spec.elem)
+          return fail("a comparison may index at most one array element");
+        const fields = parsedKey.tail;
+        const length = fields.at(-1) === "length";
+        if (mask !== null && length) return fail("`&` applies to a numeric value term");
+        const fieldPath = length ? fields.slice(0, -1) : fields;
+        const kind = spec.p.at([...spec.path, "[]", ...fieldPath], spec.elemExcl);
+        if (length) {
+          if (kind !== "array" && kind !== "view" && kind !== "string")
+            return fail(`the element path ${key} has no length contract`);
+          return { project: { kind: kind === "array" ? "length" : kind === "view" ? "view" : "strLength", path: fieldPath } };
+        }
+        if (!atoms.some(b => b.k === "safeInteger" && b.of === key) && kind !== "int")
+          return fail(`the comparison names ${key}, which neither its type nor the clause states a safe integer`);
         if (mask !== null) {
-          const inner = term(key);
-          if (inner.kind !== "value") throw new ClauseError("`&` applies to a numeric value term");
-          return inner.atEntry === true
-            ? { kind: { bitMask: { mask } }, slot: inner.slot, path: inner.path, atEntry: true }
-            : { kind: { bitMask: { mask } }, slot: inner.slot, path: inner.path };
+          if (fieldPath.length > 0 && kind === null) return fail(`the element path ${key} has no field contract`);
+          return { project: { kind: { bitMask: { mask } }, path: fieldPath } };
         }
-        // `old(p)`: the term `p` read in the entry state, at the entry's
-        // position holding `p`'s root.
-        if (key.startsWith("old(") && key.endsWith(")")) {
-          const inner = term(key.slice(4, -1));
-          const root = param(key.slice(4, -1).split(".")[0] ?? "");
-          if (root.entry === undefined) throw new ClauseError(`\`old(…)\` reads ${root.name} in the entry state, which the clause has none of`);
-          return { kind: inner.kind, slot: root.entry, path: inner.path, atEntry: true };
-        }
-        const names = key.split(".");
-        // `p.length` of an array, a typed array or a string path is its
-        // length; of any other, the field `length` read from it.
-        if (names.length > 1 && names[names.length - 1] === "length") {
-          const prefix = names.slice(0, -1).join(".");
-          const { p, path: fields } = path(prefix);
-          const at = p.at(fields, excludedBy(guards, guards.length, names[0] ?? ""));
-          if (at === "array") return { kind: "length", slot: p.position, path: fields };
-          if (at === "view") return { kind: "view", slot: p.position, path: fields };
-          if (at === "string") return { kind: "strLength", slot: p.position, path: fields };
-        }
-        const t = value(key);
-        if (!ints.has(JSON.stringify(t)) && !integral(key))
-          throw new ClauseError(`the comparison names ${key}, which neither its type nor the clause states a safe integer`);
-        return t;
-      };
-      const negElemTags = new Map<string, GuardTag[]>();
-      for (const a of atoms) {
-        if (a.k !== "elemTag") continue;
-        if (!a.elem.endsWith("]"))
-          throw new ClauseError("an element guard tests the indexed element itself (`p[q] !== tag`)");
-        if (!a.negated)
-          throw new ClauseError(`\`${a.elem} === ${a.tag}\` may only appear as a guard disjunction \`${a.elem} === ${a.tag} || ...\``);
-        const list = negElemTags.get(a.elem) ?? [];
-        if (!list.includes(a.tag)) list.push(a.tag);
-        negElemTags.set(a.elem, list);
+        if (fieldPath.length === 0) return "elem";
+        if (kind === null) return fail(`the element path ${key} has no field contract`);
+        return { project: { kind: "value", path: fieldPath } };
       }
-      const guardedHere = [...elemGuards.keys()].filter(e => atomsMentionElem(atoms, e));
-      if (guardedHere.length > 1)
-        throw new ClauseError("a conjunction may reference at most one guarded indexed element");
-      const activeGuardElem = guardedHere[0] ?? null;
-      type ElemSpec = { elem: string; slot: number; path: string[]; index: LinearTerm; guard: GuardTag | null;
-        p: ClauseParameter; elemExcl: Excluded };
-      const elemSpecCache = new Map<string, ElemSpec>();
-      const resolveElem = (elem: string): ElemSpec => {
-        const cached = elemSpecCache.get(elem);
-        if (cached !== undefined) return cached;
-        const parsedElem = parseElemKey(elem);
-        if (parsedElem === null || parsedElem.tail.length > 0) throw new ClauseError(`invalid indexed element ${elem}`);
-        const root = parsedElem.array.split(".")[0] ?? "";
-        const { p, path: fields } = path(parsedElem.array);
-        const ranged = p.at(fields, excludedBy(guards, guards.length, root));
-        if (ranged !== "array")
-          throw new ClauseError(`indexed element \`${elem}\` requires an array, which ${parsedElem.array} is not`);
-        const index = term(parsedElem.index);
-        const guard = elemGuards.get(elem) ?? null;
-        const extraTags: GuardTag[] = [...(negElemTags.get(elem) ?? []), ...(guard !== null ? [guard] : [])];
-        const elemDepth = fields.length + 1;
-        const baseExcl = excludedBy(guards, guards.length, root);
-        const elemExcl: Excluded = (depth) => depth === elemDepth ? [...baseExcl(depth), ...extraTags] : baseExcl(depth);
-        const spec: ElemSpec = { elem, slot: p.position, path: fields, index, guard, p, elemExcl };
-        elemSpecCache.set(elem, spec);
-        return spec;
-      };
-      const elemVar = (spec: ElemSpec, rawKey: string): BodyVariable => {
-        const { base: key, mask } = splitMask(rawKey);
-        const parsedKey = parseElemKey(key);
-        if (parsedKey !== null) {
-          if (parsedKey.elem !== spec.elem)
-            throw new ClauseError("a comparison may index at most one array element");
-          const fields = parsedKey.tail;
-          const length = fields.at(-1) === "length";
-          if (mask !== null && length) throw new ClauseError("`&` applies to a numeric value term");
-          const fieldPath = length ? fields.slice(0, -1) : fields;
-          const kind = spec.p.at([...spec.path, "[]", ...fieldPath], spec.elemExcl);
-          if (length) {
-            if (kind !== "array" && kind !== "view" && kind !== "string")
-              throw new ClauseError(`the element path ${key} has no length contract`);
-            return { project: { kind: kind === "array" ? "length" : kind === "view" ? "view" : "strLength", path: fieldPath } };
-          }
-          if (!atoms.some(b => b.k === "safeInteger" && b.of === key) && kind !== "int")
-            throw new ClauseError(`the comparison names ${key}, which neither its type nor the clause states a safe integer`);
-          if (mask !== null) {
-            if (fieldPath.length > 0 && kind === null) throw new ClauseError(`the element path ${key} has no field contract`);
-            return { project: { kind: { bitMask: { mask } }, path: fieldPath } };
-          }
-          if (fieldPath.length === 0) return "elem";
-          if (kind === null) throw new ClauseError(`the element path ${key} has no field contract`);
-          return { project: { kind: "value", path: fieldPath } };
-        }
-        return { free: { t: term(rawKey) } };
-      };
-      const usedNegElems = new Set<string>();
-      for (const a of atoms) {
-        if (a.k !== "safeInteger") continue;
-        const pk = parseElemKey(a.of);
-        const targetElem = pk !== null ? pk.elem : activeGuardElem;
-        if (targetElem !== null) {
-          if (activeGuardElem !== null && pk !== null && pk.elem !== activeGuardElem)
-            throw new ClauseError("a guarded indexed-element clause may index only its guarded element");
-          const spec = resolveElem(targetElem);
-          const v = elemVar(spec, a.of);
-          if (v === "elem" || (typeof v !== "string" && "project" in v)) usedNegElems.add(targetElem);
-          intFacts.push({ atIndex: { slot: spec.slot, path: spec.path, index: { terms: [[spec.index, 1]], offset: 0 }, guard: spec.guard,
-            body: { le: { form: [[v, 1]], bound: MAX_SAFE } } } });
-          continue;
-        }
-        const t = value(a.of);
-        intFacts.push(t.path.length === 0 ? { int: { slot: t.slot } }
-          : { linear: { fact: { le: { form: [[t, 1]], bound: MAX_SAFE } } } });
+      const ft = term(rawKey);
+      return ft === null ? null : { free: { t: ft } };
+    };
+    const usedNegElems = new Set<string>();
+    for (const a of atoms) {
+      if (a.k !== "safeInteger") continue;
+      const pk = parseElemKey(a.of);
+      if (getRefused() !== null) return null;
+      const targetElem = pk !== null ? pk.elem : activeGuardElem;
+      if (targetElem !== null) {
+        if (activeGuardElem !== null && pk !== null && pk.elem !== activeGuardElem)
+          return fail("a guarded indexed-element clause may index only its guarded element");
+        const spec = resolveElem(targetElem);
+        if (spec === null) return null;
+        const v = elemVar(spec, a.of);
+        if (v === null) return null;
+        if (v === "elem" || (typeof v !== "string" && "project" in v)) usedNegElems.add(targetElem);
+        intFacts.push({ atIndex: { slot: spec.slot, path: spec.path, index: { terms: [[spec.index, 1]], offset: 0 }, guard: spec.guard,
+          body: { le: { form: [[v, 1]], bound: MAX_SAFE } } } });
+        continue;
       }
-      /** The fact `Σ c·t ≤ bound` (or `≠ bound` when `ne`), each term once, sorted by position and kind. */
-      const linearFact = (terms: Map<string, number>, bound: number, ne: boolean): void => {
-        if (!Number.isSafeInteger(bound)) throw new ClauseError("the clause's constants lie outside the safe integers");
-        const nonzero = [...terms].filter(([, c]) => c !== 0);
-        const elems = [...new Set(nonzero.flatMap(([x]) => {
-          const pk = parseElemKey(splitMask(x).base);
-          return pk === null ? [] : [pk.elem];
-        }))];
-        if (elems.length > 1) throw new ClauseError("a comparison may index at most one array element");
-        const targetElem = elems[0] ?? activeGuardElem;
-        if (targetElem !== null) {
-          if (activeGuardElem !== null && elems[0] !== undefined && elems[0] !== activeGuardElem)
-            throw new ClauseError("a guarded indexed-element clause may index only its guarded element");
-          const spec = resolveElem(targetElem);
-          const form: [BodyVariable, number][] = [];
-          for (const [x, c] of nonzero) form.push([elemVar(spec, x), c]);
-          if (form.some(([v]) => v === "elem" || (typeof v !== "string" && v.project !== undefined))) usedNegElems.add(targetElem);
-          compared.push({ atIndex: { slot: spec.slot, path: spec.path, index: { terms: [[spec.index, 1]], offset: 0 }, guard: spec.guard,
-            body: ne ? { ne: { form, bound } } : { le: { form, bound } } } });
+      const t = value(a.of);
+      if (t === null) return null;
+      intFacts.push(t.path.length === 0 ? { int: { slot: t.slot } }
+        : { linear: { fact: { le: { form: [[t, 1]], bound: MAX_SAFE } } } });
+    }
+    /** The fact `Σ c·t ≤ bound` (or `≠ bound` when `ne`), each term once, sorted by position and kind. */
+    const linearFact = (terms: Map<string, number>, bound: number, ne: boolean): Modifies<{ values: "any"; spines: "grow" }, void> => {
+      if (getRefused() !== null) return;
+      if (!Number.isSafeInteger(bound)) { fail("the clause's constants lie outside the safe integers"); return; }
+      const nonzero: [string, number][] = [];
+      for (const [x, c] of terms) if (c !== 0) nonzero.push([x, c]);
+      const elemSet = new Set<string>();
+      for (const [x] of nonzero) {
+        const sm = splitMask(x);
+        if (sm === null) { fail("a bitmask is a nonnegative 31-bit integer literal"); return; }
+        const pk = parseElemKey(sm.base);
+        if (getRefused() !== null) return;
+        if (pk !== null) elemSet.add(pk.elem);
+      }
+      const elems = [...elemSet];
+      if (elems.length > 1) { fail("a comparison may index at most one array element"); return; }
+      const targetElem = elems[0] ?? activeGuardElem;
+      if (targetElem !== null) {
+        if (activeGuardElem !== null && elems[0] !== undefined && elems[0] !== activeGuardElem) {
+          fail("a guarded indexed-element clause may index only its guarded element");
           return;
         }
-        const form: [LinearTerm, number][] = [];
-        for (const [x, c] of nonzero) form.push([term(x), c]);
-        form.sort((a, b) => order(a[0], b[0]));
-        const fact: LinearFact = ne ? { ne: { form, bound } } : { le: { form, bound } };
-        compared.push({ linear: { fact } });
-      };
-      compareAtoms(atoms, (terms, bound) => linearFact(terms, bound, false), (terms, bound) => linearFact(terms, bound, true));
-      for (const elem of negElemTags.keys()) {
-        if (!usedNegElems.has(elem))
-          throw new ClauseError(`\`${elem} !== ...\` must accompany a comparison or \`safeInteger\` naming \`${elem}\``);
-      }
-      // `p !== q` (ARITHMETIC.md, "Spine separation"): the arrays the two
-      // paths read hold different spines. Each side's type is an array: a
-      // typed array's view may share its buffer with another view.
-      for (const a of atoms) {
-        if (a.k !== "distinct") continue;
-        if (activeGuardElem !== null)
-          throw new ClauseError("a guarded indexed-element clause cannot state `!==`");
-        const side = (key: string): { slot: number; path: string[] } => {
-          const { p, path: fields } = path(key);
-          const at = p.at(fields, excludedBy(guards, guards.length, key.split(".")[0] ?? ""));
-          if (at === "view") throw new ClauseError(`\`!==\` compares two arrays, and ${key} may be a typed array, whose buffer another view may share`);
-          if (at !== "array") throw new ClauseError(`\`!==\` compares two arrays, and ${key} is not an array`);
-          return { slot: p.position, path: fields };
-        };
-        const l = side(a.left), r = side(a.right);
-        compared.push({ spineApart: { slot: l.slot, path: l.path, other: r.slot, otherPath: r.path } });
-      }
-      // `forall i in p: C` (ARITHMETIC.md, "Quantified clauses"): for
-      // every index of the array or typed array `p` reads, below its length
-      // or its typed-array length, `C` holds of the index `i`, the element
-      // `p[i]` and the clause's other terms; an element named in a
-      // comparison is stated a safe integer by `safeInteger(p[i])`, as a
-      // path is.
-      for (const a of atoms) {
-        if (a.k !== "forall") continue;
-        if (activeGuardElem !== null)
-          throw new ClauseError("a guarded indexed-element clause cannot state `forall`");
-        const root = a.array.split(".")[0] ?? "";
-        const { p, path: fields } = path(a.array);
-        const ranged = p.at(fields, excludedBy(guards, guards.length, root));
-        if (ranged !== "array" && ranged !== "view")
-          throw new ClauseError(`\`forall\` ranges over the indices of an array or a typed array, which ${a.array} is not`);
-        if (params.some(q => q.name === a.binder)) throw new ClauseError(`the index ${a.binder} is a parameter's name`);
-        if (a.elemGuards.some(g => g.tag === "undefined") && params.some(q => q.name === "undefined"))
-          throw new ClauseError("the clause's `undefined` is shadowed by a parameter");
-        const elem = `${a.array}[${a.binder}]`;
-        const splitIndexed = (key: string): { arr: string; elemKey: string; elemPath: string[]; shift: IndexShift; isZero: boolean; constOffset: number | null } | null => {
-          const open = key.indexOf("[");
-          if (open < 0) return null;
-          const close = key.indexOf("]", open + 1);
-          if (close < 0) return null;
-          const arr = key.slice(0, open);
-          const inside = key.slice(open + 1, close);
-          const rest = key.slice(close + 1);
-          if (rest !== "" && !rest.startsWith(".")) return null;
-          const lin = indexExprs.get(inside);
-          if (lin === undefined) return null;
-          if ((lin.terms.get(a.binder) ?? 0) !== 1) return null;
-          if (!Number.isSafeInteger(lin.constant))
-            throw new ClauseError("the index shift's constant lies outside the safe integers");
-          const shiftTerms: [LinearTerm, number][] = [];
-          for (const [k, c] of lin.terms)
-            if (k !== a.binder && c !== 0) shiftTerms.push([term(k), c]);
-          shiftTerms.sort((x, y) => order(x[0], y[0]));
-          const shift: IndexShift = { terms: shiftTerms, offset: lin.constant };
-          const isZero = shiftTerms.length === 0 && lin.constant === 0;
-          const constOffset = shiftTerms.length === 0 && lin.constant > 0 ? lin.constant : null;
-          return { arr, elemKey: key.slice(0, close + 1), elemPath: rest === "" ? [] : rest.slice(1).split("."),
-            shift, isZero, constOffset };
-        };
-        const resolvedElemGuards: { target: ElemTarget; elemKey: string; arrFields: string[]; elemPath: string[]; tag: GuardTag }[] = [];
-        const elemExcludedBy = (limit: number, elemKey: string, arrRoot: string, arrFields: string[], elemPath: string[]): Excluded => (depth) =>
-          depth <= arrFields.length
-            ? excludedBy(guards, guards.length, arrRoot)(depth)
-            : resolvedElemGuards.slice(0, limit).flatMap(g =>
-                g.elemKey === elemKey && g.arrFields.length + 1 + g.elemPath.length === depth &&
-                g.elemPath.every((field, i) => elemPath[i] === field) ? [g.tag] : []);
-        for (const g of a.elemGuards) {
-          const parsedElem = splitIndexed(g.path);
-          if (parsedElem === null)
-            throw new ClauseError(`the element guard ${g.path} must index an array at ${a.binder} (with unit coefficient)`);
-          const { arr, elemKey, elemPath, shift, isZero } = parsedElem;
-          const arrRoot = arr.split(".")[0] ?? "";
-          const { p: ap, path: arrFields } = path(arr);
-          const arrKind = ap.at(arrFields, excludedBy(guards, guards.length, arrRoot));
-          if (arrKind !== "array" && arrKind !== "view")
-            throw new ClauseError(`the element guard ${g.path} indexes ${arr}, which is not an array or a typed array`);
-          if (ap.at([...arrFields, "[]", ...elemPath], elemExcludedBy(resolvedElemGuards.length, elemKey, arrRoot, arrFields, elemPath),
-              g.tag === "undefined") === null)
-            throw new ClauseError(`the element path ${g.path} has no field contract`);
-          const target: ElemTarget = arr === a.array && isZero
-            ? { self: { path: elemPath } }
-            : { parallel: { slot: ap.position, path: arrFields, shift, elemPath } };
-          resolvedElemGuards.push({ target, elemKey, arrFields, elemPath, tag: g.tag });
+        const spec = resolveElem(targetElem);
+        if (spec === null) return;
+        const form: [BodyVariable, number][] = [];
+        for (const [x, c] of nonzero) {
+          const ev = elemVar(spec, x);
+          if (ev === null) return;
+          form.push([ev, c]);
         }
-        const wrapElem = (f: BodyFact): BodyFact => {
-          let b: BodyFact = f;
-          const rev: { target: ElemTarget; elemKey: string; arrFields: string[]; elemPath: string[]; tag: GuardTag }[] = [];
-          for (const g of resolvedElemGuards) rev.unshift(g);
-          for (const g of rev) b = { guarded: { target: g.target, tag: g.tag, body: b } };
-          return b;
-        };
-        const branchBody = (atoms: Atom[]): BodyFact[] => {
-        if (atoms.some(b => b.k === "distinct")) throw new ClauseError("a `forall` body states no `!==`");
+        if (form.some(([v]) => v === "elem" || (typeof v !== "string" && v.project !== undefined))) usedNegElems.add(targetElem);
+        compared.push({ atIndex: { slot: spec.slot, path: spec.path, index: { terms: [[spec.index, 1]], offset: 0 }, guard: spec.guard,
+          body: ne ? { ne: { form, bound } } : { le: { form, bound } } } });
+        return;
+      }
+      const form: [LinearTerm, number][] = [];
+      for (const [x, c] of nonzero) {
+        const t = term(x);
+        if (t === null) return;
+        form.push([t, c]);
+      }
+      form.sort((a, b) => order(a[0], b[0]));
+      const fact: LinearFact = ne ? { ne: { form, bound } } : { le: { form, bound } };
+      compared.push({ linear: { fact } });
+    };
+    compareAtoms(
+      atoms,
+      (terms, bound): Modifies<{ values: "any"; spines: "grow" }, void> => linearFact(terms, bound, false),
+      (terms, bound): Modifies<{ values: "any"; spines: "grow" }, void> => linearFact(terms, bound, true),
+    );
+    if (getRefused() !== null) return null;
+    for (const elem of negElemTags.keys()) {
+      if (!usedNegElems.has(elem))
+        return fail(`\`${elem} !== ...\` must accompany a comparison or \`safeInteger\` naming \`${elem}\``);
+    }
+    // `p !== q` (ARITHMETIC.md, "Spine separation"): the arrays the two
+    // paths read hold different spines. Each side's type is an array: a
+    // typed array's view may share its buffer with another view.
+    for (const a of atoms) {
+      if (a.k !== "distinct") continue;
+      if (activeGuardElem !== null)
+        return fail("a guarded indexed-element clause cannot state `!==`");
+      const side = (key: string): Modifies<{ values: "any"; spines: "grow" }, { slot: number; path: string[] } | null> => {
+        const hit = path(key);
+        if (hit === null) return null;
+        const at = hit.p.at(hit.path, excludedBy(guards, guards.length, key.split(".")[0] ?? ""));
+        if (at === "view") return fail(`\`!==\` compares two arrays, and ${key} may be a typed array, whose buffer another view may share`);
+        if (at !== "array") return fail(`\`!==\` compares two arrays, and ${key} is not an array`);
+        return { slot: hit.p.position, path: hit.path };
+      };
+      const l = side(a.left);
+      if (l === null) return null;
+      const r = side(a.right);
+      if (r === null) return null;
+      compared.push({ spineApart: { slot: l.slot, path: l.path, other: r.slot, otherPath: r.path } });
+    }
+    // `forall i in p: C` (ARITHMETIC.md, "Quantified clauses"): for
+    // every index of the array or typed array `p` reads, below its length
+    // or its typed-array length, `C` holds of the index `i`, the element
+    // `p[i]` and the clause's other terms; an element named in a
+    // comparison is stated a safe integer by `safeInteger(p[i])`, as a
+    // path is.
+    for (const a of atoms) {
+      if (a.k !== "forall") continue;
+      if (activeGuardElem !== null)
+        return fail("a guarded indexed-element clause cannot state `forall`");
+      const root = a.array.split(".")[0] ?? "";
+      const hit = path(a.array);
+      if (hit === null) return null;
+      const { p, path: fields } = hit;
+      const ranged = p.at(fields, excludedBy(guards, guards.length, root));
+      if (ranged !== "array" && ranged !== "view")
+        return fail(`\`forall\` ranges over the indices of an array or a typed array, which ${a.array} is not`);
+      if (params.some(q => q.name === a.binder)) return fail(`the index ${a.binder} is a parameter's name`);
+      if (a.elemGuards.some(g => g.tag === "undefined") && params.some(q => q.name === "undefined"))
+        return fail("the clause's `undefined` is shadowed by a parameter");
+      const elem = `${a.array}[${a.binder}]`;
+      const splitIndexed = (key: string): Modifies<{ values: "any"; spines: "grow" }, { arr: string; elemKey: string; elemPath: string[]; shift: IndexShift; isZero: boolean; constOffset: number | null } | null> => {
+        const open = key.indexOf("[");
+        if (open < 0) return null;
+        const close = key.indexOf("]", open + 1);
+        if (close < 0) return null;
+        const arr = key.slice(0, open);
+        const inside = key.slice(open + 1, close);
+        const rest = key.slice(close + 1);
+        if (rest !== "" && !rest.startsWith(".")) return null;
+        const lin = indexExprs.get(inside);
+        if (lin === undefined) return null;
+        if ((lin.terms.get(a.binder) ?? 0) !== 1) return null;
+        if (!Number.isSafeInteger(lin.constant))
+          return fail("the index shift's constant lies outside the safe integers");
+        const shiftTerms: [LinearTerm, number][] = [];
+        for (const [k, c] of lin.terms) {
+          if (k !== a.binder && c !== 0) {
+            const t = term(k);
+            if (t === null) return null;
+            shiftTerms.push([t, c]);
+          }
+        }
+        shiftTerms.sort((x, y) => order(x[0], y[0]));
+        const shift: IndexShift = { terms: shiftTerms, offset: lin.constant };
+        const isZero = shiftTerms.length === 0 && lin.constant === 0;
+        const constOffset = shiftTerms.length === 0 && lin.constant > 0 ? lin.constant : null;
+        return { arr, elemKey: key.slice(0, close + 1), elemPath: rest === "" ? [] : rest.slice(1).split("."),
+          shift, isZero, constOffset };
+      };
+      const resolvedElemGuards: { target: ElemTarget; elemKey: string; arrFields: string[]; elemPath: string[]; tag: GuardTag }[] = [];
+      const elemExcludedBy = (limit: number, elemKey: string, arrRoot: string, arrFields: string[], elemPath: string[]): Excluded => (depth) =>
+        depth <= arrFields.length
+          ? excludedBy(guards, guards.length, arrRoot)(depth)
+          : resolvedElemGuards.slice(0, limit).flatMap(g =>
+              g.elemKey === elemKey && g.arrFields.length + 1 + g.elemPath.length === depth &&
+              g.elemPath.every((field, i) => elemPath[i] === field) ? [g.tag] : []);
+      for (const g of a.elemGuards) {
+        const parsedElem = splitIndexed(g.path);
+        if (getRefused() !== null) return null;
+        if (parsedElem === null)
+          return fail(`the element guard ${g.path} must index an array at ${a.binder} (with unit coefficient)`);
+        const { arr, elemKey, elemPath, shift, isZero } = parsedElem;
+        const arrRoot = arr.split(".")[0] ?? "";
+        const arrHit = path(arr);
+        if (arrHit === null) return null;
+        const { p: ap, path: arrFields } = arrHit;
+        const arrKind = ap.at(arrFields, excludedBy(guards, guards.length, arrRoot));
+        if (arrKind !== "array" && arrKind !== "view")
+          return fail(`the element guard ${g.path} indexes ${arr}, which is not an array or a typed array`);
+        if (ap.at([...arrFields, "[]", ...elemPath], elemExcludedBy(resolvedElemGuards.length, elemKey, arrRoot, arrFields, elemPath),
+            g.tag === "undefined") === null)
+          return fail(`the element path ${g.path} has no field contract`);
+        const target: ElemTarget = arr === a.array && isZero
+          ? { self: { path: elemPath } }
+          : { parallel: { slot: ap.position, path: arrFields, shift, elemPath } };
+        resolvedElemGuards.push({ target, elemKey, arrFields, elemPath, tag: g.tag });
+      }
+      const wrapElem = (f: BodyFact): Modifies<{ values: "any"; spines: "grow" }, BodyFact> => {
+        let b: BodyFact = f;
+        const rev: { target: ElemTarget; elemKey: string; arrFields: string[]; elemPath: string[]; tag: GuardTag }[] = [];
+        for (const g of resolvedElemGuards) rev.unshift(g);
+        for (const g of rev) b = { guarded: { target: g.target, tag: g.tag, body: b } };
+        return b;
+      };
+      const branchBody = (atoms: Atom[]): Modifies<{ values: "any"; spines: "grow" }, BodyFact[] | null> => {
+        if (atoms.some(b => b.k === "distinct")) return fail("a `forall` body states no `!==`");
         const body: BodyFact[] = [];
-        const variable = (rawKey: string): BodyVariable => {
-          const { base: key, mask } = splitMask(rawKey);
+        const variable = (rawKey: string): Modifies<{ values: "any"; spines: "grow" }, BodyVariable | null> => {
+          const sm = splitMask(rawKey);
+          if (sm === null) return fail("a bitmask is a nonnegative 31-bit integer literal");
+          const { base: key, mask } = sm;
           if (key === a.binder) {
-            if (mask !== null) throw new ClauseError("`&` does not apply to a `forall` index");
+            if (mask !== null) return fail("`&` does not apply to a `forall` index");
             return "index";
           }
           const parsedElem = splitIndexed(key);
+          if (getRefused() !== null) return null;
           if (parsedElem !== null) {
             const { arr, elemKey, elemPath: fullPath, shift, isZero, constOffset } = parsedElem;
             if (arr === a.array && constOffset !== null && fullPath.length === 0) {
-              if (mask !== null) throw new ClauseError("`&` does not apply to an offset element");
+              if (mask !== null) return fail("`&` does not apply to an offset element");
               if (!atoms.some(b => b.k === "safeInteger" && b.of === key) && p.at([...fields, "[]"], excludedBy(guards, guards.length, root)) !== "int")
-                throw new ClauseError(`the comparison names ${key}, which neither its type nor the clause states a safe integer`);
+                return fail(`the comparison names ${key}, which neither its type nor the clause states a safe integer`);
               return { offset: { delta: constOffset } };
             }
             const arrRoot = arr.split(".")[0] ?? "";
-            const { p: ap, path: arrFields } = path(arr);
+            const arrHit = path(arr);
+            if (arrHit === null) return null;
+            const { p: ap, path: arrFields } = arrHit;
             const arrKind = ap.at(arrFields, excludedBy(guards, guards.length, arrRoot));
             if (arrKind !== "array" && arrKind !== "view")
-              throw new ClauseError(`${key} indexes ${arr}, which is not an array or a typed array`);
+              return fail(`${key} indexes ${arr}, which is not an array or a typed array`);
             const length = fullPath.at(-1) === "length";
-            if (mask !== null && length) throw new ClauseError("`&` applies to a numeric value term");
+            if (mask !== null && length) return fail("`&` applies to a numeric value term");
             const ep = length ? fullPath.slice(0, -1) : fullPath;
             const kind = ap.at([...arrFields, "[]", ...ep], elemExcludedBy(resolvedElemGuards.length, elemKey, arrRoot, arrFields, ep));
             if (length) {
               if (kind !== "array" && kind !== "view" && kind !== "string")
-                throw new ClauseError(`the element path ${key} has no length contract`);
+                return fail(`the element path ${key} has no length contract`);
               const k = kind === "array" ? "length" : kind === "view" ? "view" : "strLength";
               return arr === a.array && isZero ? { project: { kind: k, path: ep } }
                 : { parallel: { slot: ap.position, path: arrFields, shift, kind: k, elemPath: ep } };
@@ -1202,38 +1353,42 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
             if (mask !== null) {
               if (!(arrKind === "view" && ep.length === 0) &&
                   !atoms.some(b => b.k === "safeInteger" && b.of === key) && kind !== "int")
-                throw new ClauseError(`the comparison names ${key}, which neither its type nor the clause states a safe integer`);
-              if (ep.length > 0 && kind === null) throw new ClauseError(`the element path ${key} has no field contract`);
+                return fail(`the comparison names ${key}, which neither its type nor the clause states a safe integer`);
+              if (ep.length > 0 && kind === null) return fail(`the element path ${key} has no field contract`);
               const bm = { bitMask: { mask } } as const;
               return arr === a.array && isZero ? { project: { kind: bm, path: ep } }
                 : { parallel: { slot: ap.position, path: arrFields, shift, kind: bm, elemPath: ep } };
             }
             if (!atoms.some(b => b.k === "safeInteger" && b.of === key) && kind !== "int")
-              throw new ClauseError(`the comparison names ${key}, which neither its type nor the clause states a safe integer`);
-            if (ep.length > 0 && kind === null) throw new ClauseError(`the element path ${key} has no field contract`);
+              return fail(`the comparison names ${key}, which neither its type nor the clause states a safe integer`);
+            if (ep.length > 0 && kind === null) return fail(`the element path ${key} has no field contract`);
             if (arr === a.array && isZero) return ep.length === 0 ? "elem" : { project: { kind: "value", path: ep } };
             return { parallel: { slot: ap.position, path: arrFields, shift, kind: "value", elemPath: ep } };
           }
-          if (key.includes("[")) throw new ClauseError(`${key} is no element of an array at the index ${a.binder} (or a shifted index with unit coefficient)`);
-          return { free: { t: term(rawKey) } };
+          if (key.includes("[")) return fail(`${key} is no element of an array at the index ${a.binder} (or a shifted index with unit coefficient)`);
+          const ft = term(rawKey);
+          return ft === null ? null : { free: { t: ft } };
         };
         for (const b of atoms) {
           if (b.k === "elemTag") {
-            if (b.negated) throw new ClauseError("a `forall` body states no negated element tag (`!==`)");
+            if (b.negated) return fail("a `forall` body states no negated element tag (`!==`)");
             if (b.tag === "undefined" && params.some(q => q.name === "undefined"))
-              throw new ClauseError("the clause's `undefined` is shadowed by a parameter");
+              return fail("the clause's `undefined` is shadowed by a parameter");
             const parsedElem = splitIndexed(b.elem);
+            if (getRefused() !== null) return null;
             if (parsedElem === null)
-              throw new ClauseError(`the element tag ${b.elem} must index an array at ${a.binder}`);
+              return fail(`the element tag ${b.elem} must index an array at ${a.binder}`);
             const { arr, elemKey, elemPath, shift, isZero } = parsedElem;
             const arrRoot = arr.split(".")[0] ?? "";
-            const { p: ap, path: arrFields } = path(arr);
+            const arrHit = path(arr);
+            if (arrHit === null) return null;
+            const { p: ap, path: arrFields } = arrHit;
             const arrKind = ap.at(arrFields, excludedBy(guards, guards.length, arrRoot));
             if (arrKind !== "array" && arrKind !== "view")
-              throw new ClauseError(`the element tag ${b.elem} indexes ${arr}, which is not an array or a typed array`);
+              return fail(`the element tag ${b.elem} indexes ${arr}, which is not an array or a typed array`);
             if (ap.at([...arrFields, "[]", ...elemPath], elemExcludedBy(resolvedElemGuards.length, elemKey, arrRoot, arrFields, elemPath),
                 b.tag === "undefined") === null)
-              throw new ClauseError(`the element path ${b.elem} has no field contract`);
+              return fail(`the element path ${b.elem} has no field contract`);
             const target: ElemTarget = arr === a.array && isZero
               ? { self: { path: elemPath } }
               : { parallel: { slot: ap.position, path: arrFields, shift, elemPath } };
@@ -1241,139 +1396,173 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
             continue;
           }
           if (b.k !== "safeInteger") continue;
-          if (splitIndexed(b.of) === null)
-            throw new ClauseError(`a quantified safe integer must name ${elem} or an element at ${a.binder}`);
-          body.push({ le: { form: [[variable(b.of), 1]], bound: MAX_SAFE } });
+          const si = splitIndexed(b.of);
+          if (getRefused() !== null) return null;
+          if (si === null)
+            return fail(`a quantified safe integer must name ${elem} or an element at ${a.binder}`);
+          const v = variable(b.of);
+          if (v === null) return null;
+          body.push({ le: { form: [[v, 1]], bound: MAX_SAFE } });
         }
-        compareAtoms(atoms, (terms, bound) => {
-          if (!Number.isSafeInteger(bound)) throw new ClauseError("the clause's constants lie outside the safe integers");
+        compareAtoms(atoms, (terms, bound): Modifies<{ values: "any"; spines: "grow" }, void> => {
+          if (getRefused() !== null) return;
+          if (!Number.isSafeInteger(bound)) { fail("the clause's constants lie outside the safe integers"); return; }
           const form: [BodyVariable, number][] = [];
-          for (const [x, c] of terms) if (c !== 0) form.push([variable(x), c]);
+          for (const [x, c] of terms) {
+            if (c === 0) continue;
+            const v = variable(x);
+            if (v === null) return;
+            form.push([v, c]);
+          }
           body.push({ le: { form, bound } });
-        }, (terms, bound) => {
-          if (!Number.isSafeInteger(bound)) throw new ClauseError("the clause's constants lie outside the safe integers");
+        }, (terms, bound): Modifies<{ values: "any"; spines: "grow" }, void> => {
+          if (getRefused() !== null) return;
+          if (!Number.isSafeInteger(bound)) { fail("the clause's constants lie outside the safe integers"); return; }
           const form: [BodyVariable, number][] = [];
-          for (const [x, c] of terms) if (c !== 0) form.push([variable(x), c]);
+          for (const [x, c] of terms) {
+            if (c === 0) continue;
+            const v = variable(x);
+            if (v === null) return;
+            form.push([v, c]);
+          }
           body.push({ ne: { form, bound } });
         });
-          return body;
-        };
-        let body: BodyFact[] | undefined;
-        for (const atoms of a.body) {
-          const branch = branchBody(atoms);
-          if (body === undefined) body = branch;
-          else {
-            if (body.length * branch.length > 1024) throw new ClauseError("a quantified clause expands to more than 1024 facts");
-            body = body.flatMap(left => branch.map((right): BodyFact =>
-              isBodyClauseOnly(left) || isBodyClauseOnly(right)
-                ? { bodyEither: { left, right } }
-                : { either: { left, right } }));
-          }
-        }
-        body = (body ?? []).map(wrapElem);
-        const resolveBound = (b: BoundExpr): IndexBound => ({ base: b.base === null ? null : term(b.base), offset: b.offset });
-        const startBound: IndexBound = a.start === null ? { base: null, offset: 0 } : resolveBound(a.start);
-        const stopBound: IndexBound = a.stop === null
-          ? { base: { kind: ranged === "array" ? "length" : "view", slot: p.position, path: fields }, offset: 0 }
-          : resolveBound(a.stop);
-        compared.push({ every: { slot: p.position, path: fields, start: startBound, stop: stopBound, body } });
-      }
-      return [...intFacts, ...compared];
-    };
-    /** The values the unguarded clauses state safe integers. */
-    const assumed: Clause[][] = [];
-    for (const text of assumptions) {
-      const ts = tokens(text);
-      if (typeof ts === "string") throw new ClauseError(ts);
-      assumed.push(new Parser(ts).clause());
-    }
-    const unguarded = new Set<string>();
-    for (const list of [parsed, assumed]) {
-      for (const cs of list) {
-        if (cs.length !== 1) continue;
-        for (const c of cs) {
-          if (c.guards.length !== 0) continue;
-          for (const a of c.atoms) {
-            if (a.k !== "safeInteger" || a.of.includes("[")) continue;
-            const [x = "", ...fields] = a.of.split(".");
-            unguarded.add(JSON.stringify({ kind: "value", slot: param(x).position, path: fields }));
-          }
-        }
-      }
-    }
-    const result: IndexFact[] = [];
-    for (const alternatives of parsed) {
-      const elemGuards = new Map<string, GuardTag>();
-      const bodyAlts: Clause[] = [];
-      for (const c of alternatives) {
-        const only = c.atoms.length === 1 ? c.atoms[0] : undefined;
-        if (only !== undefined && only.k === "elemTag" && !only.negated) {
-          if (!only.elem.endsWith("]"))
-            throw new ClauseError("an element guard tests the indexed element itself (`p[q] === tag`)");
-          if (elemGuards.has(only.elem))
-            throw new ClauseError(`indexed element \`${only.elem}\` may have at most one guard tag`);
-          elemGuards.set(only.elem, only.tag);
-        } else {
-          bodyAlts.push(c);
-        }
-      }
-      if (elemGuards.size > 0 && bodyAlts.length === 0)
-        throw new ClauseError("an element guard `p[q] === tag` requires an alternative over that element");
-      for (const elem of elemGuards.keys()) {
-        if (!bodyAlts.some(c => atomsMentionElem(c.atoms, elem)))
-          throw new ClauseError(`element guard on \`${elem}\` has no alternative referencing \`${elem}\``);
-      }
-      const clauseWrap = outerWrapper(alternatives[0]?.guards ?? []);
-      const branches: IndexFact[][] = [];
-      for (const c of bodyAlts) branches.push(elaborate(c, unguarded, elemGuards));
-      const common: IndexFact[] = [];
-      for (const f of branches[0] ?? []) {
-        const key = JSON.stringify(f) ?? "";
-        let inAll = true;
-        for (const bs of branches) {
-          let found = false;
-          for (const g of bs) if ((JSON.stringify(g) ?? "") === key) { found = true; break; }
-          if (!found) { inAll = false; break; }
-        }
-        if (inAll) common.push(f);
-      }
-      for (const f of common) result.push(clauseWrap(f));
-      const commonKeys = new Set<string>();
-      for (const g of common) commonKeys.add(JSON.stringify(g) ?? "");
-      let distributed: IndexFact[] | undefined;
-      for (const bs of branches) {
-        const branch: IndexFact[] = [];
-        for (const f of bs) if (!commonKeys.has(JSON.stringify(f) ?? "")) branch.push(f);
-        if (distributed === undefined) distributed = branch;
+        if (getRefused() !== null) return null;
+        return body;
+      };
+      let body: BodyFact[] | undefined;
+      for (const atoms of a.body) {
+        const branch = branchBody(atoms);
+        if (branch === null) return null;
+        if (body === undefined) body = branch;
         else {
-          if (distributed.length * branch.length > 1024) throw new ClauseError("the clause expands to more than 1024 facts");
-          const next: IndexFact[] = [];
-          for (const left of distributed) for (const right of branch) next.push({ either: { left, right } });
-          distributed = next;
+          if (body.length * branch.length > 1024) return fail("a quantified clause expands to more than 1024 facts");
+          const next: BodyFact[] = [];
+          for (const left of body) {
+            for (const right of branch) {
+              next.push(isBodyClauseOnly(left) || isBodyClauseOnly(right)
+                ? { bodyEither: { left, right } }
+                : { either: { left, right } });
+            }
+          }
+          body = next;
         }
       }
-      for (const f of distributed ?? []) result.push(clauseWrap(f));
+      const wrappedBody: BodyFact[] = [];
+      for (const f of body ?? []) wrappedBody.push(wrapElem(f));
+      const resolveBound = (b: BoundExpr): Modifies<{ values: "any"; spines: "grow" }, IndexBound | null> => {
+        if (b.base === null) return { base: null, offset: b.offset };
+        const base = term(b.base);
+        return base === null ? null : { base, offset: b.offset };
+      };
+      const startBound = a.start === null ? { base: null, offset: 0 } : resolveBound(a.start);
+      if (startBound === null) return null;
+      const stopBound: IndexBound | null = a.stop === null
+        ? { base: { kind: ranged === "array" ? "length" : "view", slot: p.position, path: fields }, offset: 0 }
+        : resolveBound(a.stop);
+      if (stopBound === null) return null;
+      compared.push({ every: { slot: p.position, path: fields, start: startBound, stop: stopBound, body: wrappedBody } });
     }
-    const seen = new Set<string>();
-    const facts: IndexFact[] = [];
-    for (const f of result) {
-      const key = JSON.stringify(f) ?? "";
-      if (!seen.has(key)) { seen.add(key); facts.push(f); }
-    }
-    return { facts };
-  } catch (e) {
-    if (e instanceof ClauseError) {
-      const msg: unknown = Object.getOwnPropertyDescriptor(e, "message")?.value;
-      return { refused: typeof msg === "string" ? msg : "" };
-    }
-    throw e;
+    return [...intFacts, ...compared];
+  };
+  /** The values the unguarded clauses state safe integers. */
+  const assumed: Clause[][] = [];
+  for (const text of assumptions) {
+    const ts = tokens(text);
+    if (typeof ts === "string") return { refused: ts };
+    const parsedClause = parseClause(ts);
+    if (parsedClause.error !== undefined) return { refused: parsedClause.error };
+    assumed.push(parsedClause.clauses);
   }
+  const unguarded = new Set<string>();
+  for (const list of [parsed, assumed]) {
+    for (const cs of list) {
+      if (cs.length !== 1) continue;
+      for (const c of cs) {
+        if (c.guards.length !== 0) continue;
+        for (const a of c.atoms) {
+          if (a.k !== "safeInteger" || a.of.includes("[")) continue;
+          const [x = "", ...fields] = a.of.split(".");
+          const px = param(x);
+          if (px === null) return { refused: getRefused() ?? "invalid clause" };
+          unguarded.add(linearTermText({ kind: "value", slot: px.position, path: fields }));
+        }
+      }
+    }
+  }
+  const result: IndexFact[] = [];
+  for (const alternatives of parsed) {
+    const elemGuards = new Map<string, GuardTag>();
+    const bodyAlts: Clause[] = [];
+    for (const c of alternatives) {
+      const only = c.atoms.length === 1 ? c.atoms[0] : undefined;
+      if (only !== undefined && only.k === "elemTag" && !only.negated) {
+        if (!only.elem.endsWith("]"))
+          return { refused: "an element guard tests the indexed element itself (`p[q] === tag`)" };
+        if (elemGuards.has(only.elem))
+          return { refused: `indexed element \`${only.elem}\` may have at most one guard tag` };
+        elemGuards.set(only.elem, only.tag);
+      } else {
+        bodyAlts.push(c);
+      }
+    }
+    if (elemGuards.size > 0 && bodyAlts.length === 0)
+      return { refused: "an element guard `p[q] === tag` requires an alternative over that element" };
+    for (const elem of elemGuards.keys()) {
+      if (!bodyAlts.some(c => atomsMentionElem(c.atoms, elem)))
+        return { refused: `element guard on \`${elem}\` has no alternative referencing \`${elem}\`` };
+    }
+    const clauseWrap = outerWrapper(alternatives[0]?.guards ?? []);
+    if (clauseWrap === null) return { refused: getRefused() ?? "invalid clause" };
+    const branches: IndexFact[][] = [];
+    for (const c of bodyAlts) {
+      const b = elaborate(c, unguarded, elemGuards);
+      if (b === null) return { refused: getRefused() ?? "invalid clause" };
+      branches.push(b);
+    }
+    const common: IndexFact[] = [];
+    for (const f of branches[0] ?? []) {
+      const key = indexFactText(f);
+      let inAll = true;
+      for (const bs of branches) {
+        let found = false;
+        for (const g of bs) if (indexFactText(g) === key) { found = true; break; }
+        if (!found) { inAll = false; break; }
+      }
+      if (inAll) common.push(f);
+    }
+    for (const f of common) result.push(clauseWrap(f));
+    const commonKeys = new Set<string>();
+    for (const g of common) commonKeys.add(indexFactText(g));
+    let distributed: IndexFact[] | undefined;
+    for (const bs of branches) {
+      const branch: IndexFact[] = [];
+      for (const f of bs) if (!commonKeys.has(indexFactText(f))) branch.push(f);
+      if (distributed === undefined) distributed = branch;
+      else {
+        if (distributed.length * branch.length > 1024) return { refused: "the clause expands to more than 1024 facts" };
+        const next: IndexFact[] = [];
+        for (const left of distributed) for (const right of branch) next.push({ either: { left, right } });
+        distributed = next;
+      }
+    }
+    for (const f of distributed ?? []) result.push(clauseWrap(f));
+  }
+  const seen = new Set<string>();
+  const facts: IndexFact[] = [];
+  for (const f of result) {
+    const key = indexFactText(f);
+    if (!seen.has(key)) { seen.add(key); facts.push(f); }
+  }
+  return { facts };
 }
 
 /** The facts the comparison atoms state (`lessEq`, `notEq`): each computed
  * subexpression a safe integer, then the comparison over the integers. */
-function compareAtoms(atoms: readonly Atom[], lessEq: (terms: Map<string, number>, bound: number) => void,
-    notEq: (terms: Map<string, number>, bound: number) => void): void {
+function compareAtoms(atoms: readonly Atom[],
+    lessEq: (terms: Map<string, number>, bound: number) => Modifies<{ values: "any"; spines: "grow" }, void>,
+    notEq: (terms: Map<string, number>, bound: number) => Modifies<{ values: "any"; spines: "grow" }, void>):
+    Modifies<{ values: "any"; spines: "grow" }, void> {
     const compare = (l: Linear, r: Linear, strict: boolean): void => {
       const d = add(l, r, -1);
       lessEq(d.terms, -d.constant - (strict ? 1 : 0));

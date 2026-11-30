@@ -5850,7 +5850,9 @@ export function collectDeclarations(file: string, options: DeclarationOptions = 
       libraryInterface, collectionIterator: (owner, element) => collectionIterator({ owner, externalReads: 0 }, element), computed: (owner, node, span, read) => computedType(computedContext({ owner, externalReads: 0 }), node, span, read), family: familyOf,
       guardPromises,
       exactOptional,
-      keys: keyTypeOf, modifiers: mappedModifiersOf, alias: aliasOf, awaited, stated: (part, owner) => statement({ owner, externalReads: 0 }, part, owner),
+      keys: keyTypeOf, modifiers: mappedModifiersOf, alias: aliasOf,
+      isComputedAlias: node => computedAlias(node, aliasOf, new Set(), isLibraryDeclaration),
+      awaited, stated: (part, owner) => statement({ owner, externalReads: 0 }, part, owner),
       fresh: (part, owner) => statement({ owner, externalReads: 0 }, part, owner, "Fresh"),
       safeInt: safeIntReference,
       dense: denseReference,
@@ -7543,28 +7545,28 @@ const ecmaIterators = ["ArrayIterator", "MapIterator", "SetIterator", "StringIte
 type DeclarationInstance = { identity: DeclarationIdentity; args: readonly TypeTerm[]; use: Node };
 
 interface DeclarationElaborationContext {
-  lookup: (identifier: Identifier, what: string) => TypeDeclaration;
+  lookup: (identifier: Identifier, what: string) => Modifies<{ values: "any"; spines: "grow" }, TypeDeclaration>;
   /** The parameters without type meaning of the declaration a written name
    * applies (`parameterKinds`). */
-  meaningless: (identifier: Identifier) => readonly ParameterKind[];
-  computedMembers: (node: TypeDeclaration) => boolean;
-  instanceOf: (node: TypeDeclaration, args: readonly TypeTerm[], use: Node, span: Span) => TypeTerm;
-  instantiate: (owner: string, node: Node, args: readonly TypeTerm[], use: Node | null) => (part: TypeNode) => TypeTerm;
-  isLibrary: (node: Node) => boolean;
-  computedMethod: (ownerId: DeclarationIdentity, member: ts.MethodSignatureDeclaration, memberSpan: Span) => TypeTerm | null;
-  recordApplication: (owner: string, targetNode: TypeDeclaration, completed: readonly TypeTerm[], use: Node | null, span: Span) => void;
-  identityOf: (node: TypeDeclaration) => DeclarationIdentity;
+  meaningless: (identifier: Identifier) => Modifies<{ values: "any"; spines: "grow" }, readonly ParameterKind[]>;
+  computedMembers: (node: TypeDeclaration) => Modifies<{ values: "any"; spines: "grow" }, boolean>;
+  instanceOf: (node: TypeDeclaration, args: readonly TypeTerm[], use: Node, span: Span) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm>;
+  instantiate: (owner: string, node: Node, args: readonly TypeTerm[], use: Node | null) => Modifies<{ values: "any"; spines: "grow" }, (part: TypeNode) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm>>;
+  isLibrary: (node: Node) => Modifies<{ values: "any"; spines: "grow" }, boolean>;
+  computedMethod: (ownerId: DeclarationIdentity, member: ts.MethodSignatureDeclaration, memberSpan: Span) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm | null>;
+  recordApplication: (owner: string, targetNode: TypeDeclaration, completed: readonly TypeTerm[], use: Node | null, span: Span) => Modifies<{ values: "any"; spines: "grow" }, void>;
+  identityOf: (node: TypeDeclaration) => Modifies<{ values: "any"; spines: "grow" }, DeclarationIdentity>;
   /** Whether an identity is a branded string of the host (reading rule 5). */
   isBrand: BrandPredicate;
   /** Whether a file is the standard library's (`moduleIds`). */
-  libraryFile: (file: SourceFile) => boolean;
+  libraryFile: (file: SourceFile) => Modifies<{ values: "any"; spines: "grow" }, boolean>;
   /** Whether a declaration is a host type, whose members are readonly views. */
   hostType: (node: TypeDeclaration) => boolean;
-  symbol: (written: Identifier | ts.PropertyAccessExpression) => number;
-  literalKey: (written: Identifier | ts.PropertyAccessExpression) => string | null;
-  privateName: (name: ts.PrivateIdentifier) => number;
+  symbol: (written: Identifier | ts.PropertyAccessExpression) => Modifies<{ values: "any"; spines: "grow" }, number>;
+  literalKey: (written: Identifier | ts.PropertyAccessExpression) => Modifies<{ values: "any"; spines: "grow" }, string | null>;
+  privateName: (name: ts.PrivateIdentifier) => Modifies<{ values: "any"; spines: "grow" }, number>;
   partners: ReadonlyMap<TypeDeclaration, readonly TypeDeclaration[]>;
-  library: (identifier: Identifier, what: string) => LibraryType | null;
+  library: (identifier: Identifier, what: string) => Modifies<{ values: "any"; spines: "grow" }, LibraryType | null>;
   /** A declaration's equation where it is not its declared body. */
   equation: (owner: string, node: TypeDeclaration) => TypeTerm | null;
   /** The standard library interface of this name, such as `Iterator`. */
@@ -7572,18 +7574,20 @@ interface DeclarationElaborationContext {
   /** The native collection iterator over an element type. */
   collectionIterator: (owner: string, element: TypeTerm) => TypeTerm;
   /** A computed type's term (`computed-types.mts`). */
-  computed: (owner: string, ...args: Parameters<ComputedHook>) => TypeTerm;
+  computed: (owner: string, ...args: Parameters<ComputedHook>) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm>;
   /** The type alias a reference names, if any. */
-  alias: (reference: ts.TypeReferenceNode) => TypeAliasDeclaration | null;
+  alias: (reference: ts.TypeReferenceNode) => Modifies<{ values: "any"; spines: "grow" }, TypeAliasDeclaration | null>;
+  /** Whether a declaration is a computed type alias. */
+  isComputedAlias: (node: Node) => Modifies<{ values: "any"; spines: "grow" }, boolean>;
   awaited: AwaitedHook;
   /** Whether a reference is a statement (`Modifies`), recording that the
    * definition `owner` reads one. */
-  stated: (reference: ts.TypeReferenceNode, owner: string) => boolean;
-  fresh: (reference: ts.TypeReferenceNode, owner: string) => boolean;
+  stated: (reference: ts.TypeReferenceNode, owner: string) => Modifies<{ values: "any"; spines: "grow" }, boolean>;
+  fresh: (reference: ts.TypeReferenceNode, owner: string) => Modifies<{ values: "any"; spines: "grow" }, boolean>;
   /** Whether a reference names the verifier's `SafeInt`. */
-  safeInt: (reference: ts.TypeReferenceNode) => boolean;
+  safeInt: (reference: ts.TypeReferenceNode) => Modifies<{ values: "any"; spines: "grow" }, boolean>;
   /** Whether a reference names the verifier's `Dense`. */
-  dense: (reference: ts.TypeReferenceNode) => boolean;
+  dense: (reference: ts.TypeReferenceNode) => Modifies<{ values: "any"; spines: "grow" }, boolean>;
   /** The project's `exactOptionalPropertyTypes` under `strictNullChecks`. */
   exactOptional: ExactOptional;
   /** Records `@requires` clauses on function type nodes inside collected declarations. */
@@ -7604,14 +7608,14 @@ interface DeclarationElaborationContext {
   parameters: (declaration: Node) => readonly MergedParameter[];
   /** An application's arguments completed with its defaults. */
   complete: (owner: string, declaration: Node, written: readonly TypeTerm[], use: Node | null, what: string,
-    captured?: (parameter: ts.TypeParameterDeclaration) => TypeTerm) => TypeTerm[];
+    captured?: (parameter: ts.TypeParameterDeclaration) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm>) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm[]>;
   /** The type an enum's name denotes where a file writes it, or null for a
    * name that is no enum's. */
-  enumType: (identifier: Identifier, at: SourceFile, span: Span) => TypeTerm | null;
+  enumType: (identifier: Identifier, at: SourceFile, span: Span) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm | null>;
   /** An enum member's literal type `E.M`, or `typeof E`. */
   enumerated: EnumeratedHook;
   /** The name a type reference reads, a namespace member's included. */
-  memberName: (name: ts.EntityName) => Identifier | null;
+  memberName: (name: ts.EntityName) => Modifies<{ values: "any"; spines: "grow" }, Identifier | null>;
   /** A host family's table and the run's tag selection, where `node` is a
    * declaration of the family. */
   family: (node: InterfaceDeclaration) => { table: FamilyTable; selection: ReadonlySet<TagValue> } | null;
@@ -7659,6 +7663,7 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
     applied: DeclarationInstance | undefined, seen: Set<string>, output: ElaboratedDeclaration,
     context: DeclarationElaborationContext): void {
   const { lookup, identityOf, symbol, partners, library, equation } = context;
+  const pushDefinition = (def: TypeDefinition): void => { output.definitions.push(def); };
   // A handle stating `@representation R` means its representation: its
   // equation is a reference to `R`, so a value of it is a value of `R`, a
   // cast into it the obligation that the operand is one, and its own
@@ -7670,14 +7675,14 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
       output.dependencies.push(represented);
       const target = identityOf(represented);
       const span: Span = identity.span;
-      output.definitions.push({ declaration: identity, parameters: [], bases: [], expression:
+      pushDefinition({ declaration: identity, parameters: [], bases: [], expression:
         { k: "reference", reference: { name: target.name, span, arguments: [], target }, args: [], span } });
       return;
     }
   }
   const stated = equation(key, node);
   if (stated) {
-    output.definitions.push({ declaration: identity, parameters: [], bases: [], expression: stated });
+    pushDefinition({ declaration: identity, parameters: [], bases: [], expression: stated });
     return;
   }
   const source = node.getSourceFile();
@@ -7692,17 +7697,24 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
     throw Error(`duplicate binder in ${identity.module}#${identity.name}`);
   // A captured parameter at a reference in the body: this declaration's
   // own position for the same type parameter.
-  const capturedHere = (parameter: ts.TypeParameterDeclaration): TypeTerm => {
-    const index = parameterNodes.findIndex(p => {
+  const capturedHere = (parameter: ts.TypeParameterDeclaration): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> => {
+    let index = -1;
+    for (let i = 0; i < parameterNodes.length; i++) {
+      const p = parameterNodes[i];
+      if (!p) continue;
       const at = p.name.parent;
-      return !!p.captured && !!at && at.pos === parameter.pos && at.end === parameter.end &&
-        at.getSourceFile().fileName === parameter.getSourceFile().fileName;
-    });
+      if (!!p.captured && !!at && at.pos === parameter.pos && at.end === parameter.end &&
+          at.getSourceFile().fileName === parameter.getSourceFile().fileName) {
+        index = i;
+        break;
+      }
+    }
     if (index < 0) throw Error(`a type declared in a block closes over ${parameter.name.text}, which ${identity.module}#${identity.name} does not`);
     return { k: "parameter", index, span: [parameter.getStart(parameter.getSourceFile()), parameter.end] };
   };
   const reference = (source: SourceFile, identifier: Identifier, arguments_: readonly TypeNode[], pos: Span,
-      read: (part: TypeNode) => TypeTerm, base = false, written?: ts.TypeReferenceNode): TypeTerm => {
+      read: (part: TypeNode) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm>,
+      base = false, written?: ts.TypeReferenceNode): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> => {
     const what = `${identity.module}#${identifier.text}`;
     const known = library(identifier, what);
     // A base is a declaration whose members are inherited; a library type
@@ -7733,18 +7745,19 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
     }
     // An alias TypeScript computes from its parameters is the type it
     // computes at this reference's arguments.
-    if (written && computedAlias(targetNode, context.alias, new Set(), context.isLibrary)) return computed(written, pos, read);
+    if (written && context.isComputedAlias(targetNode)) return computed(written, pos, read);
     const target = identityOf(targetNode);
-    const completed = context.complete(key, targetNode, withoutMeaning(arguments_, context.meaningless(identifier), read,
-      (_arg, message) => { throw Error(message); }), written ?? null,
+    const completed = context.complete(key, targetNode, withoutMeaning(arguments_, context.meaningless(identifier),
+      (arg, _index) => read(arg), (_arg, message) => { throw Error(message); }), written ?? null,
       `${target.module}#${target.name}`, capturedHere);
     if (applied) context.recordApplication(key, targetNode, completed, written ?? applied.use, pos);
     if (context.computedMembers(targetNode)) {
       if (!written) throw Error(`${identifier.text}: computed members need a written type application`);
       return context.instanceOf(targetNode, completed, written, pos);
     }
-    const edge: Reference = { name: identifier.text, span: pos,
-      arguments: arguments_.map(arg => [arg.getStart(source), arg.end]), target };
+    const argSpans: Span[] = [];
+    for (const arg of arguments_) argSpans.push([arg.getStart(source), arg.end]);
+    const edge: Reference = { name: identifier.text, span: pos, arguments: argSpans, target };
     output.dependencies.push(targetNode);
     return { k: "reference", reference: edge, args: completed, span: pos };
   };
@@ -7767,27 +7780,12 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
   // parameters, by position: its members are read with only those.
   const scopeOf = (source: SourceFile, names: readonly string[] = parameterNames): TermScope => {
     const functionRequires = context.functionRequires(source, `${identity.module}#${identity.name}`);
-    return {
-    source,
-    annotation: false,
-    ...(context.exactOptional.exactOptional === undefined ? {} : { exactOptional: context.exactOptional.exactOptional }),
-    awaited: context.awaited,
-    stated: part => context.stated(part, key),
-    fresh: part => context.fresh(part, key),
-    safeInt: context.safeInt,
-    dense: context.dense,
-    ...(functionRequires ? { functionRequires } : {}),
-    ...(body ? { body } : {}),
-    symbol,
-    literalKey: context.literalKey,
-    privateName: context.privateName,
-    keys: context.keys,
-    modifiers: context.modifiers,
-    computed,
-    computedMethod: (member, memberSpan) => context.computedMethod(identity, member, memberSpan),
-    enumerated: context.enumerated,
-    fail: (_node, message) => { throw Error(`${message} in ${identity.module}#${identity.name}`); },
-    named: (part, pos, read) => {
+    const exactOptional = context.exactOptional.exactOptional;
+    const statedHook: NonNullable<TermScope["stated"]> = part => context.stated(part, key);
+    const freshHook: NonNullable<TermScope["fresh"]> = part => context.fresh(part, key);
+    const computedMethodHook: NonNullable<TermScope["computedMethod"]> = (member, memberSpan) => context.computedMethod(identity, member, memberSpan);
+    const failHook: TermScope["fail"] = (_node, message) => { throw Error(`${message} in ${identity.module}#${identity.name}`); };
+    const namedHook: TermScope["named"] = (part, pos, read) => {
       const name = context.memberName(part.typeName);
       if (!name) throw Error(`a qualified type reference in ${identity.module}#${identity.name}`);
       const own = ts.isIdentifier(part.typeName) && names.includes(name.text);
@@ -7801,7 +7799,28 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
       if (part.typeArguments?.length)
         throw Error(`type parameter applied as constructor: ${name.text}`);
       return applied?.args[index] ?? { k: "parameter", index, span: pos };
-    },
+    };
+    return {
+      source,
+      annotation: false,
+      ...(exactOptional === undefined ? {} : { exactOptional }),
+      awaited: context.awaited,
+      stated: statedHook,
+      fresh: freshHook,
+      safeInt: context.safeInt,
+      dense: context.dense,
+      ...(functionRequires === undefined ? {} : { functionRequires }),
+      ...(body === undefined ? {} : { body }),
+      symbol,
+      literalKey: context.literalKey,
+      privateName: context.privateName,
+      keys: context.keys,
+      modifiers: context.modifiers,
+      computed,
+      computedMethod: computedMethodHook,
+      enumerated: context.enumerated,
+      fail: failHook,
+      named: namedHook,
     };
   };
   const scope = scopeOf(source);
@@ -7812,21 +7831,26 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
   const statedIn = (at: { part: TypeDeclaration; type: TypeNode | undefined }): TypeTerm | null =>
     at.type ? typeTerm(partScope(at.part), at.type) : null;
   let sawDefault = false;
-  const parameters = applied ? [] : parameterNodes.map((parameter, index) => {
-    if (sawDefault && !parameter.default)
-      throw Error(`required type parameter after default in ${identity.module}#${identity.name}`);
-    sawDefault ||= !!parameter.default;
-    const own = (parameter.captured ? undefined : node.typeParameters?.[index - capturedNames.length]) ??
-      parameter.name.parent;
-    const parameterSpan: Span = [own.getStart(own.getSourceFile()), own.end];
-    return { name: parameter.name.text, span: parameterSpan, defaulted: !!parameter.default };
-  });
+  const parameters: TypeDefinition["parameters"] = [];
+  if (!applied) {
+    for (let index = 0; index < parameterNodes.length; index++) {
+      const parameter = parameterNodes[index];
+      if (!parameter) continue;
+      if (sawDefault && !parameter.default)
+        throw Error(`required type parameter after default in ${identity.module}#${identity.name}`);
+      sawDefault ||= !!parameter.default;
+      const own = (parameter.captured ? undefined : node.typeParameters?.[index - capturedNames.length]) ??
+        parameter.name.parent;
+      const parameterSpan: Span = [own.getStart(own.getSourceFile()), own.end];
+      parameters.push({ name: parameter.name.text, span: parameterSpan, defaulted: !!parameter.default });
+    }
+  }
   // An alias TypeScript computes from its parameters has no equation: its
   // definition states its parameters and defaults.
   // (A predicate's false branch would narrow `node` to no alias.)
   const computedEquation: boolean = computedAlias(node, context.alias, new Set(), context.isLibrary);
   if (computedEquation || (!applied && context.computedMembers(node))) {
-    output.definitions.push({ declaration: identity, parameters, bases: [], expression: null });
+    pushDefinition({ declaration: identity, parameters, bases: [], expression: null });
     return;
   }
   // A standard library interface read through the overlay: only its listed
@@ -7834,7 +7858,7 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
   const overlaid = ts.isInterfaceDeclaration(node) && parts.every(part => context.libraryFile(part.getSourceFile()))
     ? interfaceOverlay.get(node.name.text) : undefined;
   if (overlaid && ts.isInterfaceDeclaration(node)) {
-    output.definitions.push({ declaration: identity, parameters, bases: [],
+    pushDefinition({ declaration: identity, parameters, bases: [],
       expression: overlaidInterface(node, parts.filter(ts.isInterfaceDeclaration), overlaid, partScope,
         identityOf, symbol, (name, span) => {
         if (name === "NativeIterator") return ([element]: TypeTerm[]): TypeTerm => {
@@ -7936,7 +7960,7 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
       const made = synthetic(`${f.owner.name.text}.${f.name}`);
       if (made.fresh) {
         if (f.owner.typeParameters?.length) throw Error(`the family ${marker} reads no methods of the generic ${f.owner.name.text}`);
-        output.definitions.push({ declaration: made.id, parameters: [], bases: [], expression: { k: "object",
+        pushDefinition({ declaration: made.id, parameters: [], bases: [], expression: { k: "object",
           fields: [readMember(f, [], null)], stringIndex: null, calls: [], span } });
       }
       return made.term;
@@ -7996,8 +8020,8 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
             type: types.length === 1 ? one : { k: "union", parts: types, span }, span });
           if (s.sources.every(x => table.stable(x.member))) stable.push(s.name);
         }
-        written.forEach(methodBase);
-        output.definitions.push({ declaration: made.id, parameters: [], bases: methodOwners(methods), expression: shape(fields, stable) });
+        for (const w of written) methodBase(w);
+        pushDefinition({ declaration: made.id, parameters: [], bases: methodOwners(methods), expression: shape(fields, stable) });
       }
       return made.term;
     };
@@ -8016,7 +8040,7 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
         const [only] = parts;
         return only && parts.length === 1 ? only : parts.length ? { k: "union", parts, span } : { k: "atom", name: "never", span };
       };
-      output.definitions.push({ declaration: identity, parameters, bases: [], expression: union(arms) });
+      pushDefinition({ declaration: identity, parameters, bases: [], expression: union(arms) });
       // A listed node guard's promise, at the family's root: the arms
       // whose tags meet the guard's set (HOST-FAMILIES.md, "Guards as
       // values").
@@ -8027,8 +8051,12 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
           if (!made.fresh) continue;
           const armValues = (a: FamilyArm): readonly TagValue[] =>
             a.k === "declaration" ? table.tagsOf(a.declaration) : a.values;
-          output.definitions.push({ declaration: made.id, parameters: [], bases: [],
-            expression: union(arms.filter(a => armValues(a).some(v => values.includes(v)))) });
+          const matchingArms: FamilyArm[] = [];
+          for (const a of arms) {
+            if (armValues(a).some(v => values.includes(v))) matchingArms.push(a);
+          }
+          pushDefinition({ declaration: made.id, parameters: [], bases: [],
+            expression: union(matchingArms) });
         }
     } else {
       // Optional where it is at any tag the declaration's values can have:
@@ -8038,27 +8066,50 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
       // Every method's definition is written, whether or not this reading
       // shares it, so readings that differ only by corrections number their
       // definitions alike.
-      flat.filter(isMethod).forEach(methodBase);
-      output.definitions.push({ declaration: identity, parameters, bases: methodOwners(flat.filter(f => shared(f, tags))),
-        expression: shape(flat.filter(f => !shared(f, tags)).map(f => readMember(f, tags, null)),
-          flat.filter(f => !shared(f, tags) && !isMethod(f) && table.stable(f)).map(f => f.name)) });
+      for (const f of flat) if (isMethod(f)) methodBase(f);
+      const sharedMethods: FlatMember[] = [];
+      const ownFields: Field[] = [];
+      const stableNames: string[] = [];
+      for (const f of flat) {
+        if (shared(f, tags)) {
+          sharedMethods.push(f);
+        } else {
+          ownFields.push(readMember(f, tags, null));
+          if (!isMethod(f) && table.stable(f)) stableNames.push(f.name);
+        }
+      }
+      pushDefinition({ declaration: identity, parameters, bases: methodOwners(sharedMethods),
+        expression: shape(ownFields, stableNames) });
     }
     return;
   }
-  let expression = isTypeAlias(node)
-    ? typeTerm(scope, node.type)
-    : ts.isClassDeclaration(node)
-      ? mergedClass(classInstance(scope, node, [node.getStart(source), node.end], admitted, context.ownClass(node)), parts.flatMap(part => {
-          if (part === node || !ts.isInterfaceDeclaration(part)) return [];
-          const file = part.getSourceFile();
-          return [members(scopeOf(file), part.members.filter(admitted), part, [part.getStart(file), part.end], true)];
-        }), (at, message) => scope.fail(at, message), node)
-      : mergeMembers(parts.map(part => {
-          const file = part.getSourceFile();
-          if (!ts.isInterfaceDeclaration(part)) return scope.fail(part, "a declaration merged with an interface is not one");
-          return members(partScope(part), part.members.filter(admitted), part,
-            [part.getStart(file), part.end], true);
-        }), (at, message) => scope.fail(at, message), node);
+  const admittedElements = (list: readonly ts.TypeElement[]): ts.TypeElement[] => {
+    const out: ts.TypeElement[] = [];
+    for (const m of list) if (admitted(m)) out.push(m);
+    return out;
+  };
+  let expression: TypeTerm;
+  if (isTypeAlias(node)) {
+    expression = typeTerm(scope, node.type);
+  } else if (ts.isClassDeclaration(node)) {
+    const mergedIfaces: TypeTerm[] = [];
+    for (const part of parts) {
+      if (part === node || !ts.isInterfaceDeclaration(part)) continue;
+      const file = part.getSourceFile();
+      mergedIfaces.push(members(scopeOf(file), admittedElements(part.members), part, [part.getStart(file), part.end], true));
+    }
+    expression = mergedClass(classInstance(scope, node, [node.getStart(source), node.end], admitted, context.ownClass(node)),
+      mergedIfaces, (at, message) => scope.fail(at, message), node);
+  } else {
+    const ifaceParts: TypeTerm[] = [];
+    for (const part of parts) {
+      const file = part.getSourceFile();
+      if (!ts.isInterfaceDeclaration(part)) return scope.fail(part, "a declaration merged with an interface is not one");
+      ifaceParts.push(members(partScope(part), admittedElements(part.members), part,
+        [part.getStart(file), part.end], true));
+    }
+    expression = mergeMembers(ifaceParts, (at, message) => scope.fail(at, message), node);
+  }
   // A host type's members are readonly views, whether or not they are
   // declared `readonly` (COMPILER-API.md, reading rule 1): a client write
   // to one is refused, and a test of one narrows as an invariant field's.
@@ -8068,22 +8119,35 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
   // member the type does not state, and no structural type requiring it
   // admits a value of the host type.
   if (context.hostType(node) && expression.k === "object") {
-    const omitted = ts.isInterfaceDeclaration(node)
-      ? (familyOfFile(node.getSourceFile().fileName)?.omitted ?? []).filter(m => m.owner === node.name.text).map(m => ({ name: m.member, text: m.text })) : [];
+    const omitted: { name: string; text: string }[] = [];
+    if (ts.isInterfaceDeclaration(node)) {
+      for (const m of familyOfFile(node.getSourceFile().fileName)?.omitted ?? []) {
+        if (m.owner === node.name.text) omitted.push({ name: m.member, text: m.text });
+      }
+    }
     for (const entry of omitted) {
-      const declared = parts.flatMap(part => ts.isInterfaceDeclaration(part) ? part.members : [])
-        .filter(m => { const name = nameOf(m); return !!name && ts.isIdentifier(name) && name.text === entry.name; });
+      const declared: ts.TypeElement[] = [];
+      for (const part of parts) {
+        if (!ts.isInterfaceDeclaration(part)) continue;
+        for (const m of part.members) {
+          const mName = nameOf(m);
+          if (mName && ts.isIdentifier(mName) && mName.text === entry.name) declared.push(m);
+        }
+      }
       if (declared.length !== 1 || declared.some(m => m.getText(m.getSourceFile()).trim() !== entry.text))
         throw Error(`${node.name?.text}.${entry.name} is not declared as reviewed: ${entry.text}`);
     }
     // A member declared `any` states nothing (reading rule 2): an optional
     // member of type `unknown`, as the brands (`_expressionBrand: any`),
     // which no runtime node owns, are read.
-    const anyMembers = new Set(parts.flatMap(part => ts.isInterfaceDeclaration(part) || ts.isClassDeclaration(part)
-      ? [...part.members] : []).flatMap(m => {
-        const name = nameOf(m);
-        return name && ts.isIdentifier(name) && readsAsOptionalUnknown(m) ? [name.text] : [];
-      }));
+    const anyMembers = new Set<string>();
+    for (const part of parts) {
+      if (!ts.isInterfaceDeclaration(part) && !ts.isClassDeclaration(part)) continue;
+      for (const m of part.members) {
+        const mName = nameOf(m);
+        if (mName && ts.isIdentifier(mName) && readsAsOptionalUnknown(m)) anyMembers.add(mName.text);
+      }
+    }
     // The host produces each member: a branded string there is read as a
     // string, and one the client would produce refused (reading rule 5).
     // A view's methods are the sync API's requests, read at their
@@ -8099,14 +8163,16 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
       !!named && named.members.some(m => m.name === f.name && m.table === true);
     const libraryMap = (id: DeclarationIdentity): boolean =>
       id.module.startsWith("typescript/lib/") && id.name === "ReadonlyMap";
-    expression = { ...expression, fields: expression.fields
-      .filter(f => !omitted.some(m => m.name === f.name))
-      .map(f => {
-        const fail = (message: string): never => { throw Error(`${message} in ${identity.module}#${identity.name}.${String(f.name)}`); };
-        const read = table(f) ? tableReading(f.type, libraryMap, context.isBrand, fail) : f.type;
-        return { ...f, readonly: true, optional: f.optional || (typeof f.name === "string" && anyMembers.has(f.name)),
-          type: hostBrands(request(f) ? requestReading(read, fresh(f)) : read, true, context.isBrand, fail) };
-      }) };
+    const hostFields: Extract<TypeTerm, { k: "object" }>["fields"] = [];
+    for (const f of expression.fields) {
+      if (omitted.some(m => m.name === f.name)) continue;
+      const keyName = typeof f.name === "string" ? f.name : `[symbol ${f.name.symbol}]`;
+      const fail = (message: string): never => { throw Error(`${message} in ${identity.module}#${identity.name}.${keyName}`); };
+      const read = table(f) ? tableReading(f.type, libraryMap, context.isBrand, fail) : f.type;
+      hostFields.push({ ...f, readonly: true, optional: f.optional || (typeof f.name === "string" && anyMembers.has(f.name)),
+        type: hostBrands(request(f) ? requestReading(read, fresh(f)) : read, true, context.isBrand, fail) });
+    }
+    expression = { ...expression, fields: hostFields };
   }
   // Native promise observation uses PromiseResolve's constructor equality
   // fast path. Its standard constructor and methods are inherited, and a
@@ -8132,55 +8198,100 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
     // fulfills the result. A `PromiseLike` there is read as the native
     // promise, which a source thenable is not; elsewhere it stays the
     // structural record it is declared.
-    const assimilated = (type: TypeTerm): TypeTerm =>
-      type.k === "union" ? { ...type, parts: type.parts.map(assimilated) }
-      : type.k === "reference" && type.reference.name === "PromiseLike" &&
-          /typescript\/lib\//.test(type.reference.target.module) && type.args.length === 1 && type.args[0]
-        ? promiseAt(type.args[0]) : type;
-    const callbackResults = (type: TypeTerm): TypeTerm =>
-      type.k === "union" ? { ...type, parts: type.parts.map(callbackResults) }
-      : type.k === "function" ? { ...type, result: assimilated(type.result) } : type;
-    const resolving = (type: TypeTerm): TypeTerm =>
-      type.k === "scheme" ? { ...type, signatures: type.signatures.map(signature => signature.k === "function"
-        ? { ...signature, params: signature.params.map(callbackResults) } : signature) }
-      : type.k === "function" ? { ...type, params: type.params.map(callbackResults) } : type;
+    const assimilated = (type: TypeTerm): TypeTerm => {
+      if (type.k === "union") {
+        const nextParts: TypeTerm[] = [];
+        for (const p of type.parts) nextParts.push(assimilated(p));
+        return { ...type, parts: nextParts };
+      }
+      if (type.k === "reference" && type.reference.name === "PromiseLike" &&
+          /typescript\/lib\//.test(type.reference.target.module) && type.args.length === 1) {
+        const arg0 = type.args[0];
+        if (arg0) return promiseAt(arg0);
+      }
+      return type;
+    };
+    const callbackResults = (type: TypeTerm): TypeTerm => {
+      if (type.k === "union") {
+        const nextParts: TypeTerm[] = [];
+        for (const p of type.parts) nextParts.push(callbackResults(p));
+        return { ...type, parts: nextParts };
+      }
+      if (type.k === "function") return { ...type, result: assimilated(type.result) };
+      return type;
+    };
+    const resolving = (type: TypeTerm): TypeTerm => {
+      if (type.k === "scheme") {
+        const nextSigs: Extract<TypeTerm, { k: "scheme" }>["signatures"] = [];
+        for (const sig of type.signatures) {
+          if (sig.k === "function") {
+            const nextParams: TypeTerm[] = [];
+            for (const p of sig.params) nextParams.push(callbackResults(p));
+            nextSigs.push({ ...sig, params: nextParams });
+          } else nextSigs.push(sig);
+        }
+        return { ...type, signatures: nextSigs };
+      }
+      if (type.k === "function") {
+        const nextParams: TypeTerm[] = [];
+        for (const p of type.params) nextParams.push(callbackResults(p));
+        return { ...type, params: nextParams };
+      }
+      return type;
+    };
     type NativeField = Extract<TypeTerm, { k: "object" }>["fields"][number];
-    const nativeFields = expression.fields.map((declared): NativeField => {
-      const field = declared.name === "then" || declared.name === "catch"
+    const nativeFields: NativeField[] = [];
+    for (const declared of expression.fields) {
+      const field: NativeField = declared.name === "then" || declared.name === "catch"
         ? { ...declared, type: resolving(declared.type) } : declared;
-      if (field.name !== "catch" && field.name !== "finally") return field;
+      if (field.name !== "catch" && field.name !== "finally") {
+        nativeFields.push(field);
+        continue;
+      }
       const type = field.type;
       const binders = type.k === "scheme" ? type.binders : [];
-      const signatures = (type.k === "scheme" ? type.signatures : type.k === "function" ? [type] : [])
-        .filter((signature): signature is Extract<TypeTerm, { k: "function" }> => signature.k === "function");
+      const rawSigs = type.k === "scheme" ? type.signatures : type.k === "function" ? [type] : [];
+      const signatures: Extract<TypeTerm, { k: "function" }>[] = [];
+      for (const sig of rawSigs) if (sig.k === "function") signatures.push(sig);
       if (!signatures.length || parameters.length !== 1)
         throw Error(`the native Promise.${field.name} declaration has an unsupported signature`);
       const receiver = promiseAt(payload);
       // finally assimilates the cleanup result even though its public
       // declaration discards that result. Native cleanup promises use the
       // constructor fast path; other results must be stably non-thenable.
-      const amended = signatures.map(signature => {
+      const amended: Extract<TypeTerm, { k: "scheme" }>["signatures"] = [];
+      for (const sig of signatures) {
         let callbacks = 0;
-        const cleanup = (type: TypeTerm): TypeTerm => {
-          if (type.k === "union") return { ...type, parts: type.parts.map(cleanup) };
-          if (type.k === "atom" && (type.name === "undefined" || type.name === "null")) return type;
-          if (type.k !== "function" || type.params.length || type.rest ||
-              type.receiver || type.result.k !== "atom" || type.result.name !== "void")
+        const cleanup = (t: TypeTerm): TypeTerm => {
+          if (t.k === "union") {
+            const nextParts: TypeTerm[] = [];
+            for (const p of t.parts) nextParts.push(cleanup(p));
+            return { ...t, parts: nextParts };
+          }
+          if (t.k === "atom" && (t.name === "undefined" || t.name === "null")) return t;
+          if (t.k !== "function" || t.params.length || t.rest ||
+              t.receiver || t.result.k !== "atom" || t.result.name !== "void")
             throw Error("the native Promise.finally cleanup parameter has an unsupported signature");
           callbacks++;
-          return { ...type, result: { k: "union", span,
+          return { ...t, result: { k: "union", span,
             parts: [nonThenable, promiseAt({ k: "atom", name: "unknown", span })] } };
         };
-        const params = field.name === "finally" ? signature.params.map(cleanup) : signature.params;
+        let params: TypeTerm[];
+        if (field.name === "finally") {
+          params = [];
+          for (const p of sig.params) params.push(cleanup(p));
+        } else {
+          params = sig.params;
+        }
         if (field.name === "finally" && (params.length !== 1 || callbacks !== 1))
           throw Error("the native Promise.finally declaration must take one optional cleanup callback");
-        return { ...signature, receiver, params, result: substitute(signature.result, [payload]) };
-      });
+        amended.push({ ...sig, receiver, params, result: substitute(sig.result, [payload]) });
+      }
       const updated: TypeTerm = { k: "scheme", span: type.span,
         binders: [...binders, { name: "NativePayload", bound: null, resolution: null, default: null, span }],
         signatures: amended };
-      return { ...field, readonly: true, type: updated };
-    });
+      nativeFields.push({ ...field, readonly: true, type: updated });
+    }
     // Method members already describe lookup along the receiver's prototype
     // chain. Keep their host-relative contracts on the receiver; the
     // prototype slots state presence and prohibit own replacements.
@@ -8189,28 +8300,36 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
         signature.k === "function" && signature.receiver?.k === "self")) ||
       (type.k === "function" && type.receiver?.k === "self") ||
       (type.k === "intersection" && type.parts.every(isMethod));
-    const methods = nativeFields.filter(field => isMethod(field.type));
+    const methods: NativeField[] = [];
+    const protoFields: NativeField[] = [];
+    for (const field of nativeFields) {
+      if (isMethod(field.type)) {
+        methods.push(field);
+        protoFields.push({ ...field, readonly: true, type: { k: "atom", name: "unknown", span } });
+      } else {
+        protoFields.push(field);
+      }
+    }
+    protoFields.push({ name: "constructor", optional: false, readonly: true,
+      type: { k: "atom", name: "unknown", span }, span });
     expression = { ...expression, fields: methods,
-      prototype: { ...expression, fields: [...nativeFields.map((field): NativeField => {
-        if (!isMethod(field.type)) return field;
-        const type: TypeTerm = { k: "atom", name: "unknown", span };
-        return { ...field, readonly: true, type };
-      }),
-        { name: "constructor", optional: false, readonly: true,
-          type: { k: "atom", name: "unknown", span }, span }] } };
+      prototype: { ...expression, fields: protoFields } };
   }
   // A class's `implements` clauses are obligations on the class, not part of
   // its instance type; the class it extends is a base of that type, as an
   // interface's are.
-  const bases = view ? [] : parts.flatMap(part => {
-    if (!ts.isInterfaceDeclaration(part) && !ts.isClassDeclaration(part)) return [];
-    const file = part.getSourceFile();
-    const read = (t: TypeNode): TypeTerm => typeTerm(partScope(part), t);
-    return (part.heritageClauses ?? []).filter(clause =>
-        !(ts.isClassDeclaration(part) && clause.token === ts.SyntaxKind.ImplementsKeyword)).flatMap(clause => {
+  const bases: TypeTerm[] = [];
+  if (!view) {
+    for (const part of parts) {
+      if (!ts.isInterfaceDeclaration(part) && !ts.isClassDeclaration(part)) continue;
+      const file = part.getSourceFile();
+      const scope = partScope(part);
+      const read = (t: TypeNode): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> => typeTerm(scope, t);
+      for (const clause of part.heritageClauses ?? []) {
+        if (ts.isClassDeclaration(part) && clause.token === ts.SyntaxKind.ImplementsKeyword) continue;
         if (clause.token !== ts.SyntaxKind.ExtendsKeyword)
           throw Error(`unsupported heritage in ${identity.module}#${identity.name}`);
-        return clause.types.map(base => {
+        for (const base of clause.types) {
           if (!ts.isIdentifier(base.expression))
             throw Error(`qualified heritage in ${identity.module}#${identity.name}`);
           // A class extending the standard `Error` is, beside its own
@@ -8218,13 +8337,15 @@ function elaborateDeclaration(node: TypeDeclaration, identity: DeclarationIdenti
           // class extending `Error`).
           if (ts.isClassDeclaration(part) && base.expression.text === "Error" && !base.typeArguments?.length &&
               context.libraryFile(lookup(base.expression, `${identity.module}#Error`).getSourceFile()))
-            return errorInstance([base.getStart(file), base.end]);
-          return reference(file, base.expression, base.typeArguments ?? [],
-            [base.getStart(file), base.end], read, true);
-        });
-      });
-  });
-  output.definitions.push({ declaration: identity, parameters, bases, expression });
+            bases.push(errorInstance([base.getStart(file), base.end]));
+          else
+            bases.push(reference(file, base.expression, base.typeArguments ?? [],
+              [base.getStart(file), base.end], read, true));
+        }
+      }
+    }
+  }
+  pushDefinition({ declaration: identity, parameters, bases, expression });
   // A record written as one: an interface or an alias read as its declared
   // body, outside a class, a host type and a view; or an alias of a named
   // type, whose shape is that type's.

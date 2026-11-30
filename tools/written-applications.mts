@@ -9,8 +9,8 @@ import * as ts from "typescript/unstable/ast";
 import type { Node, TypeNode } from "typescript/unstable/ast";
 import type { Span } from "./span.mts";
 import type { SourceTypeParameter, TypeTerm, WrittenApplication } from "./declaration-types.mts";
-import { isAmbientClass, visitType } from "./type-term.mts";
-import { childrenOf, nameOf, isTypeAlias } from "./syntax.mts";
+import { isAmbientClass, typeParts } from "./type-term.mts";
+import { childOf, childrenOf, nameOf, isTypeAlias } from "./syntax.mts";
 import { messageOf } from "./thrown.mts";
 
 /** What a name or a selection denotes, as TypeScript's checker has it: one
@@ -108,8 +108,8 @@ type Binder = { node: Node; name: string; bound: () => TypeTerm | null };
 type Env = {
   names: Map<Node, string>;
   levels: Binder[][];
-  inferBinders: ReadonlySet<Node>;
-  computedBinders: ReadonlySet<Node>;
+  inferBinders: Set<Node>;
+  computedBinders: Set<Node>;
 };
 
 /** Every written application in `roots` and in the declarations they reach
@@ -179,21 +179,35 @@ export function writtenApplications(context: SweepContext, roots: readonly Node[
     const parts: Determined[] = [];
     // An overload set: its signatures; an implementation beside them adds
     // only a constructor's parameter properties.
-    const functions = declarations.filter(isFunctionLike);
-    const signatures = functions.filter(d => !("body" in d && d.body));
+    const hasBody = (d: Node): boolean =>
+      (ts.isFunctionDeclaration(d) || ts.isMethodDeclaration(d) || ts.isConstructorDeclaration(d) ||
+        ts.isFunctionExpression(d) || ts.isArrowFunction(d) ||
+        ts.isGetAccessorDeclaration(d) || ts.isSetAccessorDeclaration(d)) && d.body !== undefined;
+    const functions: Node[] = [];
+    for (const d of declarations) if (isFunctionLike(d)) functions.push(d);
+    let hasSignature = false;
+    for (const d of functions) if (!hasBody(d)) { hasSignature = true; break; }
     for (const d of functions) {
-      if (signatures.length && "body" in d && d.body) {
+      if (hasSignature && hasBody(d)) {
         if (ts.isConstructorDeclaration(d)) parts.push(parameterProperties(d));
         continue;
       }
       parts.push(signature(d));
     }
     // An accessor pair: the getter's result or the setter's parameter.
-    const accessors = declarations.filter(d => ts.isGetAccessorDeclaration(d) || ts.isSetAccessorDeclaration(d));
+    const accessors: Node[] = [];
+    for (const d of declarations)
+      if (ts.isGetAccessorDeclaration(d) || ts.isSetAccessorDeclaration(d)) accessors.push(d);
     if (accessors.length) {
-      const typed = accessors.map(a => ts.isGetAccessorDeclaration(a) ? a.type
-        : ts.isSetAccessorDeclaration(a) ? a.parameters[0]?.type : undefined).filter((t): t is TypeNode => !!t);
-      parts.push(typed.length ? { nodes: typed } : { inferred: accessors[0] ?? entity.declarations[0] ?? at(entity) });
+      const typed: Node[] = [];
+      for (const a of accessors) {
+        const t = ts.isGetAccessorDeclaration(a) ? a.type
+          : ts.isSetAccessorDeclaration(a) ? a.parameters.at(0)?.type : undefined;
+        if (t !== undefined) typed.push(t);
+      }
+      const [firstAccessor] = accessors;
+      if (typed.length) parts.push({ nodes: typed });
+      else parts.push({ inferred: firstAccessor ?? first ?? at(entity) });
     }
     for (const d of declarations)
       if (!isFunctionLike(d) && !ts.isGetAccessorDeclaration(d) && !ts.isSetAccessorDeclaration(d)) parts.push(single(d));
@@ -206,8 +220,10 @@ export function writtenApplications(context: SweepContext, roots: readonly Node[
     // a class member under a computed name, which the checker binds late,
     // by its declaration.
     if (entity.declarations.some(d => ts.isClassDeclaration(d) || ts.isClassExpression(d) || ts.isModuleDeclaration(d) ||
-        ts.isSourceFile(d)))
-      parts.push(...entity.members().filter(m => context.admits?.(m) ?? true).map(determining));
+        ts.isSourceFile(d))) {
+      for (const m of entity.members())
+        if (context.admits?.(m) ?? true) parts.push(determining(m));
+    }
     for (const d of declarations)
       if (ts.isClassDeclaration(d) || ts.isClassExpression(d))
         for (const member of d.members) {
@@ -216,7 +232,10 @@ export function writtenApplications(context: SweepContext, roots: readonly Node[
         }
     return all(parts);
   };
-  const at = (entity: Entity): Node => entity.declarations[0] ?? context.client;
+  const at = (entity: Entity): Node => {
+    const [d0] = entity.declarations;
+    return d0 ?? context.client;
+  };
   // One declaration's written annotations, by its kind.
   const single = (d: Node): Determined => {
     const none: Determined = { nodes: [] };
@@ -271,14 +290,20 @@ export function writtenApplications(context: SweepContext, roots: readonly Node[
   };
   const signature = (d: Node): Determined => {
     const parameters = childrenOf(d, "parameters");
-    const typed = ts.isConstructorDeclaration(d) || ("type" in d && !!d.type);
+    const typed = ts.isConstructorDeclaration(d) || childOf(d, "type") !== undefined;
     if (!typed || !parameters.every(p => ts.isParameterDeclaration(p) && !!p.type)) return { inferred: d };
     return { nodes: [d] };
   };
   // A constructor implementation's parameter properties, members of its
   // instances whatever its overloads.
-  const parameterProperties = (d: ts.ConstructorDeclaration): Determined =>
-    all(d.parameters.filter(p => childrenOf(p, "modifiers").length).map(p => p.type ? { nodes: [p.type] } : { inferred: p }));
+  const parameterProperties = (d: ts.ConstructorDeclaration): Determined => {
+    const items: Determined[] = [];
+    for (const p of d.parameters) {
+      if (!childrenOf(p, "modifiers").length) continue;
+      items.push(p.type ? { nodes: [p.type] } : { inferred: p });
+    }
+    return all(items);
+  };
   // A property's value: a literal naming nothing; a function's signature;
   // an object literal's properties, each by its kind; an assertion's type.
   const value = (e: Node, d: Node): Determined => {
@@ -286,8 +311,11 @@ export function writtenApplications(context: SweepContext, roots: readonly Node[
     if (ts.isParenthesizedExpression(e)) return value(e.expression, d);
     if (ts.isFunctionExpression(e) || ts.isArrowFunction(e)) return signature(e);
     if (ts.isAsExpression(e) || ts.isTypeAssertion(e)) return { nodes: [e.type] };
-    if (ts.isObjectLiteralExpression(e))
-      return all(e.properties.map(p => determining({ declarations: [p, ...pairOf(p)], members: () => [] })));
+    if (ts.isObjectLiteralExpression(e)) {
+      const items: Determined[] = [];
+      for (const p of e.properties) items.push(determining({ declarations: [p, ...pairOf(p)], members: () => [] }));
+      return all(items);
+    }
     return { inferred: d };
   };
   const fresh = (node: ts.TypeParameterDeclaration, suffix = ""): string => {
@@ -306,13 +334,14 @@ export function writtenApplications(context: SweepContext, roots: readonly Node[
       if (!isInfer && context.isComputedParam?.(p)) computedBinders.add(p);
     }
     const inner: Env = { names, levels: env.levels, inferBinders, computedBinders };
-    const level: Binder[] = parameters.map(p => {
+    const level: Binder[] = [];
+    for (const p of parameters) {
       const name = names.get(p) ?? fresh(p);
-      return { node: p, name, bound: () => p.constraint ? context.read(p.constraint, resolve(inner)) : null };
-    });
+      level.push({ node: p, name, bound: () => p.constraint ? context.read(p.constraint, resolve(inner)) : null });
+    }
     return { names, levels: [...env.levels, level], inferBinders, computedBinders };
   };
-  const usesBinderIn = (node: Node, set: ReadonlySet<Node>, includeInferNodes: boolean): boolean => {
+  const usesBinderIn = (node: Node, set: Set<Node>, includeInferNodes: boolean): boolean => {
     if (includeInferNodes && ts.isInferTypeNode(node)) return true;
     if (ts.isIdentifier(node) && context.declarationsOf(node).some(d => set.has(d))) return true;
     return node.forEachChild(child => usesBinderIn(child, set, includeInferNodes) || undefined) ?? false;
@@ -358,9 +387,24 @@ export function writtenApplications(context: SweepContext, roots: readonly Node[
     try {
       // Each argument, written or the default at the earlier ones; each
       // bound at all of them.
-      const written = withoutMeaning(args, context.meaningless(name), (arg): TypeTerm => ts.isInferTypeNode(arg)
-        ? { k: "binder", name: env.names.get(arg.typeParameter) ?? fresh(arg.typeParameter), span: spanOf(arg) }
-        : context.read(arg, read), (_arg, message) => { throw Error(message); });
+      const positions = context.meaningless(name);
+      const written: TypeTerm[] = [];
+      for (let idx = 0; idx < args.length; idx++) {
+        const arg = args[idx];
+        if (!arg) continue;
+        const kind = positions[idx] ?? "meaning";
+        const readArg = (): TypeTerm => ts.isInferTypeNode(arg)
+          ? { k: "binder", name: env.names.get(arg.typeParameter) ?? fresh(arg.typeParameter), span: spanOf(arg) }
+          : context.read(arg, read);
+        if (kind === "meaning") { written.push(readArg()); continue; }
+        const never: TypeTerm = { k: "atom", name: "never", span: spanOf(arg) };
+        if (kind === "none") { written.push(never); continue; }
+        const term = readArg();
+        const variable = ts.isTypeReferenceNode(arg) && ts.isIdentifier(arg.typeName) && !arg.typeArguments?.length &&
+          (term.k === "binder" || term.k === "parameter");
+        if (!variable) throw Error(FRAME_ARGUMENT);
+        written.push(never);
+      }
       const terms = context.complete(first, written, node, name.text, parameter => {
         const bound = env.names.get(parameter);
         if (bound === undefined)
@@ -368,11 +412,22 @@ export function writtenApplications(context: SweepContext, roots: readonly Node[
         return { k: "binder", name: bound, span: spanOf(node) };
       });
       const instance = context.instantiate(first, terms, node);
-      const bounds = parameters.map(p => p.constraint ? instance(p.constraint, true) : null);
-      found.push({ scope: pruned(env, [...terms, ...bounds.filter((b): b is TypeTerm => !!b)]),
+      const bounds: (TypeTerm | null)[] = [];
+      const nonNullBounds: TypeTerm[] = [];
+      const paramInfos: { name: string; span: Span }[] = [];
+      for (const p of parameters) {
+        const b = p.constraint ? instance(p.constraint, true) : null;
+        bounds.push(b);
+        if (b !== null) nonNullBounds.push(b);
+        paramInfos.push({ name: p.name.text, span: spanOf(p.name.parent) });
+      }
+      const entry: WrittenApplication = {
+        scope: pruned(env, [...terms, ...nonNullBounds]),
         reference: context.reference(name, args),
-        parameters: parameters.map(p => ({ name: p.name.text, span: spanOf(p.name.parent) })),
-        args: terms, bounds, span, site: site(node) });
+        parameters: paramInfos,
+        args: terms, bounds, span, site: site(node),
+      };
+      found.push(entry);
     } catch (error) {
       if (error instanceof SweepError) throw error;
       throw new SweepError(span, `the written application ${node.getText(file)} in ${site(node)}: ` +
@@ -401,7 +456,7 @@ export function writtenApplications(context: SweepContext, roots: readonly Node[
     // (`admitted`); any other is refused before a type holding it is
     // replaced, whatever node holds it.
     // A declaration's name is no expression, a private name `#x` included.
-    const named = !!node.parent && "name" in node.parent && node.parent.name === node &&
+    const named = !!node.parent && nameOf(node.parent) === node &&
       !ts.isPropertyAccessExpression(node.parent);
     if (!root && ts.isExpression(node) && !named && erased(node, context.client) && !admitted(node))
       throw refusal(node, "an expression in a type or a declared module names a constant (an identifier, a " +
@@ -457,8 +512,11 @@ export function writtenApplications(context: SweepContext, roots: readonly Node[
       }
       const entity = form.name && context.resolve(form.name);
       if (entity) reach([entity], node);
-    } else if (form?.name && !context.declarationsOf(form.name).some(d => env.names.has(d))) {
-      application(node, form.name, form.args, env);
+    } else {
+      const formName = form?.name;
+      if (form && formName && !context.declarationsOf(formName).some(d => env.names.has(d))) {
+        application(node, formName, form.args, env);
+      }
     }
     // An indexed access selects members of its object, whose names the
     // path rule sweeps: each selected member with a declaration contributes
@@ -519,22 +577,34 @@ export function writtenApplications(context: SweepContext, roots: readonly Node[
   // binder's assumption enlarges the assignments the obligation must hold
   // for, so pruning only strengthens the check.
   const pruned = (env: Env, args: readonly TypeTerm[]): SourceTypeParameter<TypeTerm>[][] => {
-    const all = env.levels.flat();
+    const all: Binder[] = [];
+    for (const level of env.levels) for (const b of level) all.push(b);
     const kept = new Set<string>();
     const bounds = new Map<string, TypeTerm | null>();
-    const mention = (term: TypeTerm): void => visitType(term, t => {
-      if (t.k !== "binder" || kept.has(t.name)) return;
-      const binder = all.find(b => b.name === t.name);
-      if (!binder) return;
-      kept.add(t.name);
-      const bound = binder.bound();
-      bounds.set(t.name, bound);
-      if (bound) mention(bound);
-    });
-    args.forEach(mention);
-    return env.levels.map(level => level.filter(b => kept.has(b.name))
-      .map((b): SourceTypeParameter<TypeTerm> => ({ name: b.name, bound: bounds.get(b.name) ?? null, resolution: null })))
-      .filter(level => level.length);
+    const mention = (term: TypeTerm): void => {
+      if (term.k === "binder" && !kept.has(term.name)) {
+        let binder: Binder | undefined;
+        for (const b of all) if (b.name === term.name) { binder = b; break; }
+        if (binder) {
+          kept.add(term.name);
+          const bound = binder.bound();
+          bounds.set(term.name, bound);
+          if (bound) mention(bound);
+        }
+      }
+      for (const part of typeParts(term)) mention(part);
+    };
+    for (const a of args) mention(a);
+    const out: SourceTypeParameter<TypeTerm>[][] = [];
+    for (const level of env.levels) {
+      const keptLevel: SourceTypeParameter<TypeTerm>[] = [];
+      for (const b of level) {
+        if (kept.has(b.name))
+          keptLevel.push({ name: b.name, bound: bounds.get(b.name) ?? null, resolution: null });
+      }
+      if (keptLevel.length) out.push(keptLevel);
+    }
+    return out;
   };
   const empty: Env = { names: new Map<Node, string>(), levels: [], inferBinders: new Set<Node>(), computedBinders: new Set<Node>() };
   for (const root of roots) visit(root, empty, root.getSourceFile() === context.client);
@@ -543,10 +613,12 @@ export function writtenApplications(context: SweepContext, roots: readonly Node[
   const enclosing = (node: Node): Env => {
     const outer: Node[] = [];
     for (let at = node.parent; at; at = at.parent) outer.unshift(at);
-    return outer.reduce((env, at) => {
+    let env = empty;
+    for (const at of outer) {
       const parameters = childParameters(at);
-      return parameters.length ? group(env, parameters) : env;
-    }, empty);
+      if (parameters.length) env = group(env, parameters);
+    }
+    return env;
   };
   for (let cursor = 0; cursor < queue.length; cursor++) {
     const node = queue[cursor];
