@@ -106,30 +106,27 @@ private def pointControl (names : Std.HashMap Nat SourcePoint) (control : String
   let point := fun n => names.getD n (SourcePoint.offset n)
   return s!"point@{point a}-{point b}"
 
-/-- Number the lexical endpoints within each declaration. Overload signatures
-can share the same implementation body. Their common syntax has one owner. -/
+/-- Number the lexical endpoints in ascending source order so every span and
+containment order (`SourcePoint`'s `<`) matches the file's byte offsets, while
+remaining invariant to shifts outside the slice. -/
 private def nameExecutableSites (ast : Json) (controls : List String) : Json × Sites × List String := Id.run do
   let functions := (ast.getObjValAs? (Array Json) "functions").toOption.getD #[]
   let doc := ast.getObjValD "declarations"
   let rows := fun k => (doc.getObjValAs? (Array Json) k).toOption.getD #[]
-  let mut owners : Std.HashMap String (Std.HashSet Nat) := {}
+  let mut offsets : Std.HashSet Nat := {}
   for fn in functions do
-    let owner := (toJson ("function", fn.getObjValD "name")).compress
-    owners := owners.insert owner (collect fn (owners.getD owner {}))
+    offsets := collect fn offsets
   let init := ast.getObjValD "init"
-  owners := owners.insert "init" (collect init {})
+  offsets := collect init offsets
   for row in rows "roots" ++ rows "values" do
-    let binding := row.getObjValD "binding"
-    let owner := (toJson ("binding", binding.getObjValD "local")).compress
-    owners := owners.insert owner (collect binding (owners.getD owner {}))
+    offsets := collect (row.getObjValD "binding") offsets
   let mut names : Std.HashMap Nat SourcePoint := {}
   let mut sites : Sites := {}
-  for (owner, offsets) in owners.toArray.qsort (fun a b => a.1 < b.1) do
-    let sorted := offsets.toArray.qsort (· < ·)
-    for (offset, i) in sorted.zipIdx do
-      let point := SourcePoint.occurrence owner i
-      names := names.insertIfNew offset point
-      sites := {sites with points := sites.points.insert point offset}
+  let sorted := offsets.toArray.qsort (· < ·)
+  for (offset, i) in sorted.zipIdx do
+    let point := SourcePoint.occurrence "site" i
+    names := names.insert offset point
+    sites := {sites with points := sites.points.insert point offset}
   let point := fun n => names.getD n (SourcePoint.offset n)
   let range := fun (span : Nat × Nat) =>
     if span == (0,0) then toJson span else toJson (point span.1, point span.2)

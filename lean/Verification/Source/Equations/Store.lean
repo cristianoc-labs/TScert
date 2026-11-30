@@ -949,4 +949,91 @@ def freeze (s : State) : Except String Frozen := do
         resolution := some ⟨context', (context.domain_fixed D).symm⟩ }
       return ⟨E', p', store⟩
 
+/-- Lightweight validated equations and image check for lowering probes
+(`withinM`): skips `withOverlaps`, prototype-tag and native-Promise checks
+that `freeze` runs, keeping `exactImages`, lazy variances and
+`Equations.renaming`. -/
+structure ProbeEquations where
+  equations : Equations
+  primitive : Primitive equations
+  images : InstanceImageCheck equations.graph
+
+/-- Whether `t` is a scheme label of `G`. -/
+private def isSchemeTree (G : NormalGraph Tree) (t : Tree) : Bool :=
+  (G.schemes t).isSome
+
+/-- Collect `(key, schemeTree)` pairs from a type's record clauses and their
+`[[proto]]` chain, bounded by visited labels so cycles terminate. -/
+private def recordSchemeMembers (G : NormalGraph Tree) (roots : List Tree) :
+    List (PropKey × Tree) := Id.run do
+  let mut seen : Std.HashSet Tree := {}
+  let mut queue : Array Tree := roots.toArray
+  for t in roots do seen := seen.insert t
+  let mut out : List (PropKey × Tree) := []
+  let mut idx := 0
+  while idx < queue.size do
+    let some t := queue[idx]? | break
+    idx := idx + 1
+    for c in PositiveRules.expand G [t] do
+      match c with
+      | .refs fs rs vs os ms _ _ | .dict fs rs vs _ os ms _ _ _ =>
+        for (k, _, v) in fs ++ rs.flatten do
+          if k == CallArguments.protoField then
+            for p in v do
+              if !seen.contains p then
+                seen := seen.insert p
+                queue := queue.push p
+          else
+            for u in v do if isSchemeTree G u then out := (k, u) :: out
+        for (k, v) in vs do
+          if k == CallArguments.protoField then
+            for p in v do
+              if !seen.contains p then
+                seen := seen.insert p
+                queue := queue.push p
+          else
+            for u in v do if isSchemeTree G u then out := (k, u) :: out
+        for o in os do
+          for u in o.type do if isSchemeTree G u then out := (o.key, u) :: out
+        for m in ms do
+          for s in m.schemes do
+            for u in s do if isSchemeTree G u then out := (m.key, u) :: out
+      | _ => pure ()
+  return out
+
+/-- Whether `C ≤ A` compares two distinct scheme labels directly or at a shared
+member key (needing quantified-α renaming in `SchemeBinds`). -/
+def needsExactImages (s : State) (C A : List Tree) : Bool :=
+  let G := graph s
+  if C.any (isSchemeTree G) && A.any (isSchemeTree G) && C != A then true
+  else
+    let ma := recordSchemeMembers G A
+    if ma.isEmpty then false
+    else
+      let mc := recordSchemeMembers G C
+      !mc.isEmpty && ma.any fun (k, ta) => mc.any fun (kc, tc) => kc == k && tc != ta
+
+/-- Lightweight freeze for lowering probes (`withinM`): builds the validated
+equations and exact image check with `Equations.renaming` (skipping
+`withOverlaps`, `Variances`, prototype-tag and native-Promise checks) whenever
+every head in `s` has a lowered body. -/
+def probeFreeze (s : State) : Option ProbeEquations := do
+  let bodies ← s.heads.mapM (·.body)
+  let E ← (Equations.ofRaw (rawHeads s.heads bodies)).toOption
+  let E := { E with builtins := if s.arrays then builtinsOf E s.proto (s.keys.get? unknownKey) s.excluded else none }
+  let E := E.memo
+  let ⟨p⟩ ← (primitive E).toOption
+  let exact : InstanceImageCheck E.graph :=
+    { E.instanceImageCheck with sub := some E.renaming, budget := s.subtypeBudget }
+  let images := eitherImages (finiteInstanceImages E.graph) exact
+  return ⟨E, p, images⟩
+
+/-- Inclusion in a probe store, translating closed trees to labels of `F`. -/
+def ProbeEquations.within (F : ProbeEquations) (C A : List Tree) : Bool :=
+  match C.mapM (Checked.label? (E := F.equations) (p := F.primitive)),
+        A.mapM (Checked.label? (E := F.equations) (p := F.primitive)) with
+  | some C', some A' =>
+    (CertificateProducer.comparisonUsing F.equations.graph F.images C' A').accepted
+  | _, _ => false
+
 end Verification.EquationStore

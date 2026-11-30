@@ -248,6 +248,10 @@ private structure Built extends GraphFrame where
   types : EquationStore.State
   /-- Cached `SourceTypes.graph types`, updated when `lower` mutates `types`. -/
   cachedGraph : PositiveGraphs.NormalGraph Tree := SourceTypes.graph types
+  /-- Lazily frozen store for `withinM` probes when `finiteInstanceImages`
+  does not establish an inclusion (e.g. quantified-α renaming or exact
+  substitution images). Invalidated whenever `lower` grows or mutates `types`. -/
+  cachedFrozen : Option (Option EquationStore.ProbeEquations) := none
   /-- How many steps have changed `types`: `lower` is the one that does. -/
   generation : Nat := 0
   /-- `within`'s answers at `types`, each pair's computed once: `lower`
@@ -384,33 +388,53 @@ def withSourceBinderRows (rows : List (Tree × Ty Tree)) (action : Compiler α) 
     T.named.size == s.types.named.size &&
     T.literals.size == s.types.literals.size
   let cachedGraph := if unchanged then s.cachedGraph else SourceTypes.graph T
+  let cachedFrozen := if unchanged then s.cachedFrozen else none
   if sameGraph then
-    return (a,{ s with types := T, cachedGraph })
+    return (a,{ s with types := T, cachedGraph, cachedFrozen })
   else
-    return (a,{ s with types := T, cachedGraph, generation := s.generation + 1, withinAnswers := {}, fieldAnswers := {} })⟩
+    return (a,{ s with types := T, cachedGraph, cachedFrozen := none, generation := s.generation + 1, withinAnswers := {}, fieldAnswers := {} })⟩
 
 /-- The store with its generation: `withinAt` reads `within`'s answers at
 it while no step has changed it since. -/
 @[nospecialize] def tableAt : Compiler (EquationStore.State × Nat) := readBuilt fun s => (s.types, s.generation)
 
+/-- `within` at the current store, falling back to the lazily frozen store
+(with `exactImages`, variances and `Equations.renaming`) when the fast
+`finiteInstanceImages` probe returns `false`, cached in `withinAnswers` across
+monotonic store growth. -/
+@[nospecialize] private def withinBuilt (s : Built) (C A : List Tree) : Bool × Built :=
+  match s.withinAnswers[(C, A)]? with
+  | some b => (b, s)
+  | none =>
+    if within s.types C A then
+      (true, { s with withinAnswers := s.withinAnswers.insert (C, A) true })
+    else if !s.types.jobs.isEmpty || !EquationStore.needsExactImages s.types C A then
+      (false, { s with withinAnswers := s.withinAnswers.insert (C, A) false })
+    else
+      let (frozen?, s') := match s.cachedFrozen with
+        | some f => (f, s)
+        | none =>
+          let f := EquationStore.probeFreeze s.types
+          (f, { s with cachedFrozen := some f })
+      let b := match frozen? with
+        | some F => F.within C A
+        | none => false
+      (b, { s' with withinAnswers := s'.withinAnswers.insert (C, A) b })
+
 /-- `within` at the current store, cached in `withinAnswers` across monotonic
 store growth. -/
 @[nospecialize] def withinM (C A : List Tree) : Compiler Bool := ⟨fun s =>
-  match s.withinAnswers[(C, A)]? with
-  | some b => .ok (b, s)
-  | none =>
-    let b := within s.types C A
-    .ok (b, { s with withinAnswers := s.withinAnswers.insert (C, A) b })⟩
+  .ok (withinBuilt s C A)⟩
 
 /-- `within T`, for the store `T` of generation `gen` (`tableAt`): read from
 the answers at the store while it is still that generation's. -/
 @[nospecialize] def withinAt (T : EquationStore.State) (gen : Nat) (C A : List Tree) : Compiler Bool := ⟨fun s =>
-  if s.generation != gen then .ok (within T C A, s) else
-  match s.withinAnswers[(C, A)]? with
-  | some b => .ok (b, s)
-  | none =>
-    let b := within T C A
-    .ok (b, { s with withinAnswers := s.withinAnswers.insert (C, A) b })⟩
+  if s.generation != gen then
+    let b := within T C A || (T.jobs.isEmpty && EquationStore.needsExactImages T C A &&
+      ((EquationStore.probeFreeze T).map (·.within C A) |>.getD false))
+    .ok (b, s)
+  else
+    .ok (withinBuilt s C A)⟩
 
 /-- The fields every record of a type names: where each of its clauses is a
 record naming them, the locations of an object of the type. -/

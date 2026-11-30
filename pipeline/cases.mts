@@ -5424,4 +5424,7 @@ export const cases: Case[] = [
   positive("logical-optional-chain-member-narrowing", "a value-producing logical `&&` chain containing a member-rooted optional-chain literal comparison (`node.modifiers?.length === 1 && node.modifiers[0]`) right-associates and short-circuits identically to an `if` condition"),
   negative("invalid-logical-optional-chain-member-narrowing", "a call inside a value-producing `&&` chain after `box.value?.tag === \"a\"` may overwrite mutable `box.value`, returning `undefined` at `number | boolean` under Node", /refused at a read: read of a field 'n' the contract does not name/),
   positive("object-spread-readonly-result", "merging a host-free mutable object with a field override directly into a record type whose required fields are `readonly` views (`ObjectMerge` `vs`)"),
+  positive("class-generic-method-nullable", "a class with a generic method and a mutable nullable field initialized to `null`: `withinM` falls back to `probeFreeze` with `Equations.renaming` when comparing distinct prototype and instance scheme members"),
+  negative("invalid-class-generic-method-nullable", "a class with a generic method and a mutable nullable field aliased through `pick(b)` and cleared to `null` cannot keep `b.current` narrowed to `number` (under Node `broken()` returns `null`)",
+    /source expression obligation at \[\d+,\d+\): evidence search failed: no derivation of its return-contract claim/),
 ];

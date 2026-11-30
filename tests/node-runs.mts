@@ -3702,4 +3702,9 @@ for (const [file, call] of [
     "invalid-export-default-expr: unsafe expression in export default throws at module load");
   assert.notEqual(runNode(negative("invalid-export-default-tdz"), "").status, 0,
     "invalid-export-default-tdz: export default reading later const through callee throws ReferenceError at module load");
+  assert.deepEqual(runPlain(ofKind("class-generic-method-nullable", ["positive"]),
+    "[make().current, use(make())]"),
+    [1, "ok"], "class-generic-method-nullable: constructs nullable-field class and calls generic method");
+  assert.equal(runExample(negative("invalid-class-generic-method-nullable"), "broken()"),
+    null, "invalid-class-generic-method-nullable: aliasing through generic method clears current to null at number");
 }
