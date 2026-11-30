@@ -93,6 +93,7 @@ structure Walk where
   evolvedWrites : List (Span × Ty Tree) := []
   evolvedUses : List (Span × Ty Tree) := []
   following : List Stmt := []
+  outerFollowing : List Stmt := []
   holders : List (String × String) := []
   /-- The type expected of a value, by the value's span: a declaration's,
   an assignment's or a return's. -/
@@ -3483,7 +3484,9 @@ partial def declarationHint (env : Env) (b : Binding) (mutable_ : Bool)
       let uses := (← useHints env b.name (← get).following).eraseDups
       let T ← StateT.lift table
       let G := SourceTypes.graph T
-      let arrays := uses.filter fun H => !H.isEmpty && H.all (fun l => (spineOf G [l]).isSome)
+      let arrays := uses.filterMap fun H =>
+        let arms := H.filter fun l => (spineOf G [l]).isSome
+        if arms.isEmpty then none else some arms
       if let some H := arrays.find? (fun H => arrays.all (within T H ·)) <|> arrays.head? then
         return some H
     if written.isNone then
@@ -4531,10 +4534,19 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
         let names ← StateT.lift (keyNames K)
         if let some names := names then
           let literal_ := freshLiteral rhs
+          let useTarget : Option (Ty Tree) ← match exp with
+            | some _ => pure none
+            | none => do
+              let uses ← useHints e3 n ((← get).following ++ (← get).outerFollowing) false true
+              pure uses.head?
           let mut grown : Ty Tree := []
           let mut contract : Option (Ty Tree) := none
           for k in names do
-            if let some (C, B) ← StateT.lift (tryCatch (growth O k R literal_) fun _ => pure none) then
+            let kExp : Option (Ty Tree) ← match exp, useTarget with
+              | some D, _ => pure (some D)
+              | none, some P => StateT.lift (fieldExpected P k)
+              | none, none => pure none
+            if let some (C, B) ← StateT.lift (tryCatch (growth O k (kExp.getD R) (literal_ && kExp.isNone)) fun _ => pure none) then
               contract := some C
               grown := grown ++ B
             else grown := grown ++ O
@@ -6045,6 +6057,7 @@ partial def walkLambda (env : Env) (e : Expr) (sig : Option (CallEffects.Arrow (
   let cells := (cellLocals (params.map (·.1)) bodyStmts).map (·.1) ++ earlyMutables bodyStmts
   inner := { inner with cells := inner.cells ++ cells }
   modify fun w => { w with summary := ClassSummary.skip, locals := declared, inLiteral := true,
+                           outerFollowing := [],
                            literalSlots := declared.filter (!cells.contains ·) ++ w.literalSlots, heldCells := cells ++ w.heldCells }
   -- The contextual result guides async resolution calls as well as ordinary
   -- returns, before their spines are made.
@@ -6104,7 +6117,7 @@ partial def walkLambda (env : Env) (e : Expr) (sig : Option (CallEffects.Arrow (
   let kept := proposal true
   let pure_ := kept.changeBound == .empty
   modify fun w => { w with breaks := saved.breaks, returns := saved.returns, held := saved.held, expected := saved.expected, literalSlots := saved.literalSlots, heldCells := saved.heldCells, evolving := saved.evolving, holders := saved.holders }
-  modify fun w => { w with summary := saved.summary, locals := saved.locals, inLiteral := saved.inLiteral }
+  modify fun w => { w with summary := saved.summary, locals := saved.locals, inLiteral := saved.inLiteral, outerFollowing := saved.outerFollowing }
   modify fun w => { w with lastBody := R }
   -- Async returns are already the fragment's resolution calls, including
   -- returns in a block. Their walked
@@ -6707,7 +6720,7 @@ partial def stmt (env : Env) (s : Stmt) : W (Option Env) := do
       | _ => none
     let hint ← match added with
       | some (n, k) => do
-        let uses ← useHints env n (← get).following false true
+        let uses ← useHints env n ((← get).following ++ (← get).outerFollowing) false true
         match uses.head? with
         | some P => StateT.lift (fieldExpected P k)
         | none => pure none
@@ -6926,8 +6939,11 @@ partial def stmt (env : Env) (s : Stmt) : W (Option Env) := do
       match emptiedBy e1 r with
       | some walked => stmts (some walked) ss
       | none => stmts (some r) ss
+    let outer := (← get).outerFollowing
+    modify fun w => { w with outerFollowing := w.following ++ outer }
     let t ← arm true thn
     let f ← arm false (els.getD [])
+    modify fun w => { w with outerFollowing := outer }
     return join t f
   | .brk _ label =>
     modify fun w => { w with breaks := (label, env) :: w.breaks }
@@ -6981,15 +6997,19 @@ partial def stmt (env : Env) (s : Stmt) : W (Option Env) := do
     if noExit then return out.map keep
     return join (some (keep (← refine e1 c false))) (out.map keep)
   | .block _ label body =>
-    match label with
-    | none => stmts (some env) body
-    | some l =>
-      let saved := (← get).breaks
-      modify fun w => { w with breaks := [] }
-      let r ← stmts (some env) body
-      -- Unlabeled breaks inside go to an enclosing loop.
-      let out ← collectBreaks (some l) saved
-      return join r out
+    let outer := (← get).outerFollowing
+    modify fun w => { w with outerFollowing := w.following ++ outer }
+    let res ← match label with
+      | none => stmts (some env) body
+      | some l => do
+        let saved := (← get).breaks
+        modify fun w => { w with breaks := [] }
+        let r ← stmts (some env) body
+        -- Unlabeled breaks inside go to an enclosing loop.
+        let out ← collectBreaks (some l) saved
+        pure (join r out)
+    modify fun w => { w with outerFollowing := outer }
+    return res
   | .forOf p name namePos it iterable body =>
     -- (the iteration intrinsic the loop reads)
     StateT.lift (recordName it)

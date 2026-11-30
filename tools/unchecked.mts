@@ -105,7 +105,7 @@ import type { Node, SourceFile } from "typescript/unstable/ast";
 import { isHostFile } from "./family-activation.mts";
 import { prelude, shadowText, type ReplacedInput } from "./shadow-contracts.mts";
 import { toolFailureOf } from "./thrown.mts";
-import { moduleLocation } from "./files.mts";
+import { moduleLocation } from "./url-strings.mts";
 import { openCompiler } from "./compiler-channel.mts";
 import type { Json } from "./calculus.mts";
 import { isTypeAlias } from "./syntax.mts";

@@ -17,8 +17,11 @@ function writable(o: { readonly a: number; b: number }): number {
   c.a = 2;
   return c.a;
 }
-// An optional field the operand may hold: the result holds one or the other.
-function optionalOverlap(o: { a?: number; b: number }): { a: string | number } {
+// An optional field the operand may hold: without exactOptionalPropertyTypes
+// it may be `undefined`, so the spread result may hold `undefined` too.
+function optionalOverlap(o: { a?: number; b: number }): {
+  a: string | number | undefined;
+} {
   return { a: "", ...o };
 }
 // A spread of `false` copies nothing; a fresh literal owns exactly its keys.

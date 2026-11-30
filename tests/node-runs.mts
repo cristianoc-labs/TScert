@@ -3716,4 +3716,10 @@ for (const [file, call] of [
   assert.deepEqual(runPlain(ofKind("optional-field-undefined-inexact", ["positive"]),
     "[make().x === undefined, regionPosition({ fields: { x: 1 }, field: undefined }), regionPosition({ field: { x: 4 } })]"),
     [true, 1, 4], "optional-field-undefined-inexact: undefined in optional field and !== undefined narrowing under inexact optionals");
+  assert.deepEqual(runPlain(ofKind("object-spread-exact-optional", ["positive"]),
+    "[optionalOverlap({ b: 1 }).a, optionalOverlap({ a: 2, b: 1 }).a]"),
+    ["", 2], "object-spread-exact-optional: exact optional spread keeps string or number");
+  assert.equal(runExample(negative("invalid-object-spread-optional-overlap"),
+    "optionalOverlap({ a: undefined, b: 1 }).a"),
+    undefined, "invalid-object-spread-optional-overlap: inexact optional spread overwrites string with undefined");
 }

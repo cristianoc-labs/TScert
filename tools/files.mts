@@ -24,8 +24,7 @@ import { fileURLToPath } from "node:url";
 import type { Json, JsonObject } from "./calculus.mts";
 import { fieldOf, ioFailure, ioFailureOf } from "./thrown.mts";
 import { loadObserved, resolutionConditions, resolveWithNode } from "./module-hooks.mts";
-import { pathToFileHref, resolveHref, moduleLocation } from "./url-strings.mts";
-export { moduleLocation };
+import { pathToFileHref, resolveHref } from "./url-strings.mts";
 
 /** `run`, its failure an `IoFailure` of `operation` at `path`. */
 function io<T>(operation: string, path: string, run: () => T): T {

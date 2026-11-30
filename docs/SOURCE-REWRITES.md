@@ -3333,15 +3333,18 @@ re-reads across effectful calls:
   105/105 statements).
 - **Decoupled pure guards from host-boundary modules (`tools/url-strings.mts`,
   `tools/files.mts`, `tools/intrinsics.mts`, `tools/compiler-api.mts`,
-  `tools/family-activation.mts`):** `url-strings.mts` owns the pure string
-  guard `moduleLocation` (re-exported by `files.mts`), keeping
-  `intrinsics.mts` and its importers free of `files.mts`'s `module-hooks.mts`
-  host boundary (`url-strings.mts`: 3/3 verified; `intrinsics.mts`,
-  `library-modules.mts`, `namespace-members.mts`, `shadow-contracts.mts` all
-  100% with `init` verified). `family-activation.mts` owns `hostEnumModules`,
-  its sole consumer, keeping `compiler-api.mts` free of whole-namespace
-  `Object.entries(ts)` reads (`compiler-api.mts`: 7/7 + `init` verified,
-  75/75 statements).
+  `tools/family-activation.mts`, `tools/compiler-channel.mts`,
+  `tools/unchecked.mts`):** `url-strings.mts` owns the pure string guard
+  `moduleLocation`, and every caller imports it from `url-strings.mts`,
+  keeping `files.mts` free of `ExportDeclaration` (`files.mts`: 57/57 + `init`
+  verified, 513/513 statements) and keeping `intrinsics.mts` and its importers
+  free of `files.mts`'s `module-hooks.mts` host boundary (`url-strings.mts`:
+  3/3 verified; `intrinsics.mts`, `library-modules.mts`,
+  `namespace-members.mts`, `shadow-contracts.mts` all 100% with `init`
+  verified). `family-activation.mts` builds `hostEnumModules` lazily inside a
+  helper function so neither `compiler-api.mts` (`7/7 + init` verified, 75/75
+  statements) nor `family-activation.mts#:init` (`25/28 + init` verified,
+  338/358 statements) evaluates `Object.entries(ts)` at module initialization.
 - **Modular global selection (`tools/declaration-graph.mts`,
   `tools/fragment-parse.mts`):** `declaration-graph.mts` factors
   `selectGlobal` into focused module-level helpers (`globalSpanOf`,

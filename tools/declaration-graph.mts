@@ -229,6 +229,12 @@ function useProject<T>(file: string, project: Project | undefined, check: (proje
  * has no `strictNullChecks`. */
 type ExactOptional = { exactOptional?: boolean };
 
+/** The project's `exactOptionalPropertyTypes` setting under `strictNullChecks`
+ * for `file` under `tsconfigPath`, when `collectDeclarations` does not run. */
+export function exactOptionalOf(file: string, tsconfigPath: string | undefined): boolean | undefined {
+  return withProject(file, tsconfigPath, (_checker, _client, _root, _program, _probe, exact) => exact.exactOptional);
+}
+
 /** `withProject` for the project the compiler finds for `file`, in a
  * compiler opened for it and released after it. */
 function withOwnProject<T>(file: string,
@@ -4819,10 +4825,11 @@ export function collectDeclarations(file: string, options: DeclarationOptions = 
           throw Error(`the contextual record ${text} is an instance of an anonymous record, whose instantiation the compiler's API does not give, and its optional member ${p.name} is at a type with the \`undefined\` optionality adds, from which its written contract is not recovered; an annotation states it`);
         const memberType = writtenType && node && declaration
           ? computedContext(emptyDeclarationReading).annotation(node, declaration, binders) : contextualTerm(closureBinders, typesRead, member, span);
+        const type = writtenType && optional && exactOptional.exactOptional === false ? optionalTerm(memberType, span) : memberType;
         const readonly = own
           ? !!declaration && childrenOf(declaration, "modifiers").some(m => m.kind === ts.SyntaxKind.ReadonlyKeyword)
           : compatibilityMappedReadonly(p);
-        return { name: p.name, optional, readonly, type: memberType, span };
+        return { name: p.name, optional, readonly, type, span };
       });
       let stringIndex: Extract<TypeTerm, { k: "object" }>["stringIndex"] = null;
       let numberIndex: Extract<TypeTerm, { k: "object" }>["numberIndex"];
@@ -7092,10 +7099,14 @@ function selectGlobalFields(checker: Checker, name: string, first: Identifier,
       context.clean(property, `${context.identityOf(property.getSourceFile())}#${key}`);
       // A member read at a stated contract is a readonly view: no write of
       // it is admitted.
-      fields.push({ name: key, optional: property.postfixToken?.kind === ts.SyntaxKind.QuestionToken,
+      const optional = property.postfixToken?.kind === ts.SyntaxKind.QuestionToken;
+      const propertySpan = globalSpanOf(property);
+      const propertyScope = scopeOf(property, what);
+      const propertyType = entryStated ? entryStated.result : typeTerm(propertyScope, property.type, property);
+      fields.push({ name: key, optional,
         readonly: !!entryStated || property.modifiers?.some(m => m.kind === ts.SyntaxKind.ReadonlyKeyword) === true,
-        type: entryStated ? entryStated.result : typeTerm(scopeOf(property, what), property.type, property),
-        span: globalSpanOf(property) });
+        type: optional && !entryStated && propertyScope.exactOptional === false ? optionalTerm(propertyType, propertySpan) : propertyType,
+        span: propertySpan });
     } else throw Error(`${what} is not one property signature or method signatures`);
   }
   return fields;

@@ -15,9 +15,9 @@ import * as sync from "typescript/unstable/sync";
 import type { Node } from "typescript/unstable/ast";
 import { openFrontEndCompiler, releaseCompiler } from "./compiler-channel.mts";
 import { toolFailureOf } from "./thrown.mts";
-import { pathToFileHref } from "./url-strings.mts";
+import { moduleLocation, pathToFileHref } from "./url-strings.mts";
 // files.mts makes every file-system failure a tool failure.
-import { findPackage, listDirectory, loadModule, manifestMember, moduleLocation, nodeResolve, orAbsent, readBytes, readText, realPath, remembered,
+import { findPackage, listDirectory, loadModule, manifestMember, nodeResolve, orAbsent, readBytes, readText, realPath, remembered,
   runtimeConditions, type Remembered } from "./files.mts";
 import { stringOfJson, type Json } from "./calculus.mts";
 export { nodeResolve, runtimeConditions } from "./files.mts";
@@ -25,10 +25,16 @@ export { nodeResolve, runtimeConditions } from "./files.mts";
 /** The entry points whose enum exports C1 compares with the audited objects,
  * each with its exports by name. Binding recognition resolves imports to
  * these modules through Node. */
-const hostEnumModules: readonly { specifier: string; namespace: ReadonlyMap<string, unknown> }[] = [
-  { specifier: "typescript/unstable/ast", namespace: new Map(Object.entries(ts)) },
-  { specifier: "typescript/unstable/sync", namespace: new Map(Object.entries(sync)) },
-];
+let cachedHostEnumModules: readonly { specifier: string; namespace: ReadonlyMap<string, unknown> }[] | null = null;
+function hostEnumModules(): readonly { specifier: string; namespace: ReadonlyMap<string, unknown> }[] {
+  if (cachedHostEnumModules === null) {
+    cachedHostEnumModules = [
+      { specifier: "typescript/unstable/ast", namespace: new Map(Object.entries(ts)) },
+      { specifier: "typescript/unstable/sync", namespace: new Map(Object.entries(sync)) },
+    ];
+  }
+  return cachedHostEnumModules;
+}
 
 /** The reviewed family descriptions the front end activates: each a
  * description of the trusted host contracts, contributed by the contract
@@ -489,7 +495,7 @@ function activatedModules(description: FamilyDescription): ReadonlyMap<string, R
   const root = checkedInstallation(description);
   const modules = new Map<string, ReadonlyMap<string, unknown>>(loadedGuards(description.guards, root)?.modules);
   if (description === compilerApiFamily) {
-    for (const { specifier, namespace } of hostEnumModules) {
+    for (const { specifier, namespace } of hostEnumModules()) {
       const url = nodeResolve(specifier, moduleLocation(import.meta.filename));
       if (url !== null) modules.set(url, namespace);
     }
@@ -502,7 +508,7 @@ function activatedModules(description: FamilyDescription): ReadonlyMap<string, R
 export function hostEnumObject(description: FamilyDescription, name: string): unknown {
   checkedInstallation(description);
   if (description === compilerApiFamily) {
-    for (const { namespace } of hostEnumModules)
+    for (const { namespace } of hostEnumModules())
       if (namespace.has(name)) return namespace.get(name);
   }
   if (name !== description.tag.constants.enum) return undefined;

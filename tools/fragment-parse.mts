@@ -42,7 +42,7 @@ import { enclosingBinders } from "./computed-types.mts";
 // named-record.mts reads a named type's record shape, which a mapped type over it maps.
 import { aliasMeaning, definitionKey, deferredInAst, deferredInModule, elaboratePreconditionWithRecords, recordShape, settleTerm, type NamedRecords } from "./named-record.mts";
 // declaration-graph.mts collects the declarations the source reaches: the declaration document the Fragment carries for Lean to lower.
-import { collectDeclarations, expressionAt, libraryArguments, libraryTerm, declarationSpanOf, rootedAtModule, tsconfigOf, type Answered,
+import { collectDeclarations, exactOptionalOf, expressionAt, libraryArguments, libraryTerm, declarationSpanOf, rootedAtModule, tsconfigOf, type Answered,
   type BlockType, type LibraryType, type SeenDiagnostic }
   from "./declaration-graph.mts";
 // compiler-channel.mts opens and releases the compiler, every request's failure a tool failure.
@@ -2917,6 +2917,15 @@ function lowerFile(file: string, carriesContext: boolean,
     for (const definition of declarations.definitions)
       if (definition.expression)
         gate.registerEquation(definition.declaration, definition.parameters.length, definition.expression);
+  }
+  if (gate.exactOptional === undefined) {
+    if (tsconfigPath !== undefined && location === null) {
+      gate.exactOptional = exactOptionalOf(resolutionFile, tsconfigPath);
+    } else {
+      const options = project.compilerOptions;
+      if ((options.strictNullChecks ?? options.strict) === true)
+        gate.exactOptional = options.exactOptionalPropertyTypes === true;
+    }
   }
   // Carried context skips aliases its old fragment could not state. Every
   // retained declaration now has one source equation, shared with imports.

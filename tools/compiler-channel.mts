@@ -18,8 +18,9 @@ import type { JsonObject } from "./calculus.mts";
 import { join } from "node:path";
 import { API, type APIOptions, type LSPConnectionOptions } from "typescript/unstable/sync";
 import type { UpdateSnapshotParams } from "typescript/unstable/proto";
-import { compilerFileSystem, compilerOverlay, findPackage, importLedger, installed, moduleLocation, newLedger, privateLauncher, takeQueryFailure, treeDigest, unobservable,
+import { compilerFileSystem, compilerOverlay, findPackage, importLedger, installed, newLedger, privateLauncher, takeQueryFailure, treeDigest, unobservable,
   withLedger, type Ledger } from "./files.mts";
+import { moduleLocation } from "./url-strings.mts";
 import { CompilerFailure, messageOf, toolFailureOf } from "./thrown.mts";
 import { compilerEnding, compilerStarted } from "./compiler-processes.mts";
 import { checkedPrivateClient, guardClientRequests, type CompilerProcess, type PrivateClient } from "./client-prototype.mts";
