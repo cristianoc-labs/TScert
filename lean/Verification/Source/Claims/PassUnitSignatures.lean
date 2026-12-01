@@ -119,10 +119,11 @@ theorem signatureAgrees_of_rows {e : Entry} (src : EntryRealized e) (t : RowTabl
   | some Is =>
     rw [hl] at hm hi
     obtain ⟨mp₁, h₁⟩ := Option.isSome_iff_exists.mp hm
-    have hc₁ : ∀ (S : List Nat) x, x ∈ id S ↔ x ∈ S := fun _ _ => Iff.rfl
+    have hc₁ : ∀ (S : List Nat) x, x ∈ canonNatList S ↔ x ∈ S := by
+      intro S x; simp only [canonNatList, List.mem_eraseDups, List.mem_mergeSort]
     have hc₂ : ∀ (S : List (Lab f)) x, x ∈ (S.mergeSort Labels.le).eraseDups ↔ x ∈ S := by
       intro S x; simp only [List.mem_eraseDups, List.mem_mergeSort]
-    have hcid : ∀ (S : List Nat) x, x ∈ id S ↔ x ∈ S := fun _ _ => Iff.rfl
+    have hcid : ∀ (S : List Nat) x, x ∈ canonNatList S ↔ x ∈ S := hc₁
     rcases Bool.or_eq_true_iff.mp hi with hi | hi
     · obtain ⟨mp₂, h₂⟩ := Option.isSome_iff_exists.mp hi
       refine ⟨signatureAgrees_of_checks src rfl (graphOf_env f) hc₁ hc₂ h₁ h₂, ?_⟩
@@ -164,11 +165,12 @@ theorem signatureAgrees_of_cached_rows {e : Entry} (src : EntryRealized e) (t : 
       ∀ r, (graphOf src.fm).builtins = some r → ∃ r', (graphOf f).builtins = some r' ∧ r'.keys = r.keys ∧
         PositiveRules.excOf (graphOf f) = PositiveRules.excOf (graphOf src.fm) := by
   letI : Inhabited (Lab f) := ⟨Labels.nul⟩
-  have hc₁ : ∀ (S : List Nat) x, x ∈ id S ↔ x ∈ S := fun _ _ => Iff.rfl
+  have hc₁ : ∀ (S : List Nat) x, x ∈ canonNatList S ↔ x ∈ S := by
+    intro S x; simp only [canonNatList, List.mem_eraseDups, List.mem_mergeSort]
   have hc₂ : ∀ (S : List (Lab f)) x, x ∈ (S.mergeSort Labels.le).eraseDups ↔ x ∈ S := by
     intro S x; simp only [List.mem_eraseDups, List.mem_mergeSort]
   have hmod : ∃ Is mp₁, t.interfaces.lookup name = some Is ∧
-      StoreMaps.checkMap (graphOf src.fm) t.graph id mp₁ (src.layout.iface src.unit) Is = true := by
+      StoreMaps.checkMap (graphOf src.fm) t.graph canonNatList mp₁ (src.layout.iface src.unit) Is = true := by
     rcases hm with hfast | hslow
     · simp only [Bool.and_eq_true, checkModuleTable, checkModuleEntry] at hfast
       cases hl : t.interfaces.lookup name with
@@ -183,7 +185,7 @@ theorem signatureAgrees_of_cached_rows {e : Entry} (src : EntryRealized e) (t : 
         rw [hl] at hslow
         obtain ⟨mp₁, h₁⟩ := Option.isSome_iff_exists.mp hslow
         unfold StoreMaps.matchStores at h₁
-        by_cases hc : StoreMaps.checkMap (graphOf src.fm) t.graph id
+        by_cases hc : StoreMaps.checkMap (graphOf src.fm) t.graph canonNatList
             (StoreMaps.propose (graphOf src.fm) t.graph (matchFuel t.rows.size)
               (StoreMaps.startPairs (graphOf src.fm) t.graph (src.layout.iface src.unit) Is) {})
             (src.layout.iface src.unit) Is = true
@@ -193,7 +195,7 @@ theorem signatureAgrees_of_cached_rows {e : Entry} (src : EntryRealized e) (t : 
   obtain ⟨Is, mp₁, hlookup, hcheck₁⟩ := hmod
   obtain ⟨m₁, hD₁, hI₁⟩ := StoreMaps.checkMap_sound hc₁ (env_empty_agree (graphOf_env src.fm) rfl) hcheck₁
   have himp : (∃ mp₂, StoreMaps.checkMap t.graph (graphOf f) (fun S => (S.mergeSort Labels.le).eraseDups) mp₂ Is A = true) ∨
-      (∃ mp₂, StoreMaps.checkMap (graphOf f) t.graph id mp₂ A Is = true) := by
+      (∃ mp₂, StoreMaps.checkMap (graphOf f) t.graph canonNatList mp₂ A Is = true) := by
     rcases hi with ⟨name₀, A₀, m, hmap, hentry⟩ | hdirect
     · unfold checkImporterEntry at hentry
       rw [hlookup] at hentry
@@ -210,7 +212,7 @@ theorem signatureAgrees_of_cached_rows {e : Entry} (src : EntryRealized e) (t : 
           exact Or.inl ⟨mp, StoreMaps.checkMap_of_body_roots (StoreMaps.checkMapBody_of_matchStores hf) hentry⟩
         | none =>
           rw [hf] at hmap
-          cases hb : StoreMaps.matchStores (StoreView.graph f.F.store) t.graph id (matchFuel t.rows.size) A₀ I₀ with
+          cases hb : StoreMaps.matchStores (StoreView.graph f.F.store) t.graph canonNatList (matchFuel t.rows.size) A₀ I₀ with
           | none => rw [hb] at hmap; cases hmap
           | some mp =>
             rw [hb] at hmap; cases hmap
@@ -231,11 +233,11 @@ theorem signatureAgrees_of_cached_rows {e : Entry} (src : EntryRealized e) (t : 
         · simp only [hc, Bool.false_eq_true, ↓reduceIte, reduceCtorEq] at hf
       | none =>
         rw [hf] at hmap
-        cases hb : StoreMaps.matchStores (StoreView.graph f.F.store) t.graph id (matchFuel t.rows.size) A Is with
+        cases hb : StoreMaps.matchStores (StoreView.graph f.F.store) t.graph canonNatList (matchFuel t.rows.size) A Is with
         | none => rw [hb] at hmap; cases hmap
         | some mp =>
           unfold StoreMaps.matchStores at hb
-          by_cases hc : StoreMaps.checkMap (StoreView.graph f.F.store) t.graph id
+          by_cases hc : StoreMaps.checkMap (StoreView.graph f.F.store) t.graph canonNatList
               (StoreMaps.propose (StoreView.graph f.F.store) t.graph (matchFuel t.rows.size)
                 (StoreMaps.startPairs (StoreView.graph f.F.store) t.graph A Is) {}) A Is = true
           · simp only [hc, ↓reduceIte, Option.some.injEq] at hb
@@ -275,9 +277,10 @@ private theorem storeMap_of_moduleRows {f : FilePlans} (t : RowTable) (name : St
       moduleRowsAgree f.F.store t name I = true) :
     ∃ Is, t.interfaces.lookup name = some Is ∧
       ∃ m : StoreMap (graphOf f) t.graph, (∀ j ∈ I, m.D j) ∧ ∀ x, x ∈ Is ↔ x ∈ I.map m.φ := by
-  have hc₁ : ∀ (S : List Nat) x, x ∈ id S ↔ x ∈ S := fun _ _ => Iff.rfl
+  have hc₁ : ∀ (S : List Nat) x, x ∈ canonNatList S ↔ x ∈ S := by
+    intro S x; simp only [canonNatList, List.mem_eraseDups, List.mem_mergeSort]
   have hmod : ∃ Is mp, t.interfaces.lookup name = some Is ∧
-      StoreMaps.checkMap (graphOf f) t.graph id mp I Is = true := by
+      StoreMaps.checkMap (graphOf f) t.graph canonNatList mp I Is = true := by
     rcases hm with hfast | hslow
     · simp only [Bool.and_eq_true, checkModuleTable, checkModuleEntry] at hfast
       cases hl : t.interfaces.lookup name with
@@ -292,7 +295,7 @@ private theorem storeMap_of_moduleRows {f : FilePlans} (t : RowTable) (name : St
         rw [hl] at hslow
         obtain ⟨mp, h₁⟩ := Option.isSome_iff_exists.mp hslow
         unfold StoreMaps.matchStores at h₁
-        by_cases hc : StoreMaps.checkMap (graphOf f) t.graph id
+        by_cases hc : StoreMaps.checkMap (graphOf f) t.graph canonNatList
             (StoreMaps.propose (graphOf f) t.graph (matchFuel t.rows.size)
               (StoreMaps.startPairs (graphOf f) t.graph I Is) {}) I Is = true
         · simp only [hc, ↓reduceIte, Option.some.injEq] at h₁
@@ -324,8 +327,8 @@ theorem signatureAgrees_of_linkRows {e : Entry} (src : EntryRealized e)
         PositiveRules.excOf (graphOf f) = PositiveRules.excOf (graphOf src.fm) := by
   obtain ⟨I₁, hl₁, m₁, hD₁, hI₁⟩ := storeMap_of_moduleRows tCallee calleeName (src.layout.iface src.unit) hm
   obtain ⟨I₂, hl₂, m₃, hD₃, hI₃⟩ := storeMap_of_moduleRows tCaller callerName A hc
-  have hcanon : ∀ (S : List Nat) x, x ∈ (S.mergeSort (· ≤ ·)).eraseDups ↔ x ∈ S := by
-    intro S x; simp only [List.mem_eraseDups, List.mem_mergeSort]
+  have hcanon : ∀ (S : List Nat) x, x ∈ canonNatList S ↔ x ∈ S := by
+    intro S x; simp only [canonNatList, List.mem_eraseDups, List.mem_mergeSort]
   have hb₁ : ∀ r, (graphOf src.fm).builtins = some r →
       ∃ r₁, tCallee.graph.builtins = some r₁ ∧ r₁.keys = r.keys ∧
         PositiveRules.excOf tCallee.graph = PositiveRules.excOf (graphOf src.fm) := by

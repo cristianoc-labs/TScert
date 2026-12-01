@@ -40,50 +40,97 @@ const hasLongIntPattern = /\d{16}/;
 
 function protectLargeInts(raw: string): string {
   if (!hasLongIntPattern.test(raw)) return raw;
-  let out = "";
+  const chunks: string[] = [];
+  let last = 0;
   let i = 0;
   const n = raw.length;
   while (i < n) {
     const ch = raw[i];
     if (ch === "\"") {
-      let j = i + 1;
-      while (j < n) {
-        const c = raw[j];
-        if (c === "\\") { j += 2; continue; }
-        if (c === "\"") { j++; break; }
-        j++;
+      i++;
+      while (i < n) {
+        const c = raw[i];
+        if (c === "\\") { i += 2; continue; }
+        if (c === "\"") { i++; break; }
+        i++;
       }
-      out += raw.slice(i, j);
-      i = j;
       continue;
     }
     if ((ch === "-" && i + 1 < n && raw[i + 1] >= "0" && raw[i + 1] <= "9") || (ch !== undefined && ch >= "0" && ch <= "9")) {
-      let j = ch === "-" ? i + 1 : i;
-      while (j < n && raw[j] >= "0" && raw[j] <= "9") j++;
-      const digits = j - (ch === "-" ? i + 1 : i);
-      const next = raw[j];
+      const start = i;
+      if (ch === "-") i++;
+      const digitStart = i;
+      while (i < n && raw[i] >= "0" && raw[i] <= "9") i++;
+      const digits = i - digitStart;
+      const next = raw[i];
       const isFloat = next === "." || next === "e" || next === "E";
       if (!isFloat && digits >= 16) {
-        out += `"${u64Nonce}${raw.slice(i, j)}"`;
-        i = j;
-        continue;
+        chunks.push(raw.slice(last, start), `"${u64Nonce}${raw.slice(start, i)}"`);
+        last = i;
+      } else if (isFloat) {
+        while (i < n && /[0-9eE.+\-]/.test(raw[i] ?? "")) i++;
       }
-      if (isFloat) {
-        while (j < n && /[0-9eE.+\-]/.test(raw[j] ?? "")) j++;
-      }
-      out += raw.slice(i, j);
-      i = j;
       continue;
     }
-    out += ch ?? "";
     i++;
   }
-  return out;
+  if (chunks.length === 0) return raw;
+  chunks.push(raw.slice(last));
+  return chunks.join("");
 }
 
 function stringifyWire(value: Canonical): string {
   const s = JSON.stringify(value);
+  if (s === undefined) throw Error("non-JSON value");
   return s.includes(u64Nonce) ? s.replace(u64QuotePattern, "$1") : s;
+}
+
+const openBraceBuf = Buffer.from("{", "utf8");
+const closeBraceBuf = Buffer.from("}", "utf8");
+const closeBraceNlBuf = Buffer.from("}\n", "utf8");
+const openBracketBuf = Buffer.from("[", "utf8");
+const closeBracketBuf = Buffer.from("]", "utf8");
+const commaBuf = Buffer.from(",", "utf8");
+
+function jsonBuf(value: Canonical): Buffer {
+  return Buffer.from(stringifyWire(value), "utf8");
+}
+
+function buildJsonObject(parts: readonly [string, Buffer][]): Buffer {
+  const chunks: Buffer[] = [openBraceBuf];
+  for (let i = 0; i < parts.length; i++) {
+    const entry = parts[i];
+    if (entry === undefined) continue;
+    if (i > 0) chunks.push(commaBuf);
+    chunks.push(Buffer.from(JSON.stringify(entry[0]) + ":", "utf8"), entry[1]);
+  }
+  chunks.push(closeBraceBuf);
+  return Buffer.concat(chunks);
+}
+
+function buildJsonLine(parts: readonly [string, Buffer][]): Buffer {
+  const chunks: Buffer[] = [openBraceBuf];
+  for (let i = 0; i < parts.length; i++) {
+    const entry = parts[i];
+    if (entry === undefined) continue;
+    if (i > 0) chunks.push(commaBuf);
+    chunks.push(Buffer.from(JSON.stringify(entry[0]) + ":", "utf8"), entry[1]);
+  }
+  chunks.push(closeBraceNlBuf);
+  return Buffer.concat(chunks);
+}
+
+function buildJsonArray(items: readonly Buffer[]): Buffer {
+  if (items.length === 0) return Buffer.from("[]", "utf8");
+  const chunks: Buffer[] = [openBracketBuf];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item === undefined) continue;
+    if (i > 0) chunks.push(commaBuf);
+    chunks.push(item);
+  }
+  chunks.push(closeBracketBuf);
+  return Buffer.concat(chunks);
 }
 
 const isCanonicalList = (value: Canonical | undefined): value is readonly Canonical[] => Array.isArray(value);
@@ -197,31 +244,73 @@ export type InspectedModule = {
 };
 
 export type ProjectedUnit = {
-  input: Canonical;
-  wire: string;
-  declMap: Map<string, Canonical>;
-  unitIds: Map<string, string>;
+  inputBuf: Buffer;
+  inputDigest: string;
+  declMap: Map<string, Canonical> | null;
 };
 
 export type FunctionInterfaceWire = {
   kind: "function";
   name: string;
   certified: boolean;
+  ordinary: boolean;
   effect: Canonical;
   ensures: Canonical;
   guard: Canonical;
-  rowTable: Canonical;
+  rowTableBuf: Buffer | null;
+  rowTableHash: string;
   unit: string;
-  raw: Canonical;
 };
+
+const ordinaryEffectCanonical = canonical({
+  exits: {
+    exceptional: {
+      ensures: [],
+      frame: [
+        { change: "any", region: { cls: { array: false, value: true, view: false } } },
+        { change: "any", region: { cls: { array: true, value: false, view: false } } },
+        { change: "any", region: { cls: { array: false, value: false, view: true } } },
+      ],
+    },
+    normal: {
+      ensures: [],
+      frame: [
+        { change: "any", region: { cls: { array: false, value: true, view: false } } },
+        { change: "any", region: { cls: { array: true, value: false, view: false } } },
+        { change: "any", region: { cls: { array: false, value: false, view: true } } },
+      ],
+    },
+  },
+  resultExits: {
+    exceptional: {
+      ensures: [],
+      frame: [
+        { change: "any", region: { cls: { array: false, value: true, view: false } } },
+        { change: "any", region: { cls: { array: true, value: false, view: false } } },
+        { change: "any", region: { cls: { array: false, value: false, view: true } } },
+      ],
+    },
+    normal: {
+      ensures: [],
+      frame: [
+        { change: "any", region: { cls: { array: false, value: true, view: false } } },
+        { change: "any", region: { cls: { array: true, value: false, view: false } } },
+        { change: "any", region: { cls: { array: false, value: false, view: true } } },
+      ],
+    },
+  },
+});
+
+function isOrdinaryContract(effect: Canonical, ensures: Canonical, guard: Canonical): boolean {
+  return guard === null && isCanonicalList(ensures) && ensures.length === 0 && canonical(effect) === ordinaryEffectCanonical;
+}
 
 export type BindingInterfaceWire = {
   kind: "binding";
   name: string;
   bindingKind: string;
   ownedCell: boolean;
-  bindingEnv: Canonical;
-  raw: Canonical;
+  rawBuf: Buffer;
 };
 
 export type MemberInterfaceWire = FunctionInterfaceWire | BindingInterfaceWire;
@@ -234,7 +323,6 @@ export type UnitVerdictWire =
       depends: string[];
       localDepends: readonly Canonical[];
       contracts: readonly Canonical[];
-      raw: Canonical;
     }
   | {
       accepted: false;
@@ -243,14 +331,14 @@ export type UnitVerdictWire =
       refusal: Canonical;
       elaboration: string | null;
       contracts: readonly Canonical[];
-      raw: Canonical;
+      rawBuf: Buffer;
     };
 
 export type UnitOutputWire = {
   verdict: UnitVerdictWire;
   members: Map<string, MemberInterfaceWire>;
-  assumed: Map<string, Canonical>;
-  rawLine: string;
+  assumed: Map<string, { buf: Buffer; hash: string }>;
+  interfaceDigest: string;
 };
 
 export type RenderedRefusal = {
@@ -349,32 +437,27 @@ function decodeInspectedModule(parsed: Canonical): InspectedModule {
   };
 }
 
-function decodeProjectedUnit(parsed: Canonical): ProjectedUnit {
+function decodeProjectedUnit(parsed: Canonical, needDeclMap: boolean): ProjectedUnit {
   const obj = asObject(parsed, "project-unit");
   const input = obj["input"];
   if (input === undefined) throw Error("project-unit.input missing");
   const wire = asString(obj["wire"], "project-unit.wire");
-  const declMap = new Map<string, Canonical>();
-  if (obj["declMap"] !== undefined && obj["declMap"] !== null) {
-    for (const pairRaw of asArray(obj["declMap"], "project-unit.declMap")) {
-      const pair = asArray(pairRaw, "project-unit.declMap entry");
-      if (pair.length !== 2 || pair[0] === undefined || pair[1] === undefined)
-        throw Error("project-unit.declMap entry must be a pair");
-      declMap.set(canonical(pair[0]), pair[1]);
+  let declMap: Map<string, Canonical> | null = null;
+  if (needDeclMap) {
+    declMap = new Map<string, Canonical>();
+    if (obj["declMap"] !== undefined && obj["declMap"] !== null) {
+      for (const pairRaw of asArray(obj["declMap"], "project-unit.declMap")) {
+        const pair = asArray(pairRaw, "project-unit.declMap entry");
+        if (pair.length !== 2 || pair[0] === undefined || pair[1] === undefined)
+          throw Error("project-unit.declMap entry must be a pair");
+        declMap.set(canonical(pair[0]), pair[1]);
+      }
     }
   }
-  const unitIds = new Map<string, string>();
-  if (obj["unitIds"] !== undefined && obj["unitIds"] !== null) {
-    for (const pairRaw of asArray(obj["unitIds"], "project-unit.unitIds")) {
-      const pair = asArray(pairRaw, "project-unit.unitIds entry");
-      if (pair.length !== 2 || pair[0] === undefined) throw Error("project-unit.unitIds entry must be [ref, id]");
-      unitIds.set(canonical(pair[0]), asString(pair[1], "project-unit.unitIds id"));
-    }
-  }
-  return { input, wire, declMap, unitIds };
+  return { inputBuf: jsonBuf(input), inputDigest: sha256(wire), declMap };
 }
 
-function decodeUnitOutput(rawLine: string): UnitOutputWire {
+function decodeUnitOutput(rawLine: string, keepContracts: boolean): UnitOutputWire {
   const parsed = parseJson(rawLine, "UnitOutput");
   const workerErr = decodeWorkerError(parsed);
   if (workerErr !== null) throw Error(`unit-worker check-unit error: ${workerErr}`);
@@ -385,7 +468,8 @@ function decodeUnitOutput(rawLine: string): UnitOutputWire {
   const unit = vObj["unit"];
   if (unit === undefined || vRaw === undefined) throw Error("verdict.unit missing");
   const membersList = asArray(vObj["members"], "verdict.members");
-  const contracts = asArray(vObj["contracts"], "verdict.contracts");
+  const rawContracts = asArray(vObj["contracts"], "verdict.contracts");
+  const contracts = keepContracts ? rawContracts : [];
   let verdict: UnitVerdictWire;
   if (accepted) {
     const localDepends = vObj["localDepends"] === undefined ? [] : asArray(vObj["localDepends"], "verdict.localDepends");
@@ -396,7 +480,6 @@ function decodeUnitOutput(rawLine: string): UnitOutputWire {
       depends: asStringArray(vObj["depends"], "verdict.depends"),
       localDepends,
       contracts,
-      raw: vRaw,
     };
   } else {
     const refusal = vObj["refusal"];
@@ -410,10 +493,12 @@ function decodeUnitOutput(rawLine: string): UnitOutputWire {
       refusal,
       elaboration,
       contracts,
-      raw: vRaw,
+      rawBuf: jsonBuf(vRaw),
     };
   }
-  const ifaceObj = asObject(obj["interface"], "UnitOutput.interface");
+  const ifaceRaw = obj["interface"];
+  const ifaceObj = asObject(ifaceRaw, "UnitOutput.interface");
+  const interfaceDigest = sha256(stringifyWire(ifaceObj));
   const members = new Map<string, MemberInterfaceWire>();
   for (const entryRaw of asArray(ifaceObj["members"], "interface.members")) {
     const pair = asArray(entryRaw, "interface.members entry");
@@ -425,39 +510,43 @@ function decodeUnitOutput(rawLine: string): UnitOutputWire {
       const effect = mObj["effect"], ensures = mObj["ensures"], guard = mObj["guard"], rowTable = mObj["rowTable"];
       if (effect === undefined || ensures === undefined || guard === undefined || rowTable === undefined)
         throw Error("function interface missing fields");
+      const certified = asBool(mObj["certified"], "function interface certified");
+      const ordinary = isOrdinaryContract(effect, ensures, guard);
+      const rowTableBuf = (certified && !ordinary) ? jsonBuf(rowTable) : null;
+      const rowTableHash = rowTableBuf === null ? "" : sha256(rowTableBuf);
       members.set(keyName, {
         kind: "function",
         name: asString(mObj["name"], "function interface name"),
-        certified: asBool(mObj["certified"], "function interface certified"),
+        certified,
+        ordinary,
         effect,
         ensures,
         guard,
-        rowTable,
+        rowTableBuf,
+        rowTableHash,
         unit: asString(mObj["unit"], "function interface unit"),
-        raw: pair[1],
       });
     } else if (kind === "binding") {
-      const bindingEnv = mObj["bindingEnv"];
-      if (bindingEnv === undefined) throw Error("binding interface missing bindingEnv");
+      if (mObj["bindingEnv"] === undefined) throw Error("binding interface missing bindingEnv");
       members.set(keyName, {
         kind: "binding",
         name: asString(mObj["name"], "binding interface name"),
         bindingKind: asString(mObj["bindingKind"], "binding interface bindingKind"),
         ownedCell: asBool(mObj["ownedCell"], "binding interface ownedCell"),
-        bindingEnv,
-        raw: pair[1],
+        rawBuf: jsonBuf(pair[1]),
       });
     } else {
       throw Error(`unknown member interface kind: ${kind}`);
     }
   }
-  const assumed = new Map<string, Canonical>();
+  const assumed = new Map<string, { buf: Buffer; hash: string }>();
   for (const entryRaw of asArray(obj["assumed"], "UnitOutput.assumed")) {
     const pair = asArray(entryRaw, "assumed entry");
     if (pair.length !== 2 || pair[1] === undefined) throw Error("assumed entry must be [localName, rowTable]");
-    assumed.set(asString(pair[0], "assumed localName"), pair[1]);
+    const buf = jsonBuf(pair[1]);
+    assumed.set(asString(pair[0], "assumed localName"), { buf, hash: sha256(buf) });
   }
-  return { verdict, members, assumed, rawLine };
+  return { verdict, members, assumed, interfaceDigest };
 }
 
 // ---------------------------------------------------------------------------
@@ -528,29 +617,42 @@ export class UnitWorkerPool implements Disposable {
     this.maxWorkers = Math.max(1, maxWorkers);
   }
 
+  get capacity(): number {
+    return this.maxWorkers;
+  }
+
   get inFlight(): number {
     let n = this.pending.length;
     for (const w of this.workers) if (w.active !== null) n++;
     return n;
   }
 
-  /** Enqueue one JSON-line request; its `onDone` fires during `step()`. */
-  submit(request: Canonical, limitMs: number, onDone: (reply: WorkerReply) => void): void {
+  /** Enqueue one pre-serialized newline-terminated JSON-line Buffer. */
+  submitRaw(payload: Buffer, limitMs: number, onDone: (reply: WorkerReply) => void): void {
     if (this.disposed) throw Error("UnitWorkerPool is disposed");
-    const payload = Buffer.from(stringifyWire(request) + "\n", "utf8");
     this.pending.push({ payload, limitMs, onDone });
     this.dispatch();
   }
 
-  /** Run a single request synchronously to completion (used for fast setup/link calls). */
-  callSync(request: Canonical, limitMs: number): WorkerReply {
+  /** Enqueue one JSON-line request; its `onDone` fires during `step()`. */
+  submit(request: Canonical, limitMs: number, onDone: (reply: WorkerReply) => void): void {
+    this.submitRaw(Buffer.from(stringifyWire(request) + "\n", "utf8"), limitMs, onDone);
+  }
+
+  /** Run a single pre-serialized request synchronously to completion. */
+  callSyncRaw(payload: Buffer, limitMs: number): WorkerReply {
     let reply: WorkerReply | null = null;
-    this.submit(request, limitMs, (r) => { reply = r; });
+    this.submitRaw(payload, limitMs, (r) => { reply = r; });
     while (reply === null) {
       const progressed = this.step();
       if (reply === null && !progressed) Atomics.wait(pauseArray, 0, 0, workerPollMs);
     }
     return reply;
+  }
+
+  /** Run a single request synchronously to completion (used for fast setup/link calls). */
+  callSync(request: Canonical, limitMs: number): WorkerReply {
+    return this.callSyncRaw(Buffer.from(stringifyWire(request) + "\n", "utf8"), limitMs);
   }
 
   private spawnWorker(): WorkerSlot {
@@ -613,6 +715,10 @@ export class UnitWorkerPool implements Disposable {
         if (n <= 0) break;
         job.written += n;
         wroteAny = true;
+      }
+      if (job.written >= job.req.payload.length) {
+        job.req.payload = Buffer.alloc(0);
+        job.written = 0;
       }
     } catch {
       // EPIPE or write failure: worker has exited; let stage-runner finish its report.
@@ -777,7 +883,9 @@ function tarjanScc(count: number, edges: readonly (readonly number[])[]): number
 type ModuleEntry = {
   location: string;
   isMain: boolean;
-  ast: JsonRecord;
+  astBuf: Buffer;
+  /** Temporary parsed AST retained only until `unbound-imports` completes, then cleared. */
+  astForUnbound: JsonRecord | null;
   absentNames: Set<string>;
   inspected: InspectedModule | null;
 };
@@ -818,8 +926,9 @@ type SccNode = {
   // Scheduling & execution state:
   inferredRemaining: number;
   fallbackState: Map<string, "certified" | "ordinary">;
+  lastCrossCertified: Set<string>;
   recheckCount: number;
-  projected: ProjectedUnit | null;
+  remappedContracts: ContractRead[];
   output: UnitOutputWire | null;
   lastInterfaceDigest: string | null;
   execution: Execution | null;
@@ -870,10 +979,10 @@ function fallbackFormatStoredFailure(failure: Canonical): string {
     if (isJsonRecord(located)) {
       const heading = typeof located["heading"] === "string" ? located["heading"] : "";
       const reason = typeof located["reason"] === "string" ? located["reason"] : "";
-      return heading ? `${heading}: ${reason}` : reason || JSON.stringify(failure);
+      return heading ? `${heading}: ${reason}` : reason || stringifyWire(failure);
     }
   }
-  return JSON.stringify(failure);
+  return stringifyWire(failure);
 }
 
 // ---------------------------------------------------------------------------
@@ -936,43 +1045,54 @@ export type UnitScheduleResult =
  * parallel `stated` edges (with single-step `Ordinary` refusal fallback), and
  * return verdict lines matching `verify-source.mts`. */
 export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult {
-  const fragment = asObject(parseJson(options.fragmentJson, "fragment.json"), "fragment.json");
-  const mainLocation = asString(fragment["file"], "fragment.file");
-  const mainDoc: JsonRecord = { ...fragment, modules: [] };
   const modulesByLocation = new Map<string, ModuleEntry>();
-  const mainEntry: ModuleEntry = {
-    location: mainLocation,
-    isMain: true,
-    ast: mainDoc,
-    absentNames: new Set(),
-    inspected: null,
-  };
-  modulesByLocation.set(mainLocation, mainEntry);
-
-  const rawModules = asArray(fragment["modules"], "fragment.modules");
-  for (let i = 0; i < rawModules.length; i++) {
-    const m = asObject(rawModules[i], `fragment.modules[${i}]`);
-    const location = asString(m["location"], `modules[${i}].location`);
-    const absentNames = new Set<string>();
-    for (const a of asArray(m["absent"], `modules[${i}].absent`)) {
-      absentNames.add(asString(asObject(a, "absent")["name"], "absent.name"));
-    }
-    const doc: JsonRecord = {
-      file: location,
-      sourceSha256: m["sourceSha256"] ?? "",
-      declarations: m["declarations"] ?? {},
-      init: m["init"] ?? [],
-      functions: m["functions"] ?? [],
-      modules: [],
-      omittedMentions: [],
-    };
-    modulesByLocation.set(location, {
-      location,
-      isMain: false,
-      ast: doc,
-      absentNames,
+  let mainLocation = "";
+  let mainEntry: ModuleEntry;
+  let mainForUnbound: JsonRecord | null = null;
+  let rawModulesForUnbound: readonly Canonical[] | null = null;
+  {
+    const fragment = asObject(parseJson(options.fragmentJson, "fragment.json"), "fragment.json");
+    mainLocation = asString(fragment["file"], "fragment.file");
+    const rawModules = asArray(fragment["modules"], "fragment.modules");
+    const mainDoc: JsonRecord = { ...fragment, modules: [] };
+    mainEntry = {
+      location: mainLocation,
+      isMain: true,
+      astBuf: jsonBuf(mainDoc),
+      astForUnbound: null,
+      absentNames: new Set(),
       inspected: null,
-    });
+    };
+    modulesByLocation.set(mainLocation, mainEntry);
+    if (rawModules.length > 0) {
+      mainForUnbound = fragment;
+      rawModulesForUnbound = rawModules;
+    }
+    for (let i = 0; i < rawModules.length; i++) {
+      const m = asObject(rawModules[i], `fragment.modules[${i}]`);
+      const location = asString(m["location"], `modules[${i}].location`);
+      const absentNames = new Set<string>();
+      for (const a of asArray(m["absent"], `modules[${i}].absent`)) {
+        absentNames.add(asString(asObject(a, "absent")["name"], "absent.name"));
+      }
+      const doc: JsonRecord = {
+        file: location,
+        sourceSha256: m["sourceSha256"] ?? "",
+        declarations: m["declarations"] ?? {},
+        init: m["init"] ?? [],
+        functions: m["functions"] ?? [],
+        modules: [],
+        omittedMentions: [],
+      };
+      modulesByLocation.set(location, {
+        location,
+        isMain: false,
+        astBuf: jsonBuf(doc),
+        astForUnbound: rawModules.length > 0 ? doc : null,
+        absentNames,
+        inspected: null,
+      });
+    }
   }
 
   const program = options.program ?? verifier;
@@ -981,7 +1101,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
   const unitImpl: UnitImplementation = bindUnitImplementation(program, workerEnv);
   const store: Store | null = currentStore();
   const storeForced = options.storeForce || store === null;
-  const budget: Canonical = { rounds: options.rounds, select: true, rerun: true };
+  const budgetBuf = jsonBuf({ rounds: options.rounds, select: true, rerun: true });
   const log: string[] = [];
 
   using pool = new UnitWorkerPool(program, workerEnv, options.concurrency);
@@ -990,7 +1110,14 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
   const inspectOne = (entry: ModuleEntry): { ok: true; inspected: InspectedModule } | { ok: false; kind: "refusal" | "error"; detail: string } => {
     if (entry.inspected !== null) return { ok: true, inspected: entry.inspected };
     const startedAt = performance.now();
-    const reply = pool.callSync({ op: "inspect-module", ast: entry.ast, location: entry.location }, options.limitMs);
+    const reply = pool.callSyncRaw(
+      buildJsonLine([
+        ["op", jsonBuf("inspect-module")],
+        ["ast", entry.astBuf],
+        ["location", jsonBuf(entry.location)],
+      ]),
+      options.limitMs,
+    );
     if (reply.kind === "timed-out" || reply.kind === "memory-limit" || reply.kind === "failed") {
       const execution: Execution = reply.kind === "timed-out" ? "timed-out" : "failed";
       options.recorder?.finish({
@@ -1077,8 +1204,9 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         dependents: [],
         inferredRemaining: 0,
         fallbackState: new Map(),
+        lastCrossCertified: new Set(),
         recheckCount: 0,
-        projected: null,
+        remappedContracts: [],
         output: null,
         lastInterfaceDigest: null,
         execution: null,
@@ -1279,12 +1407,13 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
   // Compute unbound imports via `--unit-worker 8` (`SourceClaimJson.unboundImports`)
   // when the fragment carries imported program modules. Fail closed on worker
   // timeout or error so `FilePlans.refuseUnbound` is never silently bypassed.
-  const unboundByModule = new Map<string, Canonical>();
-  if (rawModules.length > 0) {
+  const unboundByModule = new Map<string, Buffer>();
+  const emptyArrayBuf = Buffer.from("[]", "utf8");
+  if (rawModulesForUnbound !== null && mainForUnbound !== null) {
     const queryUnbound = (
       docWithModules: Canonical,
       label: string,
-    ): { ok: true; unbound: Canonical } | { ok: false; detail: string } => {
+    ): { ok: true; unbound: Buffer } | { ok: false; detail: string } => {
       const reply = pool.callSync({ op: "unbound-imports", ast: docWithModules }, options.limitMs);
       if (reply.kind === "timed-out") {
         return {
@@ -1318,18 +1447,18 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       if (unboundVal === undefined) {
         return { ok: false, detail: `tool failure: verifier --unit-worker unbound-imports (${label}): missing unbound field` };
       }
-      return { ok: true, unbound: unboundVal };
+      return { ok: true, unbound: jsonBuf(unboundVal) };
     };
-    const mainUnbound = queryUnbound(fragment, mainLocation);
+    const mainUnbound = queryUnbound(mainForUnbound, mainLocation);
     if (!mainUnbound.ok) {
       log.push(mainUnbound.detail);
       return { kind: "tool-failure", detail: mainUnbound.detail, log };
     }
     unboundByModule.set(mainLocation, mainUnbound.unbound);
     for (const [loc, entry] of modulesByLocation) {
-      if (entry.isMain || entry.inspected === null) continue;
+      if (entry.isMain || entry.inspected === null || entry.astForUnbound === null) continue;
       if (entry.inspected.units.some((u) => u.imports.some((imp) => modulesByLocation.has(imp.module)))) {
-        const modUnbound = queryUnbound({ ...entry.ast, modules: rawModules }, loc);
+        const modUnbound = queryUnbound({ ...entry.astForUnbound, modules: rawModulesForUnbound }, loc);
         if (!modUnbound.ok) {
           log.push(modUnbound.detail);
           return { kind: "tool-failure", detail: modUnbound.detail, log };
@@ -1338,6 +1467,10 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       }
     }
   }
+  // Release parsed AST trees before Pass 1; all subsequent calls splice off-heap `astBuf`.
+  mainForUnbound = null;
+  rawModulesForUnbound = null;
+  for (const entry of modulesByLocation.values()) entry.astForUnbound = null;
 
   // 5. Global ready queue + content-addressed `"unit"` store + persistent pool.
   const mainTotalUnits = reachableNodes.filter((n) => n.isMain).length;
@@ -1371,27 +1504,64 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     return true;
   };
 
-  const buildUnitArgs = (node: SccNode): {
-    callees: [string, Canonical][];
-    bindings: [string, Canonical][];
+  // During Pass 1, a target whose own verdict is accepted may have parallel
+  // `stated` callees or a `stated`/`include-init` `:init` still in flight
+  // (`execution === null`). Treat still-pending transitive dependencies as
+  // optimistically accepted during Pass 1; Step 6 verifies `isClosedAccepted`
+  // once Pass 1 finishes and falls back to `ordinary` + recheck if any failed.
+  const isClosedAcceptedOrPending = (node: SccNode, visiting: Set<SccNode> = new Set()): boolean => {
+    if (visiting.has(node)) return true;
+    if (node.execution === null) return true;
+    if (node.output === null || !node.output.verdict.accepted) return false;
+    visiting.add(node);
+    for (const e of node.functionEdges) {
+      if (e.cut) continue;
+      if (e.sameFile) {
+        if (!isClosedAcceptedOrPending(e.target, visiting)) return false;
+      } else {
+        const fb = node.fallbackState.get(e.localName);
+        if (fb === "ordinary") continue;
+        if (e.kind === "stated" && fb === undefined) {
+          if (!isClosedAcceptedOrPending(e.target, visiting)) return false;
+        } else {
+          const member = e.target.output?.members.get(e.remoteName);
+          if (member !== undefined && member.kind === "function" && member.certified &&
+              !isClosedAcceptedOrPending(e.target, visiting)) return false;
+        }
+      }
+    }
+    if (node.initEdge !== null && !node.hasInit) {
+      if (!isClosedAcceptedOrPending(node.initEdge.target, visiting)) return false;
+    }
+    return true;
+  };
+
+  const buildUnitArgs = (node: SccNode, optimisticClosed: boolean): {
+    calleesBuf: Buffer;
+    bindingsBuf: Buffer;
     includeInit: boolean;
+    crossCertified: Set<string>;
   } => {
-    const callees: [string, Canonical][] = [];
+    const calleeEntries: [string, Buffer][] = [];
+    const crossCertified = new Set<string>();
+    const pairBuf = (name: string, valueBuf: Buffer): Buffer =>
+      Buffer.concat([openBracketBuf, Buffer.from(JSON.stringify(name) + ",", "utf8"), valueBuf, closeBracketBuf]);
+    const ordinaryBuf = jsonBuf({ kind: "ordinary" });
     for (const e of node.functionEdges) {
       const fb = node.fallbackState.get(e.localName);
       if (e.cut || fb === "ordinary") {
-        callees.push([e.localName, { kind: "ordinary" }]);
+        calleeEntries.push([e.localName, pairBuf(e.localName, ordinaryBuf)]);
         continue;
       }
       const calleeUnit = e.sameFile ? "" : `callee:${e.localName}#${e.remoteName}`;
       if (e.kind === "stated" && fb === undefined && e.stated !== null) {
-        callees.push([e.localName, {
+        calleeEntries.push([e.localName, pairBuf(e.localName, jsonBuf({
           kind: "stated",
           effect: e.stated.effect,
           ensures: e.stated.ensures,
           guard: e.stated.guard,
           unit: calleeUnit,
-        }]);
+        }))]);
         continue;
       }
       // `inferred` or `fallback === "certified"`: consume target's published interface.
@@ -1401,40 +1571,45 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       // use `kind: "sameFile"`.
       const acceptedTarget = e.target.output?.verdict.accepted === true;
       const member = acceptedTarget ? e.target.output?.members.get(e.remoteName) : undefined;
-      if (member !== undefined && member.kind === "function") {
-        if (member.certified && (e.sameFile || isClosedAccepted(e.target))) {
-          callees.push([e.localName, {
-            kind: "certified",
-            effect: member.effect,
-            ensures: member.ensures,
-            guard: member.guard,
-            rowTable: member.rowTable,
-            unit: calleeUnit,
-          }]);
+      if (member !== undefined && member.kind === "function" && !member.ordinary) {
+        const targetClosed = e.sameFile || (optimisticClosed ? isClosedAcceptedOrPending(e.target) : isClosedAccepted(e.target));
+        if (member.certified && member.rowTableBuf !== null && targetClosed) {
+          if (!e.sameFile) crossCertified.add(e.localName);
+          calleeEntries.push([e.localName, pairBuf(e.localName, buildJsonObject([
+            ["kind", jsonBuf("certified")],
+            ["effect", jsonBuf(member.effect)],
+            ["ensures", jsonBuf(member.ensures)],
+            ["guard", jsonBuf(member.guard)],
+            ["rowTable", member.rowTableBuf],
+            ["unit", jsonBuf(calleeUnit)],
+          ]))]);
         } else if (e.sameFile) {
-          callees.push([e.localName, {
+          calleeEntries.push([e.localName, pairBuf(e.localName, jsonBuf({
             kind: "sameFile",
             effect: member.effect,
             ensures: member.ensures,
             guard: member.guard,
             unit: calleeUnit,
-          }]);
+          }))]);
         } else {
-          callees.push([e.localName, { kind: "ordinary" }]);
+          calleeEntries.push([e.localName, pairBuf(e.localName, ordinaryBuf)]);
         }
       } else {
-        callees.push([e.localName, { kind: "ordinary" }]);
+        calleeEntries.push([e.localName, pairBuf(e.localName, ordinaryBuf)]);
       }
     }
-    callees.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    calleeEntries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    const calleesBuf = buildJsonArray(calleeEntries.map((x) => x[1]));
 
-    let bindings: [string, Canonical][] = [];
+    const bindingEntries: [string, Buffer][] = [];
     let includeInit = false;
     if (node.initEdge !== null) {
       if (node.initEdge.kind === "include-init") {
         includeInit = true;
       } else if (node.initEdge.kind === "stated") {
-        bindings = [...node.initEdge.writtenInterfaces];
+        for (const [bName, iface] of node.initEdge.writtenInterfaces) {
+          bindingEntries.push([bName, pairBuf(bName, jsonBuf(iface))]);
+        }
       } else {
         const initOut = node.initEdge.target.output;
         let allPresent = initOut !== null;
@@ -1442,25 +1617,27 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
           for (const bName of node.initEdge.readBindings) {
             const member = initOut.members.get(bName);
             if (member !== undefined && member.kind === "binding") {
-              bindings.push([bName, member.raw]);
+              bindingEntries.push([bName, pairBuf(bName, member.rawBuf)]);
             } else {
               allPresent = false;
             }
           }
         }
         if (!allPresent) {
-          bindings = [];
+          bindingEntries.length = 0;
           includeInit = true;
         }
       }
     }
-    bindings.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-    return { callees, bindings, includeInit };
+    bindingEntries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    const bindingsBuf = buildJsonArray(bindingEntries.map((x) => x[1]));
+    return { calleesBuf, bindingsBuf, includeInit, crossCertified };
   };
 
   type PreparedUnit = {
     node: SccNode;
-    projected: ProjectedUnit;
+    inputBuf: Buffer | null;
+    declMap: Map<string, Canonical> | null;
     manifest: Canonical;
     manifestText: string;
     key: string | null;
@@ -1526,8 +1703,17 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
   ): void => {
     prep.release?.();
     prep.release = null;
+    prep.inputBuf = null;
     const node = prep.node;
     node.execution = execution;
+    if (node.isMain && node.output !== null) {
+      const declMap = prep.declMap ?? new Map<string, Canonical>();
+      node.remappedContracts = node.output.verdict.contracts
+        .map((c) => remapContractRead(c, declMap))
+        .filter((c): c is ContractRead => c !== null);
+      node.output.verdict.contracts = [];
+    }
+    prep.declMap = null;
     const record = makeAttemptRecord(prep, execution, exitStatus, elapsedMs, cpu, replay);
     if (node.isMain) {
       if (!isRecheck) mainCompletedUnits++;
@@ -1547,9 +1733,9 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     if (store === null || storeForced || prep.key === null) return false;
     const found = store.finished("unit", prep.key, prep.manifestText);
     if (found) {
-      const out = decodeUnitOutput(text(found.result.stdout).trim());
+      const out = decodeUnitOutput(text(found.result.stdout).trim(), prep.node.isMain);
       prep.node.output = out;
-      prep.node.lastInterfaceDigest = canonical([...out.members.values()].map((m) => m.raw));
+      prep.node.lastInterfaceDigest = out.interfaceDigest;
       finishNode(
         prep,
         "replayed",
@@ -1598,10 +1784,19 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
   };
 
   const dispatchCheck = (prep: PreparedUnit, isRecheck: boolean): void => {
+    const inputBuf = prep.inputBuf;
+    if (inputBuf === null) throw Error(`missing projected input for ${prep.node.wireUnitId}`);
+    prep.inputBuf = null;
     inFlightChecks++;
     if (prep.node.isMain) options.recorder?.starting("unit", prep.node.wireUnitId);
     else options.recorder?.starting("unit");
-    pool.submit({ op: "check-unit", input: prep.projected.input }, options.limitMs, (reply) => {
+    pool.submitRaw(
+      buildJsonLine([
+        ["op", jsonBuf("check-unit")],
+        ["input", inputBuf],
+      ]),
+      options.limitMs,
+      (reply) => {
       inFlightChecks--;
       const elapsedMs = performance.now() - prep.startedAt;
       const codeErr = codeFailure(processCode);
@@ -1609,9 +1804,9 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       const publishKey = ineligible === null ? prep.key : null;
       if (reply.kind === "ok") {
         try {
-          const out = decodeUnitOutput(reply.line);
+          const out = decodeUnitOutput(reply.line, prep.node.isMain);
           prep.node.output = out;
-          prep.node.lastInterfaceDigest = canonical([...out.members.values()].map((m) => m.raw));
+          prep.node.lastInterfaceDigest = out.interfaceDigest;
           if (store !== null && publishKey !== null) {
             store.publishFinished("unit", publishKey, {
               input: prep.manifestText,
@@ -1661,26 +1856,27 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       fatalError = `missing module entry for ${node.location}`;
       return;
     }
-    const { callees, bindings, includeInit } = buildUnitArgs(node);
-    const unbound = unboundByModule.get(node.location) ?? [];
+    const { calleesBuf, bindingsBuf, includeInit, crossCertified } = buildUnitArgs(node, !isRecheck);
+    node.lastCrossCertified = crossCertified;
+    const unboundBuf = unboundByModule.get(node.location) ?? emptyArrayBuf;
     const unitForce = node.isMain ? options.force.filter((f) => f !== "imports") : [...options.force];
-    const req: Record<string, Canonical> = {
-      op: "project-unit",
-      ast: modEntry.ast,
-      location: node.location,
-      members: node.memberRefs,
-      callees,
-      bindings,
-      unbound,
-      fuel: options.fuel,
-      budget,
-      force: unitForce,
-      counting: options.counting,
-      familySelection: options.familySelection,
-    };
-    if (includeInit) req["includeInit"] = true;
+    const reqParts: [string, Buffer][] = [
+      ["op", jsonBuf("project-unit")],
+      ["ast", modEntry.astBuf],
+      ["location", jsonBuf(node.location)],
+      ["members", jsonBuf(node.memberRefs)],
+      ["callees", calleesBuf],
+      ["bindings", bindingsBuf],
+      ["unbound", unboundBuf],
+      ["fuel", jsonBuf(options.fuel)],
+      ["budget", budgetBuf],
+      ["force", jsonBuf(unitForce)],
+      ["counting", jsonBuf(options.counting)],
+      ["familySelection", jsonBuf(options.familySelection)],
+    ];
+    if (includeInit) reqParts.push(["includeInit", jsonBuf(true)]);
     inFlightProjects++;
-    pool.submit(req, options.limitMs, (projReply) => {
+    pool.submitRaw(buildJsonLine(reqParts), options.limitMs, (projReply) => {
       inFlightProjects--;
       if (fatalError !== null) return;
       if (projReply.kind === "timed-out") {
@@ -1699,16 +1895,15 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
           fatalError = `project-unit (${node.wireUnitId}): ${err}`;
           return;
         }
-        projected = decodeProjectedUnit(parsed);
+        projected = decodeProjectedUnit(parsed, node.isMain);
       } catch (error) {
         fatalError = `project-unit (${node.wireUnitId}): ${error instanceof Error ? error.message : String(error)}`;
         return;
       }
-      node.projected = projected;
       const manifest: Canonical = {
         stage: "unit",
         ...unitImpl.manifest,
-        inputDigest: sha256(projected.wire),
+        inputDigest: projected.inputDigest,
       };
       const manifestText = canonical(manifest);
       const ineligible = unitImpl.ineligible ?? codeFailure(processCode);
@@ -1716,7 +1911,8 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       const startedAt = performance.now();
       const prep: PreparedUnit = {
         node,
-        projected,
+        inputBuf: projected.inputBuf,
+        declMap: projected.declMap,
         manifest,
         manifestText,
         key,
@@ -1727,7 +1923,10 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         lastClaimCheck: 0,
         release: null,
       };
-      if (tryStoreReplay(prep, isRecheck)) return;
+      if (tryStoreReplay(prep, isRecheck)) {
+        prep.inputBuf = null;
+        return;
+      }
       if (store !== null && !storeForced && prep.key !== null) {
         const claimed = store.claim("unit", prep.key);
         if (claimed === "held") {
@@ -1736,18 +1935,28 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
           return;
         }
         acquireClaim(prep, claimed);
-        if (tryStoreReplay(prep, isRecheck)) return;
+        if (tryStoreReplay(prep, isRecheck)) {
+          prep.inputBuf = null;
+          return;
+        }
       }
       dispatchCheck(prep, isRecheck);
     });
   };
+
+  const maxInFlightProjects = Math.max(1, Math.min(pool.capacity, 2));
 
   const runQueue = (isRecheck: boolean): { ok: true } | { ok: false; detail: string } => {
     fatalError = null;
     try {
       while (fatalError === null && (readyQueue.length > 0 || claimWaiters.length > 0 || inFlightProjects > 0 || inFlightChecks > 0)) {
         let progressed = false;
-        while (readyQueue.length > 0 && fatalError === null) {
+        while (
+          readyQueue.length > 0 &&
+          fatalError === null &&
+          inFlightProjects < maxInFlightProjects &&
+          inFlightProjects + inFlightChecks < pool.capacity
+        ) {
           const node = readyQueue.shift();
           if (node === undefined) break;
           prepareAndSubmit(node, isRecheck);
@@ -1761,11 +1970,13 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
           if (now - prep.lastClaimCheck < claimPollMs) continue;
           prep.lastClaimCheck = now;
           if (tryStoreReplay(prep, isRecheck)) {
+            prep.inputBuf = null;
             claimWaiters.splice(i, 1);
             progressed = true;
             continue;
           }
           if (now > prep.claimDeadline) {
+            prep.inputBuf = null;
             claimWaiters.splice(i, 1);
             prep.node.toolError = `stage claim deadline exceeded for unit ${prep.node.wireUnitId}`;
             finishNode(prep, "failed", null, now - prep.startedAt, { unavailable: "waiting for an execution claim" }, null, isRecheck);
@@ -1777,7 +1988,8 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
             if (claimed !== "held") {
               claimWaiters.splice(i, 1);
               acquireClaim(prep, claimed);
-              if (!tryStoreReplay(prep, isRecheck)) dispatchCheck(prep, isRecheck);
+              if (tryStoreReplay(prep, isRecheck)) prep.inputBuf = null;
+              else dispatchCheck(prep, isRecheck);
               progressed = true;
             }
           }
@@ -1835,22 +2047,26 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
           (e.sameFile || isClosedAccepted(target));
         let ok = false;
         if (certifiedTarget &&
+            iface.rowTableBuf !== null &&
             canonical(iface.effect) === canonical(e.stated.effect) &&
             canonical(iface.ensures) === canonical(e.stated.ensures) &&
             canonical(iface.guard) === canonical(e.stated.guard)) {
           const callerTable = node.output.assumed.get(e.localName);
           if (callerTable === undefined) {
             ok = true;
-          } else if (iface.name === e.localName && canonical(iface.rowTable) === canonical(callerTable)) {
+          } else if (iface.name === e.localName && iface.rowTableHash === callerTable.hash) {
             ok = true;
           } else {
-            const matchReply = pool.callSync({
-              op: "match-rows",
-              callee: iface.rowTable,
-              calleeName: iface.name,
-              caller: callerTable,
-              callerName: e.localName,
-            }, options.limitMs);
+            const matchReply = pool.callSyncRaw(
+              buildJsonLine([
+                ["op", jsonBuf("match-rows")],
+                ["callee", iface.rowTableBuf],
+                ["calleeName", jsonBuf(iface.name)],
+                ["caller", callerTable.buf],
+                ["callerName", jsonBuf(e.localName)],
+              ]),
+              options.limitMs,
+            );
             if (matchReply.kind === "ok") {
               const parsed = parseJson(matchReply.line, "match-rows");
               const err = decodeWorkerError(parsed);
@@ -1861,6 +2077,16 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         const sameFileAccepted = e.sameFile && iface !== undefined && iface.kind === "function";
         if (!ok) {
           node.fallbackState.set(e.localName, (certifiedTarget || sameFileAccepted) ? "certified" : "ordinary");
+          toRecheck.add(node);
+        }
+      }
+      // Verify every cross-file certified callee consumed optimistically in Pass 1
+      // while its module's `:init` or parallel `stated` dependencies were still in flight.
+      for (const e of node.functionEdges) {
+        if (e.sameFile || e.cut || !node.lastCrossCertified.has(e.localName)) continue;
+        if (node.fallbackState.get(e.localName) === "ordinary") continue;
+        if (!isClosedAccepted(e.target)) {
+          node.fallbackState.set(e.localName, "ordinary");
           toRecheck.add(node);
         }
       }
@@ -1952,31 +2178,28 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     const out = node.output;
     if (out === null || out.verdict.accepted) throw Error("renderRefusal called on non-refused unit");
     const modEntry = modulesByLocation.get(node.location);
-    const declMap = node.projected?.declMap ?? new Map<string, Canonical>();
-    const fallbackContracts = out.verdict.contracts
-      .map((c) => remapContractRead(c, declMap))
-      .filter((c): c is ContractRead => c !== null);
+    const fallbackContracts = node.remappedContracts;
     if (modEntry !== undefined) {
-      const { callees, bindings, includeInit } = buildUnitArgs(node);
-      const unbound = unboundByModule.get(node.location) ?? [];
+      const { calleesBuf, bindingsBuf, includeInit } = buildUnitArgs(node, false);
+      const unboundBuf = unboundByModule.get(node.location) ?? emptyArrayBuf;
       const unitForce = node.isMain ? options.force.filter((f) => f !== "imports") : [...options.force];
-      const req: Record<string, Canonical> = {
-        op: "render-refusal",
-        ast: modEntry.ast,
-        location: node.location,
-        members: node.memberRefs,
-        callees,
-        bindings,
-        unbound,
-        fuel: options.fuel,
-        budget,
-        force: unitForce,
-        counting: options.counting,
-        familySelection: options.familySelection,
-        verdict: out.verdict.raw,
-      };
-      if (includeInit) req["includeInit"] = true;
-      const reply = pool.callSync(req, options.limitMs);
+      const reqParts: [string, Buffer][] = [
+        ["op", jsonBuf("render-refusal")],
+        ["ast", modEntry.astBuf],
+        ["location", jsonBuf(node.location)],
+        ["members", jsonBuf(node.memberRefs)],
+        ["callees", calleesBuf],
+        ["bindings", bindingsBuf],
+        ["unbound", unboundBuf],
+        ["fuel", jsonBuf(options.fuel)],
+        ["budget", budgetBuf],
+        ["force", jsonBuf(unitForce)],
+        ["counting", jsonBuf(options.counting)],
+        ["familySelection", jsonBuf(options.familySelection)],
+        ["verdict", out.verdict.rawBuf],
+      ];
+      if (includeInit) reqParts.push(["includeInit", jsonBuf(true)]);
+      const reply = pool.callSyncRaw(buildJsonLine(reqParts), options.limitMs);
       if (reply.kind === "ok") {
         const parsed = parseJson(reply.line, "render-refusal");
         const err = decodeWorkerError(parsed);
@@ -2011,7 +2234,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
   ): string[] => {
     const out = new Set<string>();
     const modBuilt = sccsByModule.get(node.location);
-    const unitIdMap = node.projected?.unitIds ?? modulesByLocation.get(node.location)?.inspected?.unitIds;
+    const unitIdMap = modulesByLocation.get(node.location)?.inspected?.unitIds;
     for (const dep of rawDeps) {
       if (dep.startsWith("module:")) {
         out.add(dep);
@@ -2048,7 +2271,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       } else {
         const acceptedTarget = e.target.output?.verdict.accepted === true;
         const member = acceptedTarget ? e.target.output?.members.get(e.remoteName) : undefined;
-        if (member !== undefined && member.kind === "function" &&
+        if (member !== undefined && member.kind === "function" && !member.ordinary &&
             (e.sameFile || (member.certified && isClosedAccepted(e.target)))) {
           out.add(e.target.wireUnitId);
         }
@@ -2090,12 +2313,9 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       return { kind: "tool-failure", detail: msg, log };
     }
     const v = node.output.verdict;
-    const declMap = node.projected?.declMap ?? new Map<string, Canonical>();
     if (v.accepted) {
       const depends = resolvePhysicalDepends(node, v.depends, v.localDepends);
-      const contracts = node.isMain
-        ? v.contracts.map((c) => remapContractRead(c, declMap)).filter((c): c is ContractRead => c !== null)
-        : [];
+      const contracts = node.isMain ? node.remappedContracts : [];
       const line: ScheduledUnitLine = {
         unit: node.wireUnitId,
         members: [...node.memberUnitIds],

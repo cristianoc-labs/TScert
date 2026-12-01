@@ -384,6 +384,7 @@ function singlePass(recorder: Recorder, artifacts: string, ast: string, fileKey:
     limitMs: stepTimeoutMs,
     storeForce: false,
     recorder,
+    ...(process.argv.includes("--serve") && !process.env["TSCERT_UNIT_JOBS"] ? { concurrency: 2 } : {}),
   });
   writeFileSync(join(artifacts, "pass.log"), scheduled.log.join("\n"));
   if (scheduled.kind === "front-refusal") {

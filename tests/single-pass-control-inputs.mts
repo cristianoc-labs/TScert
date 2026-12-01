@@ -406,7 +406,9 @@ export function interfaceControls(fragment: string, scratch: string, log: (line:
       familySelection: "",
     }]);
     const timeoutUnit = join(work, "timeout-unit.json");
-    writeFileSync(timeoutUnit, JSON.stringify(projUnit.input));
+    const timeoutEncoded = JSON.stringify(projUnit.input);
+    if (typeof timeoutEncoded !== "string") throw Error("timeout unit input did not serialize");
+    writeFileSync(timeoutUnit, timeoutEncoded);
     const timed = invokeProcess(verifierCall(verifierBuild, ["--check-unit", "8", timeoutUnit]),
       { limitMs: 1, force: false, recorder: null });
     assert.equal(timed.record.execution, "timed-out");
