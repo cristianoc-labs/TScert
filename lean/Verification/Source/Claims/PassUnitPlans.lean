@@ -246,6 +246,33 @@ theorem refuseRows_overStore {f : FilePlans} {reads : List FragmentRead} {est : 
   obtain ⟨P, hP, hk⟩ := refuseRows_plans f reads est tables
   rw [hP]; exact overStore_of_plans hk h
 
+/-- **The per-callee rows check refuses plans, nothing else** (proved). -/
+theorem refuseCalleeRows_plans (f : FilePlans) (checks : List (String × String × RowTable)) :
+    ∃ P, f.refuseCalleeRows checks = { f with plans := P } ∧
+      ∀ (i : Nat) x, P[i]? = some (Except.ok x) → f.plans[i]? = some (Except.ok x) := by
+  unfold FilePlans.refuseCalleeRows
+  dsimp only
+  split
+  · exact ⟨f.plans, rfl, fun _ _ h => h⟩
+  · refine ⟨_, rfl, ?_⟩
+    intro i x h
+    simp only [List.getElem?_map, List.getElem?_zipIdx, Option.map_eq_some_iff] at h
+    obtain ⟨⟨p, j⟩, hp, he⟩ := h
+    simp only [Prod.mk.injEq] at hp
+    obtain ⟨p', hp', rfl, rfl⟩ := hp
+    cases p' with
+    | error _ => cases he
+    | ok q =>
+      simp only [Except.bind] at he
+      split at he
+      · cases he
+      · cases he; exact hp'
+
+theorem refuseCalleeRows_overStore {f : FilePlans} {checks : List (String × String × RowTable)}
+    (h : OverStore f) : OverStore (f.refuseCalleeRows checks) := by
+  obtain ⟨P, hP, hk⟩ := refuseCalleeRows_plans f checks
+  rw [hP]; exact overStore_of_plans hk h
+
 theorem refuseUnbound_overStore {f : FilePlans} {unbound : List (String × List (String × String))}
     (h : OverStore f) : OverStore (f.refuseUnbound unbound) := by
   obtain ⟨P, hP, hk⟩ := refuseUnbound_plans f unbound

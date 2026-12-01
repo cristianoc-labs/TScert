@@ -2,6 +2,7 @@ module
 
 public import Verification.Source.Claims.PassUnitVerdict
 public import Verification.Programs.TolerantFramesSinglePassSound
+public import Verification.Source.UnitCheck
 import all Verification.Source.Claims.MemberSettle
 import all Verification.Source.Claims.Json
 import all Verification.Source.RequestCli
@@ -242,6 +243,41 @@ inductive Mode8Accepted : FilePlans → Nat → Prop where
         (given := some (RequestCli.moduleGiven f.fr.ast
           (moduleLines ((f.fr.ast.getObjValAs? String "file").toOption.getD "")))) (located := located)).2.1) = .ok deps) :
     Mode8Accepted (preparedModuleMode8 force infer (moduleLines m.module.location) m.module.location f₀ reads incoming tables) i
+  | unit
+    {u : UnitCheck.UnitInput} {imports : GroupImports} {est : Established}
+    {tables : List (String × RowTable)} {sameFileChecks : List (String × String × RowTable)}
+    {names : Option (List String)} {front : PlanningFront u.force}
+    {updated : Option (PlanningFront u.force)} {known : List (String × Option StandIn)}
+    {f₀ : FilePlans} {lines : Std.HashMap String Json}
+    {keep : Nat → List (Nat × List HeapKnowledge.Candidate)}
+    {i fuel : Nat} {counting : Bool} {deps : List String}
+    (hp : UnitCheck.unitPlan u imports est tables sameFileChecks names front known = .ok (f₀, updated))
+    (hselected : i ∈ (preparedMode8 u.force lines true f₀).fr.selected names)
+    (ha : (let f := preparedMode8 u.force lines true f₀
+      (f.passGroupMode8 true u.force keep fuel (f.fr.group i) (counting := counting) (located := true)).2.1) = .ok deps) :
+    Mode8Accepted (preparedMode8 u.force lines true f₀) i
+
+/-- Acceptance of a per-SCC unit (`UnitCheck.unitPlan` + `passGroupMode8`)
+establishes safety for every member of the accepted SCC (proved). -/
+theorem unitVerdict_sound
+    {u : UnitCheck.UnitInput} {imports : GroupImports} {est : Established}
+    {tables : List (String × RowTable)} {sameFileChecks : List (String × String × RowTable)}
+    {names : Option (List String)} {front : PlanningFront u.force}
+    {updated : Option (PlanningFront u.force)} {known : List (String × Option StandIn)}
+    {f₀ : FilePlans} {lines : Std.HashMap String Json}
+    {keep : Nat → List (Nat × List HeapKnowledge.Candidate)}
+    {i fuel : Nat} {counting : Bool} {deps : List String}
+    (hp : UnitCheck.unitPlan u imports est tables sameFileChecks names front known = .ok (f₀, updated))
+    (ha : (let f := preparedMode8 u.force lines true f₀
+      (f.passGroupMode8 true u.force keep fuel (f.fr.group i) (counting := counting) (located := true)).2.1) = .ok deps) :
+    PassUnitSafe (preparedMode8 u.force lines true f₀) i := by
+  apply passGroupMode8_safe (fun _ _ => Verification.TolerantFrames.run_sound_single_pass)
+    (fun _ _ => Verification.TolerantFrames.runKeepsSummaries) _ ha
+  have h := withHeadFacts_overStore (UnitCheck.unitPlan_overStore hp) (given := lines) (entries := false) (inferred := true)
+  unfold preparedMode8
+  split
+  · exact withFalseStartFact_overStore h
+  · exact h
 
 /-- Every member of a group accepted at a mode 8 in-process check is safe. -/
 theorem mode8Accepted_sound {f : FilePlans} {i : Nat}
@@ -250,5 +286,25 @@ theorem mode8Accepted_sound {f : FilePlans} {i : Nat}
   | main hplanned _ haccepted => exact passUnitVerdict_sound hplanned haccepted
   | slice hp _ ha => exact sliceVerdict_sound hp ha
   | freshModule hplanned _ haccepted => exact freshModuleVerdict_sound hplanned haccepted
+  | unit hp _ ha => exact unitVerdict_sound hp ha
+
+/-- **Safety of a replayed per-SCC unit verdict** (proved): under SHA-256
+collision resistance on the canonical `UnitInput.wire`, an accepted output
+published by `UnitCheck.unitResult` establishes `Mode8Accepted` and
+`PassUnitSafe` for every member of `u`. -/
+theorem replayedUnit_sound {u v : UnitCheck.UnitInput} {digest : String → δ}
+    (hkey : digest u.wire = digest v.wire)
+    (hcoll : digest u.wire = digest v.wire → u.wire = v.wire)
+    {out : UnitCheck.UnitOutput} {bytes : String}
+    (hpub : UnitCheck.unitResult v = .ok (out, bytes))
+    (hacc : UnitCheck.unitOutputAccepted bytes = true) :
+    ∃ imports est tables sameFileChecks names front updated known f₀ i,
+      UnitCheck.unitPlan u imports est tables sameFileChecks names front known = .ok (f₀, updated) ∧
+      Mode8Accepted (preparedMode8 u.force {} true f₀) i ∧
+      PassUnitSafe (preparedMode8 u.force {} true f₀) i := by
+  obtain ⟨imports, est, tables, sameFileChecks, names, front, updated, known, f₀, i, deps, hp, hsel, ha⟩ :=
+    UnitCheck.replayedUnitAccepted_premise (hcoll hkey) hpub hacc
+  exact ⟨imports, est, tables, sameFileChecks, names, front, updated, known, f₀, i, hp,
+    Mode8Accepted.unit hp hsel ha, unitVerdict_sound hp ha⟩
 
 end Verification.SourceClaimJson.PassUnit

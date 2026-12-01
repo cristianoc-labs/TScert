@@ -269,4 +269,154 @@ theorem signatureAgrees_of_cached_rows {e : Entry} (src : EntryRealized e) (t : 
       | none => rw [hf'] at hb; exact absurd hb (by simp [StoreMaps.BuiltinsRel])
       | some r₂ => rw [hf'] at hb; exact ⟨r₂, rfl, hb.1.symm.trans hk₁, m₂.excOf_eq.symm.trans he₁⟩
 
+private theorem storeMap_of_moduleRows {f : FilePlans} (t : RowTable) (name : String) (I : List (Lab f))
+    {pos : Std.HashMap (Lab f) Nat}
+    (hm : (checkModuleTable f.F.store t pos && checkModuleEntry t pos name I) = true ∨
+      moduleRowsAgree f.F.store t name I = true) :
+    ∃ Is, t.interfaces.lookup name = some Is ∧
+      ∃ m : StoreMap (graphOf f) t.graph, (∀ j ∈ I, m.D j) ∧ ∀ x, x ∈ Is ↔ x ∈ I.map m.φ := by
+  have hc₁ : ∀ (S : List Nat) x, x ∈ id S ↔ x ∈ S := fun _ _ => Iff.rfl
+  have hmod : ∃ Is mp, t.interfaces.lookup name = some Is ∧
+      StoreMaps.checkMap (graphOf f) t.graph id mp I Is = true := by
+    rcases hm with hfast | hslow
+    · simp only [Bool.and_eq_true, checkModuleTable, checkModuleEntry] at hfast
+      cases hl : t.interfaces.lookup name with
+      | none => rw [hl] at hfast; exact absurd hfast.2 (by simp)
+      | some Is =>
+        rw [hl] at hfast
+        exact ⟨Is, pos, rfl, StoreMaps.checkMap_of_body_roots hfast.1 hfast.2⟩
+    · unfold moduleRowsAgree at hslow
+      cases hl : t.interfaces.lookup name with
+      | none => rw [hl] at hslow; cases hslow
+      | some Is =>
+        rw [hl] at hslow
+        obtain ⟨mp, h₁⟩ := Option.isSome_iff_exists.mp hslow
+        unfold StoreMaps.matchStores at h₁
+        by_cases hc : StoreMaps.checkMap (graphOf f) t.graph id
+            (StoreMaps.propose (graphOf f) t.graph (matchFuel t.rows.size)
+              (StoreMaps.startPairs (graphOf f) t.graph I Is) {}) I Is = true
+        · simp only [hc, ↓reduceIte, Option.some.injEq] at h₁
+          exact ⟨Is, mp, rfl, h₁ ▸ hc⟩
+        · simp only [hc, Bool.false_eq_true, ↓reduceIte, reduceCtorEq] at h₁
+  obtain ⟨Is, mp, hlookup, hcheck⟩ := hmod
+  obtain ⟨m, hD, hI⟩ := StoreMaps.checkMap_sound hc₁ (env_empty_agree (graphOf_env f) rfl) hcheck
+  exact ⟨Is, hlookup, m, hD, hI⟩
+
+/-- **Signature agreement from a link-time row-table check** (proved): the
+callee unit checked its interface type against `tCallee`, the caller unit
+checked its assumed slot type `A` against `tCaller`, and link-time
+`rowTablesAgree` accepted `(tCallee, calleeName)` against `(tCaller, callerName)`.
+Then the two frozen stores agree on the signature, built-in keys and exception
+family. -/
+theorem signatureAgrees_of_linkRows {e : Entry} (src : EntryRealized e)
+    (tCallee : RowTable) (calleeName : String) (tCaller : RowTable) (callerName : String)
+    {f : FilePlans} {A : List (Lab f)}
+    {posCallee : Std.HashMap (Lab src.fm) Nat} {posCaller : Std.HashMap (Lab f) Nat}
+    (hm : (checkModuleTable src.fm.F.store tCallee posCallee &&
+        checkModuleEntry tCallee posCallee calleeName (src.layout.iface src.unit)) = true ∨
+      moduleRowsAgree src.fm.F.store tCallee calleeName (src.layout.iface src.unit) = true)
+    (hc : (checkModuleTable f.F.store tCaller posCaller &&
+        checkModuleEntry tCaller posCaller callerName A) = true ∨
+      moduleRowsAgree f.F.store tCaller callerName A = true)
+    (hlink : rowTablesAgree tCallee calleeName tCaller callerName = true) :
+    SignatureAgrees src (graphOf f) A ∧
+      ∀ r, (graphOf src.fm).builtins = some r → ∃ r', (graphOf f).builtins = some r' ∧ r'.keys = r.keys ∧
+        PositiveRules.excOf (graphOf f) = PositiveRules.excOf (graphOf src.fm) := by
+  obtain ⟨I₁, hl₁, m₁, hD₁, hI₁⟩ := storeMap_of_moduleRows tCallee calleeName (src.layout.iface src.unit) hm
+  obtain ⟨I₂, hl₂, m₃, hD₃, hI₃⟩ := storeMap_of_moduleRows tCaller callerName A hc
+  have hcanon : ∀ (S : List Nat) x, x ∈ (S.mergeSort (· ≤ ·)).eraseDups ↔ x ∈ S := by
+    intro S x; simp only [List.mem_eraseDups, List.mem_mergeSort]
+  have hb₁ : ∀ r, (graphOf src.fm).builtins = some r →
+      ∃ r₁, tCallee.graph.builtins = some r₁ ∧ r₁.keys = r.keys ∧
+        PositiveRules.excOf tCallee.graph = PositiveRules.excOf (graphOf src.fm) := by
+    intro r hr
+    have hb := m₁.builtins
+    rw [hr] at hb
+    cases ht : tCallee.graph.builtins with
+    | none => rw [ht] at hb; exact absurd hb (by simp [StoreMaps.BuiltinsRel])
+    | some r₁ => rw [ht] at hb; exact ⟨r₁, rfl, hb.1, m₁.excOf_eq⟩
+  have hb₃ : ∀ r₂, tCaller.graph.builtins = some r₂ →
+      ∃ r', (graphOf f).builtins = some r' ∧ r'.keys = r₂.keys ∧
+        PositiveRules.excOf (graphOf f) = PositiveRules.excOf tCaller.graph := by
+    intro r₂ hr₂
+    have hb := m₃.builtins
+    rw [hr₂] at hb
+    cases hf' : (graphOf f).builtins with
+    | none => rw [hf'] at hb; exact absurd hb (by simp [StoreMaps.BuiltinsRel])
+    | some r' => rw [hf'] at hb; exact ⟨r', rfl, hb.1.symm, m₃.excOf_eq.symm⟩
+  unfold rowTablesAgree at hlink
+  rw [hl₁, hl₂] at hlink
+  simp only [Bool.or_eq_true, decide_eq_true_eq] at hlink
+  rcases hlink with (⟨hrows, hbuilts, hIeq⟩ | hfwd) | hbwd
+  · have hGeq : tCallee.graph = tCaller.graph := by
+      unfold RowTable.graph; rw [hrows, hbuilts]
+    refine ⟨fun j V w hw => ?_, fun r hr => ?_⟩
+    · rw [← m₃.meaning_eq_of_mem hD₃ hI₃, ← hGeq, ← hIeq, m₁.meaning_eq_of_mem hD₁ hI₁]
+      exact hw
+    · obtain ⟨r₁, ht₁, hk₁, he₁⟩ := hb₁ r hr
+      rw [hGeq] at ht₁ he₁
+      obtain ⟨r', hf', hk₃, he₃⟩ := hb₃ r₁ ht₁
+      exact ⟨r', hf', hk₃.trans hk₁, he₃.trans he₁⟩
+  · obtain ⟨mp₂, h₂⟩ := Option.isSome_iff_exists.mp hfwd
+    obtain ⟨m₂, hD₂, hI₂⟩ := StoreMaps.matchStores_sound hcanon (env_empty_agree rfl rfl) h₂
+    refine ⟨fun j V w hw => ?_, fun r hr => ?_⟩
+    · rw [← m₃.meaning_eq_of_mem hD₃ hI₃, m₂.meaning_eq_of_mem hD₂ hI₂, m₁.meaning_eq_of_mem hD₁ hI₁]
+      exact hw
+    · obtain ⟨r₁, ht₁, hk₁, he₁⟩ := hb₁ r hr
+      have hb := m₂.builtins
+      rw [ht₁] at hb
+      cases ht₂ : tCaller.graph.builtins with
+      | none => rw [ht₂] at hb; exact absurd hb (by simp [StoreMaps.BuiltinsRel])
+      | some r₂ =>
+        rw [ht₂] at hb
+        obtain ⟨r', hf', hk₃, he₃⟩ := hb₃ r₂ ht₂
+        exact ⟨r', hf', hk₃.trans (hb.1.trans hk₁), he₃.trans (m₂.excOf_eq.trans he₁)⟩
+  · obtain ⟨mp₂, h₂⟩ := Option.isSome_iff_exists.mp hbwd
+    obtain ⟨m₂, hD₂, hI₂⟩ := StoreMaps.matchStores_sound hcanon (env_empty_agree rfl rfl) h₂
+    refine ⟨fun j V w hw => ?_, fun r hr => ?_⟩
+    · rw [← m₃.meaning_eq_of_mem hD₃ hI₃, ← m₂.meaning_eq_of_mem hD₂ hI₂, m₁.meaning_eq_of_mem hD₁ hI₁]
+      exact hw
+    · obtain ⟨r₁, ht₁, hk₁, he₁⟩ := hb₁ r hr
+      have hb := m₂.builtins
+      rw [ht₁] at hb
+      cases ht₂ : tCaller.graph.builtins with
+      | none => rw [ht₂] at hb; exact absurd hb (by simp [StoreMaps.BuiltinsRel])
+      | some r₂ =>
+        rw [ht₂] at hb
+        obtain ⟨r', hf', hk₃, he₃⟩ := hb₃ r₂ ht₂
+        exact ⟨r', hf', hk₃.trans (hb.1.symm.trans hk₁), he₃.trans (m₂.excOf_eq.symm.trans he₁)⟩
+
+/-- **How an inter-SCC edge establishes signature agreement**: either directly
+through a `Certified` callee's row table checked inside the caller (`certified`),
+or through a parallel `Stated` edge whose callee and caller row tables agree at
+link time (`stated`). -/
+inductive EdgeRowCheck {e : Entry} (src : EntryRealized e) (f : FilePlans) (A : List (Lab f)) : Prop where
+  | certified (tCallee : RowTable) (calleeName : String)
+      (pos : Std.HashMap (Lab src.fm) Nat)
+      (hm : (checkModuleTable src.fm.F.store tCallee pos &&
+          checkModuleEntry tCallee pos calleeName (src.layout.iface src.unit)) = true ∨
+        moduleRowsAgree src.fm.F.store tCallee calleeName (src.layout.iface src.unit) = true)
+      (hi : (∃ name₀ A₀ m, importerRowsMap f.F.store tCallee name₀ A₀ = some m ∧
+          checkImporterEntry tCallee m calleeName A = true) ∨
+        (importerRowsMap f.F.store tCallee calleeName A).isSome = true)
+  | stated (tCallee : RowTable) (calleeName : String)
+      (tCaller : RowTable) (callerName : String)
+      (posCallee : Std.HashMap (Lab src.fm) Nat) (posCaller : Std.HashMap (Lab f) Nat)
+      (hm : (checkModuleTable src.fm.F.store tCallee posCallee &&
+          checkModuleEntry tCallee posCallee calleeName (src.layout.iface src.unit)) = true ∨
+        moduleRowsAgree src.fm.F.store tCallee calleeName (src.layout.iface src.unit) = true)
+      (hc : (checkModuleTable f.F.store tCaller posCaller &&
+          checkModuleEntry tCaller posCaller callerName A) = true ∨
+        moduleRowsAgree f.F.store tCaller callerName A = true)
+      (hlink : rowTablesAgree tCallee calleeName tCaller callerName = true)
+
+/-- Either kind of inter-SCC edge row check gives `SignatureAgrees` (proved). -/
+theorem EdgeRowCheck.signatureAgrees {e : Entry} {src : EntryRealized e} {f : FilePlans}
+    {A : List (Lab f)} (h : EdgeRowCheck src f A) : SignatureAgrees src (graphOf f) A := by
+  cases h with
+  | certified tCallee calleeName _ hm hi =>
+    exact (signatureAgrees_of_cached_rows src tCallee calleeName hm hi).1
+  | stated tCallee calleeName tCaller callerName _ _ hm hc hlink =>
+    exact (signatureAgrees_of_linkRows src tCallee calleeName tCaller callerName hm hc hlink).1
+
 end Verification.SourceClaimJson.PassUnit
