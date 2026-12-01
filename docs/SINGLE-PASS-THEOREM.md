@@ -197,24 +197,26 @@ and the interface file's entries and rows. Its conclusion is that every
 member's plan crosses the exhaustive certification and its request is safe
 (`RequestSafe`).
 
-**Theorem** `passUnitVerdict_sound` (proved,
+**Theorem** `unitVerdict_sound` (proved,
 [PassUnitRun](../lean/Verification/Source/Claims/PassUnitRun.lean)).
-`passUnitVerdict_safe` with H1 discharged by `run_sound_single_pass` and H2
+Per-SCC unit planning (`UnitCheck.unitPlan`) and `passGroupMode8` acceptance
+with `RunSound` discharged by `run_sound_single_pass` and `RunKeepsSummaries`
 by `runKeepsSummaries` (both proved, [the graph proof](SINGLE-PASS-PROOF.md)):
-its only premises are the file's plans and the accepted verdict.
+its only premises are the unit's plan and accepted verdict.
 
 **Theorem** `mode8Accepted_sound` (proved, PassUnitRun, the
-acceptance theorem). `Mode8Accepted f i` holds at
-either of mode 8's print sites: the file's own check
-(`--verify-interface-stage 8` and `--file-worker 8`, one preparation and one
-unit check, the case `main`, whose premises are `passUnitVerdict_sound`'s) and a module's group checked in the interface
-stage (`--module-interface`, the case `freshModule`: the module planned by
-`fragmentPlansCore`, prepared by `preparedModuleMode8`, its group accepted
-by `passGroupMode8`). Then $`\mathrm{PassUnitSafe}(f, i)`$:
+acceptance theorem). `Mode8Accepted f i` holds at mode 8's single per-SCC
+print site (`UnitCheck.unitResult`, invoked by `--check-unit 8` and
+`--unit-worker 8`, constructor `Mode8Accepted.unit`). Then
+$`\mathrm{PassUnitSafe}(f, i)`$:
 
 ```math
 \mathrm{Mode8Accepted}(f, i) \;\Longrightarrow\; \forall j \in f.\mathrm{group}(i).\; \mathrm{MemberSafe}(f, j)
 ```
+
+For replayed unit outputs, `replayedUnit_sound` (proved, PassUnitRun) derives
+`Mode8Accepted` and `PassUnitSafe` for the exact front, leader, member indices,
+and callee imports of `u` from SHA-256 collision resistance on `UnitInput.wire`.
 
 **What an accepted verdict guarantees.** An accepted unit certifies every
 member's request, and each request is safe from every entry satisfying its

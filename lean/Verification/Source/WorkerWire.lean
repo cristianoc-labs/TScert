@@ -5,11 +5,9 @@ public import Verification.Types.Decode
 
 @[expose] public section
 
-/-! The lines of mode 8's commands (docs/REQUEST-PROTOCOL.md, "The file
-worker"): a unit's verdict, the file worker's preparation, and a request the
-file worker reads. `pipeline/stage-execution.mts` declares the same lines
-(`WorkerLine`, `WorkerRequest`); `tests/json-field-names.mts` compares their
-field names. -/
+/-! The verdict line and contract-read encodings (`pipeline/stage-execution.mts`
+declares the matching `ContractRead` and `VerdictLine` types;
+`tests/json-field-names.mts` compares their field names). -/
 namespace Verification.WorkerWire
 open Lean
 
@@ -42,30 +40,5 @@ def memberRead (declaration key : Json) : Json :=
 def valueRead (module name specifier imported localName : String) : Json :=
   Json.mkObj [("value", Json.mkObj [("module", toJson module), ("name", toJson name),
     ("specifier", toJson specifier), ("imported", toJson imported), ("local", toJson localName)])]
-
-/-- A verdict line's elaboration refusal (`verdictLine`). -/
-def lineElaboration (line : String) : Except String (Option String) := do
-  let j ← Json.parse line
-  let e ← j.getObjVal? "elaboration"
-  if e.isNull then return none
-  return some (← fromJson? e)
-
-/-- The file worker's preparation line: `{"selected","established"}`, the
-units the selection checks in the order their checks run, each
-`{"unit","members"}`, and the module units the interfaces establish. -/
-def preparedLine (selected : List (String × List String)) (established : List String) : String :=
-  (Json.mkObj [("selected", Json.arr (selected.map fun (u, ms) =>
-      Json.mkObj [("unit", toJson u), ("members", toJson ms)]).toArray),
-    ("established", toJson established)]).compress
-
-/-- A request line the file worker reads: `{"units"}`, the units to check by
-their identities, or null for every selected unit in order. Any other shape
-is refused. -/
-def decodeRequest (text : String) : Except String (Option (List String)) := do
-  let j ← Json.parse text
-  fieldsExactly j ["units"]
-  let u ← j.getObjVal? "units"
-  if u.isNull then return none
-  return some (← fromJson? u)
 
 end Verification.WorkerWire
