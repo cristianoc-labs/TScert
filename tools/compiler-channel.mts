@@ -16,14 +16,15 @@
 import { userInfo } from "node:os";
 import type { JsonObject } from "./calculus.mts";
 import { join } from "node:path";
-import { API, type APIOptions, type LSPConnectionOptions } from "typescript/unstable/sync";
+import type { API, APIOptions, LSPConnectionOptions } from "typescript/unstable/sync";
 import type { UpdateSnapshotParams } from "typescript/unstable/proto";
 import { compilerFileSystem, compilerOverlay, findPackage, importLedger, installed, newLedger, privateLauncher, takeQueryFailure, treeDigest, unobservable,
   withLedger, type Ledger } from "./files.mts";
 import { moduleLocation } from "./url-strings.mts";
-import { CompilerFailure, messageOf, toolFailureOf } from "./thrown.mts";
+import { CompilerFailure, compilerFailure, messageOf, toolFailureOf } from "./thrown.mts";
 import { compilerEnding, compilerStarted } from "./compiler-processes.mts";
-import { checkedPrivateClient, guardClientRequests, type CompilerProcess, type PrivateClient } from "./client-prototype.mts";
+import { checkedPrivateClient, constructCompilerApi, guardClientRequests, wrapClientClose, wrapUpdateSnapshot,
+  type CompilerProcess, type PrivateClient } from "./client-prototype.mts";
 export { heldSnapshots, queryTelemetry } from "./client-prototype.mts";
 
 /** An API's private client, checked at the compiler-package boundary. */
@@ -62,7 +63,7 @@ function guard(api: API): void {
       // A file-system query the front end answered failed: that failure.
       const query = takeQueryFailure();
       if (query !== null) throw query;
-      throw error instanceof CompilerFailure ? error : new CompilerFailure(name, error);
+      throw error instanceof CompilerFailure ? error : compilerFailure(name, error);
     }
   });
 }
@@ -85,25 +86,22 @@ function documentKey(document: unknown): string {
 export function openCompiler(options: APIOptions | LSPConnectionOptions | undefined): API {
   let api: API;
   try {
-    api = new API(options);
+    api = constructCompilerApi(options);
   } catch (error) {
-    throw new CompilerFailure("spawn", error);
+    throw compilerFailure("spawn", error);
   }
   const client = privateClient(api);
   guard(api);
   const open = new Map<string, number>();
   documents.set(api, open);
-  const request = api.updateSnapshot.bind(api);
-  Object.assign(api, { updateSnapshot: (params?: UpdateSnapshotParams) => {
-    const snapshot = request(params);
+  wrapUpdateSnapshot(api, (params) => {
     for (const document of params?.openFiles ?? []) open.set(documentKey(document), (open.get(documentKey(document)) ?? 0) + 1);
     for (const document of params?.closeFiles ?? []) {
       const key = documentKey(document), count = (open.get(key) ?? 0) - 1;
       if (count > 0) open.set(key, count);
       else open.delete(key);
     }
-    return snapshot;
-  } });
+  });
   compilerStarted(client.channel.child.pid);
   return api;
 }
@@ -318,12 +316,7 @@ export function releaseCompiler(api: API, thrown: { error: unknown } | null): vo
   }
   // The process's end is announced as the API closes its channel, after the
   // requests releasing its snapshots, so their work is observed.
-  const client = privateClient(api);
-  const closeChannel = client.close;
-  Object.assign(client, { close: function (this: unknown): void {
-    observeEnd(api);
-    closeChannel.call(this);
-  } });
+  wrapClientClose(api, () => observeEnd(api));
   try {
     api.close();
   } catch (error) {
@@ -331,6 +324,6 @@ export function releaseCompiler(api: API, thrown: { error: unknown } | null): vo
     abandon(api);
     const context = thrown ? `, closing the compiler after: ${messageOf(thrown.error).split("\n")[0] ?? ""}` :
       ", closing the compiler";
-    throw new CompilerFailure("close", error, context);
+    throw compilerFailure("close", error, context);
   }
 }

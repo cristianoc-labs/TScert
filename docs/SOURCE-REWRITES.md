@@ -5011,6 +5011,83 @@ nested object is narrowed.
   exercises opening and abandoning a real compiler and observing its exit.
   `compilerLedger`, `abandonCompiler` and `abandon` consume this contract.
 
+### Compiler API construction, method wrapping, and namespace exports
+
+This extends [the compiler client's prototype](#the-compiler-clients-prototype)
+wrapper (`tools/client-prototype.mts`) with the four remaining unmodeled
+operations on the pinned `typescript` package:
+
+- **Wrapper operations:**
+  - `constructCompilerApi(options): API` constructs `new API(options)` (outside
+    the named view `API`, reading rule 4).
+  - `wrapUpdateSnapshot(api, after): void` binds `api.updateSnapshot` and
+    installs an instance wrapper that delegates to the original bound method,
+    runs `after(params)` on normal return, and returns the snapshot.
+  - `wrapClientClose(api, beforeClose): void` looks up `checkedPrivateClient(api)`,
+    captures `client.close`, and installs a wrapper that calls `beforeClose()`
+    before delegating via `closeChannel.call(this)`.
+  - `compilerNamespaceExports()` snapshots `Object.entries(ast)` and
+    `Object.entries(sync)` once into `ReadonlyMap<string, unknown>` entries
+    for `typescript/unstable/ast` and `typescript/unstable/sync` (namespace
+    imports used as values for C1's enum audit).
+- **Contract and audit:** method provenance for `API.prototype.updateSnapshot`
+  and `Client.prototype.close` is audited under
+  [method provenance in the front end](#the-compiler-clients-prototype) against
+  TypeScript 7.0.2's `dist/api/sync/api.js` and `dist/api/sync/client.js`.
+  Every signature states an unrestricted effect; exceptions from `new API`,
+  `updateSnapshot`, `after`, `beforeClose`, or `close` propagate unchanged.
+- **What depends on it:** `tools/compiler-channel.mts#openCompiler` and
+  `#releaseCompiler`, and `tools/family-activation.mts#hostEnumModules`. All
+  three verify mechanically against these signatures; the wrapper functions in
+  `tools/client-prototype.mts` remain refused.
+
+### JavaScript and V8 runtime reflection
+
+The front end inspects caught errors' stack traces and causes
+(`tools/thrown.mts#toolFailureOf`), reads own data properties on arbitrary
+thrown or host objects (`tools/thrown.mts#fieldOf`,
+`tools/family-activation.mts#enumObjectMatches`), and enumerates own keys of
+runtime enum objects (`tools/family-activation.mts#enumObjectMatches`).
+`Error.stack` invokes V8's lazy getter (`Error.prepareStackTrace`) and is
+intentionally unstated on `errorInstance`; `Error.cause` is unstated on
+`errorInstance`; and `Object.getOwnPropertyDescriptor` / `Reflect.ownKeys` on
+arbitrary objects are refused on host objects under R8
+([`Object` and `Reflect`](SOURCE-CONTRACTS.md#object-and-reflect)).
+
+- **Wrapper:** `tools/extern-runtime.mts`.
+  - `errorStack(thrown: unknown): string` checks `thrown instanceof Error`,
+    reads `thrown.stack`, and returns it when `typeof stack === "string"`,
+    else `""`.
+  - `errorCause(thrown: unknown): unknown` returns `thrown.cause` when
+    `thrown instanceof Error`, else `undefined`.
+  - `ownDataProperty(object: object, key: string): OwnDataProperty` reads
+    `Object.getOwnPropertyDescriptor(object, key)` and returns
+    `{ present: true, value: descriptor.value }` when `"value" in descriptor`,
+    else `{ present: false }`.
+  - `ownKeysOf(object: object): (string | symbol)[]` returns a fresh array from
+    `Reflect.ownKeys(object)`.
+- **Repair alongside the wrapper (`tools/thrown.mts#toolFailureOf`):**
+  `instanceof Error` does not establish `thrown.message` (an object inheriting
+  from `Error.prototype` may own a non-string `message` or getter;
+  `invalid-instanceof-error-message`), and `instanceof CompilerFailure` does
+  not establish its own fields on `Object.create(CompilerFailure.prototype)`.
+  `toolFailureOf` now reads the message through `messageOf(thrown)` and looks
+  up `CompilerFailure` instances in a `WeakMap` (`compilerFailures`) populated
+  by the `compilerFailure` factory outside the constructor, matching
+  `ioFailure` and `ioFailures`.
+- **Contract and trust:** each signature states an unrestricted effect and
+  exposes no prototype, descriptor, or mutable internal structure beyond its
+  return type. Under the standard-prototype policy (and no Proxy trap on
+  non-Proxy objects), `ownDataProperty` and `ownKeysOf` invoke no accessors;
+  `errorStack` guarantees a `string` even if a custom
+  `Error.prepareStackTrace` returns another value. All four signatures are
+  external contracts outside `mode8Accepted_sound`; the wrapper's own
+  implementation remains refused.
+- **What depends on it:** `tools/thrown.mts#fieldOf`, `#toolFailureOf`, and
+  `#passToolFailure`; `tools/family-activation.mts#enumObjectMatches` and
+  `#tagEnumMatches`. Every caller verifies mechanically against these
+  signatures.
+
 ### URLs as strings
 
 The front end's two operations on WHATWG URLs, each from strings to a

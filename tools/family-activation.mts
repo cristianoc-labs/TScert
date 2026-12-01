@@ -11,9 +11,10 @@ import type { FamilyDescription, GuardEntry, GuardTable } from "./host-families.
 import { guardClosure } from "./guard-closure.mts";
 import { compilerApiFamily } from "./compiler-api.mts";
 import * as ts from "typescript/unstable/ast";
-import * as sync from "typescript/unstable/sync";
 import type { Node } from "typescript/unstable/ast";
+import { compilerNamespaceExports } from "./client-prototype.mts";
 import { openFrontEndCompiler, releaseCompiler } from "./compiler-channel.mts";
+import { ownDataProperty, ownKeysOf } from "./extern-runtime.mts";
 import { toolFailureOf } from "./thrown.mts";
 import { moduleLocation, pathToFileHref } from "./url-strings.mts";
 // files.mts makes every file-system failure a tool failure.
@@ -25,15 +26,8 @@ export { nodeResolve, runtimeConditions } from "./files.mts";
 /** The entry points whose enum exports C1 compares with the audited objects,
  * each with its exports by name. Binding recognition resolves imports to
  * these modules through Node. */
-let cachedHostEnumModules: readonly { specifier: string; namespace: ReadonlyMap<string, unknown> }[] | null = null;
 function hostEnumModules(): readonly { specifier: string; namespace: ReadonlyMap<string, unknown> }[] {
-  if (cachedHostEnumModules === null) {
-    cachedHostEnumModules = [
-      { specifier: "typescript/unstable/ast", namespace: new Map(Object.entries(ts)) },
-      { specifier: "typescript/unstable/sync", namespace: new Map(Object.entries(sync)) },
-    ];
-  }
-  return cachedHostEnumModules;
+  return compilerNamespaceExports();
 }
 
 /** The reviewed family descriptions the front end activates: each a
@@ -553,19 +547,19 @@ export function enumObjectMatches(object: unknown, declared: readonly { name: st
   const members = new Map<string, string | number>();
   for (const { name, value } of declared) {
     if (value === undefined) return false;
-    const property = Object.getOwnPropertyDescriptor(object, name);
-    if (!property || !("value" in property) || property.value !== value) return false;
+    const property = ownDataProperty(object, name);
+    if (!property.present || property.value !== value) return false;
     members.set(name, value);
   }
   // A reverse key's own data property, holding the name of a member with
   // the value its key names.
   const reverse = (key: string): boolean => {
-    const property = Object.getOwnPropertyDescriptor(object, key);
-    return !!property && "value" in property && typeof property.value === "string" &&
+    const property = ownDataProperty(object, key);
+    return property.present && typeof property.value === "string" &&
       String(members.get(property.value)) === key && typeof members.get(property.value) === "number";
   };
   return [...members.values()].every(value => typeof value !== "number" || reverse(String(value))) &&
-    Reflect.ownKeys(object).every(key => typeof key === "string" && (members.has(key) || reverse(key)));
+    ownKeysOf(object).every(key => typeof key === "string" && (members.has(key) || reverse(key)));
 }
 
 /** The entry of the listed guard of a declaration's name, for the run's tag

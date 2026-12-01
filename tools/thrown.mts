@@ -3,6 +3,7 @@
  * of a thrown value lives on its own rather than being asserted at each of
  * them.
  */
+import { errorCause, errorStack, ownDataProperty } from "./extern-runtime.mts";
 
 /** What a thrown value that says nothing readable is reported as. */
 const unreadableMessage = "a thrown object that owns no string message";
@@ -33,9 +34,9 @@ export function stringFieldOf(thrown: unknown, key: string): string | undefined 
  * attaches — `stderr`, `code`, `killed`. A thrown value is `unknown` until
  * something reads it, and this is that reading. */
 export function fieldOf(thrown: unknown, key: string): unknown {
-  return !!thrown && typeof thrown === "object"
-    ? Object.getOwnPropertyDescriptor(thrown, key)?.value
-    : undefined;
+  if (!thrown || typeof thrown !== "object") return undefined;
+  const property = ownDataProperty(thrown, key);
+  return property.present ? property.value : undefined;
 }
 
 
@@ -43,6 +44,11 @@ export function fieldOf(thrown: unknown, key: string): unknown {
 function stackExhaustion(thrown: unknown): boolean {
   return thrown instanceof RangeError && messageOf(thrown) === "Maximum call stack size exceeded";
 }
+
+/** Constructed compiler failures registered by identity, matching `ioFailures`
+ * so `toolFailureOf` reads `request`, `readable` and `cause` without trusting
+ * prototype-chain spoofing (`Object.create(CompilerFailure.prototype)`). */
+const compilerFailures = new WeakMap<object, { readonly request: string; readonly readable: boolean; readonly cause: unknown }>();
 
 /** A failure of a request to the compiler: whatever its call into the
  * compiler's package threw (`compiler-channel.mts` makes every request's
@@ -56,6 +62,15 @@ export class CompilerFailure extends Error {
     this.request = request;
     this.readable = !context && !stackExhaustion(cause) && messageOf(cause).startsWith("panic:");
   }
+}
+
+/** The compiler failure for `request` that threw `cause`, entered in
+ * `compilerFailures` outside the constructor so `toolFailureOf` reads its
+ * fields by identity. */
+export function compilerFailure(request: string, cause: unknown, context: string = ""): CompilerFailure {
+  const failure = new CompilerFailure(request, cause, context);
+  compilerFailures.set(failure, { request: failure.request, readable: failure.readable, cause });
+  return failure;
 }
 
 /** A failure of a file-system operation of the front end: whatever it threw,
@@ -102,15 +117,15 @@ export function ioFailureOf(thrown: unknown): { readonly cause: unknown } | unde
  * failure as its `cause` is that failure. */
 export type ToolFailure = { kind: "panic" | "api" | "stack" | "io"; readable: boolean; query: string; caller: string; reason: string };
 export function toolFailureOf(thrown: unknown): ToolFailure | null {
-  if (!(thrown instanceof Error)) return null;
-  const request = thrown instanceof CompilerFailure ? thrown : null;
-  const io = thrown instanceof IoFailure;
+  if (!(thrown instanceof Error) || thrown === null || typeof thrown !== "object") return null;
+  const request = compilerFailures.get(thrown) ?? null;
+  const io = ioFailureOf(thrown) !== undefined;
   if (!request && !io) {
-    const inner = toolFailureOf(thrown.cause);
+    const inner = toolFailureOf(errorCause(thrown));
     if (inner) return inner;
   }
   const compiler = /[/\\](typescript|@typescript)[/\\]/;
-  const rawLines = (thrown.stack ?? "").split("\n");
+  const rawLines = errorStack(thrown).split("\n");
   const frames: string[] = [];
   for (const l of rawLines) {
     const trimmed = l.trim();
@@ -127,8 +142,9 @@ export function toolFailureOf(thrown: unknown): ToolFailure | null {
       break;
     }
   }
+  const message = messageOf(thrown);
   const stack = stackExhaustion(thrown) || (request !== null && stackExhaustion(request.cause));
-  const panic = thrown.message.startsWith("panic:");
+  const panic = message.startsWith("panic:");
   const limit = firstOwn < 0 ? frames.length : firstOwn;
   let compilerBeforeOwn = false;
   for (let i = 0; i < limit; i++) {
@@ -151,7 +167,7 @@ export function toolFailureOf(thrown: unknown): ToolFailure | null {
   }
   const caller = /\/([^/]+:\d+):\d+\)?$/.exec(callerFrame)?.[1] ?? "?";
   return { kind: stack ? "stack" : panic ? "panic" : io ? "io" : "api", readable: request ? request.readable : panic || io,
-    query, caller, reason: thrown.message.split("\n")[0] ?? "" };
+    query, caller, reason: message.split("\n")[0] ?? "" };
 }
 /** A catch that makes a refusal, an absence or an unknown of what it caught
  * calls this first: a tool failure is none of them, and is thrown on. */

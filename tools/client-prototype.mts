@@ -17,7 +17,10 @@
  * compiler's, or, for a query of a snapshot asked again, its earlier answer
  * read back from JSON text, which assumes the compiler answers a held
  * snapshot's query the same each time (query omission, a conjecture). */
-import type { API } from "typescript/unstable/sync";
+import * as ast from "typescript/unstable/ast";
+import * as sync from "typescript/unstable/sync";
+import { API, type APIOptions, type LSPConnectionOptions } from "typescript/unstable/sync";
+import type { UpdateSnapshotParams } from "typescript/unstable/proto";
 import { sharing } from "./files.mts";
 import { fieldOf } from "./thrown.mts";
 
@@ -181,4 +184,52 @@ export function guardClientRequests(api: API,
   });
   Object.assign(prototype, Object.fromEntries(methods));
   wrapped.add(prototype);
+}
+
+/** Constructs a compiler `API` instance through the pinned package's
+ * constructor (SOURCE-REWRITES.md, "The compiler client's prototype"). */
+export function constructCompilerApi(options: APIOptions | LSPConnectionOptions | undefined): API {
+  return new API(options);
+}
+
+/** Wraps `api.updateSnapshot` on the instance so every call delegates to the
+ * original bound method and then runs `after(params)` before returning the
+ * snapshot (SOURCE-REWRITES.md, "The compiler client's prototype"). */
+export function wrapUpdateSnapshot(api: API, after: (params: UpdateSnapshotParams | undefined) => void): void {
+  const request = api.updateSnapshot.bind(api);
+  Object.assign(api, {
+    updateSnapshot: (params?: UpdateSnapshotParams) => {
+      const snapshot = request(params);
+      after(params);
+      return snapshot;
+    },
+  });
+}
+
+/** Wraps `close` on `api`'s private client so `beforeClose` runs immediately
+ * before delegating to the saved `close` method with its receiver
+ * (SOURCE-REWRITES.md, "The compiler client's prototype"). */
+export function wrapClientClose(api: API, beforeClose: () => void): void {
+  const client = checkedPrivateClient(api);
+  const closeChannel = client.close;
+  Object.assign(client, {
+    close: function (this: unknown): void {
+      beforeClose();
+      closeChannel.call(this);
+    },
+  });
+}
+
+/** The compiler package entry points whose runtime enum exports C1 audits
+ * (`typescript/unstable/ast` and `typescript/unstable/sync`), each snapshotted
+ * once into a `ReadonlyMap` of own enumerable exports. */
+let cachedNamespaces: readonly { specifier: string; namespace: ReadonlyMap<string, unknown> }[] | null = null;
+export function compilerNamespaceExports(): readonly { specifier: string; namespace: ReadonlyMap<string, unknown> }[] {
+  if (cachedNamespaces === null) {
+    cachedNamespaces = [
+      { specifier: "typescript/unstable/ast", namespace: new Map(Object.entries(ast)) },
+      { specifier: "typescript/unstable/sync", namespace: new Map(Object.entries(sync)) },
+    ];
+  }
+  return cachedNamespaces;
 }
