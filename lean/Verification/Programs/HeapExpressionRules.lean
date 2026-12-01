@@ -1,11 +1,11 @@
 module
 
-public import Verification.Semantics.Purity
-public import Verification.Semantics.HeapKnowledge
-public import Verification.Semantics.LinkClasses
-public import Verification.Semantics.IndexedStates
-public import Verification.Semantics.Survival
-public import Verification.Semantics.SurvivalSeparation
+public import Verification.Semantics.Calculus.Purity
+public import Verification.Semantics.Facts.HeapKnowledge
+public import Verification.Semantics.Facts.LinkClasses
+public import Verification.Semantics.Framing.IndexedStates
+public import Verification.Semantics.Framing.Survival
+public import Verification.Semantics.Framing.SurvivalSeparation
 
 @[expose] public section
 

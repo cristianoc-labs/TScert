@@ -1,7 +1,7 @@
 module
 
 public import Verification.Programs.HeapExpressionRules
-public import Verification.Semantics.ForgetActuals
+public import Verification.Semantics.Exits.ForgetActuals
 
 @[expose] public section
 

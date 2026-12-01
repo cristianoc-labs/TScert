@@ -116,8 +116,8 @@ The project takes from it the definitions of its logic of fact preservation:
 locations by kind, changes, regions, effects and their action, the modality,
 support and respect, the tolerant frame theorem, its axioms and rules, and
 two-state postconditions. Its model rules are the theorems of
-`lean/Verification/Semantics/IndexedStates.lean`,
-`lean/Verification/Semantics/AdmissibleCells.lean` and
+`lean/Verification/Semantics/Framing/IndexedStates.lean`,
+`lean/Verification/Semantics/Framing/AdmissibleCells.lean` and
 `lean/Verification/Paper/TolerantFrames/Instances.lean`, checked by
 `lean/Verification/Tests/AxiomCheck.lean` (the first two) and
 `lean/Verification/Paper/TolerantFrames/Tests/AxiomCheck.lean` (the third). The rule that the Lean

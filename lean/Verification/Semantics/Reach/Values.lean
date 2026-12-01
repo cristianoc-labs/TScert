@@ -1,6 +1,6 @@
 module
 
-public import Verification.Semantics.IndexedStates
+public import Verification.Semantics.Framing.IndexedStates
 
 @[expose] public section
 

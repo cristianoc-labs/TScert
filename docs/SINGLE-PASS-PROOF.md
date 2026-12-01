@@ -7,7 +7,7 @@ Tolerant frames in the indexed model: the Lean reading of the working note
 accepted call of `SinglePass.run` guarantees its graph (`RunSound`, the
 interface [the unit theorem](SINGLE-PASS-THEOREM.md#2-the-hypotheses)
 reads). Its definitions and theorems are in
-`lean/Verification/Semantics/IndexedStates.lean`,
+`lean/Verification/Semantics/Framing/IndexedStates.lean`,
 `lean/Verification/Paper/TolerantFrames/Instances.lean`,
 `lean/Verification/Programs/SinglePass/GraphSafety.lean` and
 `lean/Verification/Paper/TolerantFrames/Bridges/Grow.lean` (and the modules each section names), namespace
@@ -67,7 +67,7 @@ the meaning of their callable types (their contracts, below).
 The model's worlds are the note's kinded ones (§§2–3 of the
 [Tolerant frames note](REFERENCES.md#the-tolerant-frames-note)). A world
 entry is a role and a contract
-([Worlds](../lean/Verification/Semantics/Worlds.lean)): a field F, a cell C,
+([Worlds](../lean/Verification/Semantics/Worlds/Worlds.lean)): a field F, a cell C,
 an element cell E, an array's spine or a view spine of a fixed format and
 length S, an object's identity I. Extension keeps every entry and truncation
 every role. A term's references are valid (`RefsOk`) when every location it
@@ -75,7 +75,7 @@ names has the role its position demands: an identity under an object, a spine
 under `[]`, a field or a cell under any other key, an element cell in a
 spine, and, under a typed array's descriptor, a view spine of its format and
 length. A heap meets a world (`HeapOk`,
-[Heaps](../lean/Verification/Semantics/Heaps.lean)) in its contracts below
+[Heaps](../lean/Verification/Semantics/Worlds/Heaps.lean)) in its contracts below
 the level and in its shapes at every level, zero included: each location
 holds contents of its role's category (a source value in F, C and E, an
 array's spine in an array spine, in a view spine of form `view_N` a view
@@ -625,7 +625,7 @@ fact over a name fails after an action of $`\top`$, proved:
 
 ## Allocated cells and separation
 
-Module `lean/Verification/Semantics/AdmissibleCells.lean`. A root's
+Module `lean/Verification/Semantics/Framing/AdmissibleCells.lean`. A root's
 allocated cells, $`\mathrm{cells}(x)`$ read at the heap, is
 `HeapKnowledge.ElementsBelow` of the spine $`x`$'s spine location holds:
 every listed cell below the heap's length (`RootCells`). It holds at every

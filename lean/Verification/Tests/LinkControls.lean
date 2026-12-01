@@ -1,7 +1,7 @@
 module
 
-public import Verification.Semantics.HeapLinks
-meta import Verification.Semantics.HeapLinks
+public import Verification.Semantics.Facts.HeapLinks
+meta import Verification.Semantics.Facts.HeapLinks
 
 @[expose] public section
 

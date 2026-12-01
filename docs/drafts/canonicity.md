@@ -110,7 +110,7 @@ the code and not traced end to end.
 ### 3.1 Lean: heap knowledge
 
 **V · Value sets.** A fact's contents, `List Atom`
-([HeapFacts.lean](../../lean/Verification/Semantics/HeapFacts.lean));
+([HeapFacts.lean](../../lean/Verification/Semantics/Facts/HeapFacts.lean));
 meaning: one of the atoms holds of the value. Context: the slot type's
 primitive predicates. Today: a member another covers (`[numLit 3, num]`),
 a tag atom beside its primitive (`.tag isNul false` and `nonNull`), order,
@@ -121,8 +121,8 @@ including that both answers of a tag can hold where the prototype decides
 it (`Atom.holds` with `protoFree` false).
 
 **K · Facts.** `Facts := List Fact`, cell facts and value facts
-([HeapFacts.lean](../../lean/Verification/Semantics/HeapFacts.lean),
-[HeapKnowledge.lean](../../lean/Verification/Semantics/HeapKnowledge.lean));
+([HeapFacts.lean](../../lean/Verification/Semantics/Facts/HeapFacts.lean),
+[HeapKnowledge.lean](../../lean/Verification/Semantics/Facts/HeapKnowledge.lean));
 meaning: every fact holds; a cell fact also states that the read it
 constrains exists. Accumulated at every program point (`observeTyped`,
 `withTypedLinks`, `copyFacts`, `writeOutput`, `project`), merged by `meet`.
@@ -132,7 +132,7 @@ ignores. Requirements: identify those forms, keeping cell facts and value
 facts apart, and removing a fact only where the context also establishes
 what the fact states besides its contents.
 
-**L · Links.** `Links` ([HeapLinks.lean](../../lean/Verification/Semantics/HeapLinks.lean)):
+**L · Links.** `Links` ([HeapLinks.lean](../../lean/Verification/Semantics/Facts/HeapLinks.lean)):
 alias links and read links, a read link naming its receiver slot, its
 field, the slot holding the value read, and whether the read may find no
 field. A read adds a link for every alias of its receiver; `project` adds an
@@ -147,7 +147,7 @@ slot (two reads of `x.f` into two slots stay two reads, or their
 destinations become aliases by a law).
 
 **S · Separation.** `Separation`
-([HeapSeparation.lean](../../lean/Verification/Semantics/HeapSeparation.lean));
+([HeapSeparation.lean](../../lean/Verification/Semantics/Facts/HeapSeparation.lean));
 meaning: which locations differ. Today: a pair stated from either side, one
 fact over two fields and two facts of one field each, whole-object and
 per-field forms over the keys a slot's type admits, depth after `rebase`,
@@ -202,7 +202,7 @@ allows only its keys or excludes them; meaning `KeyBound.admits`, and a
 list of bounds means all of them. Requirements: order and duplication of
 keys; several bounds on one object, allowing and excluding, as one.
 
-**O · Observations and tags.** `Tag` (`Semantics/Calculus.lean`) and
+**O · Observations and tags.** `Tag` (`Semantics/Calculus/Calculus.lean`) and
 `Observation` (`Programs/BranchRefinement.lean`), in the keys of the slice
 tables. Requirements: `numEq` at $`+0`$ and $`-0`$; NaN bit patterns; a
 truthiness test on a slot whose context is Boolean and the Boolean test;

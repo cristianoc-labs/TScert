@@ -2,7 +2,7 @@ module
 
 public import Verification.Programs.ExpressionEffects
 public import Verification.Programs.IndexWrites
-public import Verification.Semantics.SurvivalSeparation
+public import Verification.Semantics.Framing.SurvivalSeparation
 public import Verification.Programs.FrameChecks
 
 @[expose] public section

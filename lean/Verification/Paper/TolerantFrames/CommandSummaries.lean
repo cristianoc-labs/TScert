@@ -1,7 +1,7 @@
 module
 
-public import Verification.Semantics.ExitSummaries
-public import Verification.Semantics.ExitComposition
+public import Verification.Semantics.Exits.ExitSummaries
+public import Verification.Semantics.Exits.ExitComposition
 public import Verification.Paper.TolerantFrames.ParityDerivations
 
 @[expose] public section

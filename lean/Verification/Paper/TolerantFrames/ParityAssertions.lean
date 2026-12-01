@@ -1,8 +1,8 @@
 module
 
-public import Verification.Semantics.AdmissibleCells
-public import Verification.Semantics.FootprintRebase
-public import Verification.Semantics.AssertionScopes
+public import Verification.Semantics.Framing.AdmissibleCells
+public import Verification.Semantics.Footprints.FootprintRebase
+public import Verification.Semantics.Exits.AssertionScopes
 
 @[expose] public section
 

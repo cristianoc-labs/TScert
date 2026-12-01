@@ -2,16 +2,16 @@ module
 
 meta import Lean.Util.CollectAxioms
 meta import Lean.Elab.Command
-public import Verification.Semantics.FootprintProvenance
-meta import Verification.Semantics.FootprintProvenance
-public import Verification.Semantics.ClosedFootprints
-meta import Verification.Semantics.ClosedFootprints
-public import Verification.Semantics.FootprintRebase
-meta import Verification.Semantics.FootprintRebase
-public import Verification.Semantics.FootprintNatives
-meta import Verification.Semantics.FootprintNatives
-public import Verification.Semantics.HeapFacts
-meta import Verification.Semantics.HeapFacts
+public import Verification.Semantics.Footprints.FootprintProvenance
+meta import Verification.Semantics.Footprints.FootprintProvenance
+public import Verification.Semantics.Footprints.ClosedFootprints
+meta import Verification.Semantics.Footprints.ClosedFootprints
+public import Verification.Semantics.Footprints.FootprintRebase
+meta import Verification.Semantics.Footprints.FootprintRebase
+public import Verification.Semantics.Framing.FootprintNatives
+meta import Verification.Semantics.Framing.FootprintNatives
+public import Verification.Semantics.Facts.HeapFacts
+meta import Verification.Semantics.Facts.HeapFacts
 public import Verification.Types.PositiveNormalization
 meta import Verification.Types.PositiveNormalization
 

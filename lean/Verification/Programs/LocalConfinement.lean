@@ -1,6 +1,6 @@
 module
 
-public import Verification.Semantics.Confinement
+public import Verification.Semantics.Reach.Confinement
 public import Verification.Programs.PromiseCalls
 public import Verification.Programs.Parametricity
 public import Verification.Programs.GraphCode

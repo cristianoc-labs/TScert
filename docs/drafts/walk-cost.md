@@ -558,8 +558,8 @@ are estimated (not measured).
 | `Source/Lowering/Types.lean` | `singletonTag` moves to the checker | −10 |
 | `Programs/PromiseCalls.lean` | `equalityTagsOf`, `equalityTags`, `singletonTag`, (E1)–(E3), the `yieldFollows` arm and its case of `yieldFollows_sound` | +150 to +250 |
 | `Programs/PromiseCalls.lean` | `memberYield`'s true side by `ObservedSub` and `fieldYield` per tag, and `memberYield_sound`'s case | +40 to +60 |
-| `Semantics/Calculus.lean` or `Programs/IndexWrites.lean` | (E4), the `Steps` lemma of `.eq` | +30 |
-| `Semantics/HeapKnowledge.lean` | `observeMember`, (O) | +40 to +60 |
+| `Semantics/Calculus/Calculus.lean` or `Programs/IndexWrites.lean` | (E4), the `Steps` lemma of `.eq` | +30 |
+| `Semantics/Facts/HeapKnowledge.lean` | `observeMember`, (O) | +40 to +60 |
 | `Programs/BranchRefinement.lean`, `Programs/ControlFlow.lean`, `Programs/CertificateProducer.lean` | the `member` observation, its `holds`, the edge check (lines 448, 1111) and `edgeKnowledge` | +40 |
 | `Programs/CertificateProducer.lean` | `nodeYields`' arm | +10 |
 | `Programs/Parametricity.lean` | `yieldFollows_reassign` (line 330) over the new arm | +10 |

@@ -2,7 +2,7 @@ module
 
 public import Verification.Source.Claims.FragmentFront
 public import Verification.Programs.TolerantFramesGuaranteeTarget
-public import Verification.Semantics.SafeRet
+public import Verification.Semantics.Safety.SafeRet
 
 @[expose] public section
 

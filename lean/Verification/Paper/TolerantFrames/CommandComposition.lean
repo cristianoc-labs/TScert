@@ -1,7 +1,7 @@
 module
 
 public import Verification.Paper.TolerantFrames.CommandSummaries
-public import Verification.Semantics.FootprintJoin
+public import Verification.Semantics.Exits.FootprintJoin
 
 @[expose] public section
 

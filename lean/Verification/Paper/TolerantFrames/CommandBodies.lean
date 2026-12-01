@@ -1,7 +1,7 @@
 module
 
 public import Verification.Paper.TolerantFrames.CommandSummaries
-public import Verification.Semantics.FormulaScopes
+public import Verification.Semantics.Exits.FormulaScopes
 
 @[expose] public section
 

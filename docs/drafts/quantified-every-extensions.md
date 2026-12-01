@@ -25,7 +25,7 @@ This design extends [quantified clauses](../ARITHMETIC.md#quantified-clauses) an
 
 ### Existing data structures and rules (read from code)
 
-**Syntax and semantics** ([IndexFacts.lean](../../lean/Verification/Semantics/IndexFacts.lean)):
+**Syntax and semantics** ([IndexFacts.lean](../../lean/Verification/Semantics/Footprints/IndexFacts.lean)):
 
 ```lean
 -- IndexFacts.lean
@@ -73,7 +73,7 @@ inductive IndexFact where
 
 `ElemTarget.read ρ h ls i` reads `.self ep` at `ls[i]?` and `.parallel s' p' ep` at `ls'[i]?` (the same index `i`), applying `readGuard h v ep`; it does not take `ε`. `boundValue ε ρ h ls i` evaluates `.index` as `i`, `.elem` as `elementInt h ls i`, `.offset d` as `elementInt h ls (i + d)`, `.project k p` on `ls[i]?`, `.parallel s' p' k ep` on `ls'[i]?` (the same index `i`), and `.free t` as `termValue ε ρ h t`. `BodyClause.HoldsAt` evaluates `.guarded t g b` as $`\exists w.\; t.\mathrm{read}\,\rho\,h\,\ell\,i = \mathsf{some}\,w \land (g.\mathrm{holds}\,w \lor b.\mathrm{HoldsAt}\,\varepsilon\,\rho\,h\,\ell\,i)`$.
 
-**Supports and survival** ([Survival.lean](../../lean/Verification/Semantics/Survival.lean)):
+**Supports and survival** ([Survival.lean](../../lean/Verification/Semantics/Framing/Survival.lean)):
 
 ```lean
 -- Survival.lean
@@ -97,7 +97,7 @@ def everySupport (c : ReadContext) (s : Nat) (p : List String) (stop : Term) (bo
 
 `ElemTarget.supported` and `Bound.supported` admit `elemPath = []` and refuse deeper element paths. `FactSupport.check_sound` (proved) establishes survival via `IndexFact.every_frame` and `IndexFact.keeps_sound`.
 
-**Entailment, instantiation, and heap steps** ([HeapKnowledge.lean](../../lean/Verification/Semantics/HeapKnowledge.lean), [PromiseCalls.lean](../../lean/Verification/Programs/PromiseCalls.lean), [IndexWrites.lean](../../lean/Verification/Programs/IndexWrites.lean), [HeapExpressionRules.lean](../../lean/Verification/Programs/HeapExpressionRules.lean)):
+**Entailment, instantiation, and heap steps** ([HeapKnowledge.lean](../../lean/Verification/Semantics/Facts/HeapKnowledge.lean), [PromiseCalls.lean](../../lean/Verification/Programs/PromiseCalls.lean), [IndexWrites.lean](../../lean/Verification/Programs/IndexWrites.lean), [HeapExpressionRules.lean](../../lean/Verification/Programs/HeapExpressionRules.lean)):
 
 ```lean
 -- HeapKnowledge.lean
@@ -443,8 +443,8 @@ if (breakableLineStartExtras !== null) {
 
 | Notion in this design | Existing model in TScert | Relationship / what keeps them apart |
 | --- | --- | --- |
-| Quantified array fact (`IndexFact.every`) | `TwoStateFormulas.Atom.every` (`lean/Verification/Semantics/TwoStateFormulas.lean:201`, used by `AssertionScopes.lean` and `ParityAssertions.lean`) | `Atom.every` models the note's scalar array quantification (`[0, n)`) for the parity assertion arena; `IndexFact.every` models the single pass's index facts (supporting `ElemTarget`, `BodyClause.guarded`, `Bound.parallel`, typed-array view spines, and `EffectCodec`). The two stay separate languages; each extension here widens `IndexFact.every`'s language past `Atom.every`'s, and the paper assertion arena states the same notion once `Atom.every` adopts it. |
-| Affine index bounds (`IndexBound`, #396) and affine index shifts (`IndexShift`, #397) | `Linear.Form Term` (`lean/Verification/Semantics/Linear.lean`, `IndexFacts.lean`) | Both reuse `Term` and `Linear.Form Term` directly; `IndexShift` also subsumes `Bound.offset (delta : Nat)` (`IndexFacts.lean:797`), which is a restricted constant-offset special case on `self`. |
+| Quantified array fact (`IndexFact.every`) | `TwoStateFormulas.Atom.every` (`lean/Verification/Semantics/Exits/TwoStateFormulas.lean:201`, used by `AssertionScopes.lean` and `ParityAssertions.lean`) | `Atom.every` models the note's scalar array quantification (`[0, n)`) for the parity assertion arena; `IndexFact.every` models the single pass's index facts (supporting `ElemTarget`, `BodyClause.guarded`, `Bound.parallel`, typed-array view spines, and `EffectCodec`). The two stay separate languages; each extension here widens `IndexFact.every`'s language past `Atom.every`'s, and the paper assertion arena states the same notion once `Atom.every` adopts it. |
+| Affine index bounds (`IndexBound`, #396) and affine index shifts (`IndexShift`, #397) | `Linear.Form Term` (`lean/Verification/Semantics/Footprints/Linear.lean`, `IndexFacts.lean`) | Both reuse `Term` and `Linear.Form Term` directly; `IndexShift` also subsumes `Bound.offset (delta : Nat)` (`IndexFacts.lean:797`), which is a restricted constant-offset special case on `self`. |
 | Pure element-tag body (`extras[j] === null`, #396) and uniform `BodyClause` (#398) | `BodyClause.guarded` (`IndexFacts.lean:898`) and `IndexFact.guarded` (`IndexFacts.lean:1374`) | #396 reuses `BodyClause.guarded` with falsum (zero duplication). #398's `BodyClause.either` replaces the asymmetric split between `BodyClause.guarded` (outer) and `LinearClause.either` (inner) and keeps `GuardTag` to primitive tags. |
 | Bitwise-AND semantics and bounds (#398) | `intAnd` and `toInt32` (`Calculus.lean:436`, `:413`), the mask lemmas `intAnd_mask`/`mask_intAnd` (`IndexNumbers.lean:365`, `:372`), `ArithmeticRules.maskRange`/`maskBound` (`ArithmeticRules.lean:388-400`), `IndexWrites.stepAtoms` (`IndexWrites.lean:524`) | `ArithmeticRules` models `arithBits .bitAnd` via `intAnd` and `toInt32`, projecting linear inequalities (`0 ≤ r ≤ mask`, `r ≤ x`). #398 adds an exact `bitMask` term kind reading the same `intAnd`/`toInt32` definitions, plus algebraic rules for `&` and `|` new to the verifier. |
 | Heap regions and survival (#396, #397, #398) | `Footprints.Region` (`Footprints.lean`) and `Survival.everySupport` (`Survival.lean:516`) | None of #396, #397, or #398 introduces a new `Region` constructor. All three read existing `pathReads`, `everyCells`, `parallelCells`, `elemSpines`, and `Term.support`; #397 additionally uses the existing `Change.extend` relation (`Change.Holds.extend_entry`) for parallel array spines. |

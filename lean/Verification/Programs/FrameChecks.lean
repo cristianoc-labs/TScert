@@ -1,6 +1,6 @@
 module
 
-public import Verification.Semantics.ExitSummaries
+public import Verification.Semantics.Exits.ExitSummaries
 
 @[expose] public section
 

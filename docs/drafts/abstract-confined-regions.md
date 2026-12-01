@@ -41,12 +41,12 @@ storage:
   cited) hold persistent mutable state in unexported module bindings whose
   entries are loaded into local variables and mutated on demand.
 
-In TScert's kinded world (`lean/Verification/Semantics/Worlds.lean:52-93`,
+In TScert's kinded world (`lean/Verification/Semantics/Worlds/Worlds.lean:52-93`,
 cited), `Role.key?` returns a property key only for `.field k` and `.cell k`,
 and returns `none` for `.elem` and `.spine`. Element cells and array or view
 spines carry no distinguishing property key. Consequently, key-disjointness
 (`Footprints.Region.apart_of_keys`, proved in
-`lean/Verification/Semantics/RegionBounds.lean:374-385`) and key-wide field
+`lean/Verification/Semantics/Footprints/RegionBounds.lean:374-385`) and key-wide field
 regions (`*.f`) cannot separate `#buckets`'s spine or element cells from an
 unrelated caller array such as `prepared.widths: number[]`. Hardcoding `Map`
 or `WeakMap` regions into the effect language leaves `FastMap`, `LruCache`,
@@ -61,8 +61,8 @@ within those footprints, and the tolerant frame rule. This design extends four
 existing pieces directly:
 
 1. **Regions, footprints, respect, and rebasing**
-   (`lean/Verification/Semantics/Footprints.lean`,
-   `lean/Verification/Semantics/FootprintRebase.lean`, proved):
+   (`lean/Verification/Semantics/Footprints/Footprints.lean`,
+   `lean/Verification/Semantics/Footprints/FootprintRebase.lean`, proved):
 
    ```text
    Region ::= field x k | fields x | cells x | cls S | all
@@ -88,8 +88,8 @@ existing pieces directly:
    enclosing call's entry via `Footprints.rebase` (proved: `Post.compose_at`).
 
 2. **Kind- and key-based separation queries**
-   (`lean/Verification/Semantics/RegionBounds.lean`,
-   `lean/Verification/Semantics/SeparationEvidence.lean`, proved):
+   (`lean/Verification/Semantics/Footprints/RegionBounds.lean`,
+   `lean/Verification/Semantics/Framing/SeparationEvidence.lean`, proved):
 
    ```text
    Region.bound:
@@ -112,7 +112,7 @@ existing pieces directly:
    freshness stamps, and explicit separation facts (`SepEvidence.query_sound`).
 
 3. **No-forge local confinement**
-   (`lean/Verification/Semantics/Confinement.lean`,
+   (`lean/Verification/Semantics/Reach/Confinement.lean`,
    `lean/Verification/Programs/LocalConfinement.lean`,
    `lean/Verification/Programs/TolerantFramesConfined.lean`,
    [local object confinement](local-object-confinement.md), proved):
@@ -380,7 +380,7 @@ Opacity alone does not imply disjointness: if `FastMap` stored a caller's own
 array inside `#buckets` and mutated it, `m.@rep` could collide with
 `prepared.widths`. Disjointness follows from a persistent **confinement
 invariant** generalizing `Confinement.ClosedOut`
-(`lean/Verification/Semantics/Confinement.lean:39-40`, proved for
+(`lean/Verification/Semantics/Reach/Confinement.lean:39-40`, proved for
 function-local sets) from one activation to the lifetime of an instance or
 module, paired with dynamic-frames self-framing
 ([Kassios 2006](../REFERENCES.md#kassios-2006), cited for the self-framing
@@ -604,7 +604,7 @@ each modelled concern sits beside its existing owner:
 | Initialization | Module initialization order and class construction (`FragmentFront.lean`, `Lowering.lean`, [modules and code units](../DESIGN.md#modules-and-code-units)) | Reuses existing constructor and module-init checking, adding the initial confinement obligation (`OwnerConfined`) on completion. |
 | Effects & regions | `Footprints.Region`, `Footprints.Post`, `Footprints.Supported`, `Footprints.respects`, `Paper.EffectLanguage.Rules` | Adds abstract-region constructor(s) directly to `Footprints.Region` and extends `SepEvidence.query`; no parallel effect language or prototype-only string region. |
 | Kinds of step | `Step`, `Steps` (`Calculus.lean`), `ExpressionEffects`, `SinglePass` | Zero new operational step forms; confinement preservation uses the existing no-forge lemmas (`Reach.step_reach`, `Reach.step_noForge`, `Reach.step_writes`). |
-| Confinement vs `LocalConfinement` | `Semantics/Confinement.lean` (`ClosedOut`, `NoPriv`, `steps_confined_unreachable`, `closedOut_of_keep_outside`), `Programs/LocalConfinement.lean` (`ConfinedAt`, `checkNode`), `TolerantFramesConfined.lean` | Generalizes `ClosedOut` / `NoPriv` from a single function activation's `Priv` to persistent class/module owners with fresh-only growth and payload separation. |
+| Confinement vs `LocalConfinement` | `Semantics/Reach/Confinement.lean` (`ClosedOut`, `NoPriv`, `steps_confined_unreachable`, `closedOut_of_keep_outside`), `Programs/LocalConfinement.lean` (`ConfinedAt`, `checkNode`), `TolerantFramesConfined.lean` | Generalizes `ClosedOut` / `NoPriv` from a single function activation's `Priv` to persistent class/module owners with fresh-only growth and payload separation. |
 | Confinement vs `private-representation.md` | [Private representation](private-representation.md) ($`R_C`$, $`\Psi_C`$, read-only views, reference-preserving protocol) | Shares the lexical private-name boundary and no-inheritance restriction, solving the dual (outward) framing direction without read-only views or a reference-preserving protocol. |
 
 ## What must be proved in Lean
@@ -665,11 +665,11 @@ diff size is not measured):
 
 | Area | File | Lines (measured) | Role in this design |
 | --- | --- | ---: | --- |
-| Footprint core | `lean/Verification/Semantics/Footprints.lean` | 1,261 | `Region`, `Post`, `Supported`, `respects` |
-| Region bounds & separation | `lean/Verification/Semantics/RegionBounds.lean` | 431 | `Region.bound`, `boundQuery` |
-| Separation queries | `lean/Verification/Semantics/SeparationEvidence.lean` | 649 | `SepEvidence.query`, `query_sound` |
-| Rebasing | `lean/Verification/Semantics/FootprintRebase.lean` | 423 | `rebase`, `Post.compose_at` |
-| Semantic confinement | `lean/Verification/Semantics/Confinement.lean` | 1,122 | `ClosedOut`, `NoPriv`, `steps_confined_unreachable` |
+| Footprint core | `lean/Verification/Semantics/Footprints/Footprints.lean` | 1,261 | `Region`, `Post`, `Supported`, `respects` |
+| Region bounds & separation | `lean/Verification/Semantics/Footprints/RegionBounds.lean` | 431 | `Region.bound`, `boundQuery` |
+| Separation queries | `lean/Verification/Semantics/Framing/SeparationEvidence.lean` | 649 | `SepEvidence.query`, `query_sound` |
+| Rebasing | `lean/Verification/Semantics/Footprints/FootprintRebase.lean` | 423 | `rebase`, `Post.compose_at` |
+| Semantic confinement | `lean/Verification/Semantics/Reach/Confinement.lean` | 1,122 | `ClosedOut`, `NoPriv`, `steps_confined_unreachable` |
 | Checked confinement | `lean/Verification/Programs/LocalConfinement.lean` | 1,512 | Per-node confinement checking |
 | Pass confinement soundness | `lean/Verification/Programs/TolerantFramesConfined.lean` | 417 | `nodesChecked_confined` |
 | Single pass | `lean/Verification/Programs/SinglePass.lean` | 4,220 | Call framing and step checks |

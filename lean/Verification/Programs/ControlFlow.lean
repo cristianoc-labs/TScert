@@ -1,10 +1,10 @@
 module
 
-public import Verification.Semantics.ObjectCoherence
+public import Verification.Semantics.Calculus.ObjectCoherence
 public import Verification.Programs.BranchRefinement
 public import Verification.Programs.HeapExpressionRules
 public import Verification.Programs.PromiseCalls
-public import Verification.Semantics.KnowledgeExpand
+public import Verification.Semantics.Facts.KnowledgeExpand
 
 @[expose] public section
 
@@ -19,7 +19,7 @@ open PromiseCalls (Implication Yield ImpliesOk YieldsOk refineBy yieldFacts edge
 open PositiveCertificates (InstanceImageCheck finiteInstanceImages)
 
 /-! `Target` and `Continuation` are declared with the calculus
-(`Semantics/Calculus.lean`): graph code carries them. -/
+(`Semantics/Calculus/Calculus.lean`): graph code carries them. -/
 
 /-- A node's handler is where a throw out of its expression goes: the target
 receives the thrown value bound in a fresh slot, as a `bind` continuation

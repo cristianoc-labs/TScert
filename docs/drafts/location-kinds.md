@@ -12,19 +12,19 @@ allocated array is apart from every older one (Alloc).
 The kinded worlds are the active model
 ([kinded states](../SINGLE-PASS-PROOF.md#kinded-states)): worlds, heap
 satisfaction and reference validity in
-[Worlds](../../lean/Verification/Semantics/Worlds.lean) and
-[Heaps](../../lean/Verification/Semantics/Heaps.lean), states in
-[AdmissibleCells](../../lean/Verification/Semantics/AdmissibleCells.lean).
+[Worlds](../../lean/Verification/Semantics/Worlds/Worlds.lean) and
+[Heaps](../../lean/Verification/Semantics/Worlds/Heaps.lean), states in
+[AdmissibleCells](../../lean/Verification/Semantics/Framing/AdmissibleCells.lean).
 Claims are labelled **proved**, with the Lean name, in those modules and in
-[Kinds](../../lean/Verification/Semantics/Kinds.lean),
-[KindsAllocation](../../lean/Verification/Semantics/KindsAllocation.lean),
-[KindsWrites](../../lean/Verification/Semantics/KindsWrites.lean),
-[KindsNatives](../../lean/Verification/Semantics/KindsNatives.lean),
-[KindsCapabilities](../../lean/Verification/Semantics/KindsCapabilities.lean),
-[CallEffects](../../lean/Verification/Semantics/CallEffects.lean),
-[KindsCalls](../../lean/Verification/Semantics/KindsCalls.lean),
-[KindsEffects](../../lean/Verification/Semantics/KindsEffects.lean),
-[ElementWrites](../../lean/Verification/Semantics/ElementWrites.lean)
+[Kinds](../../lean/Verification/Semantics/Worlds/Kinds.lean),
+[KindsAllocation](../../lean/Verification/Semantics/Worlds/KindsAllocation.lean),
+[KindsWrites](../../lean/Verification/Semantics/Worlds/KindsWrites.lean),
+[KindsNatives](../../lean/Verification/Semantics/Framing/KindsNatives.lean),
+[KindsCapabilities](../../lean/Verification/Semantics/Worlds/KindsCapabilities.lean),
+[CallEffects](../../lean/Verification/Semantics/Exits/CallEffects.lean),
+[KindsCalls](../../lean/Verification/Semantics/Framing/KindsCalls.lean),
+[KindsEffects](../../lean/Verification/Semantics/Framing/KindsEffects.lean),
+[ElementWrites](../../lean/Verification/Semantics/Footprints/ElementWrites.lean)
 (below the call effects, so that their postconditions can state the view
 write) and
 [KindsModelRules](../../lean/Verification/Paper/TolerantFrames/KindsModelRules.lean),
@@ -38,12 +38,12 @@ labelled **planned**.
 
 [Changes and footprints](../FOOTPRINTS.md#changes-and-footprints) own
 regions, changes, support and respect; the world of
-[Worlds](../../lean/Verification/Semantics/Worlds.lean) owns each location's
+[Worlds](../../lean/Verification/Semantics/Worlds/Worlds.lean) owns each location's
 contract, fixed at allocation and kept by extension, and `HeapOk`
-([Heaps](../../lean/Verification/Semantics/Heaps.lean)) relates a heap to
+([Heaps](../../lean/Verification/Semantics/Worlds/Heaps.lean)) relates a heap to
 it; semantic typing gives each allocation its world entries; safety
-([Safety](../../lean/Verification/Semantics/Safety.lean),
-[ExceptionalPosts](../../lean/Verification/Semantics/ExceptionalPosts.lean))
+([Safety](../../lean/Verification/Semantics/Safety/Safety.lean),
+[ExceptionalPosts](../../lean/Verification/Semantics/Safety/ExceptionalPosts.lean))
 states what a call guarantees on its normal and exceptional exits. A kind
 is one more fixed part of a world entry, beside the contract; structural
 satisfaction is one more conjunct of `HeapOk`; a storage capability is the
@@ -102,7 +102,7 @@ permanently, at the allocation that justifies it: the typing derivation of
 that allocation chooses the role (§4), and no later type can relabel the
 location.
 
-The calculus's terms and steps are those of `Semantics/Calculus.lean`:
+The calculus's terms and steps are those of `Semantics/Calculus/Calculus.lean`:
 roles live in worlds, which are proof-level. The typing's storage
 capabilities and the lowering's metadata carry roles (§4); calculus terms
 and steps carry none. A typed array is told by its value alone: an object
@@ -208,7 +208,7 @@ the paired type keeps `HeapOk` (`Capability.At.write`).
 **Storage typing** (**proved** where named). A type states each storage
 position's role as a tag, $`\mathrm{StorageRole} ::= \mathtt{field} \mid
 \mathtt{cell} \mid \mathtt{arraySpine} \mid \mathtt{viewSpine}`$
-([StorageRoles](../../lean/Verification/Semantics/StorageRoles.lean)), whose
+([StorageRoles](../../lean/Verification/Semantics/Worlds/StorageRoles.lean)), whose
 meaning is the capability $`\mathrm{ofRole}(s,k,A)`$ permitting each role
 the tag names with $`A`$ (`Capability.ofRole`). Distinct tags name disjoint
 roles (`StorageRole.permits_unique`), so two positions over one key of one
@@ -296,7 +296,7 @@ budget and the heap. A postcondition of the heap and result alone lifts by
 ignoring the world (`WPost.lift`, `WExc.lift`).
 
 **Safety with world-indexed postconditions** (`SafePostExcW`,
-[ExceptionalPosts](../../lean/Verification/Semantics/ExceptionalPosts.lean))
+[ExceptionalPosts](../../lean/Verification/Semantics/Safety/ExceptionalPosts.lean))
 is the safety predicate over kinded worlds with one structural component:
 the running term's references are valid in the world at every budget, zero
 included. At a positive budget the term is a value of the result type
@@ -307,7 +307,7 @@ where safety continues. `SafePostExc` is its instance at heap-only
 postconditions, lifted.
 
 The one condition on every native and every call contract
-(`NativeContract`, [CallEffects](../../lean/Verification/Semantics/CallEffects.lean)):
+(`NativeContract`, [CallEffects](../../lean/Verification/Semantics/Exits/CallEffects.lean)):
 from every well-formed entry configuration below the budget (a heap meeting
 an admissible extension $`U`$ of the truncated world; callee, receiver and
 actuals valid in $`U`$ and of their input types; the precondition) the
@@ -320,7 +320,7 @@ $`U`$, its budget possibly zero (**proved**, `SafePostExcW.run`,
 valid references (`Thrown.refs`). Typing, structural validity and the
 postconditions read one successor world.
 
-**Call preservation** (**proved**, [KindsCalls](../../lean/Verification/Semantics/KindsCalls.lean)):
+**Call preservation** (**proved**, [KindsCalls](../../lean/Verification/Semantics/Framing/KindsCalls.lean)):
 a run of a `SafePostExcW` term ending in a value or a throw with budget left
 ends under one extension of the truncated entry world where the heap is
 well-formed, the term valid, and the result type with the normal
@@ -338,7 +338,7 @@ ones give `SafePostExcW` at the heap-only ones lifted
 (`SafePostExcW.erase`).
 
 **Signatures over kinded worlds** (**proved**,
-[CallEffects](../../lean/Verification/Semantics/CallEffects.lean)). A
+[CallEffects](../../lean/Verification/Semantics/Exits/CallEffects.lean)). A
 signature's normal postcondition, given the call's entry world $`W`$ and
 heap $`h`$, is its heap postcondition and, where it states an element
 write, the view write from $`(W,h)`$ to the exit world and heap
@@ -363,7 +363,7 @@ every exit (`Effect.postW_of_post`, `Effect.safe_postW`). A call's consumer
 postcondition at the exit world the call reaches.
 
 **One world per exit** (**proved**, `gate_write`, `gate_handled`,
-[KindsEffects](../../lean/Verification/Semantics/KindsEffects.lean)). A
+[KindsEffects](../../lean/Verification/Semantics/Framing/KindsEffects.lean)). A
 callback allocates `{ f: x }`; then a value meeting two such signatures is
 called with a view write among its effects. Every normal exit of
 `let o = { f: x } in g(r, args)` is at one world where the object's field

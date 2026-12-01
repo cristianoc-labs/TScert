@@ -2876,7 +2876,7 @@ context's type at $`x`$ the entry's receiver ([request protocol](REQUEST-PROTOCO
 
 ### Binding and soundness
 
-[Bindings.lean](../lean/Verification/Semantics/Bindings.lean) defines de Bruijn scope and simultaneous closing substitution, and proves
+[Bindings.lean](../lean/Verification/Semantics/Calculus/Bindings.lean) defines de Bruijn scope and simultaneous closing substitution, and proves
 its application law:
 
 ```math
@@ -4253,9 +4253,9 @@ what it establishes.
 The finite [type and assertion syntax](POSITIVE-TYPES.md#state-assertion-grammar)
 is defined alongside the ordinary type grammar. This section owns its rules.
 
-[HeapObservations.lean](../lean/Verification/Semantics/HeapObservations.lean)
+[HeapObservations.lean](../lean/Verification/Semantics/Safety/HeapObservations.lean)
 defines `SafePost` and proves its composition rules, and
-[HeapFacts.lean](../lean/Verification/Semantics/HeapFacts.lean) interprets the
+[HeapFacts.lean](../lean/Verification/Semantics/Facts/HeapFacts.lean) interprets the
 finite current-content assertions.
 [HeapExpressionRules.lean](../lean/Verification/Programs/HeapExpressionRules.lean)
 checks finite expression evidence, and `checkStep_sound` proves each accepted
@@ -4371,7 +4371,7 @@ their graph-level use is source compilation's to supply and check.
 
 #### Checked expression postconditions
 
-`Knowledge` in [HeapKnowledge.lean](../lean/Verification/Semantics/HeapKnowledge.lean) pairs the cell facts above with immutable slot facts
+`Knowledge` in [HeapKnowledge.lean](../lean/Verification/Semantics/Facts/HeapKnowledge.lean) pairs the cell facts above with immutable slot facts
 $`V`$, interpreted as $`\forall(i,R)\in V.\;\rho(i)\in R`$. This distinction is
 necessary when a read is claimed at a wide type: the ordinary type
 remains unchanged, while a proved fact about the returned value can justify a
@@ -4466,7 +4466,7 @@ many primitive predicates (`ctxOf`, `classCtx`), and $`R\sqcap C`$ for $`R`$
 restricted to it ($`R`$ where there is no context).
 
 The node's rules read $`k`$ through its **view** $`\mathsf{view}_\Gamma(k)`$
-([KnowledgeExpand.lean](../lean/Verification/Semantics/KnowledgeExpand.lean),
+([KnowledgeExpand.lean](../lean/Verification/Semantics/Facts/KnowledgeExpand.lean),
 `expandLinks`), which holds:
 
 - each value fact $`(i,R)`$ as $`(i,R\sqcap C_{[i]})`$, and $`(v,C_{[v]})`$ for
@@ -5139,7 +5139,7 @@ below $`A`$ by a subtype proof, or, for `Array.isArray`, the built-ins' array
 slice.
 
 A cell fact's contents are a value set
-([ValueSets.lean](../lean/Verification/Semantics/ValueSets.lean)): the
+([ValueSets.lean](../lean/Verification/Semantics/Facts/ValueSets.lean)): the
 values the field may hold, one component per kind of value. The supported
 answers are those a value set states (`ValueSet.answers`): on a primitive
 kind, the answer of each literal it lists or an answer constant on the kind,

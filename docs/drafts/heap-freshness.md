@@ -63,7 +63,7 @@ which the start node's empty knowledge and the cut equality compare.
 
 ## 3. Proofs
 
-**Proved** ([HeapSeparation.lean](../../lean/Verification/Semantics/HeapSeparation.lean),
+**Proved** ([HeapSeparation.lean](../../lean/Verification/Semantics/Facts/HeapSeparation.lean),
 namespace `HeapSeparation`, unless named otherwise).
 
 1. `norm_holds`, `shift_holds`, `drop_holds`, `rebase_holds`, `copy_holds`:

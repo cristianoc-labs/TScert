@@ -93,7 +93,7 @@ from `top`. `SinglePass.checkedStep` drops all facts over `c.i` after
 
 ## Checked local-object confinement
 
-### Semantic invariant (`Verification.Semantics.Confinement`)
+### Semantic invariant (`Verification.Semantics.Reach.Confinement`)
 
 At each graph label `l`, environment `ρ`, entry heap length `m₀`, and heap `h`,
 `LocalConfinement.ConfinedAt conf width l ρ m₀ h` asserts a predicate
@@ -150,7 +150,7 @@ checked step derivation `st.stepDeriv` and knowledge `st.stepK`:
 
 ### Soundness (proved)
 
-- `Confinement.steps_confined_unreachable` (`lean/Verification/Semantics/Confinement.lean`):
+- `Confinement.steps_confined_unreachable` (`lean/Verification/Semantics/Reach/Confinement.lean`):
   multi-step preservation of `Priv` and `ClosedOut` from `Reach.step_preserves_unreachable`.
 - `LocalConfinement.checkNode_sound_normal` and `checkNode_sound_handler`
   (`lean/Verification/Programs/LocalConfinement.lean`): per-node preservation of
