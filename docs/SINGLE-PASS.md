@@ -31,7 +31,7 @@ the command or count and the date. **Cited** names inspected code.
 ## The rules it applies
 
 What holds at a program point is a
-[heap state assertion](PROGRAM-TYPING.md#heap-state-and-assertions),
+[heap state assertion](STATE-AND-REFINEMENT.md#heap-state-and-assertions),
 checked on every incoming edge, and a statement entry that is a loop head
 (a cut) holds exactly its given invariant ([loop heads](#4-loop-heads)).
 The steps' rules are the proved checker
@@ -275,7 +275,7 @@ checked against the implications testing the slot's name.
 An edge is vacuous, and checks nothing (its types, its target's written
 assertion, a loop head's given facts and implications), where no
 environment meets it: its context, as the certificate checker's
-`vacuous-edge` ([PROGRAM-TYPING.md](PROGRAM-TYPING.md#vacuous-edges)), or
+`vacuous-edge` ([STATE-AND-REFINEMENT.md](STATE-AND-REFINEMENT.md#vacuous-edges)), or
 its facts, where the edge's store is impossible. Both are proved where the
 exit's delivery reads them (`vacuous_false`, `stateHolds_impossible`). A
 node whose entry store is impossible still checks its step; the false

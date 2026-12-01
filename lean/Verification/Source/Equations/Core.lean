@@ -106,7 +106,7 @@ partial def reference (ctx : Ctx) (term : Json) : M Union := do
 /-- The argument lists an argument of a packed parameter adds to it: an
 array's or a tuple's, the lists a call collects into one of its arrays; a
 packed binder's argument-list projection or a declaration's pack slot. Any other
-instance is refused: its argument lists are no array's (PROGRAM-TYPING.md,
+instance is refused: its argument lists are no array's (EXPRESSION-TYPING.md,
 "Packed binders"). -/
 partial def packOf (ctx : Ctx) (term : Json) : M Union := do
   let refuse := s!"{ctx.site}: the instance of a type parameter typing a value and a rest's argument list is no array or tuple type: the argument lists are an array or tuple type's, whose fresh arrays are its values"

@@ -48,7 +48,7 @@ owner's review of the trust each states.
 **Proposed.** A read `s[i]` of a string at a safe integer
 $`0\le i<\mathrm{strLength}(s)`$ is a one-unit string, never `undefined`,
 so `normalized[i]!` checks. The model's `elemStr` step reads it; a typing
-rule states it, as [reads below the length](../PROGRAM-TYPING.md#reads-below-the-length)
+rule states it, as [reads below the length](../EXPRESSION-TYPING.md#reads-below-the-length)
 does for an array.
 
 ## Cases

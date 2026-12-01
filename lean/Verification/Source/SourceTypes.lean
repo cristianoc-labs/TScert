@@ -77,7 +77,7 @@ def arrayOf (T : State) (store : Tree) (readonly : Bool) : Clause (List Tree) :=
 /-- The argument lists of a binder typing both a value and a rest, at its
 instance `X`: those of `X`'s tuple contract, where `X` is an array or tuple
 type, whose fresh arrays are its values, and whose spine has no sparse holes,
-so that its values are packable by those lists (PROGRAM-TYPING.md, "Packed
+so that its values are packable by those lists (EXPRESSION-TYPING.md, "Packed
 binders"). An instance with other members, a tagged array, is refused. -/
 def instancePack (T : EquationStore.State) (X : List Tree) (n : String) :
     Except String (EquationStore.State × List Tree) := do

@@ -126,7 +126,7 @@ and name the failing rule.
 | [A key found on an open object](#key-on-open-object) | The read verifies as an open read under the open-read restriction, an assumption for the owner's review. Next: prove the lookup invariant and read it as the model's own. | `if (typeof v === "object" && v !== null && "k" in v) return v.k` verifies, with the invariant proved. |
 | [Guard overloads beyond `filter`'s](#guard-overloads) | `find` and `every` are read at a guard keeping array spines. Open: predicates excluding null or undefined, and the other natives at [the elements fact](docs/FOOTPRINTS.md#the-elements-fact). | `shadow-contracts.mts#print`, reading its array at `string[]` after `every`, verifies. |
 | [A Boolean return lowered as a condition](#generic-equality-condition) | The lowering is scoped to type guards and assertion functions. Next: apply it to every return and check that `loose-equality` and `generic-unknown-arguments` keep their outcomes. | The lowering applies to every function's return. |
-| Spreading a pack into a callback in a generic base constructor | A base constructor calling `cb(...values)`, extended at a concrete tuple, is refused. Next: state `callPacked`'s relationship ([packed binders](docs/PROGRAM-TYPING.md#packed-binders)) at the construction. | The shape verifies, with a case and an unsafe counterpart refused. |
+| Spreading a pack into a callback in a generic base constructor | A base constructor calling `cb(...values)`, extended at a concrete tuple, is refused. Next: state `callPacked`'s relationship ([packed binders](docs/EXPRESSION-TYPING.md#packed-binders)) at the construction. | The shape verifies, with a case and an unsafe counterpart refused. |
 | [Assigned parameter patterns](#assigned-parameter-patterns) | Refused at the gate. Next: derive each binding's contract from the annotation at the position it reads. | `invalid-parameter-pattern-assigned` and `invalid-parameter-pattern-default-order` verify their Node results. |
 | [Constructor rests](#constructor-rests) | A constructor's rest parameter is refused. Next: a construction allocating the rest spine. | Such a constructor is constructed and its variadic construct signature introduced. |
 | [Class offers across units](#class-offers-across-units) | A module function passing a module class to a variadic construct signature is refused. | That call verifies. |
@@ -182,8 +182,8 @@ contract at every call, not that the parser reads TypeScript correctly. The
 census checks each module unit by unit over one front per file and records
 each unit's own refusal
 ([measuring coverage](AGENTS.md#measuring-coverage-on-main-and-single-pass),
-[function coverage](docs/DESIGN.md#function-coverage-and-release-thresholds),
-[statement coverage](docs/DESIGN.md#statement-coverage)); its record groups
+[function coverage](docs/CENSUS.md#function-coverage-and-release-thresholds),
+[statement coverage](docs/CENSUS.md#statement-coverage)); its record groups
 the refused units by the blocker each names
 ([the gap policy](.claude/skills/gap-round/SKILL.md#the-policy)).
 
@@ -382,7 +382,7 @@ negative controls when extending the body-effect checker.
 **Effects of dispatched calls.** A method call on a union receiver is
 dispatched on the receiver only where no alternative has a primitive's
 shape or the alternatives read different members
-([PROGRAM-TYPING](docs/PROGRAM-TYPING.md)). A dispatched call is an outer
+([EXPRESSION-TYPING](docs/EXPRESSION-TYPING.md)). A dispatched call is an outer
 conditional whose callee is a wrapper allocation and a member lookup, and
 effect selection admits only a direct call, with evaluated operands, so a
 dispatched call's effect is not established. Either the dispatch
@@ -404,7 +404,7 @@ Left open:
   refuses them;
 
 Footprint precision is deferred
-([FOOTPRINTS](docs/FOOTPRINTS.md#deferred-extra-precision)): separating one
+([FOOTPRINTS](docs/FOOTPRINTS.md#argument-path-spine-regions)): separating one
 array from another beyond fresh storage, so that `pop` on an array literal
 the callback allocated is admitted; and a declaration's fresh result, which
 only closures state.
@@ -461,7 +461,7 @@ $`\Pi`$ of `next`, `throw` and `return` with a **Generator-Code** rule
 $`[(R;\alpha)\xrightarrow{E_{\mathrm{entry}}}\mathsf{Generator}(\Pi)]`$
 whose transitions supply stateful contracts for those methods. Both
 premises need an async/coroutine logic of the execution semantics
-([CALLABLES](docs/CALLABLES.md)). Four promise controls stop before their
+([EXPRESSION-TYPING](docs/EXPRESSION-TYPING.md#functions-calls-and-receivers)). Four promise controls stop before their
 obligations: `invalid-native-promise-catch-record-explicit` at the
 recognition of `catch`'s method instance, `invalid-generic-promise-ambient-open-record`
 and `invalid-generic-promise-invariant-result` at `Awaited`'s
@@ -781,7 +781,7 @@ Fragment, claims and flow documents, a `tsconfig.json`'s object), which
 
 ### Structure-directed comparison
 
-[UNION-SHAPES](docs/UNION-SHAPES.md) states the comparison and its
+[POSITIVE-TYPES](docs/POSITIVE-TYPES.md#candidate-selection) states the comparison and its
 selection rules R1–R7: the structural engine's candidate selection is R1–R5,
 and R6 and R7 are the [tag sets](docs/HOST-FAMILIES.md#tag-sets).
 

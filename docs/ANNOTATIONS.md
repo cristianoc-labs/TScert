@@ -7,13 +7,13 @@ the JavaScript is the same with and without it.
 ## Facts about values
 
 JSDoc tags whose text is a clause of
-[the clause language](ARITHMETIC.md#the-clause-language): `safeInteger(p)`,
+[the clause language](#the-clause-language): `safeInteger(p)`,
 linear comparisons over integers, paths `x.f`, lengths `p.length`, indexed
 elements `p[q]` and their lengths `p[q].length`, `&&`,
 `||` and `!`, guards such as `p === null || …`, `p !== null || …`, and
 `p[q] === null || …` (testing `null`, `undefined`, `true`, or `false`), a closing quantified atom
-`forall i in xs: …` (or with bounds `forall i < hi of xs: …`, `forall lo <= i in xs: …`, `forall lo <= i < hi of xs: …`, and standalone element-tag bodies `xs[i] === null`), and `p !== q` of two arrays, whose spines differ. [Where clauses are written](ARITHMETIC.md#the-clause-language)
-lists what each tag may name.
+`forall i in xs: …` (or with bounds `forall i < hi of xs: …`, `forall lo <= i in xs: …`, `forall lo <= i < hi of xs: …`, and standalone element-tag bodies `xs[i] === null`), and `p !== q` of two arrays, whose spines differ. [The clause language](#the-clause-language)
+specifies the grammar, placement, and elaboration rules.
 
 ### `@requires C`
 
@@ -136,6 +136,43 @@ let j = 0;
 /** @invariant safeInteger(i) && safeInteger(j) && 0 <= j && j <= 2 * i */
 for (let i = 0; i < xs.length; i++) { s += xs[i]! * ys[j]!; j += 2; }
 ```
+
+## The clause language
+
+Clauses in `@requires`, `@ensures`, `@invariant`, and `@representation` are parsed from leading JSDoc comments by `tools/bound-annotations.mts` and elaborated to `IndexFact`s ([ARITHMETIC.md](ARITHMETIC.md)). Multiple tags of the same kind conjoin.
+
+| Tag | Written on | Names in scope | Rules |
+| --- | --- | --- | --- |
+| `@requires C` | function declaration, arrow, function expression, binding statement, or function type | parameters (and `this` when declared) | [Preconditions](ARITHMETIC.md#preconditions) |
+| `@ensures C` | synchronous single-signature module function declaration with plain named parameters | `result` and unassigned parameters | [Postconditions](ARITHMETIC.md#postconditions) |
+| `@invariant C` | type alias or interface | `this` | [Type invariants](ARITHMETIC.md#type-invariants) |
+| `@representation T` | beside `@invariant` on an opaque/branded type | underlying record or record-intersection type `T` | [Type invariants](ARITHMETIC.md#type-invariants) |
+| `@invariant C` | comment immediately before `while`, `do`, or `for` | bindings in scope at loop head | [Loop invariants](ARITHMETIC.md#loop-invariants) |
+
+**Grammar:**
+
+```math
+\begin{aligned}
+K &::= G\ \texttt{||}\ K \mid C\\
+G &::= P\ \texttt{===}\ t \mid P\ \texttt{!==}\ t\\
+C &::= A \mid C\ \texttt{\&\&}\ C \mid C\ \texttt{||}\ C \mid \texttt{!}C \mid (C) \mid \mathtt{forall}\ x\ \mathtt{in}\ P\texttt{:}\ B \mid \mathtt{forall}\ x\ \texttt{<}\ D\ \mathtt{of}\ P\texttt{:}\ B \mid \mathtt{forall}\ D\ \texttt{<=}\ x\ \mathtt{in}\ P\texttt{:}\ B \mid \mathtt{forall}\ D\ \texttt{<=}\ x\ \texttt{<}\ D\ \mathtt{of}\ P\texttt{:}\ B\\
+D &::= n \mid -n \mid S \mid S + n \mid S - n\\
+S &::= P \mid P.\mathtt{length} \mid \mathtt{old}(P) \mid \mathtt{old}(P.\mathtt{length})\\
+A &::= \mathtt{safeInteger}(P) \mid \mathtt{safeInteger}(I) \mid E\ \mathit{rel}\ E \mid P\ \texttt{!==}\ P \mid P[Q]\ \texttt{===}\ t \mid P[Q]\ \texttt{!==}\ t\\
+I &::= P[Q] \mid P[Q].p\\
+E &::= n \mid P \mid P.\mathtt{length} \mid I \mid I.\mathtt{length} \mid (P\ \texttt{\&}\ m) \mid (I\ \texttt{\&}\ m) \mid \mathtt{old}(P) \mid \mathtt{old}(P.\mathtt{length}) \mid n\cdot P \mid n\cdot P.\mathtt{length} \mid n\cdot I \mid n\cdot I.\mathtt{length} \mid E + E \mid E - E \mid -E \mid (E)\\
+P,Q &::= x \mid P.f\\
+B &::= A' \mid P[x]\ \texttt{===}\ t \mid P[x].p\ \texttt{===}\ t \mid B\ \texttt{\&\&}\ B \mid B\ \texttt{||}\ B\\
+E' &::= E \mid x \mid P[x] \mid P[x+d] \mid P[x].p \mid P[x].p.\mathtt{length} \mid (P[x]\ \texttt{\&}\ m) \mid n\cdot E'
+\end{aligned}
+```
+
+where $`\mathit{rel}\in\{\texttt{<},\texttt{<=},\texttt{>},\texttt{>=},\texttt{===},\texttt{!==}\}`$, $`t\in\{\mathtt{null},\mathtt{undefined},\mathtt{true},\mathtt{false}\}`$, and $`n,d,m`$ are decimal or hexadecimal integer literals ($`d\ge 0`$, $`0\le m < 2^{31}`$).
+
+- **Path resolution and term kinds:** paths resolve through required fields (after discharging leading guards); `P.length` elaborates to array length $`|P|`$, typed-array length $`\mathrm{view}(P)`$, string length $`\mathrm{strLength}(P)`$, or field `length` according to the resolved type.
+- **Integrality:** numeric value paths and elements require integrality via `SafeInt` (at every union summand), a safe-integer literal type, or an explicit `safeInteger(...)` atom. Every arithmetic subexpression $`e`$ carries a clamped safe-integer range $`-(2^{53}-1) \le e \le 2^{53}-1`$.
+- **`result` and `old(…)`:** in `@ensures`, `result` denotes the normal return value and its post-state paths; `old(P)` and `old(P.length)` read entry-state values of parameters (in `@ensures` or `@invariant` on a loop).
+- **Refused forms:** expressions outside this grammar, computed keys, `old(…)` on non-parameters, shadowed `undefined`/quantified-index names, more than 64 disjunctive alternatives, or CNF/DNF expansion exceeding 1024 facts.
 
 ## Facts about fields
 
@@ -279,7 +316,7 @@ A `SafeInt` value is a safe integer in every fact the verifier reads of it
 ([integrality from a type](ARITHMETIC.md#linear-facts)), and a clause
 compares a parameter, a binding a loop invariant names, a path or an
 element whose type is `SafeInt` with no `safeInteger(...)`
-([integrality](ARITHMETIC.md#the-clause-language)):
+([integrality](#the-clause-language)):
 
 ```ts
 /** @requires 0 <= i && i < xs.length */

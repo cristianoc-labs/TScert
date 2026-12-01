@@ -16,11 +16,11 @@ designed in a draft of its own (§6).
 
 Each place of §3 is a representation its owner already states, with its
 decision procedure: heap knowledge is the
-[heap state assertions](../PROGRAM-TYPING.md#heap-state-and-assertions) and
-their [stored knowledge](../PROGRAM-TYPING.md#stored-knowledge-and-how-it-is-read);
+[heap state assertions](../STATE-AND-REFINEMENT.md#heap-state-and-assertions) and
+their [stored knowledge](../STATE-AND-REFINEMENT.md#stored-knowledge-and-how-it-is-read);
 types, observations and evidence are
 [positive types](../POSITIVE-TYPES.md#covered-pairs) compared by
-[structure-directed comparison](../UNION-SHAPES.md#3-the-catalogue); the
+[structure-directed comparison](../POSITIVE-TYPES.md#candidate-selection); the
 front end's tables are its inputs on the wire; stored
 stage results are [keys by content](../STAGE-STORE.md#keys) (cited). This
 draft keeps each place's representation and meaning, and states one

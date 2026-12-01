@@ -11,7 +11,7 @@ incoming edge establishes it. Base: local branch `chain1-facts` at
 ## The existing mechanism this extends
 
 **Heap state assertions, checked on every incoming edge**
-([heap state and assertions](../PROGRAM-TYPING.md#heap-state-and-assertions),
+([heap state and assertions](../STATE-AND-REFINEMENT.md#heap-state-and-assertions),
 the mechanism [the general mechanisms](../DESIGN.md#general-mechanisms) list
 for what holds at a program point), with
 [linear facts](../ARITHMETIC.md) as the integer part and

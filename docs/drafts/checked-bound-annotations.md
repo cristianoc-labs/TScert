@@ -1,7 +1,7 @@
 # Draft: checked bound annotations
 
 The design of the written contracts for integer facts that
-[the clause language](../ARITHMETIC.md#the-clause-language) does not admit:
+[the clause language](../ANNOTATIONS.md#the-clause-language) does not admit:
 entry values of paths, named predicates, an invariant a builder opens, and
 contracts on signatures, captures and parameters the built forms leave
 out. It answers [TScert #104](../REFERENCES.md#tscert-104)'s decision P,

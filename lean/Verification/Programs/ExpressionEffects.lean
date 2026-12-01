@@ -470,7 +470,7 @@ theorem field_write_within [DecidableEq ι] {G : NormalGraph ι} {Γ Φ t T ρ n
 /-! ### Initializing writes
 
 `x ??= e` writes its location only where it holds `null` or `undefined`
-(PROGRAM-TYPING.md, "Frame conditions"): where the knowledge at a field write
+(FOOTPRINTS.md, "Frame conditions"): where the knowledge at a field write
 states its location so, the write is within `{value: init, spine: keep}`. -/
 
 /-- `null` and `undefined`. -/

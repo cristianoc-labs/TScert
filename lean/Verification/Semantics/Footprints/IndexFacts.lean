@@ -7,7 +7,7 @@ public import Verification.Semantics.Footprints.Linear
 @[expose] public section
 
 /-! Index facts: what a slot holds as an array index, a length, a bound by a
-spine's length, a safe integer or a linear fact (PROGRAM-TYPING.md, "Writes at
+spine's length, a safe integer or a linear fact (EXPRESSION-TYPING.md, "Writes at
 a checked index"; ARITHMETIC.md, "Linear facts"). Heap knowledge carries them as atoms
 (`HeapKnowledge.IndexAtom`); a signature states its precondition with them
 (`CallEffects.Effect.pre`). -/
@@ -2219,7 +2219,7 @@ theorem entrySlots_toNow (b : IndexBound) : b.toNow.entrySlots = [] := by
 
 end IndexBound
 
-/-- An index fact (DESIGN of the guarded write, PROGRAM-TYPING.md, "Writes at
+/-- An index fact (DESIGN of the guarded write, EXPRESSION-TYPING.md, "Writes at
 a checked index"): the slot `k` holds a number that is an array index
 (`index`); the slot `n` holds the length of the spine the array in slot `x`
 holds (`length`); the slot `k` holds an array index at most that length

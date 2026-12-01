@@ -40,7 +40,7 @@ contract, which is what makes that openness sound and each field invariant.
 The location a named field finds belongs to that key alone (`Owned`), as each
 own data property of a JavaScript object is its own storage: so a write of a
 named field leaves every other key of the object unchanged
-(PROGRAM-TYPING.md, "Separation facts"). -/
+(STATE-AND-REFINEMENT.md, "Separation facts"). -/
 abbrev Fields := List (Stored Fam)
 
 /-- **Read capabilities**: a contents type per named key, granting no write

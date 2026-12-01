@@ -449,7 +449,7 @@ of `x` against tags read off `y`'s type: each clause of the type has tags one
 of which holds of every value strictly equal to a member of the clause
 (`equalityTagsOf_sound`). Where `y`'s type is one value up to strict
 equality, it is, where it answers `false`, the failing test of that value's
-tag (`singletonTag_sound`). PROGRAM-TYPING.md, "A strict comparison". -/
+tag (`singletonTag_sound`). STATE-AND-REFINEMENT.md, "A strict comparison". -/
 
 section EqualityTags
 open PositiveNormalization
@@ -1132,7 +1132,7 @@ def memberSlice (slice : Ty ι → Tag → Bool → Ty ι) (A : Ty ι) (ts : Lis
 
 /-- What a membership test's answer `q` leaves of a slot's type: by each tag's
 slice (`memberSlice`), and where it answered `false`, less the labels the
-whole set covers (`uncovered`, PROGRAM-TYPING.md, "A membership test"). -/
+whole set covers (`uncovered`, STATE-AND-REFINEMENT.md, "A membership test"). -/
 def memberSlotSlice (G : NormalGraph ι) (A : Ty ι) (ts : List Tag) (q : Bool) : Ty ι :=
   if q then memberSlice (tagSlice G) A ts true
   else BranchRefinement.uncovered G (memberSlice (tagSlice G) A ts false) ts
@@ -1371,7 +1371,7 @@ it. A yield of `true` is conditional; one of `false` is stated of that answer
 the object a current read link says its value was read from: that of a
 membership test of `a` against the tags of `b`'s type (`equalityTags`) where
 it answered `true`, and against the tag of `b`'s singleton type
-(`singletonTag`) where it answered `false` (PROGRAM-TYPING.md, "A strict
+(`singletonTag`) where it answered `false` (STATE-AND-REFINEMENT.md, "A strict
 comparison"). -/
 @[nospecialize] def comparisonYield (G : NormalGraph ι) (images : InstanceImageCheck G) (Γ : List (Ty ι))
     (links : HeapLinks.Links) (y : Yield ι) (a b : Nat) (slices : FieldSlices G := FieldSlices.direct G) : Bool :=
@@ -1864,7 +1864,7 @@ def promiseYields (G : NormalGraph ι) (A : Ty ι) (effect : Effect) (a : Nat) (
 /-- Whether a signature's effect keeps the contents of every location a
 call starts with on a normal return: its normal exit's frame
 (`Effect.frame`) is included in the empty effect
-(`Footprint.keepsHeap`; PROGRAM-TYPING.md, "A call that keeps the heap"). -/
+(`Footprint.keepsHeap`; STATE-AND-REFINEMENT.md, "A call that keeps the heap"). -/
 def keepsHeap (e : Effect) : Bool := Footprints.Footprint.keepsHeap e.frame
 
 /-- The heap facts of a call's entry kept on a normal return of a call at a
@@ -2076,7 +2076,7 @@ theorem onlyUndef_sound {G : NormalGraph ι} {A : Ty ι} {n W v}
   have h := List.all_eq_true.mp h.2 c hc
   cases c <;> simp_all [PositiveNormalization.semWithArgs, undefT]
 
-/-! ### A call that keeps the heap (PROGRAM-TYPING.md, "A call that keeps the heap")
+/-! ### A call that keeps the heap (STATE-AND-REFINEMENT.md, "A call that keeps the heap")
 
 A call whose selected signature's footprint is within the empty one, its
 receiver's spine included, returns normally in an extension of the heap it
@@ -2114,7 +2114,7 @@ theorem keepsCall_sound {G : NormalGraph ι} {images : InstanceImageCheck G} {j 
     exact HeapKnowledge.shift_holds (Footprints.knowledge_frame_empty hk hq)
   · contradiction
 
-/-! ### A call allocating its result (PROGRAM-TYPING.md, "A call allocating its result")
+/-! ### A call allocating its result (STATE-AND-REFINEMENT.md, "A call allocating its result")
 
 A call keeping the heap whose signature states `freshObject` returns an object
 every own location of which lies past the heap the call started in, while
@@ -2187,7 +2187,7 @@ theorem freshCall_sound {G : NormalGraph ι} {images : InstanceImageCheck G} {j 
     · cases hsel
   · contradiction
 
-/-! ### A call changing only its receiver's own locations (PROGRAM-TYPING.md, "A call changing only its receiver")
+/-! ### A call changing only its receiver's own locations (STATE-AND-REFINEMENT.md, "A call changing only its receiver")
 
 A call whose normal exit's frame has an entry at its receiver's own value
 locations, and whose other entries are included in the empty effect
@@ -3010,7 +3010,7 @@ theorem requiresCall_sound {G : NormalGraph ι} {images : InstanceImageCheck G} 
       exact hfin hsel hR (fun _ _ _ hv => hv) (requiresApp_sound hcodes hsums p happ hsel he hk hw hh href)
   · cases hc
 
-/-! ### A call stating a postcondition (PROGRAM-TYPING.md, "Reads below the length")
+/-! ### A call stating a postcondition (EXPRESSION-TYPING.md, "Reads below the length")
 
 A call whose selected signature states index facts at its normal exit (`ExitSchema.facts`)
 returns normally in a heap where each holds at the return's positions: the

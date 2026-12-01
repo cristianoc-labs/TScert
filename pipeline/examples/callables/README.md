@@ -11,7 +11,7 @@ develop or check, defer it until the case is expressible through the pipeline.
 ## The callable surface
 
 What a callable is and what its type promises is
-[CALLABLES](../../../docs/CALLABLES.md); argument lists, rests and spreads are
+[EXPRESSION-TYPING](../../../docs/EXPRESSION-TYPING.md#functions-calls-and-receivers); argument lists, rests and spreads are
 [calls](../../../docs/SOURCE-MODEL.md#calls), receivers
 [receivers](../../../docs/SOURCE-MODEL.md#receivers), parameter defaults and
 their order

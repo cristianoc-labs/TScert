@@ -1,5 +1,5 @@
 // A module's own cache, a `Partial<Record<…>>` whose keys writes add
-// (PROGRAM-TYPING.md, "Key-adding writes"): the right side of a write runs
+// (EXPRESSION-TYPING.md, "Key-adding writes"): the right side of a write runs
 // the cache's function again, at another key and then at its own key, before
 // the outer write adds the key; the write's value is returned; another
 // function reads the cache at `number[] | undefined`; a write as a statement,

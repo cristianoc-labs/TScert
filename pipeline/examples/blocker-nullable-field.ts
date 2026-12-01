@@ -1,7 +1,7 @@
 // A user guard on a dictionary member refines the member reread, an
 // object-valued result included: each guard's body keeps the heap, so a test
 // of a member's read, and a test of a second member after it, is one of the
-// value the reread gives (PROGRAM-TYPING.md, "A call that keeps the heap").
+// value the reread gives (STATE-AND-REFINEMENT.md, "A call that keeps the heap").
 // Census functions:
 // claim-text.mts#atomText, claim-text.mts#bareAtomText,
 // claim-text.mts#printType, claim-text.mts#restElement,

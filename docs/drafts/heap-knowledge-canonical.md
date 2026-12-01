@@ -13,8 +13,8 @@ they state ([§4](canonicity.md#4-resource-bounds)).
 
 ## The existing mechanism this extends
 
-The [heap state assertions](../PROGRAM-TYPING.md#heap-state-and-assertions)
-and their [stored knowledge](../PROGRAM-TYPING.md#stored-knowledge-and-how-it-is-read)
+The [heap state assertions](../STATE-AND-REFINEMENT.md#heap-state-and-assertions)
+and their [stored knowledge](../STATE-AND-REFINEMENT.md#stored-knowledge-and-how-it-is-read)
 (cited): Lean's `Knowledge`, built by the search, written into the evidence
 and checked edge by edge. This draft keeps raw knowledge and every
 operation on it, with its soundness theorem, and adds the normal forms of
@@ -367,7 +367,7 @@ separation pair of the target $`b`$ against $`\mathsf{expand}_\Gamma\ a`$
 at the mapped slots, by value-set inclusion after restricting the source's
 meet at the mapped slot to the target class's context:
 $`V_a \sqcap C_b \le V_b`$
-([`knowledge-edge`](../PROGRAM-TYPING.md#stored-knowledge-and-how-it-is-read)). The target's omitted facts need no
+([`knowledge-edge`](../STATE-AND-REFINEMENT.md#stored-knowledge-and-how-it-is-read)). The target's omitted facts need no
 check: its context facts follow from the target typing, which `ControlFlow`
 checks before the knowledge (`MappedCovers`), and its cell facts behind
 links follow from its checked links and value facts. Theorem

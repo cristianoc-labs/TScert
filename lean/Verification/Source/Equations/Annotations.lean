@@ -91,7 +91,7 @@ def enterUnit (path : String) (scope : List (String × Binding)) (node : Json) (
   let args ← items.mapM fun it => (ctxValue ctx it : Except String Union)
   let name := (node.getObjValAs? String "name").toOption.getD path
   -- A binder the unit's terms use both as a value and as a rest's argument
-  -- lists is packed: one row, read in both components (PROGRAM-TYPING.md,
+  -- lists is packed: one row, read in both components (EXPRESSION-TYPING.md,
   -- "Packed binders").
   let packed ← names.filterM fun n => binderPacked n node
   let constructorPacks := (← get).constructorPacks

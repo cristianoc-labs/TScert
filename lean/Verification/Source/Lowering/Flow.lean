@@ -383,7 +383,7 @@ private def reachablePoints (graph : SourceFlow.Graph) (id : Nat) : List String 
   let separation ← separationAt scope Γ
   let links ← witnessLinks fc node.source.1 scope
   -- A bound: the index binding's value is an array index at most the length
-  -- of the array binding's spine, below it where strict (PROGRAM-TYPING.md,
+  -- of the array binding's spine, below it where strict (EXPRESSION-TYPING.md,
   -- "Writes at a checked index"). Both name value bindings; a claim naming
   -- any other is refused rather than dropped.
   let bounds ← ((fc.entryBounds.lookup node.source.1).getD []).mapM fun (array, index, strict) =>
@@ -506,7 +506,7 @@ private def reachablePoints (graph : SourceFlow.Graph) (id : Nat) : List String 
       | none => throw (locatedRefusal (← table) node.source .entryClaim
           "a loop invariant names a binding that is no value binding or initialized cell at the loop's head, or reads in the entry state a position the function's entry frame does not hold")
     | _ => pure []
-  -- By provenance (PROGRAM-TYPING.md, "Heap state and assertions"): the
+  -- By provenance (STATE-AND-REFINEMENT.md, "Heap state and assertions"): the
   -- entry's assertion is what it requires, the bindings' contents, the
   -- witnesses' links, the cells' separation and the written invariant; the
   -- facts the producer supplies are candidates, which a search keeps where

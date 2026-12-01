@@ -34,7 +34,7 @@ type. The Lean code of elaboration is under the namespace
 `Verification.SourceElaboration`.
 
 The prerequisites are the expression, graph and heap judgments in
-[Program typing](PROGRAM-TYPING.md), the operational language and worlds in
+[Program typing](EXPRESSION-TYPING.md), the operational language and worlds in
 [Semantics](SEMANTICS.md), and graph types and checked subsumption in
 [Positive types](POSITIVE-TYPES.md). Types are finite unions of graph labels;
 $`\Gamma`$ assigns types to variables, and $`\Gamma\vdash_G t:A`$ is the core
@@ -98,7 +98,7 @@ cut holds exactly its required knowledge and the candidates inferred for it
 every incoming edge, a back edge included, must establish them, and this
 knowledge must entail what the entry requires. A candidate an edge does not
 establish is dropped and the pass runs again (`FilePlans.passGroupInferred`,
-[source observation checkpoints](PROGRAM-TYPING.md#source-observation-checkpoints)).
+[source observation checkpoints](STATE-AND-REFINEMENT.md#source-observation-checkpoints)).
 External entry starts at its precondition. The candidates are the only facts
 an entry holds beyond what it requires.
 
@@ -479,7 +479,7 @@ e.m\,?.\,(\vec a)\;\equiv\;\mathsf{let}\ \mathsf{object}=e\ \mathsf{in}\ \mathsf
 ```
 
 with $`\mathsf{invoke}(f,r,\vec a)`$ the calculus's call of $`f`$ with
-receiver $`r`$ ([functions, calls and receivers](PROGRAM-TYPING.md#functions-calls-and-receivers)),
+receiver $`r`$ ([functions, calls and receivers](EXPRESSION-TYPING.md#functions-calls-and-receivers)),
 which reads no member of $`f`$: an own `call` of the method is not run.
 
 The object is any expression (`optional-method-call`,
@@ -499,7 +499,7 @@ body never runs.
 An element read in the body, `r?.[k]` or a later link `r?.a[k]`, is the
 read the same object and key make outside a chain, on the chain's value: at
 a key TypeScript types as `number`, a call of
-[$`\%\mathsf{ElementAt}\%`$](PROGRAM-TYPING.md#arrays) where TypeScript types
+[$`\%\mathsf{ElementAt}\%`$](EXPRESSION-TYPING.md#arrays) where TypeScript types
 its object as arrays, tuples and node lists only, and of
 [$`\%\mathsf{ByteAt}\%`$](SOURCE-CONTRACTS.md#stated-library-types) where it
 types it as views of bytes only, the `null` and `undefined` parts of the
@@ -1002,7 +1002,7 @@ bare `return` is the same literal at its keyword.
 
 A keyed access `a[k]` whose key is claimed at one string $`s`$ is the named
 access of $`\mathsf{str}(s)`$, evaluated after `a` and `k`, and the
-[core read rules](PROGRAM-TYPING.md#judgments-and-constructor-views) apply. A key claimed at one number $`n`$ names the property
+[core read rules](EXPRESSION-TYPING.md#judgments-and-constructor-views) apply. A key claimed at one number $`n`$ names the property
 $`\mathsf{ToString}(n)`$ (`numberToString`), as JavaScript's `ToPropertyKey`
 converts it, where `a` is claimed only at records owning no array spine
 (`recordReceiver`); an array's number key is its spine's element (`elemAt`):
@@ -1596,7 +1596,7 @@ its returned claims, widened as TypeScript widens an inferred result, so a
 spread of its call meets each literal's bound. A source clause bounded by
 $`\mathsf{among}\ \vec k`$ gives nothing under a key outside $`\vec k`$, so the
 merge keeps a field written before it there (`FieldsOk`,
-[allocation from parts](PROGRAM-TYPING.md#allocation-from-parts)). This is
+[allocation from parts](EXPRESSION-TYPING.md#allocation-from-parts)). This is
 the bound TypeScript's inferred union of literals relies on, which states a
 key one literal lacks as optional at `undefined`:
 `p ? { rest: true as const } : {}` is
@@ -1668,7 +1668,7 @@ The copy of each surviving arm states its own enumerable string-keyed
 fields, optional ones optional. The copy's type is the walk's proposal.
 The pass checks the merge against the clauses it normalizes the operand's claim
 to, where several fields of a key are constraints on its value
-([allocation from parts](PROGRAM-TYPING.md#allocation-from-parts)), and
+([allocation from parts](EXPRESSION-TYPING.md#allocation-from-parts)), and
 refuses a copy's field that no field of the source gives
 (`spread-intersection-meet`).
 
@@ -1697,7 +1697,7 @@ is outside this product algorithm, including when the other operand is
 ## Statement forms
 
 The statement forms of a body are lowered to the graph compiler's where the
-lowering is exact ([as graphs](PROGRAM-TYPING.md#statement-forms-as-graphs)). $`\Gamma\vdash_R S`$
+lowering is exact ([as graphs](STATE-AND-REFINEMENT.md#statement-forms-as-graphs)). $`\Gamma\vdash_R S`$
 reads "the statements $`S`$ are safe under $`\Gamma`$ in a function whose result
 is $`R`$". An unbraced arm is the block holding it and `else if (c) S` is
 `else { if (c) S }`; `return;` is `return undefined`, and a block closure that
@@ -1880,7 +1880,7 @@ lowered and checked as written (`for-let-capture`,
 
 Every guard is a tag test ([SEMANTICS](SEMANTICS.md#operational-language)),
 refining a tested immutable binding by the tag slice $`T_q`$ of its type on
-each edge ([refinement](PROGRAM-TYPING.md#refinement-under-an-observed-outcome)).
+each edge ([refinement](STATE-AND-REFINEMENT.md#refinement-under-an-observed-outcome)).
 A call of a [user-defined guard](#user-defined-guards) narrows by such tests
 of its argument, run again after the call:
 
@@ -1962,14 +1962,14 @@ the arms whose `kind` admits 1 or 2 (`field-test-disjunction`).
 `arith`, each operand evaluated once, in source order, and the comparison's
 node branches on its answer: where it is `true`, each operand narrows by the
 tags of the other's type, and where it is `false`, by the other's singleton
-tag ([a strict comparison](PROGRAM-TYPING.md#a-strict-comparison)). It is
+tag ([a strict comparison](STATE-AND-REFINEMENT.md#a-strict-comparison)). It is
 refused between two operands that may both be objects without a field. `x instanceof C`, for a class the file declares at its top
 level, is $`\mathsf{hasKey}(\kappa_C)`$ ([derived form](SOURCE-ELABORATION.md#derived-source-forms)).
 It does not narrow `unknown`: an object gets $`C`$'s prototype without $`C`$'s
 constructor running (`Object.create(C.prototype)`), so the key is no evidence
 of $`C`$'s fields. `Array.isArray(x)` narrows a record or dictionary arm of $`x`$
 to the built-in `sparse ReadonlyArray<unknown>` where it holds
-([**tag-array**](PROGRAM-TYPING.md#refinement-under-an-observed-outcome)), and keeps
+([**tag-array**](STATE-AND-REFINEMENT.md#refinement-under-an-observed-outcome)), and keeps
 `unknown`, which the array invariant says nothing of:
 
 ```math
@@ -2265,14 +2265,14 @@ its receiver. Source-written `.bind` is admitted by the parser only on a
 known local function.
 
 GetIterator reads `next` once, and each step calls it on the iterator: the
-bound function is that call ([`bindMember`](PROGRAM-TYPING.md#judgments-and-constructor-views)). A
+bound function is that call ([`bindMember`](EXPRESSION-TYPING.md#judgments-and-constructor-views)). A
 `return` the iterator's type declares a required method is read bound the
 same way, $`C_i=\mathsf{const}\ m=i.\mathit{return}.\mathsf{bind}(i);\ \mathsf{const}\ \_:\mathsf{object}=m()`$;
 an optional one or a property is read, tested and called on the iterator, as
 GetMethod and IteratorClose do. The result must be an object, which is the
 TypeError IteratorClose throws otherwise, made impossible by the annotation's
 obligation. The test of `r.done` refines $`r`$ to the arms whose `done` may be
-falsy (a [field slice](PROGRAM-TYPING.md#refinement-under-an-observed-outcome) through the
+falsy (a [field slice](STATE-AND-REFINEMENT.md#refinement-under-an-observed-outcome) through the
 read's link, optional where `IteratorYieldResult` leaves `done` optional), so
 `r.value` is read at the not-done arm's type, `T`. An iterator whose type
 states no `return` is refused where the loop could close it: an open record
@@ -2285,7 +2285,7 @@ read `undefined` and the close calling nothing, by the
 
 GetIterator on an iterable of a union type gives a union of iterators, and
 the protocol binds the `next` (and a required `return`) of whichever iterator
-it is: a [member bound to a union of hosts](PROGRAM-TYPING.md#judgments-and-constructor-views),
+it is: a [member bound to a union of hosts](EXPRESSION-TYPING.md#judgments-and-constructor-views),
 each host's member taken at the signature it binds alone. Each step's result
 is then the union of the hosts' results, `IteratorResult<T_j, TReturn_j>`
 each, and `r.value` past the test of `r.done` the union of the not-done arms'
@@ -2613,7 +2613,7 @@ pattern's elements to the end, reading the length at each step; no code runs
 between the call and that stepping, so the call's reading of the current
 length is the step's (the trust `%Iterate%` states). A slice in a closure's
 directly checked body is refused. An object rest `{ a, ...r }` is the
-[allocation from parts](PROGRAM-TYPING.md#allocation-from-parts) copying the source's own
+[allocation from parts](EXPRESSION-TYPING.md#allocation-from-parts) copying the source's own
 enumerable keys less the ones the pattern names, onto a fresh object.
 
 A statement `const p = e` holds $`e`$ in an anonymous slot for its one entry,
@@ -2700,7 +2700,7 @@ walk's proposal; the initializer and every write
 are checked against it (`storage-contract`). A point claim for the name is
 the slot's type there, checked on every incoming edge as any slot's is, or
 describes the cell's current contents, which the
-[current-content rules](PROGRAM-TYPING.md#current-content-rules-semantic-layer) justify on every
+[current-content rules](STATE-AND-REFINEMENT.md#current-content-rules-semantic-layer) justify on every
 incoming edge.
 
 ### Slot or cell
@@ -2877,7 +2877,7 @@ since it may run before the write; a binding held in a slot is captured at
 its value, which every write precedes. Current contents are primitive predicates
 or `defined`, which a write of a value whose type rules `undefined` out
 records: so a `let x: T;` of an object type `T` assigned on every path is read
-at $`T`$ ([`read-sliced`](PROGRAM-TYPING.md#checked-expression-postconditions)), and a call in
+at $`T`$ ([`read-sliced`](STATE-AND-REFINEMENT.md#checked-expression-postconditions)), and a call in
 between forgets it. Without an annotation there is no contract and the parser
 refuses it.
 
@@ -3122,7 +3122,7 @@ literal's code, of fixed arity, is checked from the frame with self at the
 closure's claimed type, and the closure rule proves the closure meets that
 whole type, its effects and exceptional guarantee included, by induction on
 the step index (`funGraphSelf`,
-[program typing](PROGRAM-TYPING.md#judgments-and-constructor-views)): at
+[program typing](EXPRESSION-TYPING.md#judgments-and-constructor-views)): at
 budget $`n`$ every invocation runs at a lower index, where the induction
 hypothesis gives self its type. A read of the self entry is a flow of the
 closure like any read of the constant, so where it is expected at a
@@ -3228,7 +3228,7 @@ that a write `x[k] = e` at a key no literal spells may add a key to
 (`keyAddedConstant`): a `const` differs from a `let` only in assignment,
 which TypeScript refuses for it, and both have the same dead zone. Where the
 module owns its object, its key-adding writes are copies written to the cell
-([a module's own object](PROGRAM-TYPING.md#key-adding-writes)). The initialization unit
+([a module's own object](EXPRESSION-TYPING.md#key-adding-writes)). The initialization unit
 allocates it at its entry, before any statement and before the module's
 functions and classes exist, holding the module's uninitialized marker,
 and binds a module constant to it, so a closure or function created before
@@ -3256,7 +3256,7 @@ the initializer against $`C_x`$, and every unit each of its writes,
 states nothing of them. A unit's theorem assumes $`x`$ at
 $`\mathsf{cell}(C_x\cup U)`$, its contents any value there at the unit's
 entry and after each call; the facts a unit establishes of the contents
-follow the [current-content rules](PROGRAM-TYPING.md#current-content-rules-semantic-layer):
+follow the [current-content rules](STATE-AND-REFINEMENT.md#current-content-rules-semantic-layer):
 a write or a call ends them, a join keeps only what every edge proves, and
 a closure captures the cell's identity, never its contents. Two module cells
 are two locations: the initialization unit allocates each fresh at its
@@ -3272,7 +3272,7 @@ A unit's request states it (`entrySeparation`), its safety theorem assumes
 it of the environment beside the inputs' types (`EntryHolds` in
 `PassUnit.RequestSafe`), its entry
 knows it (`ControlFlow.entryKnows`) and every statement entry restates it
-([separation facts](PROGRAM-TYPING.md#separation-facts)). So a write of one
+([separation facts](STATE-AND-REFINEMENT.md#separation-facts)). So a write of one
 cell keeps what is known of another's contents (`module-cells-written-in-turn`,
 `blocker-pretext-module-cells-apart`); a call at a footprint letting a value
 change, which may write either cell, ends both
@@ -3309,7 +3309,7 @@ function's `call`, `apply` or `bind` also require the function-object
 
 A function declared with overloads $`S_1,\ldots,S_n`$ before its
 implementation is one code meeting every overload, the instance of
-[overloads](CALLABLES.md#overloads-polymorphism-and-binding) for a module
+[overloads](EXPRESSION-TYPING.md#call-schemes) for a module
 function: each overload is a unit of its own, the implementation's body
 checked at that overload's parameters and result, and the slot holds the
 conjunction, as an imported declaration with overloads is read
@@ -3328,7 +3328,7 @@ same in every unit and in the slot:
 The conclusion holds because the value is the one code each unit checks: it
 meets each $`\forall\vec p.\,S_i`$, and a value meeting each meets their
 conjunction under the shared binders
-([call schemes](PROGRAM-TYPING.md#call-schemes)). The verifier refuses units
+([call schemes](EXPRESSION-TYPING.md#call-schemes)). The verifier refuses units
 of one name that do not run one code: their parameters' names, body, type
 parameters, completion and strictness are the same (`sameCodeOverloads`;
 "forged fragment: overload units at another function's code" in
@@ -3352,7 +3352,7 @@ an inferred result; `invalid-closure-rest-result` shows that an empty call
 may return `undefined` when the closure reads its first rest element.
 
 A source closure `(x₁: D₁, …, xₙ: Dₙ): Rₛ => t` is checked at the arrows its
-claim names, by the creation rule of [program typing](PROGRAM-TYPING.md#functions-calls-and-receivers): each claimed
+claim names, by the creation rule of [program typing](EXPRESSION-TYPING.md#functions-calls-and-receivers): each claimed
 arrow $`(R,\vec A,B)`$ types the body at its own receiver, its first $`n`$
 parameters and its result. The source adds two requirements. Each claimed
 parameter is within the annotation's, $`A_j\sqsubseteq_G D_j`$ for $`j\le n`$
@@ -3987,7 +3987,7 @@ reads, fresh allocations, patterns including array rests, and fixed calls
 and method calls whose callee's signatures all state it, retaining it
 through substitution. A method call on a union of hosts each holding the
 member is such a call, its member bound to the object
-([bind-union-host](PROGRAM-TYPING.md#judgments-and-constructor-views)); a call
+([bind-union-host](EXPRESSION-TYPING.md#judgments-and-constructor-views)); a call
 the lowering dispatches on its object in one node gets no proposal
 (`compiler-api-find-union-node-method`, `invalid-find-union-method-effect`,
 run under Node). A code entry is admitted to the table only after its

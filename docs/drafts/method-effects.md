@@ -283,7 +283,7 @@ density.
 
 **Reachability stays deferred (D5).** Showing that a call whose footprint
 lets spines change beyond `grow` cannot reach a given local array is the
-[deferred precision](../FOOTPRINTS.md#deferred-extra-precision). The
+[deferred precision](../FOOTPRINTS.md#argument-path-spine-regions). The
 operations outside `grow` among `Gate`'s lowering code are, by a search of
 `tools/fragment-*.mts` for `shift`, `pop`, `splice`, `reverse`, `sort`,
 `fill`, `copyWithin`, `length =`, `clear` and `delete`: the `shift`s of its

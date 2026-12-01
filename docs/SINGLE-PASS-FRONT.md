@@ -449,7 +449,7 @@ statement changes a value location other than by assigning that binding:
 from the next statement on it is at its declared type, whether or not the
 walk has met an assignment of it. What a cell currently holds is a current-content fact,
 which no step keeps across a write without a separation
-([no general frame rule](PROGRAM-TYPING.md#no-general-frame-rule)).
+([no general frame rule](FOOTPRINTS.md#support-and-respect)).
 A handler's entry
 and a finalizer's entry on a throw's route state each cell at its
 declared type, and so does a return's route through a finalizer where
@@ -722,7 +722,7 @@ a literal holding narrows the operand, where it may hold the literal
 a comma expression tested is its last operand's test, where the test
 assigns no binding; equality with an operand of any other type
 narrows each operand to the union of its slices at the tags of the
-other's type ([a strict comparison](PROGRAM-TYPING.md#a-strict-comparison)). `k in x` holding states a record's optional
+other's type ([a strict comparison](STATE-AND-REFINEMENT.md#a-strict-comparison)). `k in x` holding states a record's optional
 `k` present (a field where the record states one, else a view) and a
 dictionary not naming `k` with `k` a view of its index. `Array.isArray`
 holding keeps the labels the edge's observation keeps

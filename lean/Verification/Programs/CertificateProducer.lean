@@ -2596,7 +2596,7 @@ independent consumer. The search's result, and the candidates it left out. -/
   -- assumed knowledge entails. A search over the rounds below assumes them
   -- at their entries; then every candidate some edge into its entry does not
   -- establish leaves the entry, and the rounds run again while one leaves
-  -- (PROGRAM-TYPING.md, "Heap state and assertions"). A predecessor not
+  -- (STATE-AND-REFINEMENT.md, "Heap state and assertions"). A predecessor not
   -- produced is unknown and removes nothing. Candidates only leave, so at
   -- most `M + 1` passes run for `M` candidates; nodes whose input is
   -- unchanged take their earlier production (`latest`). A handler's entry

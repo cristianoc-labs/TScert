@@ -1,4 +1,4 @@
-// Statement coverage of a census (docs/DESIGN.md, "Statement coverage"): the
+// Statement coverage of a census (docs/CENSUS.md, "Statement coverage"): the
 // executable source statements of a directory's modules, each owned by the
 // unit whose code holds it (a top-level function's, or the module's
 // initialization's for its top-level code, its classes' members and the

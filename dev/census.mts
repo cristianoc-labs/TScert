@@ -1,4 +1,4 @@
-// The census of a directory's units (docs/DESIGN.md, "Function coverage and
+// The census of a directory's units (docs/CENSUS.md, "Function coverage and
 // release thresholds"): each verifiable module of the directory checked whole
 // through the pipeline, one front per file, each unit (a function, a group of
 // functions that reach each other, the initialization) checked by the

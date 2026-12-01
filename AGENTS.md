@@ -102,7 +102,7 @@ holds it, mentioning the owner when coverage is lost or that CPU rises; on
 and after (`make census FILES=f.mts FUNCTIONS=fn,other SHALLOW=1`). A
 coverage report states the count, denominator and scope, and labels
 statement coverage and aggregates separately
-([function coverage](docs/DESIGN.md#function-coverage-and-release-thresholds)).
+([function coverage](docs/CENSUS.md#function-coverage-and-release-thresholds)).
 
 ### Choosing the gap cases to work on
 

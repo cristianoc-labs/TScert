@@ -6,7 +6,7 @@ and permitted operations a program may rely on. An execution world assigns a
 fixed type to every allocated location; current contents may vary within it.
 The formal definitions belong to [SEMANTICS](SEMANTICS.md), the type language
 to [POSITIVE-TYPES](POSITIVE-TYPES.md), and the checking rules to
-[PROGRAM-TYPING](PROGRAM-TYPING.md). This document connects those
+[EXPRESSION-TYPING](EXPRESSION-TYPING.md). This document connects those
 definitions to source values, the heap and the host assumptions they
 require. How annotations and library declarations are read is in
 [Source contracts](SOURCE-CONTRACTS.md), and how each source form is lowered
@@ -43,7 +43,7 @@ Declared bounds remain instantiation obligations; dependent bounds retain
 the obligations of every parameter they reference.
 
 Inputs and results carry their source contracts. Exceptions also belong to
-$`J`$: the [throw rule](PROGRAM-TYPING.md#throwing) checks this requirement,
+$`J`$: the [throw rule](EXPRESSION-TYPING.md#throwing) checks this requirement,
 and the operational exception rules preserve it. External call contracts use
 the same safety semantics, so external code must return values meeting its
 result contract and throw only JavaScript values. A catch variable has type
@@ -160,7 +160,7 @@ heap observations. Every incoming edge, including a loop back edge, must
 establish that interface. The calculus can also retain relationships such as
 two slots denoting the same value or two private cells being distinct: a
 private cell's separation from the slots allocated before it and the cells
-allocated after it is one [separation fact](PROGRAM-TYPING.md#separation-facts)
+allocated after it is one [separation fact](STATE-AND-REFINEMENT.md#separation-facts)
 of its field `value`.
 The source-entry rules determine which of these facts cross a checkpoint.
 
@@ -169,7 +169,7 @@ through an alias. A certified heap-preserving call can retain facts on normal
 return, under the [effect rules](SOURCE-ELABORATION.md#inferred-call-effects-elaboration-and-certification).
 Immutable values remain available. A closure's initial heap assumptions follow
 from storage contracts, rather than observations made when the closure was
-created. See [source checkpoints](PROGRAM-TYPING.md#source-observation-checkpoints).
+created. See [source checkpoints](STATE-AND-REFINEMENT.md#source-observation-checkpoints).
 
 ## Objects and prototypes
 
@@ -180,7 +180,7 @@ local binding that holds it. This translation is valid only when no other
 reference can observe the old object, the strong update of alias types
 ([Smith, Walker and Morrisett 2000](REFERENCES.md#smith-walker-and-morrisett-2000)).
 Source elaboration checks that ownership condition;
-[key-adding writes](PROGRAM-TYPING.md#key-adding-writes) states the restriction.
+[key-adding writes](EXPRESSION-TYPING.md#key-adding-writes) states the restriction.
 
 A record type is **open**: it describes named properties without excluding
 others. An **own-key bound** adds information about which properties an object
@@ -201,7 +201,7 @@ A literal allocates one object owning exactly the properties it writes, in
 order. A spread of a literal is its fields; a spread of any other value is an
 allocation from parts, copying the value's own enumerable data properties
 when it is evaluated
-([allocation from parts](PROGRAM-TYPING.md#allocation-from-parts)): a class
+([allocation from parts](EXPRESSION-TYPING.md#allocation-from-parts)): a class
 instance's methods are its prototype's and are not copied, nor is an
 `Error`'s non-enumerable `message`. A value of a binder bounded by a record
 (`B extends {…}`) is copied at its bound, the meet row it is read as being
@@ -313,7 +313,7 @@ allocated at the dictionary contract rather than using an exact-key bound to
 justify that capability.
 
 Within the source fragment, adding a key requires the ownership condition for
-[key-adding writes](PROGRAM-TYPING.md#key-adding-writes). General dynamic
+[key-adding writes](EXPRESSION-TYPING.md#key-adding-writes). General dynamic
 key-adding writes are restricted. External code is assumed to respect the
 writable contract and the reserved-key restrictions.
 [Dictionary typing](POSITIVE-TYPES.md#records) and
@@ -500,7 +500,7 @@ binds an object unchanged and converts any other receiver (the global
 object, a wrapper object), which the model has no step for
 ([graph code](SEMANTICS.md#graph-code)): its code is `sloppy`, offered only at
 signatures whose receiver types hold objects only
-([kinds](PROGRAM-TYPING.md#judgments-and-constructor-views)), and a sloppy
+([kinds](EXPRESSION-TYPING.md#judgments-and-constructor-views)), and a sloppy
 declaration reading `this` has such a receiver annotation. `.bind` allocates a forwarding descriptor whose
 receiver a later `.bind` or `.call` cannot replace (`callsT_bound`).
 
@@ -520,7 +520,7 @@ types is a meet label ([RECURSIVE-EQUATIONS §2.2](RECURSIVE-EQUATIONS.md#22-mea
 A body is a finite graph of nodes, each evaluating one term then
 returning, binding, discarding or branching; destinations carry explicit slot
 maps, checked on every edge; a node may name a handler for a throw out of its
-term ([control-flow graphs](PROGRAM-TYPING.md#checked-control-flow-graphs)).
+term ([control-flow graphs](STATE-AND-REFINEMENT.md#checked-control-flow-graphs)).
 Global safety covers cycles without unrolling.
 
 ## Throws
@@ -528,7 +528,7 @@ Global safety covers cycles without unrolling.
 `throw a` evaluates `a` and throws its value; a throwing term does not step,
 and every evaluation context carries the throw out
 ([semantics](SEMANTICS.md#computations-and-recursive-types),
-[rule](PROGRAM-TYPING.md#throwing)). The primitives JavaScript throws on step
+[rule](EXPRESSION-TYPING.md#throwing)). The primitives JavaScript throws on step
 to throwing an error object (`binopThrows`): a bigint division or remainder
 by zero or a negative exponent, and, where the gate admits them at all, a
 number mixed with a bigint or a symbol converted. A handler binds the thrown

@@ -313,7 +313,7 @@ def guardedSlots (k : HeapKnowledge.Knowledge) : List Nat :=
 
 /-- An edge's facts with what the types of its context `Γ` state of the
 cells the target's knowledge `k` requires, at the slots the target's mapping
-`m` takes them from (`typed-cell`, PROGRAM-TYPING.md, "Facts a type states"),
+`m` takes them from (`typed-cell`, STATE-AND-REFINEMENT.md, "Facts a type states"),
 and of the values of the slots its value facts and its guarded atoms test
 alone (`typeValues`), which a guard's tag reads (`guardTags`). -/
 @[nospecialize] def withTypedCells [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι)) (k : HeapKnowledge.Knowledge)
@@ -1355,7 +1355,7 @@ theorem accepted_entry_safe [DecidableEq ι] {G : NormalGraph ι} {images : Inst
 separation the request assumes of its inputs (`entrySeparation`): a unit's
 module cells, two cells apart (SOURCE-ELABORATION.md, "Module cells"); and
 from the index facts code assumes of its frame (`entryIndices`): its
-signature's precondition on the call's values (PROGRAM-TYPING.md, "Reads
+signature's precondition on the call's values (EXPRESSION-TYPING.md, "Reads
 below the length"). -/
 @[nospecialize] def entryKnows [DecidableEq ι] (G : NormalGraph ι) (inputs : List (Ty ι))
     (entrySeparation : HeapSeparation.Separation) (entryIndices : List HeapKnowledge.IndexAtom)

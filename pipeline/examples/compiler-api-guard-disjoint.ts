@@ -2,7 +2,7 @@
 // function assigns, so it is an ordinary call at its promise signature:
 // `OmittedExpression` and `BindingElement` fix `kind` at two literals, so the
 // promise filtered by `e`'s type is empty and the `true` branch is reached by
-// no environment (PROGRAM-TYPING.md, "Refinement by a fact").
+// no environment (STATE-AND-REFINEMENT.md, "Refinement by a fact").
 import * as ts from "typescript/unstable/ast";
 
 export function f(e: ts.BindingElement, next: ts.BindingElement): number {

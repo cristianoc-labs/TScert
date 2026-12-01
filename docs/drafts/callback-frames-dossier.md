@@ -109,7 +109,7 @@ which TScert issue #94 points to (cited, read with `gh pr view 1 -R cristianoc/p
 `@representation T` is a **sealed handle**: "`H` means `T`: its equation is
 the reference to `T`, and the members `H` declares, a brand no value holds,
 are no requirement", so a cast out holds of every value of `H` (cited:
-[a handle means its representation](../PROGRAM-TYPING.md#a-handle-means-its-representation),
+[a handle means its representation](../EXPRESSION-TYPING.md#a-handle-means-its-representation),
 rule `handle-meaning`). Its invariant is assumed at each function taking
 it and established at each call and return (cited:
 [type invariants](../ARITHMETIC.md#type-invariants)); a caller outside the
@@ -450,19 +450,19 @@ ownership, freshness or confinement; **(iv)** a contract on callers.
   region below the mark. Falls short: the callback's entries are class
   regions, and the caller's fresh cursor lies below the callback's mark;
   *Tolerant frames* says freshness "does not put any fact under a modality".
-- **Separation facts and allocation** ([separation facts](../PROGRAM-TYPING.md#separation-facts),
+- **Separation facts and allocation** ([separation facts](../STATE-AND-REFINEMENT.md#separation-facts),
   [heap-freshness draft](heap-freshness.md); cited). Gives: "the field
   locations of two objects differ", stated at an allocation, read by writes.
   The rules `call-fresh` (a call allocating its result, `freshObject`, an
   intrinsic's declaration only) and `call-own` (a call changing only its
   receiver, `receiverFields`, the array iterator's step)
-  ([PROGRAM-TYPING.md](../PROGRAM-TYPING.md), lines 4733–4790) keep facts
+  ([PROGRAM-TYPING.md](../EXPRESSION-TYPING.md), lines 4733–4790) keep facts
   about fields a separation fact keeps apart. Falls short: a code definition
   never states `freshObject`, and `call-own` applies to a receiver's fields,
   not to an argument's.
 - **Argument-path spine regions and rebasing**
   ([argument-path spine regions](../FOOTPRINTS.md#argument-path-spine-regions),
-  [deferred: extra precision](../FOOTPRINTS.md#deferred-extra-precision); cited).
+  [deferred: extra precision](../FOOTPRINTS.md#argument-path-spine-regions); cited).
   Gives: regions rooted at call positions and paths of `@stable` fields,
   composed by `Post.compose_at`, certified by the regional graph check; the
   deferred section names "footprints over regions rooted at a call's operands

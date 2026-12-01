@@ -474,7 +474,7 @@ function and in every closure, is the receiver of a member read, an index read
 or a write, at a key that runs no code. A closure holds the cell, never the
 object, so its mentions are traversed like the others. A key-adding write on
 such a cell is the copy of its object written to the cell, the cell read again
-after the write's operands (PROGRAM-TYPING.md, "Key-adding writes"). -/
+after the write's operands (EXPRESSION-TYPING.md, "Key-adding writes"). -/
 
 /-- A key that runs no code when evaluated: a variable or a literal. -/
 def quietKey : Fragment.Expr → Bool

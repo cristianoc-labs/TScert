@@ -539,7 +539,7 @@ the capabilities of §4.
   fits it (a spine slot's under `[]`, F or C under any other key); each initializer has its role's category (a
   source value in F or C, a spine in S), which the rule's payload premise
   gives (`Payload`, PROGRAM-TYPING's
-  [sorts and categories](../PROGRAM-TYPING.md#sorts-and-categories)). A
+  [sorts and categories](../EXPRESSION-TYPING.md#sorts-and-categories)). A
   binding allocation chooses C, an object literal F.
 - **Spine literal** (`Step.arrAlloc`): each initializer is a source value
   (`arrLit`'s and `arrParts`' payload premise, `Payload.element`).
