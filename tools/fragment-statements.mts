@@ -26,7 +26,7 @@ import { isImport, isTypeAlias } from "./syntax.mts";
  * as a statement of its own at `pos`: the statement's span, or the
  * declarator's where an earlier declarator of its list is lowered before
  * it (`hoisting`). */
-export function patternStmt(this: Gate, d: ts.VariableDeclaration, node: Node, mutable: boolean, pos: Span): Modifies<{ values: "any"; spines: "grow" }, Stmt> {
+export function patternStmt(this: Gate, d: ts.VariableDeclaration, node: Node, mutable: boolean, pos: Span): Stmt {
   const gate: Gate = this;
   if (mutable)
     gate.fail(node, "a `let` pattern whose bindings are assigned in a `for` head is outside the fragment: its bindings are cells, which only a statement of a block lowers them to (one never assigned is a `const` pattern)");
@@ -56,7 +56,7 @@ export function patternStmt(this: Gate, d: ts.VariableDeclaration, node: Node, m
  * reads its parts at `T`. A default under an annotation is refused: the
  * annotation states the type of the binding it replaces `undefined` for,
  * which the default must meet and the lowering states no type for. */
-export function patternInit(this: Gate, d: ts.VariableDeclaration, init: Expression): Modifies<{ values: "any"; spines: "grow" }, Expr> {
+export function patternInit(this: Gate, d: ts.VariableDeclaration, init: Expression): Expr {
   const gate: Gate = this;
   if (!d.type) return gate.expr(init);
   const [fallback] = gate.patternDefaults(d.name);
@@ -85,7 +85,7 @@ export function patternInit(this: Gate, d: ts.VariableDeclaration, init: Express
  * Binding a name runs nothing, so binding each after the steps is binding
  * it at its step. A default or a nested pattern, which run code between
  * the steps (and IteratorClose on a throw of theirs), is outside it. */
-export function protocolPattern(this: Gate, pattern: ts.ArrayBindingPattern, init: Expression, node: Node, method: boolean, pos: Span): Modifies<{ values: "any"; spines: "grow" }, Stmt> {
+export function protocolPattern(this: Gate, pattern: ts.ArrayBindingPattern, init: Expression, node: Node, method: boolean, pos: Span): Stmt {
   const gate: Gate = this;
   if (gate.hoist?.stmt !== node)
     gate.fail(node, "an array pattern over a program's iterable is outside the fragment here: its steps are statements, with cells, before the declaration, which a function's or a closure's body has and a module's top level or a `for` initializer does not");
@@ -233,7 +233,7 @@ const inlineSiteHost = (node: Node): Node => {
  * immediately invoked zero-argument arrow function (`inline`), preserving
  * JavaScript evaluation order in branches, logical operators and after
  * earlier operands. */
-export function collect(this: Gate, operand: Expression, inline: boolean = false): Modifies<{ values: "any"; spines: "grow" }, Expr> {
+export function collect(this: Gate, operand: Expression, inline: boolean = false): Expr {
   const gate: Gate = this;
   if (inline && containsAwait(operand)) gate.fail(operand, SPREAD_POSITION);
   const host = inline ? inlineSiteHost(operand) : null;
@@ -446,27 +446,31 @@ export function unassigned(this: Gate, id: ts.Identifier): Modifies<{ values: "a
 }
 
 /** Whether a binding name, an identifier or a pattern, binds `name`. */
-const bindsName = (b: ts.BindingName, name: string): Modifies<{ values: "any"; spines: "grow" }, boolean> =>
-  ts.isIdentifier(b) ? b.text === name
+function bindsName(b: ts.BindingName, name: string): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+  return ts.isIdentifier(b) ? b.text === name
     : b.elements.some(e => !ts.isOmittedExpression(e) && !!e.name && bindsName(e.name, name));
+}
 
 /** Whether `n` lies within `region`. */
-const within = (n: Node, region: Node): Modifies<{ values: "any"; spines: "grow" }, boolean> => n.pos >= region.pos && n.end <= region.end;
+function within(n: Node, region: Node): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+  return n.pos >= region.pos && n.end <= region.end;
+}
 
 /** The local names an import declaration binds. */
-const importedNames = (st: ts.ImportDeclaration): Modifies<{ values: "any"; spines: "grow" }, string[]> => {
+function importedNames(st: ts.ImportDeclaration): Modifies<{ values: "any"; spines: "grow" }, string[]> {
   const clause = st.importClause;
   if (!clause) return [];
   const bindings = clause.namedBindings;
   return [...(clause.name ? [clause.name.text] : []),
     ...(bindings && ts.isNamespaceImport(bindings) ? [bindings.name.text] : []),
     ...(bindings && ts.isNamedImports(bindings) ? bindings.elements.map(e => e.name.text) : [])];
-};
+}
 
-const functionLikeNode = (n: Node): n is ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction |
-    ts.MethodDeclaration | ts.ConstructorDeclaration =>
-  ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n) || ts.isMethodDeclaration(n) ||
-  ts.isConstructorDeclaration(n);
+function functionLikeNode(n: Node): n is ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction |
+    ts.MethodDeclaration | ts.ConstructorDeclaration {
+  return ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n) || ts.isMethodDeclaration(n) ||
+    ts.isConstructorDeclaration(n);
+}
 
 export function initializedBefore(this: Gate, at: Node, targets: [PatternAst, Expr | null][]): Modifies<{ values: "any"; spines: "grow" }, void> {
   const gate: Gate = this;
@@ -570,7 +574,7 @@ export function assignedSteps(this: Gate, left: ts.ArrayLiteralExpression):
   });
 }
 
-export function pattern(this: Gate, node: ts.BindingName, names: Set<string>, fresh: boolean = false): Modifies<{ values: "any"; spines: "grow" }, PatternAst> {
+export function pattern(this: Gate, node: ts.BindingName, names: Set<string>, fresh: boolean = false): PatternAst {
   const gate: Gate = this;
   if (ts.isIdentifier(node)) {
     if (node.text === "undefined")
@@ -588,9 +592,10 @@ export function pattern(this: Gate, node: ts.BindingName, names: Set<string>, fr
           after: [...(el.initializer ? [el.initializer] : []), ...this.patternDefaults(el.name)] }));
     const elems: PatternElemAst[] = [];
     let rest: Extract<PatternAst, { k: "array" }>["rest"] = null;
-    node.elements.forEach((el, index) => {
+    for (let index = 0; index < node.elements.length; index++) {
+      const el = node.elements[index];
       // A hole is an omitted expression, or a binding element without a name.
-      if (ts.isOmittedExpression(el) || !el.name) return;
+      if (!el || ts.isOmittedExpression(el) || !el.name) continue;
       if (el.dotDotDotToken)
         rest = { index, pos: gate.span(el), target: gate.pattern(el.name, names),
           slice: gate.slices.has(gate.span(node).join(":")) };
@@ -600,7 +605,7 @@ export function pattern(this: Gate, node: ts.BindingName, names: Set<string>, fr
           target: gate.pattern(el.name, names),
           default_: el.initializer ? gate.expr(el.initializer) : null,
         });
-    });
+    }
     return { k: "array", pos: gate.span(node), elems, rest };
   }
   // An object rest, last, copies the source's other own enumerable
@@ -612,21 +617,23 @@ export function pattern(this: Gate, node: ts.BindingName, names: Set<string>, fr
     if (!restName || !ts.isIdentifier(restName)) return gate.fail(last, "an object rest binds a name");
     rest = { pos: gate.span(last), target: gate.pattern(restName, names) };
   }
-  const props: PatternPropAst[] = node.elements.filter((el) => !el.dotDotDotToken).map((el) => {
+  const props: PatternPropAst[] = [];
+  for (const el of node.elements) {
+    if (el.dotDotDotToken) continue;
     if (!el.name) gate.fail(el, "a pattern element needs a name");
     const key = el.propertyName ?? el.name;
     if (!ts.isIdentifier(key))
       gate.fail(el, "computed or string pattern keys are outside the fragment");
-    return {
+    props.push({
       field: key.text,
       target: gate.pattern(el.name, names),
       default_: el.initializer ? gate.expr(el.initializer) : null,
-    };
-  });
+    });
+  }
   return { k: "object", pos: gate.span(node), props, rest };
 }
 
-export function block(this: Gate, node: Statement): Modifies<{ values: "any"; spines: "grow" }, Stmt[]> {
+export function block(this: Gate, node: Statement): Stmt[] {
   const gate: Gate = this;
   if (!ts.isBlock(node)) {
     if (ts.isVariableStatement(node))
@@ -644,7 +651,7 @@ export function block(this: Gate, node: Statement): Modifies<{ values: "any"; sp
  * live reference to it would be to that binding, forever uninitialized. A
  * function declaration of the list there is bound at the block's entry, as
  * one before it is (`functionPlacement`). */
-export function statements(this: Gate, list: readonly Statement[]): Modifies<{ values: "any"; spines: "grow" }, Stmt[]> {
+export function statements(this: Gate, list: readonly Statement[]): Stmt[] {
   const gate: Gate = this;
   const end = list.findIndex((s) => abrupt(s));
   const live = end < 0 ? list : list.slice(0, end + 1);
@@ -687,8 +694,16 @@ export function statements(this: Gate, list: readonly Statement[]): Modifies<{ v
   // one placed in the tail is never read, and never bound.
   const functions = gate.functionDeclarations(scope, live.length, placed);
   // An empty statement, `;`, does nothing; nor does a type declaration.
-  return live.flatMap((s, i) => [...(functions.get(i) ?? []),
-    ...(ts.isEmptyStatement(s) || typeStatement(s) || ts.isFunctionDeclaration(s) ? [] : gate.hoisting(s))]);
+  const out: Stmt[] = [];
+  for (let i = 0; i < live.length; i++) {
+    const s = live[i];
+    if (!s) continue;
+    const fns = functions.get(i);
+    if (fns) out.push(...fns);
+    if (!ts.isEmptyStatement(s) && !typeStatement(s) && !ts.isFunctionDeclaration(s))
+      out.push(...gate.hoisting(s));
+  }
+  return out;
 }
 
 /** Where each function declaration of a statement list is bound: before
@@ -758,7 +773,7 @@ export function functionPlacement(gate: Gate, live: readonly Statement[]): Modif
  * the declaration is evaluated; an overloaded or repeated one; and one
  * naming a parameter of the function whose body holds it, which it
  * replaces there. */
-export function functionDeclarations(this: Gate, scope: readonly Statement[], live: number, placed: Map<FunctionDeclaration, number>): Modifies<{ values: "any"; spines: "grow" }, Map<number, Stmt[]>> {
+export function functionDeclarations(this: Gate, scope: readonly Statement[], live: number, placed: Map<FunctionDeclaration, number>): Map<number, Stmt[]> {
   const gate: Gate = this;
   const declared = scope.filter((s): s is FunctionDeclaration => ts.isFunctionDeclaration(s));
   const bound = new Map<number, Stmt[]>();
@@ -889,7 +904,7 @@ export function markEarly(this: Gate, live: readonly Statement[], placed: Map<Fu
 /** A statement, preceded by the statements its lowering runs before it:
  * the collection of a spread of a program's iterable (`collect`), or the
  * steps of an array pattern over one (`protocolPattern`). */
-export function hoisting(this: Gate, s: Statement): Modifies<{ values: "any"; spines: "grow" }, Stmt[]> {
+export function hoisting(this: Gate, s: Statement): Stmt[] {
   const gate: Gate = this;
   const savedHoist = gate.hoist, savedHoisted = gate.hoisted;
   let site: { entry(): Modifies<{ values: "any"; spines: "grow" }, number>; span(): Modifies<{ values: "any"; spines: "grow" }, Span> } | null = null;
@@ -907,11 +922,13 @@ export function hoisting(this: Gate, s: Statement): Modifies<{ values: "any"; sp
     if (list && list.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let) &&
         list.declarations.length > 1 && list.declarations.some((d) => !ts.isIdentifier(d.name))) {
       const parts: Stmt[] = [];
-      list.declarations.forEach((d, i) => {
+      for (let i = 0; i < list.declarations.length; i++) {
+        const d = list.declarations[i];
+        if (!d) continue;
         gate.hoisted = [];
         const part = gate.declarator(list, d, s, i === 0 ? gate.span(s) : gate.span(d));
         parts.push(...gate.hoisted, ...part);
-      });
+      }
       return parts;
     }
     const stmts = (ts.isVariableStatement(s) ? gate.letPattern(s) : null) ?? [gate.stmt(s)];
@@ -929,7 +946,7 @@ export function hoisting(this: Gate, s: Statement): Modifies<{ values: "any"; sp
  * JavaScript reads and defaults the pattern's positions, then initializes
  * the bindings, in the same order either way. Each cell is claimed at its
  * name, as the value it starts with is. Null for any other statement. */
-export function letPattern(this: Gate, s: ts.VariableStatement): Modifies<{ values: "any"; spines: "grow" }, Stmt[] | null> {
+export function letPattern(this: Gate, s: ts.VariableStatement): Stmt[] | null {
   const gate: Gate = this;
   const list = s.declarationList;
   const [d] = list.declarations;
@@ -942,7 +959,7 @@ export function letPattern(this: Gate, s: ts.VariableStatement): Modifies<{ valu
 /** The declarator `d` of a `let` list whose bindings are written, a
  * pattern, as `letPattern` lowers it, its destructuring at `pos`. Null over
  * a program's iterable. */
-export function letPatternOf(this: Gate, d: ts.VariableDeclaration, pos: Span): Modifies<{ values: "any"; spines: "grow" }, Stmt[] | null> {
+export function letPatternOf(this: Gate, d: ts.VariableDeclaration, pos: Span): Stmt[] | null {
   const gate: Gate = this;
   if (d.type)
     gate.fail(d, "an annotated `let` pattern whose bindings are assigned is outside the fragment: each binding's contract is the part of the annotation it reads, which the lowering does not state");
@@ -1039,7 +1056,7 @@ export function token(this: Gate, from: number, token: string, at: Node): Modifi
  * JavaScript copies it into each iteration: the two differ only for a
  * closure capturing it, where the loop is lowered with a binding per
  * iteration (`perIterationFor`). */
-export function forStmt(this: Gate, node: ts.ForStatement): Modifies<{ values: "any"; spines: "grow" }, Stmt> {
+export function forStmt(this: Gate, node: ts.ForStatement): Stmt {
   const gate: Gate = this;
   if (capturesLoopLet(node)) return gate.perIterationFor(node);
   const open = gate.token(node.getStart(gate.file) + "for".length, "(", node);
@@ -1087,7 +1104,7 @@ export function forStmt(this: Gate, node: ts.ForStatement): Modifies<{ values: "
  * source spells; the mentions of the head's names in `ē` read `x̄⁰`, and
  * those in `c`, `u` and `s` read `x̄`. The added statements' sites are the
  * free offsets of the head (`sites`). */
-export function perIterationFor(this: Gate, node: ts.ForStatement): Modifies<{ values: "any"; spines: "grow" }, Stmt> {
+export function perIterationFor(this: Gate, node: ts.ForStatement): Stmt {
   const gate: Gate = this;
   const init = node.initializer;
   if (!init || !ts.isVariableDeclarationList(init)) return gate.fail(node, "internal: a `for` head with a binding per iteration and no `let`");
@@ -1149,7 +1166,7 @@ export function perIterationFor(this: Gate, node: ts.ForStatement): Modifies<{ v
 /** `for (const k in o) body` is `for (const k of %ForIn%(o)) body`: the
  * keys the loop visits, a string each (`intrinsics.mts`), the call at the
  * declaration, the intrinsic read at `in`. */
-export function forInStmt(this: Gate, node: ts.ForInStatement): Modifies<{ values: "any"; spines: "grow" }, Stmt> {
+export function forInStmt(this: Gate, node: ts.ForInStatement): Stmt {
   const gate: Gate = this;
   const list = node.initializer;
   if (!ts.isVariableDeclarationList(list) || list.declarations.length !== 1 ||
@@ -1204,7 +1221,7 @@ export function forInStmt(this: Gate, node: ts.ForInStatement): Modifies<{ value
  * reads its element in place, and a program's iterator may keep what it
  * yields), at the entry `pos`, its read of the element at `at`. */
 export function forOfPattern(this: Gate, d: ts.VariableDeclaration, name: ts.BindingPattern, element: string,
-    pos: Span, at: Span): Modifies<{ values: "any"; spines: "grow" }, Stmt> {
+    pos: Span, at: Span): Stmt {
   const gate: Gate = this;
   const target = gate.pattern(name, new Set(), false);
   gate.initializedBefore(d, [[target, null]]);
@@ -1239,7 +1256,7 @@ export function forOfPattern(this: Gate, d: ts.VariableDeclaration, name: ts.Bin
  * TypeError IteratorClose throws otherwise being then impossible. Each part
  * has a claim site of its own: a token of the header or a run of them. */
 export function protocolForOf(this: Gate, node: ts.ForOfStatement, list: ts.VariableDeclarationList,
-    name: ts.BindingName, method: boolean): Modifies<{ values: "any"; spines: "grow" }, Stmt> {
+    name: ts.BindingName, method: boolean): Stmt {
   const gate: Gate = this;
   const s = node.getStart(gate.file);
   const p = gate.token(s + "for".length, "(", node);
@@ -1402,7 +1419,7 @@ export function protocolStep(this: Gate, next: string, result: string, leave: ()
  * at the keyword, the one to the switch's end at the clauses' `{`. The clauses
  * share one scope in JavaScript, so a name one declares directly must not
  * be read in another clause or in a label. */
-export function switchStmt(this: Gate, node: ts.SwitchStatement): Modifies<{ values: "any"; spines: "grow" }, Stmt> {
+export function switchStmt(this: Gate, node: ts.SwitchStatement): Stmt {
   const gate: Gate = this;
   const clauses = node.caseBlock.clauses;
   for (const c of clauses) {
@@ -1506,7 +1523,7 @@ export function switchStmt(this: Gate, node: ts.SwitchStatement): Modifies<{ val
  * `unknown`, the only annotation admitted: anything may be thrown. The
  * finalizer runs on every way out of the body and the handler, which the
  * lowering states by running it on each (`SourceElaboration.body`). */
-export function tryStmt(this: Gate, node: ts.TryStatement): Modifies<{ values: "any"; spines: "grow" }, Stmt> {
+export function tryStmt(this: Gate, node: ts.TryStatement): Stmt {
   const gate: Gate = this;
   const handler = node.catchClause;
   let param: { name: string; namePos: Span } | null = null;
@@ -1539,7 +1556,7 @@ export function abrupt(s: Statement): Modifies<{ values: "any"; spines: "grow" }
       (abrupt(s.tryBlock) && (!s.catchClause || abrupt(s.catchClause.block)))));
 }
 
-export function stmt(this: Gate, node: Statement): Modifies<{ values: "any"; spines: "grow" }, Stmt> {
+export function stmt(this: Gate, node: Statement): Stmt {
   const gate: Gate = this;
   // `assert(v, m);` of `node:assert/strict`, which the declaration graph
   // found to be the reviewed one, with no message or a literal one: the
@@ -1653,7 +1670,7 @@ export function stmt(this: Gate, node: Statement): Modifies<{ values: "any"; spi
  * and `%hᵢ` no source spells; the added statements' entries and claims are
  * the statement's free offsets (`sites`), the read of each property claimed
  * at its target's span. */
-export function objectAssignment(this: Gate, node: ts.ExpressionStatement, assignment: ts.BinaryExpression): Modifies<{ values: "any"; spines: "grow" }, Stmt> {
+export function objectAssignment(this: Gate, node: ts.ExpressionStatement, assignment: ts.BinaryExpression): Stmt {
   const gate: Gate = this;
   const site = gate.sites(node);
   const entry = (): Span => {
@@ -1725,7 +1742,7 @@ export function objectAssignment(this: Gate, node: ts.ExpressionStatement, assig
 
 /** A `let` or `const` declaration list, the statement `at` spans: a
  * variable statement, or a `for` loop's initializer. */
-export function declarations(this: Gate, list: ts.VariableDeclarationList, at: Node): Modifies<{ values: "any"; spines: "grow" }, Stmt> {
+export function declarations(this: Gate, list: ts.VariableDeclarationList, at: Node): Stmt {
   const gate: Gate = this;
   gate.lexicalList(list, at);
   if (list.declarations.length > 1 && list.declarations.some((d) => !ts.isIdentifier(d.name)))
@@ -1735,7 +1752,7 @@ export function declarations(this: Gate, list: ts.VariableDeclarationList, at: N
 
 /** The declarator `d` of the list `list`, the statement `at` holds it, as
  * a declaration of its own at `pos`: a pattern's, or a binding's. */
-export function declarator(this: Gate, list: ts.VariableDeclarationList, d: ts.VariableDeclaration, at: Statement, pos: Span): Modifies<{ values: "any"; spines: "grow" }, Stmt[]> {
+export function declarator(this: Gate, list: ts.VariableDeclarationList, d: ts.VariableDeclaration, at: Statement, pos: Span): Stmt[] {
   const gate: Gate = this;
   if (ts.isIdentifier(d.name)) return [gate.declarationsOf(list, [d], at, pos)];
   const mutable = gate.mutableList(list, at);
@@ -1769,7 +1786,7 @@ export function mutableList(this: Gate, list: ts.VariableDeclarationList, at: No
 
 /** The declarators `ds` of `list`, the statement `at` holds them, as one
  * declaration at `pos`. */
-export function declarationsOf(this: Gate, list: ts.VariableDeclarationList, ds: readonly ts.VariableDeclaration[], at: Node, pos: Span): Modifies<{ values: "any"; spines: "grow" }, Stmt> {
+export function declarationsOf(this: Gate, list: ts.VariableDeclarationList, ds: readonly ts.VariableDeclaration[], at: Node, pos: Span): Stmt {
   const gate: Gate = this;
   const mutable = gate.mutableList(list, at);
   const kindWord = mutable ? "let" : "const";
@@ -1778,7 +1795,8 @@ export function declarationsOf(this: Gate, list: ts.VariableDeclarationList, ds:
   // A declaration list binds its declarators left to right, each
   // initializer seeing the earlier bindings, under the statement's one
   // entry. Each declarator is gated on its own terms.
-  const bindings: BindingAst[] = ds.map((d) => {
+  const bindings: BindingAst[] = [];
+  for (const d of ds) {
     if (d.name.kind !== ts.SyntaxKind.Identifier)
       gate.fail(d, "destructuring is outside the fragment");
     if (d.name.text === "undefined")
@@ -1792,13 +1810,14 @@ export function declarationsOf(this: Gate, list: ts.VariableDeclarationList, ds:
     if (!d.initializer) {
       if (!mutable || !d.type)
         gate.fail(d, `a \`${kindWord}\` needs an initializer`);
-      return {
+      bindings.push({
         name: gate.local(d.name),
         namePos: gate.span(d.name),
         annot: gate.optionalTypeOf(d.type, d),
         init: { k: "lit", pos: gate.span(d), lit: { a: "undefined" } },
         early: gate.earlyDecls.has(d),
-      };
+      });
+      continue;
     }
     // For `let`, the storage contract is what every later assignment is
     // checked against. Written, it is the annotation; unwritten, the walk
@@ -1830,15 +1849,15 @@ export function declarationsOf(this: Gate, list: ts.VariableDeclarationList, ds:
     if (read)
       gate.fail(read, `a binding read in its own initializer is outside the fragment: ${self} is bound after its initializer runs`);
     const early = gate.earlyDecls.has(d);
-    return {
+    bindings.push({
       name: gate.local(d.name),
       namePos: gate.span(d.name),
       annot: d.type && !(!mutable && showsNativeObject(d.initializer)) ? gate.typeOf(d.type)
         : early && list.flags & ts.NodeFlags.Let ? literalDeclaredType(d.initializer, gate.span(d.initializer)) : null,
       init: gate.expr(d.initializer),
       early,
-    };
-  });
+    });
+  }
   if (mutable) return { k: "let", pos, bindings };
   return { k: "const", pos, bindings };
 }
@@ -1934,7 +1953,7 @@ function writesName(gate: Gate, scope: Node, names: Set<string>): Modifies<{ val
  * leaves where the loop has one (`continueBlock`), so that the `continue`
  * goes to what follows the body: the test of a `do...while`, the update of a
  * `for`, the next step of a `for...of`. */
-export function loopBody(this: Gate, loop: Loop): Modifies<{ values: "any"; spines: "grow" }, Stmt[]> {
+export function loopBody(this: Gate, loop: Loop): Stmt[] {
   const gate: Gate = this;
   const body = gate.block(loop.statement);
   return continueBlock(loop)
@@ -1944,7 +1963,7 @@ export function loopBody(this: Gate, loop: Loop): Modifies<{ values: "any"; spin
 
 /** Loops, branches, blocks, labeled statements, `switch`, `try` and
  * `throw`. */
-export function controlStmt(this: Gate, node: Statement): Modifies<{ values: "any"; spines: "grow" }, Stmt> {
+export function controlStmt(this: Gate, node: Statement): Stmt {
   const gate: Gate = this;
   if (ts.isWhileStatement(node))
     return {
@@ -2116,6 +2135,54 @@ export function overloadedDecl(this: Gate, node: FunctionDeclaration, overloads:
   return out;
 }
 
+function lowerFunctionParam(
+  gate: Gate,
+  owner: FunctionDeclaration | ArrowFunction | FunctionExpression,
+  p: ts.ParameterDeclaration,
+  i: number,
+  firstOpt: number,
+  lastParam: number,
+  parameterTypes: readonly TypeTerm[],
+  names: Set<string>,
+  bindings: Stmt[],
+  bound: Map<string, [PatternAst, Expr | null]>,
+): FunctionParamAst {
+  const pName = p.name;
+  if (ts.isIdentifier(pName) && pName.text === "undefined")
+    gate.fail(p, "shadowing undefined is outside the fragment");
+  if (!p.questionToken && !p.initializer && !p.dotDotDotToken && i > firstOpt)
+    gate.fail(p, "a required parameter cannot follow an optional one");
+  if (p.dotDotDotToken) {
+    if (p.questionToken) gate.fail(p, "a rest parameter is not optional");
+    if (i !== lastParam)
+      gate.fail(p, "a rest parameter must be the last one");
+    if (!ts.isIdentifier(pName))
+      gate.fail(p, "a rest parameter pattern is outside the fragment");
+  }
+  if (ts.isIdentifier(pName) && !p.initializer) {
+    names.add(pName.text);
+    const type = parameterTypes[i] ?? gate.fail(p, "missing parameter contract");
+    return p.dotDotDotToken
+      ? { name: gate.local(pName), pos: gate.span(pName), type, rest: true }
+      : { name: gate.local(pName), pos: gate.span(pName), type };
+  }
+  const hidden = parameterName(i);
+  const at = gate.span(pName);
+  const target = gate.pattern(pName, names);
+  const default_ = p.initializer ? gate.expr(p.initializer) : null;
+  bound.set(hidden, [target, default_]);
+  // A written parameter is a cell at its annotation, or at the type its
+  // literal default states (`literalDefaultName`).
+  bindings.push(...gate.parameterBinding(p, owner, gate.span(p), target, default_, hidden,
+    ts.isIdentifier(pName) && (p.type || literalDefaultName(p)) ? gate.typeOf(p.type, p) : null));
+  return {
+    name: hidden,
+    pos: at,
+    // A caller may pass `undefined` where there is a default.
+    type: parameterTypes[i] ?? gate.fail(p, "missing parameter contract"),
+  };
+}
+
 export function functionDecl(this: Gate, node: FunctionDeclaration, signature: FunctionDeclaration = node): FunctionAst {
   const gate: Gate = this;
   if (!node.name) gate.fail(node, "anonymous function");
@@ -2172,9 +2239,11 @@ export function functionDecl(this: Gate, node: FunctionDeclaration, signature: F
       const guard = gate.guardOf(signature);
       const written = gate.statedResult(signature.type, signature);
       const retType = guard ? guardResult(guard) : gate.typeOf(written.result, signature);
-      const parameterTypes: TypeTerm[] = signature.parameters.map((p): TypeTerm => p.dotDotDotToken ? gate.moduleRestType(p, signature)
-        : p.questionToken || p.initializer ? gate.optionalTypeOf(p.type, p)
-        : gate.typeOf(p.type, p));
+      const parameterTypes: TypeTerm[] = [];
+      for (const p of signature.parameters)
+        parameterTypes.push(p.dotDotDotToken ? gate.moduleRestType(p, signature)
+          : p.questionToken || p.initializer ? gate.optionalTypeOf(p.type, p)
+          : gate.typeOf(p.type, p));
       return { retType, guard, stated: written.stated, parameterTypes };
     });
     gate.guardBody = guard !== null;
@@ -2188,48 +2257,14 @@ export function functionDecl(this: Gate, node: FunctionDeclaration, signature: F
     const bindings: Stmt[] = [];
     // Each hidden name's pattern and default, as the source writes them.
     const bound = new Map<string, [PatternAst, Expr | null]>();
-    const params = node.parameters.map((p, i): FunctionParamAst => {
-      if (ts.isIdentifier(p.name) && p.name.text === "undefined")
-        gate.fail(p, "shadowing undefined is outside the fragment");
-      if (
-        !p.questionToken &&
-        !p.initializer &&
-        !p.dotDotDotToken &&
-        node.parameters.indexOf(p) > firstOptional(node.parameters)
-      )
-        gate.fail(p, "a required parameter cannot follow an optional one");
-      if (p.dotDotDotToken) {
-        if (p.questionToken) gate.fail(p, "a rest parameter is not optional");
-        if (p !== node.parameters[node.parameters.length - 1])
-          gate.fail(p, "a rest parameter must be the last one");
-        if (!ts.isIdentifier(p.name))
-          gate.fail(p, "a rest parameter pattern is outside the fragment");
-      }
-      if (ts.isIdentifier(p.name) && !p.initializer) {
-        names.add(p.name.text);
-        return {
-          name: gate.local(p.name),
-          pos: gate.span(p.name),
-          type: parameterTypes[i] ?? gate.fail(p, "missing parameter contract"),
-          ...(p.dotDotDotToken ? { rest: true as const } : {}),
-        };
-      }
-      const hidden = parameterName(i);
-      const at = gate.span(p.name);
-      const target = gate.pattern(p.name, names);
-      const default_ = p.initializer ? gate.expr(p.initializer) : null;
-      bound.set(hidden, [target, default_]);
-      // A written parameter is a cell at its annotation, or at the type its
-      // literal default states (`literalDefaultName`).
-      bindings.push(...gate.parameterBinding(p, node, gate.span(p), target, default_, hidden,
-        ts.isIdentifier(p.name) && (p.type || literalDefaultName(p)) ? gate.typeOf(p.type, p) : null));
-      return {
-        name: hidden,
-        pos: at,
-        // A caller may pass `undefined` where there is a default.
-        type: parameterTypes[i] ?? gate.fail(p, "missing parameter contract"),
-      };
-    });
+    const params: FunctionParamAst[] = [];
+    const firstOpt = firstOptional(node.parameters);
+    const lastParam = node.parameters.length - 1;
+    for (let i = 0; i < node.parameters.length; i++) {
+      const p = node.parameters[i];
+      if (!p) continue;
+      params.push(lowerFunctionParam(gate, node, p, i, firstOpt, lastParam, parameterTypes, names, bindings, bound));
+    }
     gate.initializedBefore(node, params.map((p): [PatternAst, Expr | null] =>
       bound.get(p.name) ?? [{ k: "name", name: p.name, pos: p.pos }, null]));
     // The precondition (`@requires`), at the call's positions: the
@@ -2388,13 +2423,14 @@ export function functionConstDecl(
         const retType = guard
           ? guardResult(guard)
           : gate.typeOf(written.result, fn);
-        const parameterTypes: TypeTerm[] = fn.parameters.map((p): TypeTerm =>
-          p.dotDotDotToken
+        const parameterTypes: TypeTerm[] = [];
+        for (const p of fn.parameters) {
+          parameterTypes.push(p.dotDotDotToken
             ? gate.moduleRestType(p, fn)
             : p.questionToken || p.initializer
               ? gate.optionalTypeOf(p.type, p)
-              : gate.typeOf(p.type, p),
-        );
+              : gate.typeOf(p.type, p));
+        }
         return { retType, guard, stated: written.stated, parameterTypes };
       },
     );
@@ -2402,57 +2438,14 @@ export function functionConstDecl(
     const names = new Set<string>();
     const bindings: Stmt[] = [];
     const bound = new Map<string, [PatternAst, Expr | null]>();
-    const params = fn.parameters.map((p, i): FunctionParamAst => {
-      if (ts.isIdentifier(p.name) && p.name.text === "undefined")
-        gate.fail(p, "shadowing undefined is outside the fragment");
-      if (
-        !p.questionToken &&
-        !p.initializer &&
-        !p.dotDotDotToken &&
-        fn.parameters.indexOf(p) > firstOptional(fn.parameters)
-      )
-        gate.fail(p, "a required parameter cannot follow an optional one");
-      if (p.dotDotDotToken) {
-        if (p.questionToken) gate.fail(p, "a rest parameter is not optional");
-        if (p !== fn.parameters[fn.parameters.length - 1])
-          gate.fail(p, "a rest parameter must be the last one");
-        if (!ts.isIdentifier(p.name))
-          gate.fail(p, "a rest parameter pattern is outside the fragment");
-      }
-      if (ts.isIdentifier(p.name) && !p.initializer) {
-        names.add(p.name.text);
-        return {
-          name: gate.local(p.name),
-          pos: gate.span(p.name),
-          type:
-            parameterTypes[i] ?? gate.fail(p, "missing parameter contract"),
-          ...(p.dotDotDotToken ? { rest: true as const } : {}),
-        };
-      }
-      const hidden = parameterName(i);
-      const at = gate.span(p.name);
-      const target = gate.pattern(p.name, names);
-      const default_ = p.initializer ? gate.expr(p.initializer) : null;
-      bound.set(hidden, [target, default_]);
-      bindings.push(
-        ...gate.parameterBinding(
-          p,
-          fn,
-          gate.span(p),
-          target,
-          default_,
-          hidden,
-          ts.isIdentifier(p.name) && (p.type || literalDefaultName(p))
-            ? gate.typeOf(p.type, p)
-            : null,
-        ),
-      );
-      return {
-        name: hidden,
-        pos: at,
-        type: parameterTypes[i] ?? gate.fail(p, "missing parameter contract"),
-      };
-    });
+    const params: FunctionParamAst[] = [];
+    const firstOpt = firstOptional(fn.parameters);
+    const lastParam = fn.parameters.length - 1;
+    for (let i = 0; i < fn.parameters.length; i++) {
+      const p = fn.parameters[i];
+      if (!p) continue;
+      params.push(lowerFunctionParam(gate, fn, p, i, firstOpt, lastParam, parameterTypes, names, bindings, bound));
+    }
     gate.initializedBefore(
       fn,
       params.map((p): [PatternAst, Expr | null] =>
@@ -2582,7 +2575,7 @@ function callPosition(f: ts.FunctionLikeDeclaration, p: ts.ParameterDeclaration)
  * the loop's head named as the fragment names it, its paths read through the
  * binding's written annotation, else the type TypeScript gives its
  * declaration (`loopBindings`). Null where the loop states none. */
-function loopInvariant(gate: Gate, loop: ts.Statement): Modifies<{ values: "any"; spines: "grow" }, LoopInvariant | null> {
+function loopInvariant(gate: Gate, loop: ts.Statement): LoopInvariant | null {
   const clauses = loopInvariantTags(gate.file, loop);
   if (clauses.length === 0) return null;
   const namesSet = new Set<string>();
@@ -2808,7 +2801,11 @@ function fieldType(gate: Gate, t: TypeTerm, f: string, depth: number = 0, option
       return field !== undefined && (optional || !field.optional) ? field.type : null;
     }
     if (t.k === "intersection") {
-      const found = t.parts.flatMap(p => { const r = fieldType(gate, p, f, depth + 1, optional); return r === null ? [] : [r]; });
+      const found: TypeTerm[] = [];
+      for (const p of t.parts) {
+        const r = fieldType(gate, p, f, depth + 1, optional);
+        if (r !== null) found.push(r);
+      }
       return found.length === 1 ? found[0] ?? null : null;
     }
     if (t.k === "reference") {

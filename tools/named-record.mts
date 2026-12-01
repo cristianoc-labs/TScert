@@ -9,7 +9,7 @@ import type { Ast, ModuleAst } from "./fragment.mts";
 import type { Span } from "./span.mts";
 import { astHolds, documentHolds, moduleHolds } from "./fragment-parts.mts";
 import { effectText } from "./type-graph.mts";
-import { DEFERRED_MODULE, deferredOf, expandMapped, mapTypeParts, substitute, type AliasHook, type MappedTransform, type RecordHook } from "./type-term.mts";
+import { DEFERRED_MODULE, deferredOf, expandMapped, substitute, type AliasHook, type MappedTransform, type RecordHook } from "./type-term.mts";
 import { elaborateRequires, indexFactPositions, type ClauseParameter, type PathType } from "./bound-annotations.mts";
 import { namesView } from "./library-types.mts";
 
@@ -31,9 +31,17 @@ export const definitionKey = (id: DeclarationIdentity): Modifies<{}, string> =>
 // Classification preserves the definition being inspected; definition lookup
 // can settle and cache definitions under its separate growth contract.
 export type NamedRecords = {
-  definition(id: DeclarationIdentity, fail: Fail): Modifies<{ values: "any"; spines: "grow" }, TypeDefinition | undefined>;
-  record(id: DeclarationIdentity): Modifies<{}, boolean>;
-  transform?(id: string): Modifies<{ values: "any"; spines: "grow" }, MappedTransform | undefined>;
+  readonly definition: (id: DeclarationIdentity, fail: Fail) => Modifies<{ values: "any"; spines: "grow" }, TypeDefinition | undefined>;
+  readonly record: (id: DeclarationIdentity) => Modifies<{}, boolean>;
+  readonly transform?: (id: string) => MappedTransform | undefined;
+};
+
+/** The wider record lookup for settling deferred mapped types, whose
+ * transforms may invoke unrestricted declaration readers. */
+export type SettleRecords = {
+  readonly definition: (id: DeclarationIdentity, fail: Fail) => TypeDefinition | undefined;
+  readonly record: (id: DeclarationIdentity) => boolean;
+  readonly transform?: (id: string) => MappedTransform | undefined;
 };
 
 const PREFIX = "a mapped type's value names its key, over a named type";
@@ -133,15 +141,16 @@ const keyText = (name: PropertyKey): Modifies<{ values: "any"; spines: "grow" },
  * of a record literal), its definition's equation at the reference's
  * arguments for any other definition that has one, an alias of a named
  * type included, which the caller follows in turn; refused otherwise. */
-export function aliasMeaning(reference: Reference, records: NamedRecords, fail: Fail): Modifies<{ values: "any"; spines: "grow" }, TypeTerm | "record"> {
+export function aliasMeaning(reference: Reference, records: SettleRecords, fail: Fail): TypeTerm | "record" {
   const target = reference.reference.target;
   const name = `${target.module}#${target.name}`;
   const definition = records.definition(target, fail) ?? fail(`a type with no definition the reader holds: ${name}`);
   if (definition.parameters.length !== reference.args.length)
     return fail(`a type applied at ${reference.args.length} of its ${definition.parameters.length} parameters: ${name}`);
-  if (!definition.expression) return fail(`a type with no equation the reader holds: ${name}`);
-  if (records.record(target) && definition.expression.k === "object") return "record";
-  return substitute(definition.expression, reference.args);
+  const expression = definition.expression;
+  if (!expression) return fail(`a type with no equation the reader holds: ${name}`);
+  if (records.record(target) && expression.k === "object") return "record";
+  return substitute(expression, reference.args);
 }
 
 /** The outer record shape `reference` names: the record its definition's
@@ -151,7 +160,7 @@ export function aliasMeaning(reference: Reference, records: NamedRecords, fail: 
  * included. A shape reaching itself, a definition that is no record, call
  * or construct signatures, a prototype or a host's members, and an inherited
  * member or index redeclared at another type are refused. */
-export function recordShape(reference: Reference, records: NamedRecords, fail: Fail): Modifies<{ values: "any"; spines: "grow" }, ObjectTerm> {
+export function recordShape(reference: Reference, records: SettleRecords, fail: Fail): ObjectTerm {
   const named = (ref: Reference, path: readonly string[]): ObjectTerm => {
     const target = ref.reference.target;
     const key = definitionKey(target);
@@ -163,9 +172,10 @@ export function recordShape(reference: Reference, records: NamedRecords, fail: F
     if (definition.parameters.length !== ref.args.length) return fail(`${PREFIX} applied at ${ref.args.length} of its ${definition.parameters.length} parameters: ${name}`);
     if (!definition.expression) return fail(`${PREFIX} with no equation the reader holds: ${name}`);
     const inner = [...path, key];
-    const own = outer(substitute(definition.expression, ref.args), inner, name);
-    return definition.bases.reduce<ObjectTerm>((shape, base) =>
-      inherit(shape, outer(substitute(base, ref.args), inner, name), name), own);
+    let shape = outer(substitute(definition.expression, ref.args), inner, name);
+    for (const base of definition.bases)
+      shape = inherit(shape, outer(substitute(base, ref.args), inner, name), name);
+    return shape;
   };
   const outer = (term: TypeTerm, path: readonly string[], name: string): ObjectTerm => {
     if (term.k === "reference") {
@@ -207,19 +217,19 @@ export function recordShape(reference: Reference, records: NamedRecords, fail: F
  * shape is read from it, so a definition whose settling needs its own shape
  * is refused. The refusal callback throws with the source location. */
 export function settleDocument(document: { definitions: TypeDefinition[]; values: ValueRoot[]; applications: WrittenApplication[] },
-    record: (id: DeclarationIdentity) => Modifies<{}, boolean>,
+    record: (id: DeclarationIdentity) => boolean,
     refused: (where: string, error: unknown) => never,
-    transform?: (id: string) => Modifies<{ values: "any"; spines: "grow" }, MappedTransform | undefined>): Modifies<{ values: "any"; spines: "grow" }, { definitions: TypeDefinition[]; values: ValueRoot[]; applications: WrittenApplication[] }> {
+    transform?: (id: string) => MappedTransform | undefined): { definitions: TypeDefinition[]; values: ValueRoot[]; applications: WrittenApplication[] } {
   const byKey = new Map(document.definitions.map(d => [definitionKey(d.declaration), d] as const));
   const settled = new Map<string, TypeDefinition>();
   const settling = new Set<string>();
-  const definition = (id: DeclarationIdentity, fail: Fail): Modifies<{ values: "any"; spines: "grow" }, TypeDefinition | undefined> => {
+  const definition = (id: DeclarationIdentity, fail: Fail): TypeDefinition | undefined => {
     const key = definitionKey(id);
     if (settling.has(key)) return fail(`${PREFIX} whose shape is read while its own definition is settled: ${id.module}#${id.name}`);
     const found = byKey.get(key);
     return found && settle(found);
   };
-  const records: NamedRecords = transform ? { record, transform, definition } : { record, definition };
+  const records: SettleRecords = transform ? { record, transform, definition } : { record, definition };
   const term = (t: TypeTerm, where: string): TypeTerm => settleTerm(t, records, where, refused);
   const settle = (d: TypeDefinition): TypeDefinition => {
     const key = definitionKey(d.declaration);
@@ -227,7 +237,9 @@ export function settleDocument(document: { definitions: TypeDefinition[]; values
     if (done) return done;
     settling.add(key);
     const where = `${d.declaration.module}#${d.declaration.name}`;
-    const result = { ...d, bases: d.bases.map(b => term(b, where)), expression: d.expression && term(d.expression, where) };
+    const bases: TypeTerm[] = [];
+    for (const b of d.bases) bases.push(term(b, where));
+    const result = { ...d, bases, expression: d.expression && term(d.expression, where) };
     settling.delete(key);
     settled.set(key, result);
     return result;
@@ -260,14 +272,66 @@ export function settleDocument(document: { definitions: TypeDefinition[]; values
   return { definitions, values, applications };
 }
 
+function mapParts(term: TypeTerm, go: (part: TypeTerm) => TypeTerm): TypeTerm {
+  type FunctionTerm = Extract<TypeTerm, { k: "function" }>;
+  const mapList = (list: readonly TypeTerm[]): TypeTerm[] => {
+    const out: TypeTerm[] = [];
+    for (const item of list) out.push(go(item));
+    return out;
+  };
+  const fn = (f: FunctionTerm): FunctionTerm => ({ ...f, receiver: f.receiver && go(f.receiver),
+    params: mapList(f.params), rest: f.rest && go(f.rest), result: go(f.result) });
+  const ctor = (c: Extract<TypeTerm, { k: "constructor" }>): Extract<TypeTerm, { k: "constructor" }> => {
+    const rawStatics = c.statics;
+    let statics: Extract<TypeTerm, { k: "constructor" }>["statics"];
+    if (rawStatics) {
+      const out: NonNullable<Extract<TypeTerm, { k: "constructor" }>["statics"]> = [];
+      for (const s of rawStatics) out.push({ ...s, type: go(s.type) });
+      statics = out;
+    }
+    return { ...c, params: mapList(c.params), rest: c.rest && go(c.rest), result: go(c.result),
+      ...(statics ? { statics } : {}) };
+  };
+  switch (term.k) {
+    case "atom": case "literal": case "unique": case "self": case "binder": case "callable": case "parameter": return term;
+    case "union": case "intersection": return { ...term, parts: mapList(term.parts) };
+    case "array": return { ...term, element: go(term.element) };
+    case "tuple": return { ...term, required: mapList(term.required), optional: mapList(term.optional),
+      rest: term.rest && go(term.rest) };
+    case "object": {
+      const fields: ObjectTerm["fields"] = [];
+      for (const f of term.fields) fields.push({ ...f, type: go(f.type) });
+      const calls: FunctionTerm[] = [];
+      for (const c of term.calls) calls.push(fn(c));
+      return { ...term, fields,
+        stringIndex: term.stringIndex && { ...term.stringIndex, value: go(term.stringIndex.value) },
+        ...(term.numberIndex ? { numberIndex: { ...term.numberIndex, value: go(term.numberIndex.value) } } : {}),
+        ...(term.symbolIndex ? { symbolIndex: { ...term.symbolIndex, value: go(term.symbolIndex.value) } } : {}),
+        ...(term.prototype ? { prototype: go(term.prototype) } : {}),
+        calls };
+    }
+    case "function": return fn(term);
+    case "constructor": return ctor(term);
+    case "pack": return { ...term, of: go(term.of) };
+    case "scheme": {
+      const binders: Extract<TypeTerm, { k: "scheme" }>["binders"] = [];
+      for (const b of term.binders) binders.push({ ...b, bound: b.bound && go(b.bound), default: b.default && go(b.default) });
+      const signatures: Extract<TypeTerm, { k: "scheme" }>["signatures"] = [];
+      for (const f of term.signatures) signatures.push(f.k === "function" ? fn(f) : ctor(f));
+      return { ...term, binders, signatures };
+    }
+    case "reference": return { ...term, args: mapList(term.args) };
+  }
+}
+
 /** `term` with each deferred mapped type replaced by its expansion: its
  * named type's outer record shape (`recordShape`) at the mapping's
  * modifiers. */
-export function settleTerm(term: TypeTerm, records: NamedRecords, where: string,
-    refused: (where: string, error: unknown) => never): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+export function settleTerm(term: TypeTerm, records: SettleRecords, where: string,
+    refused: (where: string, error: unknown) => never): TypeTerm {
   const go = (t: TypeTerm, depth: number = 0): TypeTerm => {
     const deferred = deferredOf(t);
-    if (!deferred) return mapTypeParts(t, part => go(part, depth));
+    if (!deferred) return mapParts(t, part => go(part, depth));
     if (depth > 32) return refused(where, Error("deferred mapped type settling exceeded depth limit of 32"));
     const object = go(deferred.identity.object, depth + 1);
     const key = go(deferred.key, depth + 1);

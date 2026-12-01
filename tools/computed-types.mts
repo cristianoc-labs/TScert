@@ -19,7 +19,7 @@ import { passToolFailure } from "./thrown.mts";
 
 /** A reader of type syntax: it may read the checker and grow the stores it
  * reaches, as the type reader does, and changes no other value. */
-export type TypeReader = (node: TypeNode) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm>;
+export type TypeReader = (node: TypeNode) => TypeTerm;
 
 /** What the evaluator reads with: the project's checker, and the reader of a
  * declaration's own annotation, in that declaration's scope, with the binders
@@ -27,35 +27,35 @@ export type TypeReader = (node: TypeNode) => Modifies<{ values: "any"; spines: "
  * an import of it is read. */
 export type ComputedContext = {
   checker: Checker;
-  annotation(node: TypeNode, at: Node, binders: string[]): TypeTerm;
+  annotation: (node: TypeNode, at: Node, binders: string[]) => TypeTerm;
   /** A type alias's equation read as the declaration's own body, as the
    * declaration graph reads it: a method of its type literal takes the
    * declaration as its receiver (`self`). */
-  body(alias: TypeAliasDeclaration): TypeTerm;
+  body: (alias: TypeAliasDeclaration) => TypeTerm;
   /** An optional method of an interface, read where it is declared: its
    * signatures, each received by the declaration (`self`). */
-  method(node: ts.MethodSignatureDeclaration): TypeTerm;
+  method: (node: ts.MethodSignatureDeclaration) => TypeTerm;
   /** The type of the value `declarations` bind, read as an imported one's
    * is, with its binders (a generic value has some). */
-  value(declarations: readonly Node[], what: string): { typeParams: readonly unknown[]; type: TypeTerm };
+  value: (declarations: readonly Node[], what: string) => { typeParams: readonly unknown[]; type: TypeTerm };
   /** The type alias a reference names, as TypeScript resolves it, if it
    * names one. */
   alias: (reference: TypeReferenceNode) => TypeAliasDeclaration | null;
   /** The declaration named by the current projected reference. */
-  referenceAlias(reference: Extract<TypeTerm, { k: "reference" }>): TypeAliasDeclaration | null;
+  referenceAlias: (reference: Extract<TypeTerm, { k: "reference" }>) => TypeAliasDeclaration | null;
   /** The reader of type syntax inside `alias`'s declaration with its
    * parameters read as `args`, in the alias's own scope, a computed form
    * naming them evaluated by TypeScript at the application `use`. */
-  applied(alias: TypeAliasDeclaration, args: readonly TypeTerm[], use: Node): TypeReader;
+  applied: (alias: TypeAliasDeclaration, args: readonly TypeTerm[], use: Node) => TypeReader;
   /** A generic alias's equation at a reference's arguments, when it is an
    * array, a tuple or another alias's application; null otherwise. */
-  equation(reference: Extract<TypeTerm, { k: "reference" }>): TypeTerm | null;
+  equation: (reference: Extract<TypeTerm, { k: "reference" }>) => TypeTerm | null;
   /** Throws where `node` names a type declared in a block one of whose
    * captured binders a nearer declaration hides there (SOURCE-CONTRACTS.md,
    * "Block-scoped type declarations"): TypeScript's evaluation would read
    * it past that refusal; and where `node` reads the verifier's `SafeInt`,
    * which TypeScript's evaluation reads as `number`. */
-  captures(node: TypeNode): void;
+  captures: (node: TypeNode) => void;
   /** The identity of the symbol a `unique symbol` type names: the index of
    * the `unique symbol` constant or well-known symbol declaring it among the
    * listed symbols, as a computed key `[k]` naming it is read. Throws the
@@ -301,7 +301,11 @@ function parameterMembers(context: ComputedContext, alias: TypeAliasDeclaration,
 function unionMembers(context: ComputedContext, node: TypeNode, read: TypeReader,
     seen: Set<Node> = new Set<Node>(), params: ReadonlyMap<Node, Member> = new Map<Node, Member>()): Member[] {
   while (ts.isParenthesizedTypeNode(node)) node = node.type;
-  if (ts.isUnionTypeNode(node)) return node.types.flatMap(t => unionMembers(context, t, read, seen, params));
+  if (ts.isUnionTypeNode(node)) {
+    const out: Member[] = [];
+    for (const t of node.types) out.push(...unionMembers(context, t, read, seen, params));
+    return out;
+  }
   if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && !node.typeArguments?.length) {
     const declarations = (context.checker.getSymbolAtLocation(node.typeName)?.declarations ?? []).map(d => d.resolve());
     const standing = declarations.map(d => d && params.get(d)).find(m => m !== undefined);
@@ -342,7 +346,9 @@ function distributed(context: ComputedContext, node: TypeReferenceNode, alias: T
   if (isReferenceInferConditional(body) || (bareRef && context.conditionalTarget?.(bareRef))) {
     let checkTerm: TypeTerm;
     if (decided) {
-      const ms = unionMembers(context, decided.node, decided.read, new Set<Node>(), decided.params).map(m => m.read(m.node));
+      const ms: TypeTerm[] = [];
+      for (const m of unionMembers(context, decided.node, decided.read, new Set<Node>(), decided.params))
+        ms.push(m.read(m.node));
       const [only] = ms;
       checkTerm = !only ? { k: "atom", name: "never", span } : ms.length === 1 ? only : { k: "union", parts: ms, span };
     } else {
@@ -385,7 +391,8 @@ function distributed(context: ComputedContext, node: TypeReferenceNode, alias: T
     throw Error(`${alias.name.text} at its arguments is ${computed}, whose part ${describe(checker, other)} is ` +
       `no member of ${argument.getText(argument.getSourceFile())} as written: it is no selection of that union's ` +
       "members (a member naming a type parameter is another type at each instance)");
-  const terms = kept.map(member => member.read(member.node));
+  const terms: TypeTerm[] = [];
+  for (const member of kept) terms.push(member.read(member.node));
   const [only] = terms;
   if (!only) return { k: "atom", name: "never", span };
   return terms.length === 1 ? only : { k: "union", parts: terms, span };
@@ -430,7 +437,8 @@ function inferredResult(context: ComputedContext, alias: TypeAliasDeclaration, b
     throw Error(`the conditional type ${alias.name.text} infers from a function type other than ` +
       "`(...args: any) => infer R` with result `R`, or `(...args: infer P) => any` or " +
       "`abstract new (...args: infer P) => any` with result `P`");
-  const answers = members.map(member => {
+  const answers: TypeTerm[] = [];
+  for (const member of members) {
     const written = member.node.getText(member.node.getSourceFile());
     const refused = (): never => {
       throw Error(`${alias.name.text} of ${written}: ${written} is no ${construct ? "class" : "function"} ` +
@@ -459,7 +467,8 @@ function inferredResult(context: ComputedContext, alias: TypeAliasDeclaration, b
     if (!forms || !last || (last.k !== "function" && last.k !== "constructor")) return refused();
     if (inferred.at === "result") {
       if (declared.length && forms.length !== signatures.length) return refused();
-      return last.result;
+      answers.push(last.result);
+      continue;
     }
     // The parameter list as a tuple: each required parameter a required
     // position, each optional one (written `?` or with a default) an optional
@@ -471,8 +480,8 @@ function inferredResult(context: ComputedContext, alias: TypeAliasDeclaration, b
       const owner = declarations.find(d => !!d && ts.isClassDeclaration(d));
       if (!owner || !ts.isClassDeclaration(owner) || owner.heritageClauses?.length || last.params.length || last.rest)
         return refused();
-      const empty: TypeTerm = { k: "tuple", presence: "dense", readonly: false, required: [], optional: [], rest: null, span };
-      return empty;
+      answers.push({ k: "tuple", presence: "dense", readonly: false, required: [], optional: [], rest: null, span });
+      continue;
     }
     if (!signature || forms.length !== signatures.length) return refused();
     const ordinary = signature.parameters.filter(p => !(ts.isIdentifier(p.name) && p.name.text === "this"));
@@ -482,10 +491,9 @@ function inferredResult(context: ComputedContext, alias: TypeAliasDeclaration, b
         (optionalFrom >= 0 && fixed.slice(optionalFrom).some(p => !p.questionToken && !p.initializer)))
       return refused();
     const cut = optionalFrom < 0 ? fixed.length : optionalFrom;
-    const list: TypeTerm = { k: "tuple", presence: "dense", readonly: false, required: last.params.slice(0, cut),
-      optional: last.params.slice(cut), rest: last.rest, span };
-    return list;
-  });
+    answers.push({ k: "tuple", presence: "dense", readonly: false, required: last.params.slice(0, cut),
+      optional: last.params.slice(cut), rest: last.rest, span });
+  }
   const [only] = answers;
   if (!only) return { k: "atom", name: "never", span };
   return answers.length === 1 ? only : { k: "union", parts: answers, span };

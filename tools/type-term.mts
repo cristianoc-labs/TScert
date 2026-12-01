@@ -62,7 +62,7 @@ export function someType(term: TypeTerm, test: (term: TypeTerm) => Modifies<{ va
 
 /** Visit every source type constructor, with the generic method binders in scope.
  * Readers use the same walk for annotation admissibility and name checking. */
-export function visitType(term: TypeTerm, visit: (term: TypeTerm, bound: ReadonlySet<string>) => Modifies<{ values: "any"; spines: "grow" }, void>,
+export function visitType(term: TypeTerm, visit: (term: TypeTerm, bound: Set<string>) => Modifies<{ values: "any"; spines: "grow" }, void>,
     bound: Set<string> = new Set()): Modifies<{ values: "any"; spines: "grow" }, void> {
   visit(term, bound);
   // A scheme's binders are in scope in its bounds, defaults and signatures.
@@ -183,7 +183,7 @@ export const REST_PACK_BOUND: string =
 /** A rest parameter's type, a declared alias read through its equation at
  * the reference's arguments, as TypeScript reads one: the array a call
  * collects is viewed at that equation. */
-export function restTerm(scope: TermScope, type: TypeTerm): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+export function restTerm(scope: TermScope, type: TypeTerm): TypeTerm {
   for (let seen = 0; type.k === "reference" && seen < 16; seen++) {
     const equation = scope.equation?.(type);
     if (!equation) break;
@@ -220,25 +220,25 @@ export type TermScope = {
   source: SourceFile;
   fail: (node: Node | null, message: string) => never;
   /** A type reference: a binder in scope or a declaration. */
-  named: (node: TypeReferenceNode, span: Span, read: (node: TypeNode) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm>) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm>;
+  named: (node: TypeReferenceNode, span: Span, read: (node: TypeNode) => TypeTerm) => TypeTerm;
   /** Whether a reference names the verifier's `Modifies` (`resolvable.d.ts`),
    * by the declaration TypeScript binds it to: a signature's statement of
    * its effect (`statedResult`). A scope without it reads no statement. */
-  stated?: (node: TypeReferenceNode) => Modifies<{ values: "any"; spines: "grow" }, boolean>;
+  stated?: (node: TypeReferenceNode) => boolean;
   /** Whether a reference names the verifier's `Fresh` (`resolvable.d.ts`). */
-  fresh?: (node: TypeReferenceNode) => Modifies<{ values: "any"; spines: "grow" }, boolean>;
+  fresh?: (node: TypeReferenceNode) => boolean;
   /** Whether a reference names the verifier's `SafeInt` (`resolvable.d.ts`),
    * by the declaration TypeScript binds it to: the safe integers. */
-  safeInt?: (node: TypeReferenceNode) => Modifies<{ values: "any"; spines: "grow" }, boolean>;
+  safeInt?: (node: TypeReferenceNode) => boolean;
   /** Whether a reference names the verifier's `Dense` (`resolvable.d.ts`),
    * by the declaration TypeScript binds it to: a dense array type. */
-  dense?: (node: TypeReferenceNode) => Modifies<{ values: "any"; spines: "grow" }, boolean>;
+  dense?: (node: TypeReferenceNode) => boolean;
   /** The resolved standard-library Awaited alias. Its associated projection
    * is read only through the enclosing descriptor scope. */
   awaited?: AwaitedHook;
-  associated?: (input: TypeTerm, span: Span, node: TypeReferenceNode) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm>;
+  associated?: (input: TypeTerm, span: Span, node: TypeReferenceNode) => TypeTerm;
   /** A resolved associated-result alias expanded in this lexical scope. */
-  associatedAlias?: (node: TypeReferenceNode) => Modifies<{ values: "any"; spines: "grow" }, TypeAliasDeclaration | null>;
+  associatedAlias?: (node: TypeReferenceNode) => TypeAliasDeclaration | null;
   expandingAliases?: Set<TypeAliasDeclaration>;
   /** An annotation states records as the source fragment always has: named,
    * required fields and at most one readonly string index. A declaration body
@@ -259,15 +259,15 @@ export type TermScope = {
   /** A computed key `[x]` or `[o.x]`: the index of the `unique symbol`
    * constant or readonly property it denotes. A scope without it reads no
    * symbol key. */
-  symbol?: (name: Identifier | ts.PropertyAccessExpression) => Modifies<{ values: "any"; spines: "grow" }, number>;
+  symbol?: (name: Identifier | ts.PropertyAccessExpression) => number;
   /** A computed key `[x]` or `[o.x]` naming an entity of a string or number
    * literal type, as an enum member or a constant is: the key its value
    * names; null for any other. */
-  literalKey?: (name: Identifier | ts.PropertyAccessExpression) => Modifies<{ values: "any"; spines: "grow" }, string | null>;
+  literalKey?: (name: Identifier | ts.PropertyAccessExpression) => string | null;
   /** A class member's private name `#x`: the index of the symbol the
    * declaration document lists for it, a key no code outside the class
    * spells. A scope without it reads no private name. */
-  privateName?: (name: ts.PrivateIdentifier) => Modifies<{ values: "any"; spines: "grow" }, number>;
+  privateName?: (name: ts.PrivateIdentifier) => number;
   /** `E.A` and `typeof E` for one of the file's enums: the member's literal
    * type and the enum's object type (SOURCE-CONTRACTS.md, "Enums"); null for any other
    * such node. A scope without it reads neither. */
@@ -290,7 +290,7 @@ export type TermScope = {
   /** A reference to a declared type alias of an array, a tuple or another
    * alias: its equation at the reference's arguments, or null. A scope
    * without it reads no rest parameter through an alias. */
-  equation?: (reference: Extract<TypeTerm, { k: "reference" }>) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm | null>;
+  equation?: (reference: Extract<TypeTerm, { k: "reference" }>) => TypeTerm | null;
   /** A named type's outer record shape, where the definitions it reaches
    * are complete (`recordShape`, named-record.mts): the record a mapped type
    * whose value is `X[P]` maps at a named X; null where they are not yet
@@ -311,28 +311,28 @@ export type TermScope = {
    * enclosing type alias / parameter declaration) onto its signatures. */
   functionRequires?: (node: ts.FunctionTypeNode, clauses: readonly string[],
     forms: Extract<TypeTerm, { k: "function" }>[], paramNames: readonly string[],
-    hasReceiver: boolean) => Modifies<{ values: "any"; spines: "grow" }, Extract<TypeTerm, { k: "function" }>[]>;
+    hasReceiver: boolean) => Extract<TypeTerm, { k: "function" }>[];
 };
 
 /** The hooks of a scope its readers pass on or implement apart from it:
  * functions of their arguments, which take no receiver. */
-export type AwaitedHook = (node: TypeReferenceNode) => Modifies<{ values: "any"; spines: "grow" }, boolean>;
-export type EnumeratedHook = (node: TypeNode, span: Span) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm | null>;
-export type ComputedHook = (node: TypeNode, span: Span, read: (node: TypeNode) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm>) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm>;
-export type KeysHook = (node: TypeNode) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm | null>;
-export type ModifiersHook = (node: ts.MappedTypeNode) => Modifies<{ values: "any"; spines: "grow" }, readonly MappedMember[] | null>;
-export type RecordHook = (reference: Extract<TypeTerm, { k: "reference" }>, fail: (message: string) => never) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm | null>;
+export type AwaitedHook = (node: TypeReferenceNode) => boolean;
+export type EnumeratedHook = (node: TypeNode, span: Span) => TypeTerm | null;
+export type ComputedHook = (node: TypeNode, span: Span, read: (node: TypeNode) => TypeTerm) => TypeTerm;
+export type KeysHook = (node: TypeNode) => TypeTerm | null;
+export type ModifiersHook = (node: ts.MappedTypeNode) => readonly MappedMember[] | null;
+export type RecordHook = (reference: Extract<TypeTerm, { k: "reference" }>, fail: (message: string) => never) => TypeTerm | null;
 /** What a reference denotes, where the definitions it reaches are complete
  * (`aliasMeaning`, named-record.mts): `"record"` for a record written as one,
  * which holds no `undefined`, an alias's equation at the reference's
  * arguments otherwise; null where the definitions are not yet complete. */
-export type AliasHook = (reference: Extract<TypeTerm, { k: "reference" }>, fail: (message: string) => never) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm | "record" | null>;
+export type AliasHook = (reference: Extract<TypeTerm, { k: "reference" }>, fail: (message: string) => never) => TypeTerm | "record" | null;
 export type MappedTransform = {
   id: string;
-  apply: (fieldType: TypeTerm, keyTerm: TypeTerm, span: Span) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm>;
+  apply: (fieldType: TypeTerm, keyTerm: TypeTerm, span: Span) => TypeTerm;
 };
-export type MappedTransformHook = (node: ts.MappedTypeNode, objectNode: TypeNode | null, keyName: string) => Modifies<{ values: "any"; spines: "grow" }, MappedTransform | null>;
-export type ComputedMethodHook = (member: ts.MethodSignatureDeclaration, span: Span) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm | null>;
+export type MappedTransformHook = (node: ts.MappedTypeNode, objectNode: TypeNode | null, keyName: string) => MappedTransform | null;
+export type ComputedMethodHook = (member: ts.MethodSignatureDeclaration, span: Span) => TypeTerm | null;
 
 /** The type forms TypeScript computes from other types, as the syntax kind a
  * refusal names. Their meaning is the type TypeScript computes, which the
@@ -467,7 +467,7 @@ export function wildcardReadings(node: Node, source: SourceFile): Map<string, "u
   return readings;
 }
 
-export function typeTerm(scope: TermScope, node: TypeNode | undefined, at: Node | null = null): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+export function typeTerm(scope: TermScope, node: TypeNode | undefined, at: Node | null = null): TypeTerm {
   const term = readTypeTerm(scope, node, at);
   const location = node ?? at;
   if (scope.annotation && location)
@@ -497,7 +497,7 @@ export function literalDefaultName(p: Node): Modifies<{ values: "any"; spines: "
   return null;
 }
 
-function readTypeTerm(scope: TermScope, node: TypeNode | undefined, at: Node | null): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+function readTypeTerm(scope: TermScope, node: TypeNode | undefined, at: Node | null): TypeTerm {
   if (!node) {
     const stated = at ? literalDefaultName(at) : null;
     if (at && stated) return { k: "atom", name: stated, span: spanOf(scope, at) };
@@ -528,8 +528,11 @@ function readTypeTerm(scope: TermScope, node: TypeNode | undefined, at: Node | n
   }
   if (ts.isTypeLiteralNode(node) && !node.members.length) return emptyObject(span);
   if (ts.isParenthesizedTypeNode(node)) return typeTerm(scope, node.type);
-  if (ts.isUnionTypeNode(node))
-    return { k: "union", parts: node.types.map(t => typeTerm(scope, t)), span };
+  if (ts.isUnionTypeNode(node)) {
+    const parts: TypeTerm[] = [];
+    for (const t of node.types) parts.push(typeTerm(scope, t));
+    return { k: "union", parts, span };
+  }
   if (ts.isIntersectionTypeNode(node)) return intersection(scope, node, span);
   if (ts.isArrayTypeNode(node))
     return { k: "array", presence: "readable", readonly: false, element: typeTerm(scope, node.elementType), span };
@@ -581,7 +584,9 @@ function readTypeTerm(scope: TermScope, node: TypeNode | undefined, at: Node | n
   // each a construct signature of the one value.
   if (ts.isTypeLiteralNode(node) && node.members.length &&
       node.members.every(ts.isConstructSignatureDeclaration)) {
-    const forms = node.members.flatMap(m => ts.isConstructSignatureDeclaration(m) ? constructorForms(scope, m, span) : []);
+    const forms: TypeTerm[] = [];
+    for (const m of node.members)
+      if (ts.isConstructSignatureDeclaration(m)) forms.push(...constructorForms(scope, m, span));
     const [only] = forms;
     return forms.length === 1 && only ? only : { k: "intersection", parts: forms, span };
   }
@@ -680,7 +685,8 @@ function readTypeTerm(scope: TermScope, node: TypeNode | undefined, at: Node | n
       const arguments_ = node.typeArguments ?? [];
       if (arguments_.length !== parameters.length || parameters.some(p => p.constraint || p.defaultType))
         return scope.fail(node, "an associated-result alias requires all unbounded arguments explicitly");
-      const inputs = arguments_.map(argument => typeTerm(scope, argument));
+      const inputs: TypeTerm[] = [];
+      for (const argument of arguments_) inputs.push(typeTerm(scope, argument));
       const expandingAliases = new Set(scope.expandingAliases ?? []);
       expandingAliases.add(alias);
       const inner: TermScope = { ...scope, source: alias.getSourceFile(), expandingAliases,
@@ -721,7 +727,7 @@ function readTypeTerm(scope: TermScope, node: TypeNode | undefined, at: Node | n
 /** A construct signature's forms, one per accepted argument list: it has no
  * receiver, and its rest, if any, is a function's. */
 function constructorForms(scope: TermScope, node: ts.ConstructorTypeNode | ts.ConstructSignatureDeclaration,
-    span: Span): Modifies<{ values: "any"; spines: "grow" }, TypeTerm[]> {
+    span: Span): TypeTerm[] {
   if (ts.isConstructorTypeNode(node) && node.modifiers?.length)
     scope.fail(node, "an abstract constructor type is outside the fragment");
   if (!node.type) scope.fail(node, "a constructor type needs its result type");
@@ -805,7 +811,7 @@ export function isTransformingMappedNode(node: ts.MappedTypeNode): Modifies<{ va
   return true;
 }
 
-export function mapped(scope: TermScope, node: ts.MappedTypeNode): Modifies<{ values: "any"; spines: "grow" }, Mapped> {
+export function mapped(scope: TermScope, node: ts.MappedTypeNode): Mapped {
   if (node.nameType) scope.fail(node, "a mapped type with an 'as' clause is outside the fragment");
   if (node.members?.length) scope.fail(node, "a mapped type with members is outside the fragment");
   const parameter = node.typeParameter;
@@ -920,7 +926,7 @@ export function mapped(scope: TermScope, node: ts.MappedTypeNode): Modifies<{ va
  * `symbol`, a symbol index. Its value does not name the key, so every field
  * and index has the one value type. A type parameter is refused. */
 export function expandMapped(m: Mapped, span: Span, fail: (message: string) => never,
-    record?: RecordHook, alias?: AliasHook): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+    record?: RecordHook, alias?: AliasHook): TypeTerm {
   if (m.identity) return expandIdentity(m.identity, m.key, span, fail, record, alias);
   // Rule **mapped-literal-keys** (SOURCE-CONTRACTS.md, "Computed types"):
   // `{ [P in L]: V }` over a union `L` of string and number literals is one
@@ -942,16 +948,18 @@ export function expandMapped(m: Mapped, span: Span, fail: (message: string) => n
     collect(m.key);
     if (!keys.length) return emptyObject(span);
     const neverTerm: TypeTerm = { k: "atom", name: "never", span };
-    return { k: "object", fields: keys.map(({ name, key }) => {
+    const fields: Extract<TypeTerm, { k: "object" }>["fields"] = [];
+    for (const { name, key } of keys) {
       const value = transform.apply(neverTerm, key, span);
-      return {
+      fields.push({
         name,
         optional: m.optional,
         readonly: m.readonly,
         type: m.optional && m.exact === false ? optionalTerm(value, span) : value,
         span,
-      };
-    }), stringIndex: null, calls: [], span };
+      });
+    }
+    return { k: "object", fields, stringIndex: null, calls: [], span };
   }
   const keys: TypeTerm[] = [];
   const flatten = (t: TypeTerm): void => {
@@ -1078,7 +1086,7 @@ export function deferredOf(term: TypeTerm): Modifies<{ values: "any"; spines: "g
  * A field whose name reads as a number is refused: the record holds `0` and
  * `"0"` alike, and TypeScript keeps the second and drops the first. */
 function mappedKeyofString(id: Identity, x: Extract<TypeTerm, { k: "object" }>, span: Span,
-    fail: (message: string) => never): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+    fail: (message: string) => never): TypeTerm {
   const value = (input: TypeTerm, key: TypeTerm): TypeTerm =>
     id.constant ?? (id.transform ? id.transform.apply(input, key, span) : input);
   const readonly = id.readonlyMod === "add", optional = id.optionalMod === "add";
@@ -1102,7 +1110,7 @@ function mappedKeyofString(id: Identity, x: Extract<TypeTerm, { k: "object" }>, 
 }
 
 function expandIdentity(id: Identity, key: TypeTerm, span: Span, fail: (message: string) => never,
-    record?: RecordHook, alias?: AliasHook): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+    record?: RecordHook, alias?: AliasHook): TypeTerm {
   let x = id.object;
   if (isEmptyObject(x)) return emptyObject(span);
   if (x.k === "reference") {
@@ -1148,12 +1156,14 @@ function expandIdentity(id: Identity, key: TypeTerm, span: Span, fail: (message:
         : id.transform ? id.transform.apply(idx.value, { k: "atom", name: keyAtom, span }, span) : idx.value;
       return { readonly: readonly(idx.readonly), value, span };
     };
+    const fields: Extract<TypeTerm, { k: "object" }>["fields"] = [];
+    for (const f of keepFields) {
+      const opt = optional(f.optional);
+      const mappedType = mapField(f);
+      fields.push({ ...f, type: opt && id.exact === false ? optionalTerm(mappedType, span) : mappedType, readonly: readonly(f.readonly), optional: opt, span });
+    }
     return { k: "object",
-      fields: keepFields.map(f => {
-        const opt = optional(f.optional);
-        const mappedType = mapField(f);
-        return { ...f, type: opt && id.exact === false ? optionalTerm(mappedType, span) : mappedType, readonly: readonly(f.readonly), optional: opt, span };
-      }),
+      fields,
       stringIndex: x.stringIndex && mapIndex(x.stringIndex, "string"),
       ...(keepNumberIndex ? { numberIndex: mapIndex(keepNumberIndex, "number") } : {}),
       ...(keepSymbolIndex ? { symbolIndex: mapIndex(keepSymbolIndex, "symbol") } : {}),
@@ -1175,7 +1185,8 @@ function expandIdentity(id: Identity, key: TypeTerm, span: Span, fail: (message:
     // No member: `{}`, every value but null and undefined, as TypeScript
     // reads a mapped type over an empty record.
     if (!x.fields.length && !x.stringIndex && !x.numberIndex && !x.symbolIndex) return emptyObject(span);
-    const values = x.fields.map(value);
+    const values: (TypeTerm | null)[] = [];
+    for (const f of x.fields) values.push(value(f));
     if (!settled(values)) return deferredIdentity(id, key, span);
     return { ...x, fields: x.fields.map((f, i) => {
       const opt = optional(f.optional);
@@ -1198,7 +1209,8 @@ function expandIdentity(id: Identity, key: TypeTerm, span: Span, fail: (message:
   // No key: `{}`, every value but null and undefined.
   if (!names.length) return emptyObject(span);
   const fields = names.map(n => x.fields.find(f => f.name === n) ?? fail(`a mapped type's value names its key, and the record has no field ${String(n)}`));
-  const values = fields.map(value);
+  const values: (TypeTerm | null)[] = [];
+  for (const f of fields) values.push(value(f));
   if (!settled(values)) return deferredIdentity(id, key, span);
   return { k: "object", fields: fields.map((f, i) => {
     const opt = optional(f.optional);
@@ -1226,8 +1238,7 @@ const unionParts = (t: TypeTerm): TypeTerm[] => (t.k === "union" ? t.parts.flatM
  * `undefined` (a type parameter, an intersection, `unknown`) is refused.
  * Null where a reference's meaning is not yet known: the mapped type is
  * deferred. */
-function withoutUndefined(t: TypeTerm, fail: (message: string) => never, alias?: AliasHook):
-    Modifies<{ values: "any"; spines: "grow" }, TypeTerm | null> {
+function withoutUndefined(t: TypeTerm, fail: (message: string) => never, alias?: AliasHook): TypeTerm | null {
   const strip = (term: TypeTerm, depth: number): { term: TypeTerm; changed: boolean } | null => {
     if (depth > 16) return fail("`-?` over an optional field whose type reaches more than 16 aliases is outside the fragment");
     const kept: TypeTerm[] = [];
@@ -1316,7 +1327,7 @@ function tupleMember(element: TypeNode): Modifies<{ values: "any"; spines: "grow
   return { kind: "required", type: element };
 }
 
-function tuple(scope: TermScope, node: ts.TupleTypeNode, readonly: boolean, span: Span): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+function tuple(scope: TermScope, node: ts.TupleTypeNode, readonly: boolean, span: Span): TypeTerm {
   const required: TypeTerm[] = [], optional: TypeTerm[] = [];
   let rest: TypeTerm | null = null;
   for (const element of node.elements) {
@@ -1402,12 +1413,13 @@ export function reduceLiteralIntersection(parts: readonly TypeTerm[], span: Span
   return current.length === 1 ? only : { k: "union", parts: current, span };
 }
 
-function intersection(scope: TermScope, node: ts.IntersectionTypeNode, span: Span): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+function intersection(scope: TermScope, node: ts.IntersectionTypeNode, span: Span): TypeTerm {
   const computed = scope.computed;
   if (computedForm(node) !== null && computed)
     return computed(node, span, part => typeTerm(scope, part));
   const operands = intersectionOperands(node);
-  const parts = operands.map(operand => typeTerm(scope, operand));
+  const parts: TypeTerm[] = [];
+  for (const operand of operands) parts.push(typeTerm(scope, operand));
   const reduced = reduceLiteralIntersection(parts, span);
   if (reduced) return reduced;
   return { k: "intersection", parts, span };
@@ -1419,7 +1431,7 @@ export function signature(scope: TermScope, parameters: readonly ts.ParameterDec
     result: TypeNode | undefined, at: Node, span: Span,
     // A declared function's defaulted parameter may be omitted: `undefined`
     // is what a short call binds there. Function types have no defaults.
-    declared: boolean = false): Modifies<{ values: "any"; spines: "grow" }, FunctionTerm[]> {
+    declared: boolean = false): FunctionTerm[] {
   const forms = signatures(scope, parameters, result, at, span, declared);
   // A guard's promise is a second form beside the plain one; any other second
   // form is a rest over several tuples.
@@ -1432,7 +1444,7 @@ export function signature(scope: TermScope, parameters: readonly ts.ParameterDec
  * binders, named by spelling, which shadow the enclosing ones. */
 function quantified(scope: TermScope, typeParameters: readonly ts.TypeParameterDeclaration[],
     parameters: readonly ts.ParameterDeclaration[], result: TypeNode, at: Node, span: Span):
-    Modifies<{ values: "any"; spines: "grow" }, { binders: Extract<TypeTerm, { k: "scheme" }>["binders"]; forms: FunctionTerm[] }> {
+    { binders: Extract<TypeTerm, { k: "scheme" }>["binders"]; forms: FunctionTerm[] } {
   const own = typeParameters.map(p => p.name.text);
   const binders: Extract<TypeTerm, { k: "scheme" }>["binders"] = typeParameters.map(p => ({
     name: p.name.text, bound: null, resolution: null, default: null,
@@ -1481,7 +1493,7 @@ export function signatures(scope: TermScope, parameters: readonly ts.ParameterDe
     result: TypeNode | undefined, at: Node, span: Span, declared: boolean = false,
     // A result the caller states instead of reading `result`, such as the
     // receiver a library overlay puts for a `this` result.
-    given?: TypeTerm): Modifies<{ values: "any"; spines: "grow" }, FunctionTerm[]> {
+    given?: TypeTerm): FunctionTerm[] {
   const head = parameters[0];
   const stated = !!head && ts.isIdentifier(head.name) && head.name.text === "this";
   if (stated && (!head.type || head.questionToken || head.dotDotDotToken || head.initializer))
@@ -1505,11 +1517,12 @@ export function signatures(scope: TermScope, parameters: readonly ts.ParameterDe
       const type = restTerm(scope, typeTerm(scope, p.type, p));
       // A union of tuples is one signature per tuple.
       if (type.k === "union") {
-        alternatives = type.parts.map(part => {
+        alternatives = [];
+        for (const part of type.parts) {
           const contract = restPositions(restTerm(scope, part));
           if (!contract || contract.k !== "positions") return scope.fail(p, restRefusal(part));
-          return contract.positions;
-        });
+          alternatives.push(contract.positions);
+        }
         continue;
       }
       // A rest typed by a type parameter is a pack parameter: the actuals
@@ -1581,7 +1594,7 @@ export function statedEffect(stated: StatedFrame): Modifies<{ values: "any"; spi
  * definition, whose throw is its promise's rejection; one on a constructor or
  * a construct signature, whose effect is its class's construction. */
 export function statedResult(scope: TermScope, result: TypeNode | undefined, at: Node | null):
-    Modifies<{ values: "any"; spines: "grow" }, { stated: StatedFrame | null; result: TypeNode | undefined }> {
+    { stated: StatedFrame | null; result: TypeNode | undefined } {
   const unwrapped = result && unwrap(result);
   // A guard states its frame at its promise's type, `x is Modifies<P, T>`,
   // which TypeScript reads as `x is T`: the predicate stays the result.
@@ -1626,7 +1639,7 @@ function placed(scope: TermScope, node: TypeReferenceNode, at: Node | null, what
 
 /** `T` of `Fresh<T>`, an array type: `E[]`, `readonly E[]`, `Array<E>` or
  * `ReadonlyArray<E>`. */
-function freshResult(scope: TermScope, node: TypeReferenceNode): Modifies<{ values: "any"; spines: "grow" }, TypeNode> {
+function freshResult(scope: TermScope, node: TypeReferenceNode): TypeNode {
   const [type, ...others] = node.typeArguments ?? [];
   if (!type || others.length) return scope.fail(node, "`Fresh` takes an array type: `Fresh<T>`");
   const raw = unwrap(type);
@@ -1643,7 +1656,7 @@ function freshResult(scope: TermScope, node: TypeReferenceNode): Modifies<{ valu
 
 /** A guard's promised type as written, `T` of `x is T`, or of `x is
  * Modifies<P, T>`, whose statement `statedResult` reads. */
-function promisedType(scope: TermScope, node: ts.TypePredicateNode): Modifies<{ values: "any"; spines: "grow" }, TypeNode | undefined> {
+function promisedType(scope: TermScope, node: ts.TypePredicateNode): TypeNode | undefined {
   const written = node.type && unwrap(node.type);
   return written && ts.isTypeReferenceNode(written) && scope.stated?.(written) ? written.typeArguments?.[1] : node.type;
 }
@@ -1667,7 +1680,7 @@ const locationKey = (key: string): Modifies<{}, boolean> =>
 
 /** Whether a statement's frame `P` is a type parameter in scope: a reference
  * the scope reads as a binder or as a declaration's parameter. */
-function frameVariable(scope: TermScope, written: TypeNode): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+function frameVariable(scope: TermScope, written: TypeNode): boolean {
   const node = unwrap(written);
   if (!ts.isTypeReferenceNode(node) || !ts.isIdentifier(node.typeName) || node.typeArguments?.length) return false;
   const term = scope.named(node, spanOf(scope, node), part => typeTerm(scope, part));
@@ -1689,7 +1702,7 @@ const variableFrame: StatedFrame = { footprint: { value: "any", spine: "any" }, 
  * any other location key is refused: the regions it names are read where
  * their certification reaches the source (docs/drafts/stated-effects.md,
  * §3.1). */
-function statementOf(scope: TermScope, written: TypeNode, at: Node | null): Modifies<{ values: "any"; spines: "grow" }, StatedFrame> {
+function statementOf(scope: TermScope, written: TypeNode, at: Node | null): StatedFrame {
   const node = unwrap(written);
   const shape = "a frame is written in place as a type literal `{ values?: c; spines?: c; views?: c; onThrow?: true; \"L\"?: c }`, each `c` one of \"keep\", \"init\", \"scalar\", \"extend\", \"grow\", \"any\"";
   if (!ts.isTypeLiteralNode(node)) return scope.fail(written, shape);
@@ -1771,7 +1784,7 @@ const literalText = (node: TypeNode): Modifies<{}, string | null> =>
  * value is no actual; `asserts x` without a type, which promises the argument
  * truthy, no type of the fragment. */
 export function promiseOf(scope: TermScope, node: ts.TypePredicateNode, ordinary: readonly ts.ParameterDeclaration[]):
-    Modifies<{ values: "any"; spines: "grow" }, { plain: TypeTerm; effect: CallEffect; type: TypeTerm }> {
+    { plain: TypeTerm; effect: CallEffect; type: TypeTerm } {
   const name = node.parameterName;
   if (!ts.isIdentifier(name))
     return scope.fail(node, "a guard on `this` (`this is T`) is outside the fragment: its promise is about the receiver, which is no actual of the call");
@@ -1824,7 +1837,7 @@ export function overloadTerm(terms: (FunctionTerm | SchemeTerm)[], span: Span, w
 /** A member's key: an identifier, a declaration's string literal, or a
  * computed `[x]` whose `x` the scope resolves to a `unique symbol` constant.
  * Anything else has no key here. */
-function propertyKey(scope: TermScope, name: Node | undefined): Modifies<{ values: "any"; spines: "grow" }, PropertyKey | null> {
+function propertyKey(scope: TermScope, name: Node | undefined): PropertyKey | null {
   if (!name) return null;
   if (ts.isIdentifier(name) || (!scope.annotation && ts.isStringLiteral(name))) return name.text;
   // A numeric name is the property its value names, `ToString` of it:
@@ -1846,7 +1859,7 @@ function propertyKey(scope: TermScope, name: Node | undefined): Modifies<{ value
  * methods, host-relative members as an interface's are; one optional or
  * generic has no declaration to be read in. */
 export function members(scope: TermScope, list: readonly TypeElement[], at: Node, span: Span,
-    methods: boolean | "nested"): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+    methods: boolean | "nested"): TypeTerm {
   const fields: Extract<TypeTerm, { k: "object" }>["fields"] = [];
   let stringIndex: Extract<TypeTerm, { k: "object" }>["stringIndex"] = null;
   const calls: FunctionTerm[] = [];
@@ -2120,7 +2133,7 @@ function sameSlots(a: ResolutionSlots | null, b: ResolutionSlots | null): Modifi
 
 /** The key kinds an index signature's parameter type names: `string`,
  * `number`, `symbol`, or a union of them. */
-function indexKinds(scope: TermScope, node: TypeNode): Modifies<{ values: "any"; spines: "grow" }, ("string" | "number" | "symbol")[]> {
+function indexKinds(scope: TermScope, node: TypeNode): ("string" | "number" | "symbol")[] {
   const kinds: ("string" | "number" | "symbol")[] = [];
   const add = (t: TypeTerm): void => {
     if (t.k === "union") t.parts.forEach(add);
@@ -2252,13 +2265,16 @@ export function classInstance(scope: TermScope, node: ts.ClassDeclaration, span:
             return scope.named(node, span, read);
           },
         };
-        const binders = typeParameters.map((p): SchemeTerm["binders"][number] => ({
-          name: p.name.text,
-    resolution: null,
-          bound: p.constraint ? typeTerm(inner, p.constraint, p) : null,
-          default: p.defaultType ? typeTerm(inner, p.defaultType, p) : null,
-          span: spanOf(scope, p),
-        }));
+        const binders: SchemeTerm["binders"] = [];
+        for (const p of typeParameters) {
+          binders.push({
+            name: p.name.text,
+            resolution: null,
+            bound: p.constraint ? typeTerm(inner, p.constraint, p) : null,
+            default: p.defaultType ? typeTerm(inner, p.defaultType, p) : null,
+            span: spanOf(scope, p),
+          });
+        }
         // A defaulted parameter may be omitted, as a declared function's.
         const forms = signature(inner, member.parameters, member.type, member, memberSpan, true);
         if (forms.some((f) => f.receiver)) scope.fail(member, GENERIC_METHOD_RECEIVER);

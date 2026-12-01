@@ -953,7 +953,7 @@ export type OverlayLibrary = {
  * compiler parses an interface declaration of it: the overlay's reviewed
  * signatures, which the project's library may not declare. Only the syntax is
  * read, inside `read`. */
-export type ReviewedReader = <R>(body: string, read: (declaration: ts.InterfaceDeclaration) => R) => R;
+export type ReviewedReader = (body: string, read: (declaration: ts.InterfaceDeclaration) => void) => void;
 
 /** The synthetic declaration the array types' prototype view names. */
 const arrayProtoIdentity: DeclarationIdentity =
@@ -1170,13 +1170,17 @@ export function mergeRefusal(checker: Checker, libraryFile: (file: ts.SourceFile
       const own = ts.isMethodSignatureDeclaration(member) ? member.typeParameters ?? [] : [];
       if (own.some(p => p.defaultType)) return null;
       const scope = scopeOf(member, binders, own.map(p => p.name.text));
-      const shape: ContractShape = ts.isMethodSignatureDeclaration(member)
-        ? { k: "method", optional: member.postfixToken?.kind === ts.SyntaxKind.QuestionToken,
-            bounds: own.map(p => p.constraint ? termText(typeTerm(scope, p.constraint)) : null),
-            forms: signatures(scope, member.parameters, member.type, member, [0, 0]).map(termText) }
-        : { k: "property", optional: member.postfixToken?.kind === ts.SyntaxKind.QuestionToken,
-            readonly: !!member.modifiers?.some(m => m.kind === ts.SyntaxKind.ReadonlyKeyword),
-            type: termText(typeTerm(scope, member.type, member)) };
+      let shape: ContractShape;
+      if (ts.isMethodSignatureDeclaration(member)) {
+        const bounds: (string | null)[] = [];
+        for (const p of own) bounds.push(p.constraint ? termText(typeTerm(scope, p.constraint)) : null);
+        shape = { k: "method", optional: member.postfixToken?.kind === ts.SyntaxKind.QuestionToken,
+          bounds, forms: signatures(scope, member.parameters, member.type, member, [0, 0]).map(termText) };
+      } else {
+        shape = { k: "property", optional: member.postfixToken?.kind === ts.SyntaxKind.QuestionToken,
+          readonly: !!member.modifiers?.some(m => m.kind === ts.SyntaxKind.ReadonlyKeyword),
+          type: termText(typeTerm(scope, member.type, member)) };
+      }
       return JSON.stringify(shape);
     } catch (error) {
       if (error instanceof Unread) return null;
@@ -1208,10 +1212,10 @@ export function mergeRefusal(checker: Checker, libraryFile: (file: ts.SourceFile
         const bases = interfacesOf(checker, base.expression);
         if (!ts.isIdentifier(base.expression) || !bases.length || bases.some(isLibrary))
           return "a base outside the merge";
-        let args: TypeTerm[];
+        const args: TypeTerm[] = [];
         try {
           const scope = scopeOf(part, binders);
-          args = (base.typeArguments ?? []).map(t => typeTerm(scope, t));
+          for (const t of base.typeArguments ?? []) args.push(typeTerm(scope, t));
         } catch (error) {
           if (error instanceof Unread) return "a base at arguments the reader does not read";
           throw error;
@@ -1242,16 +1246,17 @@ export function mergeRefusal(checker: Checker, libraryFile: (file: ts.SourceFile
   let library: ts.InterfaceDeclaration | undefined;
   for (const part of parts) if (isLibrary(part)) { library = part; break; }
   const binderList = (library?.typeParameters ?? []).map(p => p.name.text).join(", ");
-  const contracts = entries.length && library
-    ? reviewed(`${binderList ? `<${binderList}>` : ""} {\n${entries.map(e => e.signature).join("\n")}\n}`,
-        declaration => declaration.members
-          .filter((m): m is Member => ts.isMethodSignatureDeclaration(m) || ts.isPropertySignatureDeclaration(m))
-          .flatMap(m => {
-            const name = nameOf(m);
-            const stated = contract(m, positional(declaration));
-            return name !== null && stated !== null ? [`${name} ${stated}`] : [];
-          }))
-    : [];
+  const contracts: string[] = [];
+  if (entries.length && library) {
+    reviewed(`${binderList ? `<${binderList}>` : ""} {\n${entries.map(e => e.signature).join("\n")}\n}`, declaration => {
+      for (const m of declaration.members) {
+        if (!ts.isMethodSignatureDeclaration(m) && !ts.isPropertySignatureDeclaration(m)) continue;
+        const name = nameOf(m);
+        const stated = contract(m, positional(declaration));
+        if (name !== null && stated !== null) contracts.push(`${name} ${stated}`);
+      }
+    });
+  }
   const admitted = new Set<string>();
   for (const { member, binders } of merged) {
     const name = nameOf(member);
@@ -1310,33 +1315,39 @@ function prototype(checker: Checker, at: Node, library: OverlayLibrary, proto: P
   for (const entry of proto.entries)
     checkTrust(`${entry.from}.prototype.${entry.name}`, entry.trust,
       entry.stated?.length ? entry.stated.map(s => s.effect ?? entry.effect) : [entry.effect]);
-  const fields = proto.entries.flatMap(entry => {
+  const fields: Extract<TypeTerm, { k: "object" }>["fields"] = [];
+  for (const entry of proto.entries) {
     // The reviewed declaration is the library's: a merged one is validated
     // by its contract (`mergeRefusal`), never selected by its spelling.
-    const named = libraryOf(entry.from).filter(part => library.libraryFile(part.getSourceFile()))
-      .flatMap(part => part.members
-        .filter(ts.isMethodSignatureDeclaration)
-        .filter(m => (ts.isIdentifier(m.name) ? m.name.text : m.name.getText(part.getSourceFile())) === entry.name)
-        .map(m => ({ member: m, source: part.getSourceFile() })));
+    const named: { member: ts.MethodSignatureDeclaration; source: ts.SourceFile }[] = [];
+    for (const part of libraryOf(entry.from)) {
+      if (!library.libraryFile(part.getSourceFile())) continue;
+      for (const m of part.members) {
+        if (!ts.isMethodSignatureDeclaration(m)) continue;
+        const mName = ts.isIdentifier(m.name) ? m.name.text : m.name.getText(part.getSourceFile());
+        if (mName === entry.name) named.push({ member: m, source: part.getSourceFile() });
+      }
+    }
     if (!named.length) {
       // A member the project's standard library does not declare, as `at`
       // before ES2022, is part of the prototype where a merge states it at
       // the reviewed contract: read from the reviewed signature.
-      if (!admitted.get(entry.from)?.has(entry.name)) return [];
-      return library.reviewed(` {\n${entry.signature}\n}`, declaration => {
+      if (!admitted.get(entry.from)?.has(entry.name)) continue;
+      library.reviewed(` {\n${entry.signature}\n}`, declaration => {
         const [member] = declaration.members;
         if (!member || !ts.isMethodSignatureDeclaration(member) || !ts.isIdentifier(member.name))
           throw Error(`${entry.from}.${entry.name}: its reviewed signature is no method`);
-        return field(entry, member, member.getSourceFile());
+        fields.push(...field(entry, member, member.getSourceFile()));
       });
+      continue;
     }
     const found = named.filter(({ member, source }) =>
       member.getText(source).trim() === entry.signature);
     const [only, ...more] = found;
     if (!only || more.length)
       throw Error(`${entry.from}.${entry.name} is not declared as reviewed: ${entry.signature}`);
-    return field(entry, only.member, only.source);
-  });
+    fields.push(...field(entry, only.member, only.source));
+  }
   return { declaration: proto.identity, parameters: [], bases: [],
     expression: { k: "object", fields, stringIndex: null, calls: [], span: [0, 0] } };
 

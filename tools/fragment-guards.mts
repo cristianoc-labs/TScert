@@ -16,7 +16,7 @@ import { promiseOf } from "./type-term.mts";
 
 /** The promise a function's result annotation states, or null where it states
  * none. */
-export function guardOf(this: Gate, node: FunctionDeclaration | ArrowFunction | FunctionExpression | MethodDeclaration): Modifies<{ values: "any"; spines: "grow" }, Guard | null> {
+export function guardOf(this: Gate, node: FunctionDeclaration | ArrowFunction | FunctionExpression | MethodDeclaration): Guard | null {
   const gate: Gate = this;
   const p = node.type;
   if (!p || !ts.isTypePredicateNode(p)) return null;

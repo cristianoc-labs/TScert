@@ -20,7 +20,7 @@ import { messageOf } from "./thrown.mts";
  * namespace's exports, `export =` and a default export included. */
 export type Entity = {
   declarations: readonly Node[];
-  members(): readonly Entity[];
+  members: () => readonly Entity[];
   /** A value the language defines, `undefined` or `globalThis`, which no
    * declaration states. */
   intrinsic?: true;
@@ -33,51 +33,51 @@ export type Entity = {
 export type SweepContext = {
   /** The declarations TypeScript binds a written name to (empty when it
    * binds none). */
-  declarationsOf(name: ts.Identifier): readonly Node[];
+  declarationsOf: (name: ts.Identifier) => readonly Node[];
   /** The symbol a written name denotes, aliases (re-exports, renames,
    * type-only imports, `export =`) followed to their target; null where it
    * denotes none. */
-  resolve(name: ts.Identifier): Entity | null;
+  resolve: (name: ts.Identifier) => Entity | null;
   /** The type declaration a written name denotes, with its merged parts
    * (the first part identifies it), when it denotes an alias, an interface
    * or a class outside the standard library, or a library type with a
    * bounded parameter; null for any other name. */
-  declaration(name: ts.Identifier): readonly Node[] | null;
+  declaration: (name: ts.Identifier) => readonly Node[] | null;
   /** Whether `node` is in the standard library, whose declarations are not
    * swept. */
-  library(node: Node): boolean;
+  library: (node: Node) => boolean;
   /** The term of `node` read where it is written, a type parameter read as
    * `binder` names it (undefined for one not in scope). */
-  read(node: TypeNode, binder: (declaration: ts.TypeParameterDeclaration) => string | undefined): TypeTerm;
+  read: (node: TypeNode, binder: (declaration: ts.TypeParameterDeclaration) => string | undefined) => TypeTerm;
   /** The kinds of the parameters of the declaration a written name applies
    * (`parameterKinds`): no argument is read at one without type meaning,
    * whose bound the declaration's meaning reads no assumption of. */
-  meaningless(name: ts.Identifier): readonly ParameterKind[];
+  meaningless: (name: ts.Identifier) => readonly ParameterKind[];
   /** The reader of a declaration's bounds and defaults at the application
    * `use`: its type parameters read as the arguments' terms, a computed form
    * naming them as TypeScript computes it at `use` (`type-probe.mts`); a
    * bound of an external declaration read as its type-level wildcard
    * (`wildcardReadings`) where `bound` says so. */
-  instantiate(declaration: Node, args: readonly TypeTerm[], use: Node): (node: TypeNode, bound?: boolean) => TypeTerm;
+  instantiate: (declaration: Node, args: readonly TypeTerm[], use: Node) => (node: TypeNode, bound?: boolean) => TypeTerm;
   /** A declaration's type parameters by position, its merged declarations
    * together: each one's bound and default from a declaration stating it. */
-  parameters(declaration: Node): readonly MergedParameter[];
+  parameters: (declaration: Node) => readonly MergedParameter[];
   /** The application's arguments, the written ones completed with the
    * defaults at them; the one completion every reader of an application
    * shares; a type declared in a block takes its captured arguments from
    * `captured`. */
-  complete(declaration: Node, written: readonly TypeTerm[], use: Node, what: string,
-    captured: (parameter: ts.TypeParameterDeclaration) => TypeTerm): TypeTerm[];
+  complete: (declaration: Node, written: readonly TypeTerm[], use: Node, what: string,
+    captured: (parameter: ts.TypeParameterDeclaration) => TypeTerm) => TypeTerm[];
   /** The written reference's edge to the declaration it names. */
-  reference(name: ts.Identifier, args: readonly TypeNode[]): WrittenApplication["reference"];
+  reference: (name: ts.Identifier, args: readonly TypeNode[]) => WrittenApplication["reference"];
   /** The declarations a member selection depends on: the top-level
    * declarations holding the members of `object`'s type at `key`'s literal
    * keys, or at every key where `key` is null or not a union of literals. */
-  members(object: TypeNode, key: TypeNode | null): readonly Entity[];
+  members: (object: TypeNode, key: TypeNode | null) => readonly Entity[];
   /** The module a specifier names; null where none. */
-  moduleOf(specifier: ts.StringLiteral): Entity | null;
+  moduleOf: (specifier: ts.StringLiteral) => Entity | null;
   /** The module a file is, as identities name it. */
-  module(file: ts.SourceFile): string;
+  module: (file: ts.SourceFile) => string;
   /** The client file, whose spans the verifier reports. */
   client: ts.SourceFile;
   /** Whether a class member is read: a host class's are its view's
@@ -92,6 +92,9 @@ export type SweepContext = {
   hasComputedBounds?: (declaration: Node) => boolean;
 };
 
+/** Payloads registered by `sweepError`, weakly keyed by the error identity. */
+const sweepErrorSpans = new WeakMap<object, Span | null>();
+
 /** A written application whose obligation cannot be stated: refused where
  * it is written, at `span` in the client file, or null elsewhere. */
 export class SweepError extends Error {
@@ -100,6 +103,17 @@ export class SweepError extends Error {
     super(message, cause === undefined ? undefined : { cause });
     this.span = span;
   }
+}
+
+function sweepError(span: Span | null, message: string, cause?: unknown): SweepError {
+  const error = new SweepError(span, message, cause);
+  sweepErrorSpans.set(error, span);
+  return error;
+}
+
+/** The span registered by `sweepError`, or undefined for any other value. */
+export function sweepErrorSpanOf(thrown: unknown): Span | null | undefined {
+  return thrown !== null && typeof thrown === "object" ? sweepErrorSpans.get(thrown) : undefined;
 }
 
 /** A binder in force: its fresh name and the term of its assumption, read
@@ -430,13 +444,13 @@ export function writtenApplications(context: SweepContext, roots: readonly Node[
       found.push(entry);
     } catch (error) {
       if (error instanceof SweepError) throw error;
-      throw new SweepError(span, `the written application ${node.getText(file)} in ${site(node)}: ` +
+      throw sweepError(span, `the written application ${node.getText(file)} in ${site(node)}: ` +
         messageOf(error), error);
     }
   };
   const refusal = (node: Node, message: string): SweepError => {
     const file = node.getSourceFile();
-    return new SweepError(file === context.client ? spanOf(node) : null,
+    return sweepError(file === context.client ? spanOf(node) : null,
       `${node.getText(file)} in ${site(node)}: ${message}`);
   };
   const visit = (node: Node, env: Env, client: boolean, root = false): void => {
@@ -506,7 +520,7 @@ export function writtenApplications(context: SweepContext, roots: readonly Node[
     if (form?.instantiation) {
       if (form.args.length) {
         const file = node.getSourceFile();
-        throw new SweepError(file === context.client ? spanOf(node) : null,
+        throw sweepError(file === context.client ? spanOf(node) : null,
           `the instantiation ${node.getText(file)} in ${site(node)}: a value's type arguments are checked ` +
           "against its binders' bounds only at a call");
       }
@@ -872,18 +886,22 @@ const kinds = new WeakMap<Node, ParameterKind[]>();
  * application. A call's instance (`instance`) is a type parameter's
  * argument: its frame reads as changing every location at every instance. */
 export function withoutMeaning(args: readonly TypeNode[], positions: readonly ParameterKind[],
-    read: (node: TypeNode, index: number) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm>,
-    fail: (node: TypeNode, message: string) => never, instance: boolean = false):
-    Modifies<{ values: "any"; spines: "grow" }, TypeTerm[]> {
-  return args.map((arg, index): TypeTerm => {
+    read: (node: TypeNode, index: number) => TypeTerm,
+    fail: (node: TypeNode, message: string) => never, instance: boolean = false): TypeTerm[] {
+  const out: TypeTerm[] = [];
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (!arg) continue;
     const kind = positions[index] ?? "meaning";
-    if (kind === "meaning") return read(arg, index);
+    if (kind === "meaning") { out.push(read(arg, index)); continue; }
     const never: TypeTerm = { k: "atom", name: "never", span: spanOf(arg) };
-    if (kind === "none" || instance) return never;
+    if (kind === "none" || instance) { out.push(never); continue; }
+    const term = read(arg, index);
     const variable = ts.isTypeReferenceNode(arg) && ts.isIdentifier(arg.typeName) && !arg.typeArguments?.length &&
-      (term => term.k === "binder" || term.k === "parameter")(read(arg, index));
-    return variable ? never : fail(arg, FRAME_ARGUMENT);
-  });
+      (term.k === "binder" || term.k === "parameter");
+    out.push(variable ? never : fail(arg, FRAME_ARGUMENT));
+  }
+  return out;
 }
 
 /** The refusal of a frame argument other than a type parameter. */

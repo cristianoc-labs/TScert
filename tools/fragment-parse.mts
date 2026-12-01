@@ -21,7 +21,7 @@ import * as ts from "typescript/unstable/ast";
 import type { ArrowFunction, ClassDeclaration, Expression, FunctionDeclaration, FunctionExpression, Identifier, ImportDeclaration, InterfaceDeclaration, Node, ParameterDeclaration, SourceFile, Statement, TypeAliasDeclaration, TypeParameterDeclaration, VariableStatement, TypeNode } from "typescript/unstable/ast";
 import { createHash } from "node:crypto";
 // files.mts makes every file-system failure a tool failure.
-import { noteInput, readText, realPath, writeText } from "./files.mts";
+import { noteInput, readText, realPath } from "./files.mts";
 import { dirname, relative, resolve, sep } from "node:path";
 // declaration-session.mts names the project a module is lowered in, rooted at the module.
 import { moduleProject, moduleProjectText } from "./declaration-session.mts";
@@ -42,8 +42,10 @@ import { enclosingBinders } from "./computed-types.mts";
 // named-record.mts reads a named type's record shape, which a mapped type over it maps.
 import { aliasMeaning, definitionKey, deferredInAst, deferredInModule, elaboratePreconditionWithRecords, recordShape, settleTerm, type NamedRecords } from "./named-record.mts";
 // declaration-graph.mts collects the declarations the source reaches: the declaration document the Fragment carries for Lean to lower.
-import { collectDeclarations, exactOptionalOf, expressionAt, libraryArguments, libraryTerm, declarationSpanOf, rootedAtModule, tsconfigOf, type Answered,
-  type BlockType, type LibraryType, type SeenDiagnostic }
+import { collectDeclarationsFromServices, exactOptionalOf, expressionAt, libraryArguments, libraryTerm, declarationSpanOf, rootedAtModule, type Answered,
+  type BindingAnswers, type BindingRequests, type BlockType, type DeclarationObservations, type DeclarationServices,
+  type EnumAnswers, type EnumRequests, type LibraryType, type OperationAnswers, type OperationRequests,
+  type RootRequests, type SeenDiagnostic, type TypeAnswers, type TypeRequests }
   from "./declaration-graph.mts";
 // compiler-channel.mts opens and releases the compiler, every request's failure a tool failure.
 import { openFrontEndCompiler, releaseCompiler } from "./compiler-channel.mts";
@@ -230,7 +232,7 @@ export class Gate {
   /** The declaration document's definitions by identity (`definitionKey`),
    * once it is complete, and those that are records written as one: a
    * named type's record shape is read from them (`recordShape`). */
-  recordDefinitions: ReadonlyMap<string, TypeDefinition> | null = null;
+  recordDefinitions: Map<string, TypeDefinition> | null = null;
   readonly recordKeys: Set<string> = new Set();
   /* Whether the code being read is strict, by a module or a "use strict"
    * directive (ECMAScript's, not TypeScript's `strict` option). An ordinary
@@ -494,14 +496,14 @@ export class Gate {
     return { strict: skip.size > 0, skip };
   }
 
-  hasTypeParam(name: string): Modifies<{}, boolean> {
+  hasTypeParam(name: string): Modifies<{ values: "any"; spines: "grow" }, boolean> {
     for (const scope of this.typeParamScopes) if (scope.has(name)) return true;
     return false;
   }
 
   /** The name a type parameter in scope is emitted under: its spelling, or,
    * for a class's generic method, its member's binder name (`lambda`). */
-  typeParamName(name: string): Modifies<{ values: "any" }, string> {
+  typeParamName(name: string): Modifies<{ values: "any"; spines: "grow" }, string> {
     for (const scope of this.typeParamScopes) {
       const emitted = scope.get(name);
       if (emitted !== undefined) return emitted;
@@ -527,34 +529,38 @@ export class Gate {
    * observation; neither is a subtype bound. */
   enterTypeParams(
     parameters: readonly TypeParameterDeclaration[] | undefined,
-    rename?: (parameter: TypeParameterDeclaration, index: number) => Modifies<{ values: "any"; spines: "grow" }, string>,
+    rename?: (parameter: TypeParameterDeclaration, index: number) => string,
     qualifiable: boolean = false,
-  ): Modifies<{ values: "any"; spines: "grow" }, TypeParamAst[]> {
+  ): TypeParamAst[] {
     const local = new Map<string, string>();
     const result: TypeParamAst[] = [];
     this.typeParamScopes.unshift(local);
     this.resolutionScopes.unshift(result);
     try {
-      for (const [index, tp] of (parameters ?? []).entries()) {
-        if (tp.defaultType)
-          this.fail(tp, "type parameter defaults are outside the fragment");
-        if (tp.name.kind !== ts.SyntaxKind.Identifier)
-          this.fail(tp, "expected a type-parameter name");
-        if (local.has(tp.name.text)) this.fail(tp, "duplicate type parameter");
-        const name = rename ? rename(tp, index) : tp.name.text;
-        const qualification = this.qualificationBound(tp.constraint);
-        if (qualification) {
-          if (!qualifiable) this.fail(tp, "Resolvable and Awaitable qualify a type parameter of a function declaration's signature");
-          if (parameters?.length !== 1) this.fail(tp, "a resolution-qualified signature has exactly one source parameter");
-          result.push({ name, bound: null, resolution: resolutionSlots(name, qualification) });
+      if (parameters !== undefined) {
+        for (let index = 0; index < parameters.length; index++) {
+          const tp = parameters[index];
+          if (!tp) continue;
+          if (tp.defaultType)
+            this.fail(tp, "type parameter defaults are outside the fragment");
+          if (tp.name.kind !== ts.SyntaxKind.Identifier)
+            this.fail(tp, "expected a type-parameter name");
+          if (local.has(tp.name.text)) this.fail(tp, "duplicate type parameter");
+          const name = rename ? rename(tp, index) : tp.name.text;
+          const qualification = this.qualificationBound(tp.constraint);
+          if (qualification) {
+            if (!qualifiable) this.fail(tp, "Resolvable and Awaitable qualify a type parameter of a function declaration's signature");
+            if (parameters.length !== 1) this.fail(tp, "a resolution-qualified signature has exactly one source parameter");
+            result.push({ name, bound: null, resolution: resolutionSlots(name, qualification) });
+            local.set(tp.name.text, name);
+            continue;
+          }
+          // A bound is any type the fragment reads; which bounds a checker can
+          // use is Lean's to say.
+          const bound: TypeTerm | null = tp.constraint ? this.typeOf(tp.constraint) : null;
+          result.push({ name, bound, resolution: null });
           local.set(tp.name.text, name);
-          continue;
         }
-        // A bound is any type the fragment reads; which bounds a checker can
-        // use is Lean's to say.
-        const bound: TypeTerm | null = tp.constraint ? this.typeOf(tp.constraint) : null;
-        result.push({ name, bound, resolution: null });
-        local.set(tp.name.text, name);
       }
       return result;
     } catch (error) {
@@ -569,7 +575,7 @@ export class Gate {
    * parameters' contextual types name (`contextualBinders`). They are the
    * closure's own, as if written, each unbounded, under the fresh names
    * the declaration graph gives them, which no written type spells. */
-  enterContextualTypeParams(node: Node): Modifies<{ values: "any"; spines: "grow" }, TypeParamAst[]> {
+  enterContextualTypeParams(node: Node): TypeParamAst[] {
     const answered = this.contextualBinders.get(this.span(node).join(":"));
     if (!answered) return this.enterTypeParams(undefined);
     if (!answered.ok) return this.fail(node, answered.refused);
@@ -675,7 +681,7 @@ export class Gate {
    * An array is spread as it is. A program's iterable is collected into a
    * fresh array before the statement (`collect`), where that runs its code in
    * its place (`hoistTarget`). */
-  spreadOperand(arg: ts.SpreadElement): Modifies<{ values: "any"; spines: "grow" }, Expr> {
+  spreadOperand(arg: ts.SpreadElement): Expr {
     const intrinsic = this.iterations.get(this.span(arg.expression).join(":"));
     if (intrinsic?.startsWith("client")) {
       return this.collect(arg.expression, this.hoist?.spread !== arg);
@@ -706,7 +712,7 @@ export class Gate {
 
   /** `await e`: `%Await%(e)`, the intrinsic read at the keyword. Every span
    * an intrinsic call or read is given is a node or a token of the source. */
-  awaitExpr(node: ts.AwaitExpression): Modifies<{ values: "any"; spines: "grow" }, Expr> {
+  awaitExpr(node: ts.AwaitExpression): Expr {
     const start = node.getStart(this.file);
     return this.intrinsic(awaitName, this.span(node), [start, start + "await".length],
       [this.expr(node.expression)]);
@@ -744,56 +750,83 @@ export class Gate {
    * of the gate's hooks. A name is a binder of an enclosing function or a
    * declaration root; every declaration root was resolved by TypeScript's
    * checker. */
-  termScope(): Modifies<{ values: "any"; spines: "grow" }, TermScope> {
+  termScope(): TermScope {
     return {
       source: this.file,
       annotation: true,
       ...(this.exactOptional === undefined ? {} : { exactOptional: this.exactOptional }),
-      awaited: node => this.standardAwaited && ts.isIdentifier(node.typeName) &&
+      awaited: (node: ts.TypeReferenceNode): boolean =>
+        this.standardAwaited && ts.isIdentifier(node.typeName) &&
         node.typeName.text === "Awaited" && !this.hasTypeParam("Awaited") && !this.blockTypeAt(node),
       // `Modifies`, where the file names the verifier's and no type parameter,
       // block type or declaration of the file's shadows it.
-      stated: node => this.standardWithin && ts.isIdentifier(node.typeName) && node.typeName.text === "Modifies" &&
+      stated: (node: ts.TypeReferenceNode): boolean =>
+        this.standardWithin && ts.isIdentifier(node.typeName) && node.typeName.text === "Modifies" &&
         !this.hasTypeParam("Modifies") && !this.blockTypeAt(node) && !this.declaredTypes.has("Modifies"),
       // `Fresh`, likewise.
-      fresh: node => this.standardFresh && ts.isIdentifier(node.typeName) && node.typeName.text === "Fresh" &&
+      fresh: (node: ts.TypeReferenceNode): boolean =>
+        this.standardFresh && ts.isIdentifier(node.typeName) && node.typeName.text === "Fresh" &&
         !this.hasTypeParam("Fresh") && !this.blockTypeAt(node) && !this.declaredTypes.has("Fresh"),
       // `SafeInt`, likewise.
-      safeInt: node => this.standardSafeInt && ts.isIdentifier(node.typeName) && node.typeName.text === "SafeInt" &&
+      safeInt: (node: ts.TypeReferenceNode): boolean =>
+        this.standardSafeInt && ts.isIdentifier(node.typeName) && node.typeName.text === "SafeInt" &&
         !this.hasTypeParam("SafeInt") && !this.blockTypeAt(node) && !this.declaredTypes.has("SafeInt"),
       // `Dense`, likewise.
-      dense: node => this.standardDense && ts.isIdentifier(node.typeName) && node.typeName.text === "Dense" &&
+      dense: (node: ts.TypeReferenceNode): boolean =>
+        this.standardDense && ts.isIdentifier(node.typeName) && node.typeName.text === "Dense" &&
         !this.hasTypeParam("Dense") && !this.blockTypeAt(node) && !this.declaredTypes.has("Dense"),
-      functionRequires: (fnNode, clauses, forms, paramNames, hasReceiver) => {
+      functionRequires: (fnNode: ts.FunctionTypeNode, clauses: readonly string[],
+          forms: Extract<TypeTerm, { k: "function" }>[], paramNames: readonly string[],
+          hasReceiver: boolean): Extract<TypeTerm, { k: "function" }>[] => {
         const [firstForm] = forms;
         if (!firstForm) return forms;
-        const paramTypes = hasReceiver ? [firstForm.receiver ?? undefined, ...firstForm.params] : firstForm.params;
-        const pre = elaboratePreconditionWithRecords(this.namedRecords(), clauses,
-          paramNames.map((name, i) => ({ name, type: paramTypes[i] })), hasReceiver);
+        const paramTypes: (TypeTerm | undefined)[] = hasReceiver
+          ? [firstForm.receiver ?? undefined, ...firstForm.params] : [...firstForm.params];
+        const namedParams: { name: string; type: TypeTerm | undefined }[] = [];
+        for (let i = 0; i < paramNames.length; i++) {
+          const pname = paramNames[i];
+          if (pname !== undefined) namedParams.push({ name: pname, type: paramTypes[i] });
+        }
+        const pre = elaboratePreconditionWithRecords(this.namedRecords(), clauses, namedParams, hasReceiver);
         if (typeof pre === "string") this.fail(fnNode, pre);
-        return forms.map(f => ({ ...f, effect: withConditions(f.effect, pre, []) }));
+        const out: Extract<TypeTerm, { k: "function" }>[] = [];
+        for (const f of forms) out.push({ ...f, effect: withConditions(f.effect, pre, []) });
+        return out;
       },
-      associatedAlias: node => ts.isIdentifier(node.typeName) && !this.hasTypeParam(node.typeName.text) &&
-          !this.blockTypeAt(node)
-        ? this.resolutionAliases.get(node.typeName.text) ?? null : null,
-      associated: (input, span, node) => {
-        const owner = input.k === "binder" ? this.resolutionScopes.flat()
-          .find(p => p.name === input.name) : undefined;
+      associatedAlias: (node: ts.TypeReferenceNode): TypeAliasDeclaration | null =>
+        ts.isIdentifier(node.typeName) && !this.hasTypeParam(node.typeName.text) && !this.blockTypeAt(node)
+          ? this.resolutionAliases.get(node.typeName.text) ?? null : null,
+      associated: (input: TypeTerm, span: Span, node: ts.TypeReferenceNode): TypeTerm => {
+        let owner: TypeParamAst | undefined;
+        let ownerScope: TypeParamAst[] | undefined;
+        if (input.k === "binder") {
+          for (const ps of this.resolutionScopes) {
+            for (const p of ps) {
+              if (p.name === input.name) {
+                owner = p;
+                ownerScope = ps;
+                break;
+              }
+            }
+            if (owner) break;
+          }
+        }
         if (!owner) return this.fail(node, "Awaited requires the input of a resolution-qualified parameter");
-        if (!owner.resolution) {
+        let res = owner.resolution;
+        if (!res) {
           if (!this.qualificationHeader) return this.fail(node,
             "Awaited cannot add a qualification to an ordinary function body");
-          const parameters = this.resolutionScopes.find(ps => ps.includes(owner));
-          if (parameters?.length !== 1) return this.fail(node,
+          if (ownerScope?.length !== 1) return this.fail(node,
             "a resolution-qualified signature has exactly one source parameter");
-          owner.resolution = resolutionSlots(owner.name, "resolvable");
+          res = resolutionSlots(owner.name, "resolvable");
+          owner.resolution = res;
         }
-        if (owner.resolution.result === null)
+        if (res.result === null)
           return this.fail(node, "Awaited requires a resolvable parameter: an awaitable one owns no result");
-        return { k: "binder", name: owner.resolution.result, span };
+        return { k: "binder", name: res.result, span };
       },
-      fail: (node, message) => this.fail(node, message),
-      enumerated: (node, span) => {
+      fail: (node: Node | null, message: string): never => this.fail(node, message),
+      enumerated: (node: TypeNode, span: Span): TypeTerm | null => {
         // `E.A`, a member's literal type, and `typeof E`, the enum's object.
         if (ts.isTypeQueryNode(node) && ts.isIdentifier(node.exprName) && this.enums.has(node.exprName.text) &&
             !node.typeArguments?.length)
@@ -824,51 +857,52 @@ export class Gate {
         }
         return null;
       },
-      symbol: (name) => {
-        const [start, end] = this.span(name);
-        const result = this.symbolNames.get(`${start}:${end}`);
+      symbol: (name: Identifier | ts.PropertyAccessExpression): number => {
+        const result = this.symbolNames.get(this.span(name).join(":"));
         if (result === undefined) return this.fail(name, "a computed key names a symbol constant");
         if (!result.ok) return this.fail(name, result.refused);
-        if (typeof result.value === "number") return result.value;
+        const value = result.value;
+        if (typeof value === "number") return value;
         return this.fail(name, "a computed key naming a literal is no symbol");
       },
-      literalKey: (name) => {
+      literalKey: (name: Identifier | ts.PropertyAccessExpression): string | null => {
         const result = this.symbolNames.get(this.span(name).join(":"));
         return result?.ok && typeof result.value !== "number" ? result.value.literal : null;
       },
-      keys: (node) => this.keyType(node),
-      modifiers: (node) => this.mappedMembers.get(this.span(node).join(":")) ?? null,
+      keys: (node: TypeNode): TypeTerm | null => this.keyType(node),
+      modifiers: (node: ts.MappedTypeNode): readonly MappedMember[] | null =>
+        this.mappedMembers.get(this.span(node).join(":")) ?? null,
       // A named type's record shape, at the complete declaration document.
-      record: (reference, fail) => {
+      record: (reference: Extract<TypeTerm, { k: "reference" }>, fail: (message: string) => never): TypeTerm | null => {
         const records = this.namedRecords();
         return records && recordShape(reference, records, fail);
       },
       // What a reference denotes, at the complete declaration document.
-      alias: (reference, fail) => {
+      alias: (reference: Extract<TypeTerm, { k: "reference" }>, fail: (message: string) => never): TypeTerm | "record" | null => {
         const records = this.namedRecords();
         return records && aliasMeaning(reference, records, fail);
       },
       // The alias the reference names, as TypeScript resolved it, at every
       // one of its parameters.
-      equation: (reference) => {
+      equation: (reference: Extract<TypeTerm, { k: "reference" }>): TypeTerm | null => {
         const alias = this.aliasEquations.get(classes.identityKey(reference.reference.target));
         if (!alias || reference.args.length !== alias.total) return null;
         return substitute(alias.expression, reference.args);
       },
-      computed: (node, span) => {
+      computed: (node: TypeNode, span: Span, _read: (node: TypeNode) => TypeTerm): TypeTerm => {
         const result = this.computedTypes.get(`${span[0]}:${span[1]}`);
         if (!result) return this.fail(node, `type outside the fragment (${ts.SyntaxKind[node.kind]})`);
         if (!result.ok) return this.fail(node, result.refused);
         return this.settled(result.value, node);
       },
-      named: (node, span, read) => {
+      named: (node: ts.TypeReferenceNode, span: Span, read: (node: TypeNode) => TypeTerm): TypeTerm => {
         // `Intl.T` of a type the overlay of library types states.
         const qualified = ts.isQualifiedName(node.typeName) && this.namespaceMember(node.typeName) === undefined
           ? this.libraryTypes.get(qualifiedSpelling(node.typeName.right)) : undefined;
         if (qualified !== undefined)
           return libraryTerm(qualified, libraryArguments(qualified, node.typeArguments ?? [], read,
-            part => this.keyType(part)), span,
-            message => this.fail(node, message), this.termScope().record, this.termScope().alias);
+            (part: TypeNode): TypeTerm | null => this.keyType(part)), span,
+            (message: string): never => this.fail(node, message), this.termScope().record, this.termScope().alias);
         const name = ts.isIdentifier(node.typeName) ? node.typeName.text
           : this.namespaceMember(node.typeName);
         const answered = this.blockTypeAt(node);
@@ -887,11 +921,12 @@ export class Gate {
         // TypeScript resolves to themselves here (`blockTypes`).
         if (block) {
           if (block.computed) return this.fail(node, "computed block type evaluation missing");
-          const closed = block.captured.map((spelling): TypeTerm => {
+          const closed: TypeTerm[] = [];
+          for (const spelling of block.captured) {
             if (!this.hasTypeParam(spelling))
               this.fail(node, `the type ${name} declared in a block closes over ${spelling}, which is not in scope here`);
-            return { k: "binder", name: this.typeParamName(spelling), span };
-          });
+            closed.push({ k: "binder", name: this.typeParamName(spelling), span });
+          }
           return this.declaredReference(node, name, span, block, closed, read);
         }
         if (this.enums.has(name) && !this.hasTypeParam(name)) {
@@ -903,15 +938,16 @@ export class Gate {
         const imported = this.importedEnums.get(name)?.members;
         if (imported && !this.hasTypeParam(name)) {
           if (node.typeArguments?.length) this.fail(node, "an enum type takes no type arguments");
-          const parts = imported.map((m): TypeTerm =>
-            m.value === undefined ? { k: "atom", name: "number", span } : literalTerm(m.value, span));
+          const parts: TypeTerm[] = [];
+          for (const m of imported)
+            parts.push(m.value === undefined ? { k: "atom", name: "number", span } : literalTerm(m.value, span));
           return parts.length ? { k: "union", parts, span } : { k: "atom", name: "never", span };
         }
         const library = this.libraryTypes.get(name);
         if (library !== undefined && !this.hasTypeParam(name))
           return libraryTerm(library, libraryArguments(library, node.typeArguments ?? [], read,
-            part => this.keyType(part)), span,
-            message => this.fail(node, message), this.termScope().record, this.termScope().alias);
+            (part: TypeNode): TypeTerm | null => this.keyType(part)), span,
+            (message: string): never => this.fail(node, message), this.termScope().record, this.termScope().alias);
         const declared = this.declaredTypes.get(name);
         if (declared !== undefined && !this.hasTypeParam(name))
           return this.declaredReference(node, name, span, declared, [], read);
@@ -927,7 +963,7 @@ export class Gate {
    * omitted ones completed at them. */
   declaredReference(node: ts.TypeReferenceNode, name: string, span: Span,
       declared: { required: number; total: number; declaration: DeclarationIdentity }, closed: TypeTerm[],
-      read: (part: TypeNode) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm>): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+      read: (part: TypeNode) => TypeTerm): TypeTerm {
     const args = node.typeArguments ?? [];
     if (args.length < declared.required || args.length > declared.total) {
       const count = declared.required === declared.total
@@ -939,21 +975,26 @@ export class Gate {
       ? this.completions.get(`${span[0]}:${span[1]}`) : { ok: true, value: [] };
     if (!omitted) return this.fail(node, `type '${name}' has no completion of its omitted arguments`);
     if (!omitted.ok) return this.fail(node, omitted.refused);
+    const settledOmitted: TypeTerm[] = [];
+    for (const t of omitted.value) settledOmitted.push(this.settled(t, node));
     return { k: "reference", reference: { name, span,
       arguments: args.map(arg => this.span(arg)), target: declared.declaration },
-      args: [...closed, ...withoutMeaning(args, this.meaninglessArguments.get(span.join(":")) ?? [], read,
-        (arg, message) => this.fail(arg, message)),
-        ...omitted.value.map(t => this.settled(t, node))], span };
+      args: [...closed, ...withoutMeaning(args, this.meaninglessArguments.get(span.join(":")) ?? [],
+        (part: TypeNode, _index: number): TypeTerm => read(part),
+        (arg: TypeNode, message: string): never => this.fail(arg, message)),
+        ...settledOmitted], span };
   }
 
   /** A call's or a construction's explicit type arguments, each read at
-   * `at`, but none at a parameter without type meaning
-   * (`parameterKinds`), a frame's included; undefined where none is written. */
-  typeArgumentsOf(node: ts.CallExpression | ts.NewExpression, at: (argument: TypeNode) => Node):
-      Modifies<{ values: "any"; spines: "grow" }, TypeTerm[] | undefined> {
+   * `at` (or at the argument itself when `at` is null), but none at a
+   * parameter without type meaning (`parameterKinds`), a frame's included;
+   * undefined where none is written. */
+  typeArgumentsOf(node: ts.CallExpression | ts.NewExpression, at: Node | null = null): TypeTerm[] | undefined {
     const written = node.typeArguments;
     return written && withoutMeaning(written, this.meaninglessArguments.get(this.span(node).join(":")) ?? [],
-      argument => this.typeOf(argument, at(argument)), (argument, message) => this.fail(argument, message), true);
+      (argument: TypeNode, _index: number): TypeTerm =>
+        this.typeOf(argument, at ?? argument),
+      (argument: TypeNode, message: string): never => this.fail(argument, message), true);
   }
 
   /** The complete declaration document's definitions, as a named type's
@@ -962,13 +1003,19 @@ export class Gate {
   namedRecords(): Modifies<{ values: "any"; spines: "grow" }, NamedRecords | null> {
     const definitions = this.recordDefinitions;
     if (!definitions) return null;
-    return { definition: id => definitions.get(definitionKey(id)), record: id => this.recordKeys.has(definitionKey(id)) };
+    return {
+      definition: (id: DeclarationIdentity, _fail: (message: string) => never):
+          Modifies<{ values: "any"; spines: "grow" }, TypeDefinition | undefined> =>
+        definitions.get(definitionKey(id)),
+      record: (id: DeclarationIdentity): Modifies<{}, boolean> =>
+        this.recordKeys.has(definitionKey(id)),
+    };
   }
 
   /** A term the declaration graph read while it was collected, with each
    * mapped type it deferred at a named type expanded at the complete
    * document (`settleTerm`); a refusal located at `node`. */
-  settled(term: TypeTerm, node: Node): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+  settled(term: TypeTerm, node: Node): TypeTerm {
     const records = this.namedRecords();
     if (!records) return term;
     return settleTerm(term, records, "the source", (_where, error) => {
@@ -977,21 +1024,21 @@ export class Gate {
     });
   }
 
-  keyType(node: Node): Modifies<{ values: "any"; spines: "grow" }, TypeTerm | null> {
+  keyType(node: Node): TypeTerm | null {
     const answer = this.keyTypes.get(this.span(node).join(":"));
     if (!answer) return null;
     if (!answer.ok) return this.fail(node, answer.refused);
     return answer.value ? this.settled(answer.value, node) : null;
   }
 
-  typeOf(node: TypeNode | undefined, at: Node | null = null): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+  typeOf(node: TypeNode | undefined, at: Node | null = null): TypeTerm {
     return typeTerm(this.termScope(), node, at);
   }
 
   /** A definition's written result: its statement of the definition's
    * effect, `Modifies<P, T>`, and the result annotation it states it of
    * (`statedResult`); no statement where it writes none. */
-  statedResult(node: TypeNode | undefined, at: Node): Modifies<{ values: "any"; spines: "grow" }, { stated: StatedFrame | null; result: TypeNode | undefined }> {
+  statedResult(node: TypeNode | undefined, at: Node): { stated: StatedFrame | null; result: TypeNode | undefined } {
     return statedResult(this.termScope(), node, at);
   }
 
@@ -1000,7 +1047,7 @@ export class Gate {
    * union, so nothing downstream needs a second representation of optionality.
    * A call may omit a trailing position exactly when its contract admits
    * `undefined`; declared arity is not observable in this fragment. */
-  optionalTypeOf(node: TypeNode | undefined, at: Node): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+  optionalTypeOf(node: TypeNode | undefined, at: Node): TypeTerm {
     return optionalTerm(this.typeOf(node, at), this.span(at));
   }
 
@@ -1010,21 +1057,24 @@ export class Gate {
    * is checked at it, and the closure's signature wherever the closure
    * goes, the call offering it included. Its declarations belong to the shared
    * declaration graph, and its type parameters are in scope. */
-  closureParamType(p: ts.ParameterDeclaration): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+  closureParamType(p: ts.ParameterDeclaration): TypeTerm {
     if (p.type || p.dotDotDotToken) return p.questionToken ? this.optionalTypeOf(p.type, p) : this.typeOf(p.type, p);
     const answered = this.contextualParams.get(this.span(p.name).join(":"));
     if (!answered) return this.typeOf(undefined, p);
     if (!answered.ok) return this.fail(p, answered.refused);
     const found = this.settled(answered.value, p);
-    visitType(found, (t, bound) => {
+    let missing: string | null = null;
+    visitType(found, (t: TypeTerm, bound: Set<string>): Modifies<{ values: "any"; spines: "grow" }, void> => {
+      if (missing !== null) return;
       if (t.k === "reference") {
         const target = t.reference.target;
-        if (!this.typeIdentities.has(JSON.stringify([target.module, target.span, target.name])))
-          this.fail(p, `contextual type declaration missing: ${t.reference.name}`);
+        if (!this.typeIdentities.has(definitionKey(target)))
+          missing = `contextual type declaration missing: ${t.reference.name}`;
       }
       if (t.k === "binder" && !bound.has(t.name) && !this.hasTypeParam(t.name))
-        this.fail(p, `TypeScript types this unannotated closure parameter from its context at the type parameter ${t.name}, not one in scope here`);
+        missing = `TypeScript types this unannotated closure parameter from its context at the type parameter ${t.name}, not one in scope here`;
     });
+    if (missing !== null) this.fail(p, missing);
     return found;
   }
 
@@ -1032,7 +1082,7 @@ export class Gate {
    * array, the collected array viewed at it. A declared alias is read
    * through its equation, as TypeScript reads one: the parameter's type is
    * that equation. */
-  restType(p: ParameterDeclaration): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+  restType(p: ParameterDeclaration): TypeTerm {
     const type = restTerm(this.termScope(), this.typeOf(p.type, p));
     if (!restPositions(type)) this.fail(p, restRefusal(type));
     return type;
@@ -1045,7 +1095,7 @@ export class Gate {
    * required positions written as one. The body sees the fresh array at
    * that bound, the elements every instance's list has; the parameter types
    * nothing else, since the collected array is no value of it. */
-  moduleRestType(p: ParameterDeclaration, node: FunctionDeclaration | ArrowFunction | FunctionExpression): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+  moduleRestType(p: ParameterDeclaration, node: FunctionDeclaration | ArrowFunction | FunctionExpression): TypeTerm {
     const name = p.type && ts.isTypeReferenceNode(p.type) && ts.isIdentifier(p.type.typeName) &&
       !p.type.typeArguments ? p.type.typeName.text : null;
     const own = node.typeParameters?.find(tp => tp.name.text === name);
@@ -1663,257 +1713,351 @@ function hasEarlyBindingReference(source: SourceFile, statements: readonly State
   return statements.some((st) => visit(st, null));
 }
 
-function lowerFile(file: string, carriesContext: boolean,
-  tsconfigPath: string | undefined, resolutionFile: string,
-  seen: ((diagnostic: SeenDiagnostic) => void) | undefined, location: string | null,
-  family: { given?: (marker: string) => readonly TagValue[] | undefined;
-    selected?: (selection: ReadonlyMap<string, readonly TagValue[]>) => void },
-  omitted: ReadonlySet<string> = new Set<string>(), moduleLeftOut: ModuleLeftOut = noneLeftOut): Lowered {
-  const initRefused = moduleLeftOut.init;
-  const absolute = resolve(file);
-  const text = readText(absolute);
-  // An imported module's lowering reads its project rooted at the module.
-  const { file: source, checker, project } = openFile(absolute, text, location !== null ? tsconfigPath : undefined);
-  const gate = new Gate(source);
-  // An omitted function, one a census refused in an earlier round, is read
-  // as an ambient declaration is, at its declared signature: its body is
-  // neither lowered nor read by the scans that collect what the lowering
-  // needs. An omitted constant whose every initializer is a function runs
-  // nothing: like an omitted function, each is read at the signature its
-  // function states. Any other omitted statement of the initialization is a
-  // step whose effects are unknown, after which nothing it could change is
-  // known: the statement is not lowered, and a module constant keeps the
-  // value its own initializer gives it only where no statement can change
-  // that value, a function or a primitive literal. Any other constant is
-  // read as a `declare const` at its annotation, and without one is no
-  // value. The scans over binding facts (`eval`, `arguments`, shadowing, the
-  // names bound) still read every omitted body.
-  const isOmitted = (s: Node): s is FunctionDeclaration => {
-    if (!ts.isFunctionDeclaration(s) || !s.name) return false;
-    const text = s.name.text;
-    return omitted.has(text) || moduleLeftOut.functions.has(text);
-  };
-  const omittedSteps = new Set([...omitted].flatMap(n => n.startsWith(`${initOmission}@`)
-    ? [Number(n.slice(initOmission.length + 1))] : []));
-  const unchangeable = (e: Expression | undefined): boolean => {
-    let x = e;
-    while (x && ts.isParenthesizedExpression(x)) x = x.expression;
-    return !!x && (ts.isArrowFunction(x) || ts.isFunctionExpression(x) || ts.isStringLiteral(x) ||
-      ts.isNoSubstitutionTemplateLiteral(x) || ts.isNumericLiteral(x) || ts.isBigIntLiteral(x) ||
-      x.kind === ts.SyntaxKind.TrueKeyword || x.kind === ts.SyntaxKind.FalseKeyword ||
-      (ts.isPrefixUnaryExpression(x) && x.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(x.operand)));
-  };
-  // Whether a declaration is ambient, `declare …`.
-  const ambient = (s: FunctionDeclaration | ClassDeclaration | VariableStatement): boolean =>
-    !!s.modifiers?.some(m => m.kind === ts.SyntaxKind.DeclareKeyword);
-  // A function expression: evaluating it runs nothing.
-  const functionValue = (e: Expression | undefined): e is ArrowFunction | FunctionExpression =>
-    !!e && (ts.isArrowFunction(e) || ts.isFunctionExpression(e));
-  // A constant whose every initializer is a function writing its parameters' and result's types: a statement that
-  // runs nothing, each of whose values has a written signature.
-  const written = (f: ArrowFunction | FunctionExpression): boolean => !!f.type && f.parameters.every(p => !!p.type);
-  const functionConstant = (s: Statement): s is VariableStatement => ts.isVariableStatement(s) &&
+type FileOmissions = {
+  location: string | null;
+  omitted: ReadonlySet<string>;
+  moduleLeftOut: ModuleLeftOut;
+  omittedSteps: Set<number>;
+  moduleInitLeftOut: Map<Statement, string>;
+  running: boolean;
+  omittedMentions: Set<string>;
+  omittedSpans: Span[];
+};
+
+type PartitionedFile = {
+  aliasNodes: TypeAliasDeclaration[];
+  interfaceNodes: InterfaceDeclaration[];
+  classNodes: ClassDeclaration[];
+  fnNodes: FunctionDeclaration[];
+  fnConstNodes: CertifiableConstFunction[];
+  importNodes: ImportDeclaration[];
+  reexportNodes: Statement[];
+  enumNodes: ts.EnumDeclaration[];
+  initNodes: Statement[];
+  ambientNames: Identifier[];
+  exportedNames: Set<string>;
+};
+
+type BindingValueScans = {
+  localNodes: Array<TypeAliasDeclaration | InterfaceDeclaration | ClassDeclaration>;
+  rooted: Set<string>;
+  blockNames: Set<string>;
+  blockNodes: ts.TypeReferenceNode[];
+  globalNodes: Identifier[];
+  shadowing: Map<string, Identifier>;
+  privateNodes: Node[];
+  bindingNodes: Identifier[];
+  globalValueNodes: Identifier[];
+  importMetaNodes: ts.MetaProperty[];
+  firstArray: Node | undefined;
+  firstAsync: Node | undefined;
+  intrinsicNames: Set<string>;
+};
+
+type OperationScans = {
+  inKeyNodes: Node[];
+  libraryNameNodes: Node[];
+  libraryValueNodes: Node[];
+  receiverTargetNodes: Node[];
+  elementReadNodes: Node[];
+  elementWriteNodes: Node[];
+  memberWriteNodes: Node[];
+  memberReadNodes: Node[];
+  lengthReadNodes: Node[];
+  subarrayCallNodes: Node[];
+  openReadNodes: Node[];
+  regexpNodes: Node[];
+  dispatchNodes: Node[];
+  keyNodes: Node[];
+  receiverNodes: Node[];
+  iterableNodes: Node[];
+  spreadNodes: Node[];
+  restTargets: { node: Node; index: number }[];
+};
+
+type ClassAndTypeScans = {
+  staticNodes: Identifier[];
+  classTestNodes: Identifier[];
+  hookTestNodes: Identifier[];
+  classReadNodes: Identifier[];
+  staticTypeNodes: Node[];
+  contextualNodes: Node[];
+  contextualClosures: Node[];
+  assignNodes: Node[];
+  constEnumNodes: Node[];
+  computedNodes: Node[];
+  symbolNameNodes: Node[];
+  keyTypeNodes: Node[];
+  mappedNodes: Node[];
+};
+
+/** Whether a declaration is ambient, `declare …`. */
+function isAmbientDeclaration(s: FunctionDeclaration | ClassDeclaration | VariableStatement): boolean {
+  return !!s.modifiers?.some(m => m.kind === ts.SyntaxKind.DeclareKeyword);
+}
+
+/** A function expression: evaluating it runs nothing. */
+function isFunctionValue(e: Expression | undefined): e is ArrowFunction | FunctionExpression {
+  return !!e && (ts.isArrowFunction(e) || ts.isFunctionExpression(e));
+}
+
+/** Whether a function literal writes its parameters' and result's types. */
+function isWrittenFunctionLiteral(f: ArrowFunction | FunctionExpression): boolean {
+  return !!f.type && f.parameters.every(p => !!p.type);
+}
+
+/** A constant whose every initializer is a function writing its parameters' and result's types. */
+function isFunctionConstantStatement(s: Statement): boolean {
+  return ts.isVariableStatement(s) &&
     !!(s.declarationList.flags & ts.NodeFlags.Const) &&
     s.declarationList.declarations.every(d => {
       let x = d.initializer;
       while (x && ts.isParenthesizedExpression(x)) x = x.expression;
-      return ts.isIdentifier(d.name) && functionValue(x) && written(x);
+      return ts.isIdentifier(d.name) && isFunctionValue(x) && isWrittenFunctionLiteral(x);
     });
-  // In an imported module (`location !== null`), top-level `const` bindings
-  // initialized to function literals with written signatures are lowered and
-  // certified as module functions rather than part of `init`.
-  const moduleConstFunctions = (s: Statement): CertifiableConstFunction[] | null =>
-    location !== null ? certifiableConstFunctionStmt(s) : null;
-  const omittedConstFunctions = (s: Statement): CertifiableConstFunction[] =>
-    (moduleConstFunctions(s) ?? []).filter((c) => moduleLeftOut.functions.has(c.name.text));
-  // The initialization's statements: every top-level statement but the
-  // declarations that run nothing and the imports.
-  const isInitStatement = (s: Statement): boolean =>
-    !(isTypeAlias(s) || ts.isInterfaceDeclaration(s) || ts.isFunctionDeclaration(s) || isImport(s) ||
-      (ts.isExportDeclaration(s) && !!s.moduleSpecifier) ||
-      ts.isEmptyStatement(s) || ((ts.isClassDeclaration(s) || ts.isVariableStatement(s)) && ambient(s)) ||
-      (ts.isEnumDeclaration(s) && !!s.modifiers?.some(m => m.kind === ts.SyntaxKind.DeclareKeyword ||
-        m.kind === ts.SyntaxKind.ConstKeyword)) ||
-      moduleConstFunctions(s) !== null);
-  // In an imported module where specific top-level statements were refused
-  // (`moduleLeftOut.initSteps`), every init statement up to and including the
-  // last refused one is omitted; pure literal `const` statements strictly after
-  // all refused statements, never written and never mentioned by any omitted
-  // statement or transitively omitted function, are kept so functions reading
-  // only them remain certifiable.
+}
+
+/** Whether a constant's initializer yields a value no later statement can change. */
+function isUnchangeableInitializer(e: Expression | undefined): boolean {
+  let x = e;
+  while (x && ts.isParenthesizedExpression(x)) x = x.expression;
+  return !!x && (ts.isArrowFunction(x) || ts.isFunctionExpression(x) || ts.isStringLiteral(x) ||
+    ts.isNoSubstitutionTemplateLiteral(x) || ts.isNumericLiteral(x) || ts.isBigIntLiteral(x) ||
+    x.kind === ts.SyntaxKind.TrueKeyword || x.kind === ts.SyntaxKind.FalseKeyword ||
+    (ts.isPrefixUnaryExpression(x) && x.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(x.operand)));
+}
+
+/** In an imported module (`location !== null`), top-level `const` bindings
+ * initialized to function literals with written signatures are lowered and
+ * certified as module functions rather than part of `init`. */
+function moduleConstFunctionsOf(s: Statement, location: string | null): CertifiableConstFunction[] | null {
+  return location !== null ? certifiableConstFunctionStmt(s) : null;
+}
+
+/** The initialization's statements: every top-level statement but the
+ * declarations that run nothing and the imports. */
+function isInitStatement(s: Statement, location: string | null): boolean {
+  return !(isTypeAlias(s) || ts.isInterfaceDeclaration(s) || ts.isFunctionDeclaration(s) || isImport(s) ||
+    (ts.isExportDeclaration(s) && !!s.moduleSpecifier) ||
+    ts.isEmptyStatement(s) || ((ts.isClassDeclaration(s) || ts.isVariableStatement(s)) && isAmbientDeclaration(s)) ||
+    (ts.isEnumDeclaration(s) && !!s.modifiers?.some(m => m.kind === ts.SyntaxKind.DeclareKeyword ||
+      m.kind === ts.SyntaxKind.ConstKeyword)) ||
+    moduleConstFunctionsOf(s, location) !== null);
+}
+
+function bindingsOfInitStmt(s: Statement): string[] {
+  const out: string[] = [];
+  const add = (name: ts.BindingName): void => {
+    if (ts.isIdentifier(name)) out.push(name.text);
+    else for (const el of name.elements) if (ts.isBindingElement(el) && el.name) add(el.name);
+  };
+  if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) add(d.name);
+  else if ((ts.isClassDeclaration(s) || ts.isEnumDeclaration(s)) && s.name) out.push(s.name.text);
+  return out;
+}
+
+function mentionsOfNode(n: Node): Set<string> {
+  const ids = new Set<string>();
+  const walk = (x: Node): void => {
+    if (ts.isTypeNode(x)) return;
+    if (ts.isIdentifier(x)) ids.add(x.text);
+    x.forEachChild(walk);
+  };
+  walk(n);
+  return ids;
+}
+
+/** In an imported module where specific top-level statements were refused
+ * (`moduleLeftOut.initSteps`), every init statement up to and including the
+ * last refused one is omitted; pure literal `const` statements strictly after
+ * all refused statements, never written and never mentioned by any omitted
+ * statement or transitively omitted function, are kept so functions reading
+ * only them remain certifiable. */
+function computeModuleInitLeftOut(source: SourceFile, location: string | null,
+    moduleLeftOut: ModuleLeftOut): Map<Statement, string> {
   const moduleInitLeftOut = new Map<Statement, string>();
-  if (location !== null && initRefused === null && moduleLeftOut.initSteps.size > 0) {
-    let lastOmitted = -1;
-    let defaultReason = "";
-    for (const [start, reason] of moduleLeftOut.initSteps) {
-      if (start > lastOmitted) lastOmitted = start;
-      if (!defaultReason) defaultReason = reason;
+  const initRefused = moduleLeftOut.init;
+  if (location === null || initRefused !== null || moduleLeftOut.initSteps.size === 0)
+    return moduleInitLeftOut;
+  let lastOmitted = -1;
+  let defaultReason = "";
+  for (const [start, reason] of moduleLeftOut.initSteps) {
+    if (start > lastOmitted) lastOmitted = start;
+    if (!defaultReason) defaultReason = reason;
+  }
+  const initStatements = source.statements.filter(s => isInitStatement(s, location));
+  // Initial pass: keep only pure literal `const` statements strictly after `lastOmitted`.
+  let keptStmts: Statement[] = [];
+  const keptNames = new Set<string>();
+  for (const s of initStatements) {
+    const start = s.getStart(source);
+    const explicitReason = moduleLeftOut.initSteps.get(start);
+    if (explicitReason !== undefined || start <= lastOmitted) {
+      moduleInitLeftOut.set(s, explicitReason ?? defaultReason);
+      continue;
     }
-    const initStatements = source.statements.filter(isInitStatement);
-    const bindingsOfStmt = (s: Statement): string[] => {
-      const out: string[] = [];
-      const add = (name: ts.BindingName): void => {
-        if (ts.isIdentifier(name)) out.push(name.text);
-        else for (const el of name.elements) if (ts.isBindingElement(el) && el.name) add(el.name);
-      };
-      if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) add(d.name);
-      else if ((ts.isClassDeclaration(s) || ts.isEnumDeclaration(s)) && s.name) out.push(s.name.text);
-      return out;
-    };
-    const mentionsOf = (n: Node): Set<string> => {
-      const ids = new Set<string>();
-      const walk = (x: Node): void => {
-        if (ts.isTypeNode(x)) return;
-        if (ts.isIdentifier(x)) ids.add(x.text);
-        x.forEachChild(walk);
-      };
-      walk(n);
-      return ids;
-    };
-    // Initial pass: keep only pure literal `const` statements strictly after `lastOmitted`.
-    let keptStmts: Statement[] = [];
-    const keptNames = new Set<string>();
-    for (const s of initStatements) {
-      const start = s.getStart(source);
-      const explicitReason = moduleLeftOut.initSteps.get(start);
-      if (explicitReason !== undefined || start <= lastOmitted) {
-        moduleInitLeftOut.set(s, explicitReason ?? defaultReason);
-        continue;
-      }
-      if (ts.isVariableStatement(s) && !!(s.declarationList.flags & ts.NodeFlags.Const) &&
-          s.declarationList.declarations.every((d) => ts.isIdentifier(d.name) && !!d.initializer &&
-            !writesName(source, d.name.text) && pureLiteralData(d.initializer, keptNames))) {
-        keptStmts.push(s);
-        for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name)) keptNames.add(d.name.text);
-      } else {
-        moduleInitLeftOut.set(s, defaultReason);
-      }
+    if (ts.isVariableStatement(s) && !!(s.declarationList.flags & ts.NodeFlags.Const) &&
+        s.declarationList.declarations.every((d) => ts.isIdentifier(d.name) && !!d.initializer &&
+          !writesName(source, d.name.text) && pureLiteralData(d.initializer, keptNames))) {
+      keptStmts.push(s);
+      for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name)) keptNames.add(d.name.text);
+    } else {
+      moduleInitLeftOut.set(s, defaultReason);
     }
-    // Fixpoint: drop any kept constant mentioned by an omitted init statement
-    // or by any function that is omitted (directly or transitively through
-    // reading an omitted binding), or that reads a newly dropped constant.
-    for (let changed = true; changed;) {
-      changed = false;
-      const omittedNames = new Set<string>();
-      for (const k of moduleLeftOut.functions.keys()) omittedNames.add(k);
-      for (const s of moduleInitLeftOut.keys()) for (const n of bindingsOfStmt(s)) omittedNames.add(n);
-      // Transitively find functions mentioning any omitted name.
-      const omittedFnNodes = new Set<Node>();
-      for (let fnChanged = true; fnChanged;) {
-        fnChanged = false;
-        for (const s of source.statements) {
-          if (ts.isFunctionDeclaration(s) && s.name && s.body && !omittedFnNodes.has(s)) {
-            if (omittedNames.has(s.name.text) || [...mentionsOf(s)].some((id) => omittedNames.has(id))) {
-              omittedFnNodes.add(s);
-              omittedNames.add(s.name.text);
+  }
+  // Fixpoint: drop any kept constant mentioned by an omitted init statement
+  // or by any function that is omitted (directly or transitively through
+  // reading an omitted binding), or that reads a newly dropped constant.
+  for (let changed = true; changed;) {
+    changed = false;
+    const omittedNames = new Set<string>();
+    for (const k of moduleLeftOut.functions.keys()) omittedNames.add(k);
+    for (const s of moduleInitLeftOut.keys()) for (const n of bindingsOfInitStmt(s)) omittedNames.add(n);
+    const omittedFnNodes = new Set<Node>();
+    for (let fnChanged = true; fnChanged;) {
+      fnChanged = false;
+      for (const s of source.statements) {
+        if (ts.isFunctionDeclaration(s) && s.name && s.body && !omittedFnNodes.has(s)) {
+          if (omittedNames.has(s.name.text) || [...mentionsOfNode(s)].some((id) => omittedNames.has(id))) {
+            omittedFnNodes.add(s);
+            omittedNames.add(s.name.text);
+            fnChanged = true;
+          }
+        } else {
+          for (const c of moduleConstFunctionsOf(s, location) ?? []) {
+            if (!omittedFnNodes.has(c.decl) &&
+                (omittedNames.has(c.name.text) || [...mentionsOfNode(c.fn)].some((id) => omittedNames.has(id)))) {
+              omittedFnNodes.add(c.decl);
+              omittedNames.add(c.name.text);
               fnChanged = true;
-            }
-          } else {
-            for (const c of moduleConstFunctions(s) ?? []) {
-              if (!omittedFnNodes.has(c.decl) &&
-                  (omittedNames.has(c.name.text) || [...mentionsOf(c.fn)].some((id) => omittedNames.has(id)))) {
-                omittedFnNodes.add(c.decl);
-                omittedNames.add(c.name.text);
-                fnChanged = true;
-              }
             }
           }
         }
       }
-      const tainted = new Set<string>();
-      for (const s of moduleInitLeftOut.keys()) for (const id of mentionsOf(s)) tainted.add(id);
-      for (const fn of omittedFnNodes) for (const id of mentionsOf(fn)) tainted.add(id);
-      const nextKept: Statement[] = [];
-      const nextKeptNames = new Set<string>();
-      for (const s of keptStmts) {
-        const names = bindingsOfStmt(s);
-        const ok = !names.some((n) => tainted.has(n)) &&
-          ts.isVariableStatement(s) &&
-          s.declarationList.declarations.every((d) => !!d.initializer && pureLiteralData(d.initializer, nextKeptNames));
-        if (ok) {
-          nextKept.push(s);
-          for (const n of names) nextKeptNames.add(n);
-        } else {
-          moduleInitLeftOut.set(s, defaultReason);
-          changed = true;
-        }
-      }
-      keptStmts = nextKept;
     }
+    const tainted = new Set<string>();
+    for (const s of moduleInitLeftOut.keys()) for (const id of mentionsOfNode(s)) tainted.add(id);
+    for (const fn of omittedFnNodes) for (const id of mentionsOfNode(fn)) tainted.add(id);
+    const nextKept: Statement[] = [];
+    const nextKeptNames = new Set<string>();
+    for (const s of keptStmts) {
+      const names = bindingsOfInitStmt(s);
+      const ok = !names.some((n) => tainted.has(n)) &&
+        ts.isVariableStatement(s) &&
+        s.declarationList.declarations.every((d) => !!d.initializer && pureLiteralData(d.initializer, nextKeptNames));
+      if (ok) {
+        nextKept.push(s);
+        for (const n of names) nextKeptNames.add(n);
+      } else {
+        moduleInitLeftOut.set(s, defaultReason);
+        changed = true;
+      }
+    }
+    keptStmts = nextKept;
   }
-  // Whether an omitted statement runs code: a step of unknown effect.
-  const running = source.statements.some(s => omittedSteps.has(s.getStart(source)) && !functionConstant(s));
-  // A statement left out: an omitted statement, or, once one runs code, a module constant whose value a step may
-  // change.
-  // An imported module whose top-level code the gate refused
-  // (`initRefused`) has every statement of its initialization left out; one
-  // with `initSteps` omits every statement in `moduleInitLeftOut`.
-  const stepLeftOut = (s: Statement): boolean => (initRefused !== null && isInitStatement(s)) ||
-    moduleInitLeftOut.has(s) ||
-    omittedSteps.size > 0 && isInitStatement(s) &&
-    (omittedSteps.has(s.getStart(source)) || (running && ts.isVariableStatement(s) &&
+  return moduleInitLeftOut;
+}
+
+function isOmittedFunction(s: Node, ctx: FileOmissions): s is FunctionDeclaration {
+  if (!ts.isFunctionDeclaration(s) || !s.name) return false;
+  const text = s.name.text;
+  return ctx.omitted.has(text) || ctx.moduleLeftOut.functions.has(text);
+}
+
+function omittedConstFunctionsOf(s: Statement, ctx: FileOmissions): CertifiableConstFunction[] {
+  return (moduleConstFunctionsOf(s, ctx.location) ?? []).filter((c) => ctx.moduleLeftOut.functions.has(c.name.text));
+}
+
+function isStepLeftOut(source: SourceFile, s: Statement, ctx: FileOmissions): boolean {
+  return (ctx.moduleLeftOut.init !== null && isInitStatement(s, ctx.location)) ||
+    ctx.moduleInitLeftOut.has(s) ||
+    ctx.omittedSteps.size > 0 && isInitStatement(s, ctx.location) &&
+    (ctx.omittedSteps.has(s.getStart(source)) || (ctx.running && ts.isVariableStatement(s) &&
       !!(s.declarationList.flags & ts.NodeFlags.Const) &&
-      !s.declarationList.declarations.every(d => unchangeable(d.initializer))));
-  // The import bindings no code but omitted code mentions.
-  const unread = (): string[] => {
-    if (omitted.size === 0) return [];
-    const read = new Set<string>();
-    const mention = (n: Node): void => {
-      if (ts.isIdentifier(n)) read.add(n.text);
-      n.forEachChild(mention);
+      !s.declarationList.declarations.every(d => isUnchangeableInitializer(d.initializer))));
+}
+
+function scanStatement(source: SourceFile, ctx: FileOmissions, s: Statement, find: (node: Node) => void): void {
+  if (isOmittedFunction(s, ctx)) s.forEachChild((c) => { if (c !== s.body) find(c); });
+  else if (omittedConstFunctionsOf(s, ctx).length > 0) {
+    const omittedConsts = omittedConstFunctionsOf(s, ctx);
+    const skippedBodies = new Set<Node>(omittedConsts.map((c) => c.fn.body));
+    const walk = (n: Node): void => {
+      if (skippedBodies.has(n)) return;
+      find(n);
     };
-    for (const st of source.statements) if (!isImport(st)) scanOne(st, mention);
-    return importNodes.flatMap(node => {
-      const clause = node.importClause;
-      const bindings = clause?.namedBindings;
-      const names = [...(clause?.name ? [clause.name.text] : []),
-        ...(!bindings ? [] : ts.isNamedImports(bindings) ? bindings.elements.map(e => e.name.text) : [bindings.name.text])];
-      return names.filter(n => !read.has(n));
-    });
+    const visit = (n: Node): void => {
+      if (skippedBodies.has(n)) return;
+      const hits = omittedConsts.some((c) => c.decl === n || c.fn === n);
+      if (hits || ts.isVariableStatement(n) || ts.isVariableDeclarationList(n)) n.forEachChild(visit);
+      else walk(n);
+    };
+    visit(s);
+  } else if (!isStepLeftOut(source, s, ctx)) find(s);
+}
+
+function scanFile(source: SourceFile, ctx: FileOmissions, find: (node: Node) => void): void {
+  for (const s of source.statements) scanStatement(source, ctx, s, find);
+}
+
+function buildFileOmissions(source: SourceFile, gate: Gate, location: string | null,
+    omitted: ReadonlySet<string>, moduleLeftOut: ModuleLeftOut): FileOmissions {
+  const omittedSteps = new Set([...omitted].flatMap(n => n.startsWith(`${initOmission}@`)
+    ? [Number(n.slice(initOmission.length + 1))] : []));
+  const moduleInitLeftOut = computeModuleInitLeftOut(source, location, moduleLeftOut);
+  const running = source.statements.some(s => omittedSteps.has(s.getStart(source)) && !isFunctionConstantStatement(s));
+  const ctx: FileOmissions = {
+    location, omitted, moduleLeftOut, omittedSteps, moduleInitLeftOut, running,
+    omittedMentions: new Set<string>(), omittedSpans: [],
   };
-  const scanOne = (s: Statement, find: (node: Node) => void): void => {
-    if (isOmitted(s)) s.forEachChild((c) => { if (c !== s.body) find(c); });
-    else if (omittedConstFunctions(s).length > 0) {
-      const skippedBodies = new Set<Node>(omittedConstFunctions(s).map((c) => c.fn.body));
-      const walk = (n: Node): void => {
-        if (skippedBodies.has(n)) return;
-        find(n);
-      };
-      const visit = (n: Node): void => {
-        if (skippedBodies.has(n)) return;
-        const hits = omittedConstFunctions(s).some((c) => c.decl === n || c.fn === n);
-        if (hits || ts.isVariableStatement(n) || ts.isVariableDeclarationList(n)) n.forEachChild(visit);
-        else walk(n);
-      };
-      visit(s);
-    } else if (!stepLeftOut(s)) find(s);
-  };
-  const scan = (find: (node: Node) => void): void => {
-    for (const s of source.statements) scanOne(s, find);
-  };
-  // The members read through namespace imports, each a binding of its own.
-  const members = namespaceMembers(source, checker, (node, message) => gate.fail(node, message), scan);
-  // The code no run reads: each omitted function's body and each statement left out.
-  const omittedSpans = (): Span[] => source.statements.flatMap((s): Span[] =>
-    isOmitted(s) ? (s.body ? [gate.span(s.body)] : [])
-      : omittedConstFunctions(s).length > 0 ? omittedConstFunctions(s).map((c) => gate.span(c.fn.body))
-      : stepLeftOut(s) ? [gate.span(s)] : []);
-  // The names code the lowering leaves out mentions, each omitted function
-  // whole, its parameters and defaults included, and each statement left
-  // out: a module binding among them is not known by every mention
-  // (`Ast.omittedMentions`).
-  const omittedMentions = new Set<string>();
   const mentionedIn = (n: Node): void => {
-    if (ts.isIdentifier(n)) omittedMentions.add(n.text);
+    if (ts.isIdentifier(n)) ctx.omittedMentions.add(n.text);
     n.forEachChild(mentionedIn);
   };
   for (const s of source.statements) {
-    if (isOmitted(s) || stepLeftOut(s)) mentionedIn(s);
-    else for (const c of omittedConstFunctions(s)) mentionedIn(c.decl);
+    if (isOmittedFunction(s, ctx)) {
+      if (s.body) ctx.omittedSpans.push(gate.span(s.body));
+      mentionedIn(s);
+    } else if (omittedConstFunctionsOf(s, ctx).length > 0) {
+      for (const c of omittedConstFunctionsOf(s, ctx)) {
+        ctx.omittedSpans.push(gate.span(c.fn.body));
+        mentionedIn(c.decl);
+      }
+    } else if (isStepLeftOut(source, s, ctx)) {
+      ctx.omittedSpans.push(gate.span(s));
+      mentionedIn(s);
+    }
   }
-  gate.namespaceUses = memberUses(members, source);
-  const memberNodes = [...gate.namespaceUses.values()].map(({ use }) => use.node);
-  // Each `undefined` the file reads, decided by what TypeScript binds it to.
+  return ctx;
+}
+
+/** The import bindings no code but omitted code mentions. */
+function unreadImportNames(source: SourceFile, ctx: FileOmissions,
+    importNodes: readonly ImportDeclaration[]): string[] {
+  if (ctx.omitted.size === 0) return [];
+  const read = new Set<string>();
+  const mention = (n: Node): void => {
+    if (ts.isIdentifier(n)) read.add(n.text);
+    n.forEachChild(mention);
+  };
+  for (const st of source.statements) if (!isImport(st)) scanStatement(source, ctx, st, mention);
+  return importNodes.flatMap(node => {
+    const clause = node.importClause;
+    const bindings = clause?.namedBindings;
+    const names = [...(clause?.name ? [clause.name.text] : []),
+      ...(!bindings ? [] : ts.isNamedImports(bindings) ? bindings.elements.map(e => e.name.text) : [bindings.name.text])];
+    return names.filter(n => !read.has(n));
+  });
+}
+
+function topStatementOf(n: Node): Node {
+  return n.parent && !ts.isSourceFile(n.parent) ? topStatementOf(n.parent) : n;
+}
+
+/** Partition top-level statements, record global `undefined` reads, reject
+ * direct `eval` and bindings named `eval`/`arguments`, and find local classes. */
+function partitionFileStatements(source: SourceFile, checker: Checker, gate: Gate,
+    ctx: FileOmissions, carriesContext: boolean): PartitionedFile {
   const undefinedNodes: Identifier[] = [];
   const findUndefined = (node: Node): void => {
     if (ts.isTypeNode(node)) return;
@@ -1933,22 +2077,13 @@ function lowerFile(file: string, carriesContext: boolean,
   const importNodes: ImportDeclaration[] = [];
   const reexportNodes: Statement[] = [];
   const enumNodes: ts.EnumDeclaration[] = [];
-  // Top-level code other than declarations: the module's initialization, run
-  // once, in order, after its function declarations are instantiated.
   const initNodes: Statement[] = [];
-  // The names an export list exports (`export { x }`, `export { x as y }`).
   const exportedNames = new Set<string>(source.statements.flatMap(st =>
     ts.isExportDeclaration(st) && !st.moduleSpecifier && st.exportClause && ts.isNamedExports(st.exportClause)
       ? st.exportClause.elements.map(e => (e.propertyName ?? e.name).text) : []));
-  // The names ambient declarations bind, `declare function f`: values the
-  // declaration graph reads at their declared types.
   const ambientNames: Identifier[] = [];
-  const topStatement = (n: Node): Node => n.parent && !ts.isSourceFile(n.parent) ? topStatement(n.parent) : n;
-  // A "use strict" directive prologue makes the whole file strict.
   const prologue = gate.useStrict(source.statements);
   gate.strict = prologue.strict;
-  // A direct `eval` runs a string as code in the caller's scope, where it may
-  // read and write any local; sloppy code may rebind `eval` and `arguments`.
   const evalForms = (n: Node): void => {
     if (ts.isTypeNode(n)) return;
     if (ts.isCallExpression(n)) {
@@ -1968,46 +2103,30 @@ function lowerFile(file: string, carriesContext: boolean,
   evalForms(source);
   for (const s of source.statements) {
     if (prologue.skip.has(s)) continue;
-    if (stepLeftOut(s)) {
-      // A constant left out is read at its annotation; an omitted function, at its signature.
+    if (isStepLeftOut(source, s, ctx)) {
       if (ts.isVariableStatement(s) && !!(s.declarationList.flags & ts.NodeFlags.Const))
         for (const d of s.declarationList.declarations)
-          if ((d.type || (omittedSteps.has(s.getStart(source)) && functionConstant(s))) && ts.isIdentifier(d.name))
+          if ((d.type || (ctx.omittedSteps.has(s.getStart(source)) && isFunctionConstantStatement(s))) && ts.isIdentifier(d.name))
             ambientNames.push(d.name);
       continue;
     }
     if (isTypeAlias(s)) aliasNodes.push(s);
     else if (ts.isInterfaceDeclaration(s) && !carriesContext) interfaceNodes.push(s);
-    // A class declaration declares its instance type, and its value is part of
-    // the module's initialization, in order: classes are not hoisted.
     else if (ts.isClassDeclaration(s) && !carriesContext) {
       classNodes.push(s);
-      // A `declare class` states its instance type and its constructor's
-      // signature; nothing defines it here, so it runs nothing.
-      if (ambient(s)) ambientNames.push(...(s.name ? [s.name] : []));
+      if (isAmbientDeclaration(s)) ambientNames.push(...(s.name ? [s.name] : []));
       else initNodes.push(s);
     }
-    // `declare function f(...): T;`, once per overload: the value is assumed
-    // at its declared signatures, like an import's. It runs nothing.
-    else if (ts.isFunctionDeclaration(s) && ambient(s) && !carriesContext) {
+    else if (ts.isFunctionDeclaration(s) && isAmbientDeclaration(s) && !carriesContext) {
       if (s.name && !ambientNames.some(n => n.text === s.name?.text)) ambientNames.push(s.name);
     }
-    else if (isOmitted(s)) {
+    else if (isOmittedFunction(s, ctx)) {
       const fnName = s.name;
       if (fnName && !ambientNames.some(n => n.text === fnName.text)) ambientNames.push(fnName);
     }
     else if (ts.isFunctionDeclaration(s)) fnNodes.push(s);
     else if (isImport(s) && !carriesContext) importNodes.push(s);
-    // A re-export (`export { a, b as c } from "m"`, `export * from "m"`,
-    // `export * as n from "m"`) is a module declaration, which the host links
-    // before the module runs and after "m" has run: no step of the
-    // initialization. An importer reads a re-exported binding as an import of
-    // "m"'s export.
     else if (ts.isExportDeclaration(s) && s.moduleSpecifier) reexportNodes.push(s);
-    // An enum is a module constant bound to its object where it is written;
-    // a `const enum` runs nothing, its reads being its members' values. An
-    // ambient enum runs nothing either: its object is the environment's,
-    // which the declaration graph lists among the values.
     else if (ts.isEnumDeclaration(s) && !carriesContext) {
       const declared = !!s.modifiers?.some(m => m.kind === ts.SyntaxKind.DeclareKeyword);
       const inlined = s.modifiers?.some(m => m.kind === ts.SyntaxKind.ConstKeyword);
@@ -2020,21 +2139,10 @@ function lowerFile(file: string, carriesContext: boolean,
       if (!inlined && !declared) initNodes.push(s);
     }
     else if (carriesContext) continue;
-    // `;` is nothing, at the top level as in a body.
     else if (ts.isEmptyStatement(s)) continue;
     else if (ts.isExpressionStatement(s)) initNodes.push(s);
-    // `export default expr;` evaluates `expr` in statement order and binds
-    // the module's default export to its value (ECMA-262 §16.2.3).
-    // CommonJS `export = expr;` (`isExportEquals`) stays outside the fragment.
     else if (ts.isExportAssignment(s) && !s.isExportEquals) initNodes.push(s);
-    // `declare const x: T` runs nothing: the value is assumed at its
-    // annotation, like an imported constant's. `declare const k: unique
-    // symbol` names a symbol instead, whose declaration is the identity
-    // computed keys in types read (the declaration graph's `symbols`); it
-    // binds no value, so a read of it as a value is refused where it is read.
-    // `declare let` and `declare var` are module storage that outside code
-    // may write, which the fragment does not have (as for a module `let`).
-    else if (ts.isVariableStatement(s) && ambient(s)) {
+    else if (ts.isVariableStatement(s) && isAmbientDeclaration(s)) {
       if (!(s.declarationList.flags & ts.NodeFlags.Const))
         gate.fail(s, "a `declare let` or `declare var` is module storage outside the fragment");
       for (const d of s.declarationList.declarations) {
@@ -2047,30 +2155,19 @@ function lowerFile(file: string, carriesContext: boolean,
       }
     }
     else if (ts.isVariableStatement(s)) {
-      const constFns = moduleConstFunctions(s);
+      const constFns = moduleConstFunctionsOf(s, ctx.location);
       if (constFns !== null) {
         for (const c of constFns) {
-          if (moduleLeftOut.functions.has(c.name.text)) {
+          if (ctx.moduleLeftOut.functions.has(c.name.text)) {
             if (!ambientNames.some((n) => n.text === c.name.text)) ambientNames.push(c.name);
           } else fnConstNodes.push(c);
         }
         continue;
       }
-      // A module constant is read by functions at its annotation. A module
-      // `let` the module does not export is a module cell (SOURCE-ELABORATION.md,
-      // "Module cells"): an early binding of the module's scope, whatever
-      // its mentions. A `var`, and an exported `let`, a live binding an
-      // importer reads, are outside the fragment.
       const list = s.declarationList;
       if (!(list.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)))
         gate.fail(s, "a module-level `var` is outside the fragment");
-      // A module constant holding an object literal that a write at a key
-      // known only at run time may add the key to is a module cell, as the
-      // `let` of the same declaration: a `const` differs from it only in
-      // assignment, which TypeScript refuses. The key-adding write is then
-      // the copy written to the cell, where the module owns the object
-      // (PROGRAM-TYPING.md, "Key-adding writes").
-      if (list.flags & ts.NodeFlags.Const && keyAddedConstant(source, s, exportedNames, omittedMentions)) {
+      if (list.flags & ts.NodeFlags.Const && keyAddedConstant(source, s, exportedNames, ctx.omittedMentions)) {
         gate.moduleCellConstants.add(list);
         for (const d of list.declarations) gate.earlyDecls.add(d);
       }
@@ -2079,8 +2176,6 @@ function lowerFile(file: string, carriesContext: boolean,
           gate.fail(s, "an exported `let` is a live binding importers read, outside the fragment");
         for (const d of list.declarations) {
           if (!ts.isIdentifier(d.name)) return gate.fail(d, "a module-level `let` pattern is outside the fragment");
-          // The module's units read it: a unit boundary, whose type is
-          // written.
           if (!d.type)
             gate.fail(d, "a module `let` is a binding the module's units read, a unit boundary: its type is written (an annotation)");
           if (exportedNames.has(d.name.text))
@@ -2091,15 +2186,8 @@ function lowerFile(file: string, carriesContext: boolean,
       initNodes.push(s);
     }
     else
-      gate.fail(
-        s,
-        `top-level statement outside the fragment (${ts.SyntaxKind[s.kind]})`,
-      );
+      gate.fail(s, `top-level statement outside the fragment (${ts.SyntaxKind[s.kind]})`);
   }
-  // A class declared in a block declares its instance type as a top-level
-  // one does; its value is lowered where it is written (`classStmt`), once
-  // per evaluation of its block (SOURCE-ELABORATION.md, "A class declared
-  // in a block").
   const findLocalClasses = (node: Node): void => {
     if (ts.isClassDeclaration(node) && node.parent && !ts.isSourceFile(node.parent)) {
       classNodes.push(node);
@@ -2107,17 +2195,22 @@ function lowerFile(file: string, carriesContext: boolean,
     }
     node.forEachChild(findLocalClasses);
   };
-  if (!carriesContext) scan(findLocalClasses);
-  // Every module body is strict, including one whose only module syntax is a
-  // type-only import. This decides the receiver rule for nested ordinary
-  // functions when imported declarations become certifiable.
+  if (!carriesContext) scanFile(source, ctx, findLocalClasses);
   gate.strict = prologue.strict || importNodes.length > 0 || reexportNodes.length > 0 ||
     interfaceNodes.some(node => node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) ||
     source.statements.some(st =>
       (ts.isExportAssignment(st) && !st.isExportEquals) ||
       ((ts.isFunctionDeclaration(st) || ts.isVariableStatement(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) &&
         st.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)));
-  let declarations: Ast["declarations"] = { roots: [], definitions: [], values: [], symbols: [], applications: [] };
+  return {
+    aliasNodes, interfaceNodes, classNodes, fnNodes, fnConstNodes,
+    importNodes, reexportNodes, enumNodes, initNodes, ambientNames, exportedNames,
+  };
+}
+
+function scanBindingsAndValues(source: SourceFile, gate: Gate, ctx: FileOmissions,
+    partitioned: PartitionedFile, carriesContext: boolean): BindingValueScans {
+  const { aliasNodes, interfaceNodes, classNodes, importNodes, enumNodes, initNodes } = partitioned;
   const statable = (node: TypeAliasDeclaration): boolean => {
     const params = node.typeParameters;
     return !node.modifiers?.length && params?.length === 1 &&
@@ -2125,10 +2218,6 @@ function lowerFile(file: string, carriesContext: boolean,
   };
   const localNodes: Array<TypeAliasDeclaration | InterfaceDeclaration | ClassDeclaration> =
     [...(carriesContext ? aliasNodes.filter(statable) : aliasNodes), ...interfaceNodes, ...classNodes];
-  // A type name the file neither imports nor declares may be a global, such
-  // as the standard library's `Promise`: TypeScript decides, and a global
-  // declaration joins the graph as a root. Each name's first reference
-  // stands for it.
   const imported = new Set<string>(importNodes.flatMap(node => {
     const bindings = node.importClause?.namedBindings;
     const named = !bindings ? [] : ts.isNamedImports(bindings) ? bindings.elements.map(e => e.name.text) : [bindings.name.text];
@@ -2139,11 +2228,6 @@ function lowerFile(file: string, carriesContext: boolean,
     ...imported,
     ...[...aliasNodes, ...interfaceNodes, ...classNodes, ...enumNodes].flatMap(node => node.name ? [node.name.text] : []),
   ]);
-  // The names the types declared in the file's blocks bind, and the
-  // references outside a type declaration spelling one: TypeScript decides
-  // which it binds to such a declaration (`blockTypes`, SOURCE-CONTRACTS.md,
-  // "Block-scoped type declarations"). A declaration's body is the graph's
-  // to read.
   const blockNames = new Set<string>();
   const findBlockTypes = (node: Node): void => {
     if ((isTypeAlias(node) || ts.isInterfaceDeclaration(node)) && node.parent &&
@@ -2151,41 +2235,27 @@ function lowerFile(file: string, carriesContext: boolean,
       blockNames.add(node.name.text);
     node.forEachChild(findBlockTypes);
   };
-  scan(findBlockTypes);
-  const blockReference = (node: Node): node is ts.TypeReferenceNode =>
-    ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && blockNames.has(node.typeName.text);
+  scanFile(source, ctx, findBlockTypes);
   const blockNodes: ts.TypeReferenceNode[] = [];
   const findBlockReferences = (node: Node): void => {
     if (isTypeAlias(node) || ts.isInterfaceDeclaration(node)) return;
-    if (blockReference(node)) blockNodes.push(node);
+    if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && blockNames.has(node.typeName.text))
+      blockNodes.push(node);
     node.forEachChild(findBlockReferences);
   };
-  if (blockNames.size) scan(findBlockReferences);
-  // A spelling a block's type may bind is listed at every reference, since
-  // its first one may be bound to that block's type.
+  if (blockNames.size) scanFile(source, ctx, findBlockReferences);
   const globalNodes: Identifier[] = [];
   const findGlobals = (node: Node): void => {
     const typeName = ts.isTypeReferenceNode(node) ? node.typeName : null;
     if (typeName && ts.isIdentifier(typeName) && !rooted.has(typeName.text) &&
         (blockNames.has(typeName.text) || !globalNodes.some(g => qualifiedSpelling(g) === typeName.text)))
       globalNodes.push(typeName);
-    // `Intl.T`: the member of the standard library's namespace `Intl`, by its
-    // name's own identifier, which the overlay of library types may state.
     if (typeName && ts.isQualifiedName(typeName) && ts.isIdentifier(typeName.left) && typeName.left.text === "Intl" &&
         !rooted.has("Intl") && !globalNodes.some(g => qualifiedSpelling(g) === qualifiedSpelling(typeName.right)))
       globalNodes.push(typeName.right);
     node.forEachChild(findGlobals);
   };
-  if (!carriesContext) scan(findGlobals);
-  // A value name the file neither imports nor binds may be a global variable,
-  // such as Node's `process`: TypeScript decides, and a global variable joins
-  // the values, read at the members and call signatures its references
-  // select. Every reference
-  // in a value position is listed. A computed key names a symbol, which the
-  // declaration graph reads itself, and `Object` in `Object.assign` is the
-  // intrinsic form above, not a read of the global. A name the file binds
-  // anywhere is not listed, so only a file that reads a free name asks
-  // TypeScript; a shadowed global stays unbound.
+  if (!carriesContext) scanFile(source, ctx, findGlobals);
   const bound = new Set<string>(rooted);
   const findBound = (node: Node): void => {
     const name = nameOf(node);
@@ -2196,24 +2266,16 @@ function lowerFile(file: string, carriesContext: boolean,
     node.forEachChild(findBound);
   };
   findBound(source);
-  // A local may shadow a binding of an enclosing scope, as JavaScript's
-  // scopes allow. The fragment's scopes are lists of names, so such a local
-  // is given a name of its own (`shadowName`), and every reference
-  // TypeScript binds to it reads that name.
   const shadowing = shadowingLocals(source);
   const shadowedTexts = new Set<string>();
   for (const d of shadowing.values()) shadowedTexts.add(d.text);
-  // Every private name `#x`, a member's and each read, write or call of
-  // one: TypeScript binds it to the member declaring it, whose key it is.
   const privateNodes: Node[] = [];
   const findPrivate = (node: Node): void => {
     if (ts.isPrivateIdentifier(node)) privateNodes.push(node);
     node.forEachChild(findPrivate);
   };
-  if (!carriesContext) scan(findPrivate);
+  if (!carriesContext) scanFile(source, ctx, findPrivate);
   const bindingNodes: Identifier[] = [];
-  // Reads of a shadowing local above its declaration (`bindingRead`).
-  const early: Identifier[] = [];
   const findBindingReads = (node: Node): void => {
     if (ts.isTypeNode(node) || ts.isInterfaceDeclaration(node) || isTypeAlias(node)) return;
     if (ts.isIdentifier(node) && shadowedTexts.has(node.text) &&
@@ -2222,7 +2284,7 @@ function lowerFile(file: string, carriesContext: boolean,
     node.forEachChild(findBindingReads);
   };
   for (const [key, id] of shadowing) gate.renames.set(key, shadowName(id, source));
-  if (shadowing.size && !carriesContext) scan(findBindingReads);
+  if (shadowing.size && !carriesContext) scanFile(source, ctx, findBindingReads);
   const globalValueNodes: Identifier[] = [];
   const findGlobalValues = (node: Node): void => {
     if (ts.isTypeNode(node) || ts.isComputedPropertyName(node) || ts.isImportDeclaration(node) ||
@@ -2230,8 +2292,6 @@ function lowerFile(file: string, carriesContext: boolean,
       return;
     if (ts.isIdentifier(node) && !bound.has(node.text) && node.text !== "undefined") {
       const parent = node.parent;
-      // `Object.assign(…)` is a call form; `Object.assign` read otherwise is a
-      // read of `Object` as a value, which no overlay entry admits.
       let intrinsic = false;
       if (node.text === "Object" && parent && ts.isPropertyAccessExpression(parent) &&
           parent.expression === node && parent.name.text === "assign") {
@@ -2247,26 +2307,19 @@ function lowerFile(file: string, carriesContext: boolean,
     }
     node.forEachChild(findGlobalValues);
   };
-  if (!carriesContext) scan(findGlobalValues);
-  // The module's `import.meta`, a value the declaration graph reads at the
-  // members the references select.
+  if (!carriesContext) scanFile(source, ctx, findGlobalValues);
   const importMetaNodes: ts.MetaProperty[] = [];
   const findImportMeta = (node: Node): void => {
     if (ts.isTypeNode(node)) return;
     if (ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword) importMetaNodes.push(node);
     node.forEachChild(findImportMeta);
   };
-  if (!carriesContext) scan(findImportMeta);
-  // An array reaches `Array.prototype`, whose contract then joins the graph;
-  // the first array the file writes stands for it. `Array<T>` is written by
-  // name: if TypeScript binds the name elsewhere, the contract is unused.
+  if (!carriesContext) scanFile(source, ctx, findImportMeta);
   let firstArray: Node | undefined;
   const findArray = (node: Node): void => {
     if (firstArray) return;
     const arrayReference = ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) &&
       (node.typeName.text === "Array" || node.typeName.text === "ReadonlyArray");
-    // A regex's matches and splits are arrays. A string's `split` is one
-    // too, which the declaration graph decides from the receiver's type.
     if (ts.isArrayTypeNode(node) || ts.isTupleTypeNode(node) || ts.isArrayLiteralExpression(node) || arrayReference ||
         ts.isForOfStatement(node) || (ts.isParameterDeclaration(node) && !!node.dotDotDotToken) ||
         node.kind === ts.SyntaxKind.RegularExpressionLiteral) {
@@ -2275,29 +2328,20 @@ function lowerFile(file: string, carriesContext: boolean,
     }
     node.forEachChild(findArray);
   };
-  scan(findArray);
-  // `async`, `await`, `for...of` and `for...in` are calls of intrinsics,
-  // which then join the declarations; the first such construct stands for
-  // them.
+  scanFile(source, ctx, findArray);
   let firstAsync: Node | undefined;
   const intrinsicNames = new Set<string>();
-
   const findAsync = (node: Node): void => {
     const add = (...names: string[]) => {
       firstAsync ??= node;
       names.forEach(name => intrinsicNames.add(name));
     };
     if (ts.isAwaitExpression(node)) add(awaitName);
-    // A block whose `let` or `const` may be mentioned before its
-    // initialization (`markEarly`, by spelling here) throws through
-    // `%ThrowUninitialized%` where a checked access finds it so.
     if (ts.isBlock(node) && hasEarlyBindingReference(source, node.statements)) add(throwUninitializedName);
-    // A module `let` is a module cell, every mention a checked access.
     if (ts.isVariableStatement(node) && node.parent && ts.isSourceFile(node.parent) &&
         (node.declarationList.flags & ts.NodeFlags.Let || gate.moduleCellConstants.has(node.declarationList)))
       add(throwUninitializedName);
     if (ts.isForOfStatement(node)) add(iterateName);
-    // `instanceof` of a class a block declares, by spelling here.
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword &&
         ts.isIdentifier(node.right) && gate.localClasses.has(node.right.text)) add(ordinaryHasInstanceName);
     if (ts.isForInStatement(node))
@@ -2308,42 +2352,60 @@ function lowerFile(file: string, carriesContext: boolean,
     node.forEachChild(findAsync);
   };
   if (!carriesContext) {
-    scan(findAsync);
+    scanFile(source, ctx, findAsync);
     if (hasEarlyBindingReference(source, initNodes)) {
-      firstAsync ??= initNodes[0];
+      const firstInit = initNodes[0];
+      if (firstInit !== undefined) firstAsync ??= firstInit;
       intrinsicNames.add(throwUninitializedName);
     }
   }
-  // The keys of `k in o` tests: TypeScript's type of each decides whether
-  // the test is the model's key test or the host's `%HasProperty%`.
+  return {
+    localNodes, rooted, blockNames, blockNodes, globalNodes, shadowing,
+    privateNodes, bindingNodes, globalValueNodes, importMetaNodes,
+    firstArray, firstAsync, intrinsicNames,
+  };
+}
+
+function scanOperations(source: SourceFile, ctx: FileOmissions, carriesContext: boolean): OperationScans {
   const inKeyNodes: Node[] = [];
-  const findInKeys = (node: Node): void => {
+  const libraryNameNodes: Node[] = [];
+  const libraryValueNodes: Node[] = [];
+  const receiverTargetNodes: Node[] = [];
+  const elementReadNodes: Node[] = [];
+  const elementWriteNodes: Node[] = [];
+  const memberWriteNodes: Node[] = [];
+  const memberReadNodes: Node[] = [];
+  const lengthReadNodes: Node[] = [];
+  const subarrayCallNodes: Node[] = [];
+  const openReadNodes: Node[] = [];
+  const regexpNodes: Node[] = [];
+  const dispatchNodes: Node[] = [];
+  const keyNodes: Node[] = [];
+  const receiverNodes: Node[] = [];
+  const iterableNodes: Node[] = [];
+  const spreadNodes: Node[] = [];
+  const restTargets: { node: Node; index: number }[] = [];
+  if (carriesContext) {
+    return {
+      inKeyNodes, libraryNameNodes, libraryValueNodes, receiverTargetNodes,
+      elementReadNodes, elementWriteNodes, memberWriteNodes, memberReadNodes,
+      lengthReadNodes, subarrayCallNodes, openReadNodes, regexpNodes,
+      dispatchNodes, keyNodes, receiverNodes, iterableNodes, spreadNodes, restTargets,
+    };
+  }
+  const setterKeys = new Set([...canvasSetters, ...domSetters].map(s => s.member));
+  const getterKeys = new Set(canvasGetters.map(g => g.member));
+  const findFirstPass = (node: Node): void => {
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword) {
       const key = inKey(node);
       if (!ts.isPrivateIdentifier(key)) inKeyNodes.push(key);
     }
-    node.forEachChild(findInKeys);
-  };
-  if (!carriesContext) scan(findInKeys);
-  // The member names of `o.m.call(…)`, `.apply` and `.bind`: TypeScript
-  // decides which is a method, whose receiver is its host.
-  // The names the gate lowers specially where they are the standard
-  // library's: TypeScript decides (`libraryName`).
-  const libraryNameNodes: Node[] = [];
-  // The names read as values, which a hoisted spread may pass where the
-  // file declares them nowhere: TypeScript decides which are the standard
-  // library's `var`s and functions (`libraryValue`). A spread of a program's
-  // iterable is a reason to read the declarations; these names alone are
-  // not.
-  const libraryValueNodes: Node[] = [];
-  const findLibraryNames = (node: Node): void => {
     if (ts.isIdentifier(node) && node.parent && !ts.isTypeNode(node.parent) &&
         !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) &&
         !((ts.isPropertyAssignment(node.parent) || ts.isVariableDeclaration(node.parent) ||
           ts.isParameterDeclaration(node.parent) || ts.isFunctionDeclaration(node.parent) ||
           ts.isMethodDeclaration(node.parent) || ts.isClassDeclaration(node.parent)) && node.parent.name === node))
       libraryValueNodes.push(node);
-    // A class extending `Error`: TypeScript decides it is the standard one.
     if (ts.isExpressionWithTypeArguments(node) && node.parent && ts.isHeritageClause(node.parent) &&
         ts.isIdentifier(node.expression) && node.expression.text === "Error")
       libraryNameNodes.push(node.expression);
@@ -2351,54 +2413,20 @@ function lowerFile(file: string, carriesContext: boolean,
       if (["call", "apply", "bind"].includes(node.name.text)) libraryNameNodes.push(node.name);
       if (node.name.text === "assign" && ts.isIdentifier(node.expression) && node.expression.text === "Object")
         libraryNameNodes.push(node.expression, node.name);
+      if (node.name.text === "length" && !node.questionDotToken && !writtenElement(node))
+        lengthReadNodes.push(node);
     }
-    node.forEachChild(findLibraryNames);
-  };
-  if (!carriesContext) scan(findLibraryNames);
-  const receiverTargetNodes: Node[] = [];
-  const findReceiverTargets = (node: Node): void => {
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
         ["call", "apply", "bind"].includes(node.expression.name.text)) {
       let target: Expression = node.expression.expression;
       while (ts.isParenthesizedExpression(target)) target = target.expression;
       if (ts.isPropertyAccessExpression(target) && ts.isIdentifier(target.name)) receiverTargetNodes.push(target.name);
     }
-    node.forEachChild(findReceiverTargets);
-  };
-  if (!carriesContext) scan(findReceiverTargets);
-  // Element reads `e[k]`, links of an optional chain (`r?.[k]`, `r?.a[k]`)
-  // among them, other than a write's target and a call's callee, whose call
-  // passes the object as its receiver: TypeScript's types of the object and
-  // the key decide whether `%ElementAt%` or `%ByteAt%` reads it.
-  const elementReadNodes: Node[] = [];
-  const findElementReads = (node: Node): void => {
     if (ts.isElementAccessExpression(node) && !writtenElement(node) && !callTarget(node))
       elementReadNodes.push(node);
-    node.forEachChild(findElementReads);
-  };
-  if (!carriesContext) scan(findElementReads);
-  // Element writes `e[k] = v`, a plain assignment's target outside an
-  // optional chain: TypeScript's types of the object and the key decide
-  // whether `%ByteSet%` writes it.
-  const elementWriteNodes: Node[] = [];
-  const findElementWrites = (node: Node): void => {
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
         ts.isElementAccessExpression(node.left) && !node.left.questionDotToken)
       elementWriteNodes.push(node.left);
-    node.forEachChild(findElementWrites);
-  };
-  if (!carriesContext) scan(findElementWrites);
-  // Member writes `e.k = v` and reads `e.k` at a key a 2D context sets or
-  // gets through its host accessor (`canvasSetters`, `canvasGetters`), in
-  // either spelling — `e["k"]` at a string key reads the same member — a
-  // plain assignment's target, or a read other than a write's target and a
-  // call's callee, outside an optional chain. TypeScript's type of the
-  // object decides whether the accessor's intrinsic writes or reads it.
-  const setterKeys = new Set([...canvasSetters, ...domSetters].map(s => s.member));
-  const getterKeys = new Set(canvasGetters.map(g => g.member));
-  const memberWriteNodes: Node[] = [];
-  const memberReadNodes: Node[] = [];
-  const findMemberAccesses = (node: Node): void => {
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
       const target = namedAccess(node.left);
       if (target && setterKeys.has(target.key)) memberWriteNodes.push(node.left);
@@ -2408,114 +2436,33 @@ function lowerFile(file: string, carriesContext: boolean,
         (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
         !writtenElement(node) && !callTarget(node))
       memberReadNodes.push(node);
-    node.forEachChild(findMemberAccesses);
-  };
-  if (!carriesContext) scan(findMemberAccesses);
-  // Reads `e.length` other than a write's target: TypeScript's type of the
-  // object decides whether `%ByteLength%` reads it.
-  const lengthReadNodes: Node[] = [];
-  const findLengthReads = (node: Node): void => {
-    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.name) && node.name.text === "length" &&
-        !node.questionDotToken && !writtenElement(node))
-      lengthReadNodes.push(node);
-    node.forEachChild(findLengthReads);
-  };
-  if (!carriesContext) scan(findLengthReads);
-  // Two-argument calls `e.subarray(begin, end)`: TypeScript's type of the
-  // receiver decides whether `%ByteSubarray%` handles it.
-  const subarrayCallNodes: Node[] = [];
-  const findSubarrayCalls = (node: Node): void => {
     if (ts.isCallExpression(node) && !node.questionDotToken && !node.typeArguments?.length &&
         node.arguments.length === 2 && !node.arguments.some(arg => ts.isSpreadElement(arg)) &&
         ts.isPropertyAccessExpression(node.expression) && !node.expression.questionDotToken &&
         ts.isIdentifier(node.expression.name) && node.expression.name.text === "subarray")
       subarrayCallNodes.push(node);
-    node.forEachChild(findSubarrayCalls);
-  };
-  if (!carriesContext) scan(findSubarrayCalls);
-  // Reads `e.k` at a key some `"k" in o` test of the file writes, other than
-  // a write's target and a call's callee, at a key no member of
-  // `Object.prototype` names: TypeScript's type of the object decides
-  // whether `%Read:k%` reads it (an open read).
-  const inLiteralKeys = new Set(inKeyNodes.flatMap(key => ts.isStringLiteral(key) ? [key.text] : []));
-  const openReadNodes: Node[] = [];
-  const findOpenReads = (node: Node): void => {
-    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.name) && inLiteralKeys.has(node.name.text) &&
-        !objectProtoKeys.has(node.name.text) && !node.questionDotToken && !writtenElement(node) && !callTarget(node))
-      openReadNodes.push(node);
-    node.forEachChild(findOpenReads);
-  };
-  if (!carriesContext && inLiteralKeys.size) scan(findOpenReads);
-  // Regular expression literals: each is a call of the intrinsic its shape
-  // names, which the declaration graph lists.
-  const regexpNodes: Node[] = [];
-  const findRegExps = (node: Node): void => {
     if (node.kind === ts.SyntaxKind.RegularExpressionLiteral) regexpNodes.push(node);
-    node.forEachChild(findRegExps);
-  };
-  if (!carriesContext) scan(findRegExps);
-  // Calls of the string methods that dispatch to an object argument: their
-  // types decide whether the call is `%Dispatch:m%`.
-  const dispatchNodes: Node[] = [];
-  const findDispatches = (node: Node): void => {
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
         isDispatchMethod(node.expression.name.text) && node.arguments.length > 0 && !node.questionDotToken &&
         !node.expression.questionDotToken)
       dispatchNodes.push(node);
-    node.forEachChild(findDispatches);
-  };
-  if (!carriesContext) scan(findDispatches);
-  // An identifier as an element key, `e[k]`, may name a `unique symbol`
-  // constant, and `e[S.k]` a `unique symbol` property, such as the
-  // well-known `Symbol.iterator`: TypeScript decides, and such a key joins
-  // the symbols.
-  const keyNodes: Node[] = [];
-  const findKeys = (node: Node): void => {
     if (ts.isElementAccessExpression(node) && (ts.isIdentifier(node.argumentExpression) ||
         (ts.isPropertyAccessExpression(node.argumentExpression) && ts.isIdentifier(node.argumentExpression.expression) &&
           ts.isIdentifier(node.argumentExpression.name))))
       keyNodes.push(node.argumentExpression);
-    // A static method's computed key, `static [Symbol.hasInstance]`.
     if (ts.isComputedPropertyName(node) && node.parent && ts.isMethodDeclaration(node.parent) &&
         node.parent.modifiers?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword) &&
         ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) &&
         ts.isIdentifier(node.expression.name))
       keyNodes.push(node.expression);
-    node.forEachChild(findKeys);
-  };
-  if (!carriesContext) scan(findKeys);
-  // A member read of a primitive, `s.length` or `n.toString()`, reads through
-  // its wrapper's prototype: TypeScript's type of the receiver decides.
-  const receiverNodes: Node[] = [];
-  const findReceivers = (node: Node): void => {
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
       receiverNodes.push(node.expression);
-    node.forEachChild(findReceivers);
-  };
-  if (!carriesContext) scan(findReceivers);
-  // A `for...of` loop steps the iteration intrinsic of its iterable's kind:
-  // TypeScript's type of the iterable decides.
-  const iterableNodes: Node[] = [];
-  // An argument spread likewise collects its operand's elements.
-  const spreadNodes: Node[] = [];
-  // So do an array literal's spreads and an array pattern's initializer,
-  // which step the iterator of a program's iterable (`protocolForOf`).
-  const findIterables = (node: Node): void => {
     if (ts.isForOfStatement(node)) iterableNodes.push(node.expression);
     if (ts.isCallExpression(node) || ts.isArrayLiteralExpression(node))
       for (const arg of ts.isCallExpression(node) ? node.arguments : node.elements)
         if (ts.isSpreadElement(arg)) spreadNodes.push(arg.expression);
     if (ts.isVariableDeclaration(node) && ts.isArrayBindingPattern(node.name) && node.initializer)
       iterableNodes.push(node.initializer);
-    node.forEachChild(findIterables);
-  };
-  if (!carriesContext) scan(findIterables);
-  // An array pattern's rest is a slice where TypeScript types its target as
-  // no one tuple of required positions: TypeScript's type decides.
-  const restTargets: { node: Node; index: number }[] = [];
-  const findRests = (node: Node): void => {
-    // The source a rest slices: the pattern's own value, or an assignment's
-    // right side.
     if (ts.isArrayBindingPattern(node))
       node.elements.forEach((el, index) => {
         if (ts.isBindingElement(el) && el.dotDotDotToken) restTargets.push({ node, index });
@@ -2525,11 +2472,29 @@ function lowerFile(file: string, carriesContext: boolean,
       node.left.elements.forEach((el, index) => {
         if (ts.isSpreadElement(el)) restTargets.push({ node: node.right, index });
       });
-    node.forEachChild(findRests);
+    node.forEachChild(findFirstPass);
   };
-  if (!carriesContext) scan(findRests);
-  // A read `C.x` of a class with static members may be one of them:
-  // TypeScript decides.
+  scanFile(source, ctx, findFirstPass);
+  const inLiteralKeys = new Set(inKeyNodes.flatMap(key => ts.isStringLiteral(key) ? [key.text] : []));
+  const findOpenReads = (node: Node): void => {
+    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.name) && inLiteralKeys.has(node.name.text) &&
+        !objectProtoKeys.has(node.name.text) && !node.questionDotToken && !writtenElement(node) && !callTarget(node))
+      openReadNodes.push(node);
+    node.forEachChild(findOpenReads);
+  };
+  if (inLiteralKeys.size) scanFile(source, ctx, findOpenReads);
+  return {
+    inKeyNodes, libraryNameNodes, libraryValueNodes, receiverTargetNodes,
+    elementReadNodes, elementWriteNodes, memberWriteNodes, memberReadNodes,
+    lengthReadNodes, subarrayCallNodes, openReadNodes, regexpNodes,
+    dispatchNodes, keyNodes, receiverNodes, iterableNodes, spreadNodes, restTargets,
+  };
+}
+
+function scanClassesAndTypes(source: SourceFile, gate: Gate, ctx: FileOmissions,
+    partitioned: PartitionedFile, rooted: ReadonlySet<string>, blockNames: ReadonlySet<string>,
+    carriesContext: boolean): ClassAndTypeScans {
+  const { aliasNodes, classNodes, enumNodes } = partitioned;
   const withStatics = new Set(classNodes.filter(c => c.members.some(member => isStatic(member)))
     .flatMap(c => c.name ? [c.name.text] : []));
   const staticNodes: Identifier[] = [];
@@ -2539,9 +2504,7 @@ function lowerFile(file: string, carriesContext: boolean,
       staticNodes.push(node.name);
     node.forEachChild(findStatics);
   };
-  if (!carriesContext && withStatics.size) scan(findStatics);
-  // `x instanceof C` of a class the file declares: TypeScript decides which
-  // right operands name it.
+  if (!carriesContext && withStatics.size) scanFile(source, ctx, findStatics);
   const classNames = new Set(classNodes.flatMap(c => c.name ? [c.name.text] : []));
   const classTestNodes: Identifier[] = [];
   const findClassTests = (node: Node): void => {
@@ -2550,9 +2513,7 @@ function lowerFile(file: string, carriesContext: boolean,
       classTestNodes.push(node.right);
     node.forEachChild(findClassTests);
   };
-  if (!carriesContext && classNames.size) scan(findClassTests);
-  // `x instanceof c` of another name: TypeScript decides whether the type of
-  // `c` states `[Symbol.hasInstance]`.
+  if (!carriesContext && classNames.size) scanFile(source, ctx, findClassTests);
   const hookTestNodes: Identifier[] = [];
   const findHookTests = (node: Node): void => {
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword &&
@@ -2560,8 +2521,7 @@ function lowerFile(file: string, carriesContext: boolean,
       hookTestNodes.push(node.right);
     node.forEachChild(findHookTests);
   };
-  if (!carriesContext) scan(findHookTests);
-  // A class's own name in its body: TypeScript decides which name it.
+  if (!carriesContext) scanFile(source, ctx, findHookTests);
   const classReadNodes: Identifier[] = [];
   for (const c of classNodes) {
     const own = c.name?.text;
@@ -2572,15 +2532,7 @@ function lowerFile(file: string, carriesContext: boolean,
     };
     if (!carriesContext && own) c.members.forEach(findReads);
   }
-  const classTestKeys = new Set(classTestNodes.map(node => gate.span(node).join(":")));
-  const classReadKeys = new Set(classReadNodes.map(node => gate.span(node).join(":")));
-  // A closure parameter without a type: TypeScript gives it one from its
-  // context.
-  // A static field written without an annotation: TypeScript gives it a
-  // type, which the class value's type states.
   const staticTypeNodes: Node[] = [];
-  // A loop invariant's bindings (`@invariant` before a loop): TypeScript
-  // gives each the type its clause's paths are read through.
   const findLoopInvariants = (node: Node): void => {
     if (ts.isWhileStatement(node) || ts.isDoStatement(node) || ts.isForStatement(node)) {
       const names = [...new Set(loopInvariantTags(gate.file, node).flatMap(clauseRoots))];
@@ -2589,7 +2541,7 @@ function lowerFile(file: string, carriesContext: boolean,
     }
     node.forEachChild(findLoopInvariants);
   };
-  scan(findLoopInvariants);
+  scanFile(source, ctx, findLoopInvariants);
   for (const c of classNodes)
     for (const m of c.members)
       if (ts.isPropertyDeclaration(m) && !m.type && ts.isIdentifier(m.name) &&
@@ -2602,22 +2554,19 @@ function lowerFile(file: string, carriesContext: boolean,
         (ts.isArrowFunction(node.parent) || ts.isFunctionExpression(node.parent) ||
           (ts.isMethodDeclaration(node.parent) && ts.isObjectLiteralExpression(node.parent.parent))))
       contextualNodes.push(node.name);
-    if ((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && !node.typeParameters?.length && node.parameters.some(p => !p.type && !p.dotDotDotToken))
+    if ((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && !node.typeParameters?.length &&
+        node.parameters.some(p => !p.type && !p.dotDotDotToken))
       contextualClosures.push(node);
     node.forEachChild(findContextual);
   };
-  if (!carriesContext) scan(findContextual);
-  // `Object.assign(arrow, literal)` without type arguments is the callable
-  // form at the two TypeScript infers.
+  if (!carriesContext) scanFile(source, ctx, findContextual);
   const assignNodes: Node[] = [];
   const findAssign = (node: Node): void => {
     const assign = callableAssign(node);
     if (assign && !assign.call.typeArguments) assignNodes.push(node);
     node.forEachChild(findAssign);
   };
-  if (!carriesContext) scan(findAssign);
-  // A read `X.y` or `X["y"]` of a `const enum` is its member's value:
-  // TypeScript decides which reads are.
+  if (!carriesContext) scanFile(source, ctx, findAssign);
   const inlined = new Set(enumNodes.filter(e => e.modifiers?.some(m => m.kind === ts.SyntaxKind.ConstKeyword))
     .map(e => e.name.text));
   const constEnumNodes: Node[] = [];
@@ -2627,19 +2576,11 @@ function lowerFile(file: string, carriesContext: boolean,
       constEnumNodes.push(node);
     node.forEachChild(findConstEnumReads);
   };
-  if (inlined.size) scan(findConstEnumReads);
-  // A type TypeScript computes from others, `typeof x`, `keyof T`, `T[K]` or
-  // a template literal type, is the type its evaluation denotes: each
-  // outermost one in an annotation is evaluated where it is written. Those
-  // in type declarations are the declaration graph's own.
-  // A computed key of a type literal, `{ [k]: T }`, names a symbol:
-  // TypeScript decides which.
+  if (inlined.size) scanFile(source, ctx, findConstEnumReads);
   const computedNodes: Node[] = [];
   const symbolNameNodes: Node[] = [];
   const keyTypeNodes: Node[] = [];
   const mappedNodes: Node[] = [];
-  // The file's aliases TypeScript computes from their parameters
-  // (`computedAlias`): an application of one is a computed type too.
   const localAlias = (reference: ts.TypeReferenceNode): TypeAliasDeclaration | null => {
     const typeName = reference.typeName;
     return ts.isIdentifier(typeName) ? aliasNodes.find(a => a.name.text === typeName.text) ?? null : null;
@@ -2654,23 +2595,15 @@ function lowerFile(file: string, carriesContext: boolean,
       computedNodes.push(node);
       return;
     }
-    // The declaration graph decides which named types have computed
-    // equations or members, including defaulted applications with no
-    // arguments written. An ambient namespace type is also read by span,
-    // so different declarations with the same leaf name stay distinct.
-    // Block references also retain their captured scope.
+    const isBlockRef = ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && blockNames.has(node.typeName.text);
     if ((ts.isTypeReferenceNode(node) && (ts.isQualifiedName(node.typeName)
         ? gate.namespaceMember(node.typeName) === undefined
-        : !enclosingBinders(node).includes(node.typeName.text))) || blockReference(node))
+        : !enclosingBinders(node).includes(node.typeName.text))) || isBlockRef)
       computedNodes.push(node);
-    // So does the computed key of a class method or an object literal's
-    // property or method, `[Symbol.iterator]() { … }`.
     if (ts.isComputedPropertyName(node) && node.parent &&
         (ts.isPropertySignatureDeclaration(node.parent) || ts.isMethodSignatureDeclaration(node.parent) ||
           ts.isMethodDeclaration(node.parent) || ts.isPropertyAssignment(node.parent)))
       symbolNameNodes.push(node.expression);
-    // A mapped type's keys, and a global generic's arguments, which may be
-    // a library mapped type's keys, `Record<K, V>`: TypeScript computes them.
     if (ts.isMappedTypeNode(node) && node.typeParameter.constraint) keyTypeNodes.push(node.typeParameter.constraint);
     if (ts.isMappedTypeNode(node) && node.typeParameter.constraint && ts.isTypeOperatorNode(node.typeParameter.constraint) &&
         node.typeParameter.constraint.operator === ts.SyntaxKind.KeyOfKeyword) mappedNodes.push(node);
@@ -2682,268 +2615,388 @@ function lowerFile(file: string, carriesContext: boolean,
       keyTypeNodes.push(...(node.typeArguments ?? []));
     node.forEachChild(findComputed);
   };
-  if (!carriesContext) scan(findComputed);
-  // A module an import reaches, and a file importing one, state the
-  // built-ins (`Array.prototype`'s contract) whatever their code writes:
-  // an importer reads the module's interface through a map between the two
-  // stores, which relates their built-ins, so each states them.
-  const builtinsAt: Node | undefined = firstArray ?? (location !== null || importNodes.length ? source : undefined);
-  if (importNodes.length || reexportNodes.length || localNodes.length || globalNodes.length || globalValueNodes.length || importMetaNodes.length ||
-      builtinsAt || firstAsync || keyNodes.length || ambientNames.length || staticNodes.length ||
-      classTestNodes.length || classReadNodes.length || contextualNodes.length || assignNodes.length ||
-      staticTypeNodes.length ||
-      hookTestNodes.length || receiverNodes.length || enumNodes.length || computedNodes.length || symbolNameNodes.length ||
-      keyTypeNodes.length || mappedNodes.length || bindingNodes.length || iterableNodes.length || spreadNodes.length ||
-      restTargets.length || privateNodes.length || inKeyNodes.length || receiverTargetNodes.length || libraryNameNodes.length || elementReadNodes.length || elementWriteNodes.length || memberWriteNodes.length || memberReadNodes.length || lengthReadNodes.length || openReadNodes.length ||
-      regexpNodes.length || dispatchNodes.length || blockNodes.length) {
-    const first =importNodes[0] ?? reexportNodes[0] ?? localNodes[0] ?? globalNodes[0] ?? globalValueNodes[0] ?? importMetaNodes[0] ?? builtinsAt ??
-      firstAsync ?? keyNodes[0] ?? ambientNames[0] ?? staticNodes[0] ?? classTestNodes[0] ?? classReadNodes[0] ?? contextualNodes[0] ?? assignNodes[0] ??
-      hookTestNodes[0] ?? staticTypeNodes[0] ?? receiverNodes[0] ?? enumNodes[0] ??
-      computedNodes[0] ?? symbolNameNodes[0] ?? keyTypeNodes[0] ?? bindingNodes[0] ?? iterableNodes[0] ??
-      spreadNodes[0] ?? restTargets[0]?.node ?? privateNodes[0] ?? inKeyNodes[0] ?? receiverTargetNodes[0] ?? libraryNameNodes[0] ?? elementReadNodes[0] ?? elementWriteNodes[0] ?? memberWriteNodes[0] ?? memberReadNodes[0] ?? lengthReadNodes[0] ?? openReadNodes[0] ??
-      regexpNodes[0] ?? dispatchNodes[0] ?? blockNodes[0];
-    if (!first) throw Error("missing declaration root");
-    // Named, default and namespace imports. A type import joins the
-    // declaration graph; a value import is an assumption at the type its
-    // declaration states, a default import the module's `default` export's.
-    // An import binding nothing runs the module for its effects alone.
-    for (const node of importNodes) {
+  if (!carriesContext) scanFile(source, ctx, findComputed);
+  return {
+    staticNodes, classTestNodes, hookTestNodes, classReadNodes, staticTypeNodes,
+    contextualNodes, contextualClosures, assignNodes, constEnumNodes,
+    computedNodes, symbolNameNodes, keyTypeNodes, mappedNodes,
+  };
+}
+
+function recordBindingRead(source: SourceFile, gate: Gate, shadowing: ReadonlyMap<string, Identifier>,
+    bindingNodes: readonly Identifier[], early: Identifier[],
+    [start, end]: Span, [dStart, dEnd]: Span): void {
+  const declared = shadowing.get(`${dStart}:${dEnd}`);
+  const renamed = gate.renames.get(`${dStart}:${dEnd}`);
+  if (!declared || renamed === undefined) return;
+  const read = bindingNodes.find(n => n.getStart(source) === start && n.end === end);
+  let declaration: Node | undefined = declared.parent;
+  while (declaration && ts.isBindingElement(declaration)) declaration = declaration.parent?.parent;
+  const initializer = declaration && ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined;
+  let literal: Node | undefined = initializer;
+  while (literal && ts.isParenthesizedExpression(literal)) literal = literal.expression;
+  const selfEntry = !!literal && (ts.isArrowFunction(literal) || ts.isFunctionExpression(literal));
+  const inInitializer = !selfEntry && !!initializer && start >= initializer.getStart(source) && end <= initializer.end;
+  const loop = declaration?.parent?.parent;
+  const iterated = loop && (ts.isForOfStatement(loop) || ts.isForInStatement(loop)) ? loop.expression : undefined;
+  const inHead = !!iterated && start >= iterated.getStart(source) && end <= iterated.end;
+  const statement = declaration?.parent?.parent;
+  const block = !!declaration && ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name) &&
+    !!statement && ts.isVariableStatement(statement) && !!statement.parent && ts.isBlock(statement.parent);
+  const hoisted = !!declaration && ts.isFunctionDeclaration(declaration);
+  if (read && ((start < dStart && !block && !hoisted) || inInitializer || inHead)) early.push(read);
+  gate.renames.set(`${start}:${end}`, renamed);
+}
+
+function firstDeclarationRoot(partitioned: PartitionedFile, bv: BindingValueScans,
+    ops: OperationScans, ct: ClassAndTypeScans, builtinsAt: Node | undefined): Node | undefined {
+  const lists: readonly (readonly Node[])[] = [
+    partitioned.importNodes, partitioned.reexportNodes, bv.localNodes, bv.globalNodes,
+    bv.globalValueNodes, bv.importMetaNodes,
+  ];
+  for (const list of lists) {
+    const head = list[0];
+    if (head !== undefined) return head;
+  }
+  if (builtinsAt !== undefined) return builtinsAt;
+  if (bv.firstAsync !== undefined) return bv.firstAsync;
+  const moreLists: readonly (readonly Node[])[] = [
+    ops.keyNodes, partitioned.ambientNames, ct.staticNodes, ct.classTestNodes, ct.classReadNodes,
+    ct.contextualNodes, ct.assignNodes, ct.hookTestNodes, ct.staticTypeNodes, ops.receiverNodes,
+    partitioned.enumNodes, ct.computedNodes, ct.symbolNameNodes, ct.keyTypeNodes, ct.mappedNodes,
+    bv.bindingNodes, ops.iterableNodes, ops.spreadNodes,
+  ];
+  for (const list of moreLists) {
+    const head = list[0];
+    if (head !== undefined) return head;
+  }
+  const restHead = ops.restTargets[0];
+  if (restHead !== undefined) return restHead.node;
+  const tailLists: readonly (readonly Node[])[] = [
+    bv.privateNodes, ops.inKeyNodes, ops.receiverTargetNodes, ops.libraryNameNodes,
+    ops.elementReadNodes, ops.elementWriteNodes, ops.memberWriteNodes, ops.memberReadNodes,
+    ops.lengthReadNodes, ops.openReadNodes, ops.regexpNodes, ops.dispatchNodes, bv.blockNodes,
+  ];
+  for (const list of tailLists) {
+    const head = list[0];
+    if (head !== undefined) return head;
+  }
+  return undefined;
+}
+
+type WrittenPrecondition = {
+  declaration: DeclarationIdentity;
+  clauses: readonly string[];
+  parameters: readonly string[] | null;
+  invariants: ImportedInvariants;
+};
+
+function spansOf(gate: Gate, nodes: readonly Node[]): Span[] {
+  const out: Span[] = [];
+  for (const node of nodes) out.push(gate.span(node));
+  return out;
+}
+
+function buildDeclarationRootRequests(source: SourceFile, gate: Gate,
+    ctx: FileOmissions, partitioned: PartitionedFile, bv: BindingValueScans,
+    members: ReadonlyMap<string, NamespaceMember>, first: Node, builtinsAt: Node | undefined): RootRequests {
+  return {
+    namespaceMembers: [...members.values()].map(m => ({ local: m.local, imported: m.imported,
+      specifier: m.specifier, uses: m.uses.map(u => ({ span: gate.span(u.node), name: gate.span(u.name),
+        value: u.value, callee: u.callee })) })),
+    locals: spansOf(gate, bv.localNodes),
+    globals: spansOf(gate, bv.globalNodes),
+    globalValues: spansOf(gate, bv.globalValueNodes),
+    importMeta: spansOf(gate, bv.importMetaNodes),
+    ambient: spansOf(gate, partitioned.ambientNames),
+    unread: unreadImportNames(source, ctx, partitioned.importNodes),
+    omitted: ctx.omittedSpans,
+    reexports: spansOf(gate, partitioned.reexportNodes),
+    root: gate.span(first),
+    ...(builtinsAt !== undefined ? { arrays: gate.span(builtinsAt) } : {}),
+    ...(bv.firstAsync !== undefined ? { intrinsics: { span: gate.span(bv.firstAsync), names: [...bv.intrinsicNames] } } : {}),
+  };
+}
+
+function buildDeclarationBindingRequests(gate: Gate, bv: BindingValueScans,
+    ops: OperationScans, ct: ClassAndTypeScans): BindingRequests {
+  return {
+    symbolKeys: spansOf(gate, ops.keyNodes),
+    staticReads: spansOf(gate, ct.staticNodes),
+    classTests: spansOf(gate, [...ct.classTestNodes, ...ct.classReadNodes]),
+    hookTests: spansOf(gate, ct.hookTestNodes),
+    privateNames: spansOf(gate, bv.privateNodes),
+    bindingReads: spansOf(gate, bv.bindingNodes),
+  };
+}
+
+function buildDeclarationOperationRequests(gate: Gate, ops: OperationScans): OperationRequests {
+  return {
+    memberReceivers: spansOf(gate, ops.receiverNodes),
+    iterables: spansOf(gate, ops.iterableNodes),
+    spreads: spansOf(gate, ops.spreadNodes),
+    inKeys: spansOf(gate, ops.inKeyNodes),
+    receiverTargets: spansOf(gate, ops.receiverTargetNodes),
+    libraryNames: spansOf(gate, ops.libraryNameNodes),
+    libraryValues: spansOf(gate, ops.libraryValueNodes),
+    elementReads: spansOf(gate, ops.elementReadNodes),
+    elementWrites: spansOf(gate, ops.elementWriteNodes),
+    memberWrites: spansOf(gate, ops.memberWriteNodes),
+    memberReads: spansOf(gate, ops.memberReadNodes),
+    lengthReads: spansOf(gate, ops.lengthReadNodes),
+    subarrayCalls: spansOf(gate, ops.subarrayCallNodes),
+    openReads: spansOf(gate, ops.openReadNodes),
+    regexps: spansOf(gate, ops.regexpNodes),
+    dispatchCalls: spansOf(gate, ops.dispatchNodes),
+    restTargets: ops.restTargets.map(({ node, index }) => ({ span: gate.span(node), index })),
+  };
+}
+
+function buildDeclarationTypeRequests(gate: Gate, bv: BindingValueScans, ct: ClassAndTypeScans): TypeRequests {
+  return {
+    staticTypes: spansOf(gate, ct.staticTypeNodes),
+    contextualParams: spansOf(gate, ct.contextualNodes),
+    contextualClosures: spansOf(gate, ct.contextualClosures),
+    assignCalls: spansOf(gate, ct.assignNodes),
+    computed: spansOf(gate, ct.computedNodes),
+    blockTypes: spansOf(gate, bv.blockNodes),
+    symbolNames: spansOf(gate, ct.symbolNameNodes),
+    keyTypes: spansOf(gate, ct.keyTypeNodes),
+    mappedTypes: spansOf(gate, ct.mappedNodes),
+  };
+}
+
+function buildDeclarationEnumRequests(gate: Gate, partitioned: PartitionedFile, ct: ClassAndTypeScans): EnumRequests {
+  return {
+    enums: spansOf(gate, partitioned.enumNodes),
+    constEnumReads: spansOf(gate, ct.constEnumNodes),
+  };
+}
+
+function buildDeclarationBindingAnswers(source: SourceFile, gate: Gate,
+    bv: BindingValueScans, classTestKeys: ReadonlySet<string>, classReadKeys: ReadonlySet<string>,
+    early: Identifier[]): BindingAnswers {
+  return {
+    symbolKey: ([start, end], symbol) => { gate.symbolKeys.set(`${start}:${end}`, symbol); },
+    staticMember: ([start, end], cls) => { gate.staticReads.set(`${start}:${end}`, cls); },
+    inheritedStatic: ([start, end]) => { gate.inheritedStatics.add(`${start}:${end}`); },
+    classTest: ([start, end], cls) => {
+      const key = `${start}:${end}`;
+      if (classTestKeys.has(key)) gate.classTests.set(key, cls);
+      if (classReadKeys.has(key)) gate.classReads.set(key, cls);
+    },
+    hookTest: ([start, end]) => { gate.hookTests.add(`${start}:${end}`); },
+    importedClassTest: ([start, end]) => { gate.importedClassTests.add(`${start}:${end}`); },
+    privateName: ([start, end], symbol) => { gate.privateKeys.set(`${start}:${end}`, symbol); },
+    bindingRead: (readSpan, declSpan) =>
+      recordBindingRead(source, gate, bv.shadowing, bv.bindingNodes, early, readSpan, declSpan),
+  };
+}
+
+function buildDeclarationOperationAnswers(gate: Gate): OperationAnswers {
+  return {
+    iterable: ([start, end], intrinsic, symbol) => {
+      gate.iterations.set(`${start}:${end}`, intrinsic);
+      if (symbol !== null) gate.wellKnownIterator = symbol;
+    },
+    hostIn: ([start, end]) => { gate.hostIns.add(`${start}:${end}`); },
+    methodTarget: ([start, end]) => { gate.methodTargets.add(`${start}:${end}`); },
+    libraryName: ([start, end]) => { gate.libraryNames.add(`${start}:${end}`); },
+    libraryValue: ([start, end]) => { gate.libraryValues.add(`${start}:${end}`); },
+    globalTest: ([start, end]) => { gate.globalTests.add(`${start}:${end}`); },
+    assertionCall: ([start, end]) => { gate.assertionCalls.add(`${start}:${end}`); },
+    globalIntrinsic: ([start, end], name) => { gate.globalIntrinsics.set(`${start}:${end}`, name); },
+    globalConstruct: ([start, end]) => { gate.globalConstructs.add(`${start}:${end}`); },
+    globalRawTemplate: ([start, end]) => { gate.globalRawTemplates.add(`${start}:${end}`); },
+    globalReceiverApply: ([start, end]) => { gate.globalReceiverApplies.add(`${start}:${end}`); },
+    byteRead: ([start, end], intrinsic) => { gate.byteReads.set(`${start}:${end}`, intrinsic); },
+    hostMember: ([start, end], intrinsic) => { gate.hostMembers.set(`${start}:${end}`, intrinsic); },
+    hostElement: ([start, end]) => { gate.hostElements.add(`${start}:${end}`); },
+    numberKey: ([start, end]) => { gate.numberKeys.add(`${start}:${end}`); },
+    openRead: ([start, end], intrinsic) => { gate.openReads.set(`${start}:${end}`, intrinsic); },
+    regexp: ([start, end], intrinsic) => { gate.regexps.set(`${start}:${end}`, intrinsic); },
+    dispatch: ([start, end], intrinsic) => { gate.dispatches.set(`${start}:${end}`, intrinsic); },
+    restSlice: ([start, end]) => { gate.slices.add(`${start}:${end}`); },
+  };
+}
+
+function buildDeclarationTypeAnswers(source: SourceFile, gate: Gate,
+    partitioned: PartitionedFile, bv: BindingValueScans): TypeAnswers {
+  return {
+    staticType: ([start, end], result) => { gate.staticTypes.set(`${start}:${end}`, result); },
+    contextualParam: ([start, end], result) => { gate.contextualParams.set(`${start}:${end}`, result); },
+    contextualBinders: ([start, end], result) => { gate.contextualBinders.set(`${start}:${end}`, result); },
+    assignTypes: ([start, end], result) => { gate.assignTypes.set(`${start}:${end}`, result); },
+    computedType: ([start, end], result) => { gate.computedTypes.set(`${start}:${end}`, result); },
+    blockType: ([start, end], result) => { gate.blockTypes.set(`${start}:${end}`, result); },
+    completion: ([start, end], result) => { gate.completions.set(`${start}:${end}`, result); },
+    meaningless: ([start, end], positions) => { gate.meaninglessArguments.set(`${start}:${end}`, positions); },
+    keyType: ([start, end], keys) => { gate.keyTypes.set(`${start}:${end}`, keys); },
+    mappedType: ([start, end], members) => { gate.mappedMembers.set(`${start}:${end}`, members); },
+    symbolName: ([start, end], result) => { gate.symbolNames.set(`${start}:${end}`, result); },
+    library: ([start, end], library, local) => {
+      const node = bv.globalNodes.find(n => n.getStart(source) === start && n.end === end);
+      if (node) gate.libraryTypes.set(qualifiedSpelling(node), library);
+      else if (library.k === "stated" && partitioned.importNodes.some(n => n.getStart(source) === start && n.end === end))
+        gate.libraryTypes.set(local, library);
+    },
+    awaited: () => { gate.standardAwaited = true; },
+    resolvable: () => { gate.standardResolvable = true; },
+    awaitable: () => { gate.standardAwaitable = true; },
+    within: () => { gate.standardWithin = true; },
+    fresh: () => { gate.standardFresh = true; },
+    safeInt: () => { gate.standardSafeInt = true; },
+    dense: () => { gate.standardDense = true; },
+    associatedAlias: (name, identity) => {
+      const alias = partitioned.aliasNodes.find(node => node.name.text === name &&
+        node.getStart(source) === identity.span[0] && node.end === identity.span[1]);
+      if (alias) gate.resolutionAliases.set(name, alias);
+      else gate.fail(null, "an external associated-result alias requires retained symbol resolution");
+    },
+  };
+}
+
+function buildDeclarationEnumAnswers(gate: Gate): EnumAnswers {
+  return {
+    enumMember: ([start, end], value) => {
+      for (const info of gate.enums.values())
+        for (const m of info.members) if (m.span[0] === start && m.span[1] === end) m.value = value;
+    },
+    enumMemberRead: ([start, end], member) => { gate.enumMemberReads.set(`${start}:${end}`, member.join(":")); },
+    importedEnum: (local, members, reverse) => { gate.importedEnums.set(local, { members, reverse }); },
+    constEnumRead: ([start, end], value) => { gate.constEnumReads.set(`${start}:${end}`, value); },
+  };
+}
+
+function buildDeclarationObservations(gate: Gate, written: WrittenPrecondition[],
+    seen: ((diagnostic: SeenDiagnostic) => void) | undefined,
+    familySelected: ((selection: ReadonlyMap<string, readonly TagValue[]>) => void) | undefined): DeclarationObservations {
+  return {
+    hostGuard: (local, entry, domain, field, tags) => {
+      gate.hostGuards.set(local, { domain, field, tags, onUndefined: entry.onUndefined });
+    },
+    record: identity => { gate.recordKeys.add(definitionKey(identity)); },
+    requires: (declaration, clauses, parameters, invariants) => {
+      written.push({ declaration, clauses, parameters, invariants });
+    },
+    invariant: (declaration, clauses, representation) => {
+      gate.invariants.set(definitionKey(declaration), { declaration, clauses, representation });
+    },
+    exactOptional: value => { gate.exactOptional = value; },
+    ...(seen !== undefined ? { seen } : {}),
+    ...(familySelected !== undefined ? { familySelected } : {}),
+  };
+}
+
+function findDeclarationErrorNode(source: SourceFile, partitioned: PartitionedFile, bv: BindingValueScans,
+    ops: OperationScans, ct: ClassAndTypeScans, memberNodes: readonly Node[],
+    declared: Span, first: Node): Node {
+  const candidates: readonly (readonly Node[])[] = [
+    partitioned.importNodes, memberNodes, bv.localNodes, bv.globalNodes, bv.globalValueNodes,
+    bv.importMetaNodes, bv.firstArray ? [bv.firstArray] : [], bv.firstAsync ? [bv.firstAsync] : [],
+    ops.keyNodes, partitioned.ambientNames.map(topStatementOf), ct.staticNodes,
+    ct.classTestNodes, ct.classReadNodes, ct.contextualNodes, ct.contextualClosures, ct.assignNodes,
+    ops.receiverNodes, partitioned.enumNodes, ct.constEnumNodes, ct.computedNodes, ct.symbolNameNodes,
+    ct.keyTypeNodes, bv.bindingNodes, bv.privateNodes, bv.blockNodes,
+  ];
+  for (const list of candidates) {
+    for (const node of list) {
+      if (node.getStart(source) === declared[0] && node.end === declared[1]) return node;
+    }
+  }
+  return expressionAt(source, declared) ?? first;
+}
+
+function applyCollectedDeclarations(source: SourceFile, gate: Gate, partitioned: PartitionedFile,
+    bv: BindingValueScans, first: Node, initialDeclarations: Ast["declarations"],
+    early: readonly Identifier[], written: readonly WrittenPrecondition[]): Ast["declarations"] {
+  let declarations = initialDeclarations;
+  const firstEarly = early[0];
+  if (firstEarly !== undefined)
+    gate.fail(firstEarly, `a read of \`${firstEarly.text}\` before its declaration: JavaScript throws there (the temporal dead zone)`);
+  gate.hostSymbols = new Set(declarations.symbols.flatMap((s, i) =>
+    s.module.startsWith("typescript/lib/") && s.name !== "iterator" && s.name !== "hasInstance" ? [i] : []));
+  gate.tagSymbols = new Set(declarations.symbols.flatMap((s, i) => isTagSymbol(s) ? [i] : []));
+  for (const { declaration } of declarations.definitions)
+    gate.typeIdentities.add(definitionKey(declaration));
+  const defs = new Map<string, TypeDefinition>();
+  for (const d of declarations.definitions) defs.set(definitionKey(d.declaration), d);
+  gate.recordDefinitions = defs;
+  if (written.length > 0)
+    declarations = { ...declarations, values: declarations.values.map(v => {
+      const w = written.find(w => definitionKey(w.declaration) === definitionKey(v.declaration));
+      const at = partitioned.importNodes.find(n => n.getStart(source) === v.binding.span[0]) ?? first;
+      return w === undefined ? v : { ...v, type: writtenImport(gate, v, w.clauses, w.parameters, w.invariants, at) };
+    }) };
+  for (const root of declarations.roots) {
+    const identity = root.declaration;
+    const definition = declarations.definitions.find(d =>
+      d.declaration.module === identity.module && d.declaration.name === identity.name &&
+      d.declaration.span[0] === identity.span[0] &&
+      d.declaration.span[1] === identity.span[1]);
+    if (!definition)
+      return gate.fail(first, `type definition missing: ${identity.module}#${identity.name}`);
+    const node = [...partitioned.importNodes, ...bv.localNodes, ...bv.globalNodes].find(n =>
+      n.getStart(source) === root.binding.span[0]) ?? first;
+    gate.registerDeclaredType(root.binding.local,
+      definition.parameters.filter(p => !p.defaulted).length,
+      definition.parameters.length, identity, node,
+      definition.expression ?? gate.fail(first, `a root without an equation: ${identity.module}#${identity.name}`));
+  }
+  for (const definition of declarations.definitions)
+    if (definition.expression)
+      gate.registerEquation(definition.declaration, definition.parameters.length, definition.expression);
+  return declarations;
+}
+
+function collectAndRegisterDeclarations(source: SourceFile, project: Project, gate: Gate,
+    ctx: FileOmissions, partitioned: PartitionedFile, bv: BindingValueScans,
+    ops: OperationScans, ct: ClassAndTypeScans,
+    members: ReadonlyMap<string, NamespaceMember>, memberNodes: readonly Node[],
+    resolutionFile: string, tsconfigPath: string | undefined,
+    seen: ((diagnostic: SeenDiagnostic) => void) | undefined, location: string | null,
+    family: { given?: (marker: string) => readonly TagValue[] | undefined;
+      selected?: (selection: ReadonlyMap<string, readonly TagValue[]>) => void }): Ast["declarations"] {
+  let declarations: Ast["declarations"] = { roots: [], definitions: [], values: [], symbols: [], applications: [] };
+  const builtinsAt: Node | undefined = bv.firstArray ?? (location !== null || partitioned.importNodes.length ? source : undefined);
+  const first = firstDeclarationRoot(partitioned, bv, ops, ct, builtinsAt);
+  if (first !== undefined) {
+    for (const node of partitioned.importNodes) {
       const clause = node.importClause;
       if (!clause || (!clause.name && !clause.namedBindings))
         gate.fail(node, "an import binding no name is outside the source fragment");
     }
-    // TypeScript resolves every name, in the project that owns the file or the
-    // one named explicitly: the declaration graph is the compiler's.
-    const written: { declaration: DeclarationIdentity; clauses: readonly string[]; parameters: readonly string[] | null;
-      invariants: ImportedInvariants }[] = [];
+    const classTestKeys = new Set(ct.classTestNodes.map(node => gate.span(node).join(":")));
+    const classReadKeys = new Set(ct.classReadNodes.map(node => gate.span(node).join(":")));
+    const early: Identifier[] = [];
+    const written: WrittenPrecondition[] = [];
+    const services: DeclarationServices = {
+      input: { client: source, ...(tsconfigPath !== undefined ? { tsconfigPath } : {}) },
+      policy: family.given !== undefined ? { familySelection: family.given } : {},
+      rootsRequested: buildDeclarationRootRequests(source, gate, ctx, partitioned, bv, members, first, builtinsAt),
+      bindingsRequested: buildDeclarationBindingRequests(gate, bv, ops, ct),
+      operationsRequested: buildDeclarationOperationRequests(gate, ops),
+      typesRequested: buildDeclarationTypeRequests(gate, bv, ct),
+      enumsRequested: buildDeclarationEnumRequests(gate, partitioned, ct),
+      bindingAnswers: buildDeclarationBindingAnswers(source, gate, bv, classTestKeys, classReadKeys, early),
+      operationAnswers: buildDeclarationOperationAnswers(gate),
+      typeAnswers: buildDeclarationTypeAnswers(source, gate, partitioned, bv),
+      enumAnswers: buildDeclarationEnumAnswers(gate),
+      observations: buildDeclarationObservations(gate, written, seen, family.selected),
+    };
     try {
-      declarations = collectDeclarations(resolutionFile, { ...(tsconfigPath !== undefined ? { tsconfigPath } : {}), client: source,
-        ...(family.given ? { familySelection: family.given } : {}),
-        ...(family.selected ? { familySelected: family.selected } : {}),
-        namespaceMembers: [...members.values()].map(m => ({ local: m.local, imported: m.imported,
-          specifier: m.specifier, uses: m.uses.map(u => ({ span: gate.span(u.node), name: gate.span(u.name),
-            value: u.value, callee: u.callee })) })),
-        locals: localNodes.map(node => gate.span(node)),
-        globals: globalNodes.map(node => gate.span(node)),
-        globalValues: globalValueNodes.map(node => gate.span(node)),
-        importMeta: importMetaNodes.map(node => gate.span(node)),
-        ambient: ambientNames.map(node => gate.span(node)),
-        unread: unread(),
-        omitted: omittedSpans(),
-        reexports: reexportNodes.map(node => gate.span(node)),
-        root: gate.span(first),
-        ...(builtinsAt ? { arrays: gate.span(builtinsAt) } : {}),
-        ...(firstAsync ? { intrinsics: { span: gate.span(firstAsync), names: [...intrinsicNames] } } : {}),
-        symbolKeys: keyNodes.map(node => gate.span(node)),
-        symbolKey: ([start, end], symbol) => gate.symbolKeys.set(`${start}:${end}`, symbol),
-        staticReads: staticNodes.map(node => gate.span(node)),
-        staticMember: ([start, end], cls) => gate.staticReads.set(`${start}:${end}`, cls),
-        inheritedStatic: ([start, end]) => gate.inheritedStatics.add(`${start}:${end}`),
-        classTests: [...classTestNodes, ...classReadNodes].map(node => gate.span(node)),
-        classTest: ([start, end], cls) => {
-          const key = `${start}:${end}`;
-          if (classTestKeys.has(key)) gate.classTests.set(key, cls);
-          if (classReadKeys.has(key)) gate.classReads.set(key, cls);
-        },
-        hookTests: hookTestNodes.map(node => gate.span(node)),
-        hookTest: ([start, end]) => gate.hookTests.add(`${start}:${end}`),
-        importedClassTest: ([start, end]) => gate.importedClassTests.add(`${start}:${end}`),
-        privateNames: privateNodes.map(node => gate.span(node)),
-        privateName: ([start, end], symbol) => gate.privateKeys.set(`${start}:${end}`, symbol),
-        bindingReads: bindingNodes.map(node => gate.span(node)),
-        bindingRead: ([start, end], [dStart, dEnd]) => {
-          const declared = shadowing.get(`${dStart}:${dEnd}`);
-          const renamed = gate.renames.get(`${dStart}:${dEnd}`);
-          if (!declared || renamed === undefined) return;
-          // JavaScript gives a block's declared name to the declaration from
-          // the block's start: a mention above the declaration, a closure's
-          // included, or in its own initializer is its binding before it is
-          // initialized (the temporal dead zone), never the outer one. A
-          // pattern's element may name one bound before it in the pattern.
-          const read = bindingNodes.find(n => n.getStart(source) === start && n.end === end);
-          let declaration: Node | undefined = declared.parent;
-          while (declaration && ts.isBindingElement(declaration)) declaration = declaration.parent?.parent;
-          const initializer = declaration && ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined;
-          // A function literal that is the whole initializer runs only after
-          // the binding holds it: its reads are the recursive constant's self
-          // entry (SOURCE-ELABORATION.md, "Recursive constants").
-          let literal: Node | undefined = initializer;
-          while (literal && ts.isParenthesizedExpression(literal)) literal = literal.expression;
-          const selfEntry = !!literal && (ts.isArrowFunction(literal) || ts.isFunctionExpression(literal));
-          const inInitializer = !selfEntry && !!initializer && start >= initializer.getStart(source) && end <= initializer.end;
-          // A loop head's binding exists, uninitialized, while the head's
-          // own expression runs: `for (const xs of xs)` throws there.
-          const loop = declaration?.parent?.parent;
-          const iterated = loop && (ts.isForOfStatement(loop) || ts.isForInStatement(loop)) ? loop.expression : undefined;
-          const inHead = !!iterated && start >= iterated.getStart(source) && end <= iterated.end;
-          // A one-name `let` or `const` of a block is an early binding
-          // there, every mention a checked access (`markEarly`); a mention
-          // above any other declaration is refused.
-          const statement = declaration?.parent?.parent;
-          const block = !!declaration && ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name) &&
-            !!statement && ts.isVariableStatement(statement) && !!statement.parent && ts.isBlock(statement.parent);
-          // A function declaration's binding is initialized at the block's
-          // entry (`functionDeclarations`): a mention above it reads it.
-          const hoisted = !!declaration && ts.isFunctionDeclaration(declaration);
-          if (read && ((start < dStart && !block && !hoisted) || inInitializer || inHead)) early.push(read);
-          gate.renames.set(`${start}:${end}`, renamed);
-        },
-        staticTypes: staticTypeNodes.map(node => gate.span(node)),
-        staticType: ([start, end], result) => gate.staticTypes.set(`${start}:${end}`, result),
-        contextualParams: contextualNodes.map(node => gate.span(node)),
-        contextualParam: ([start, end], result) => gate.contextualParams.set(`${start}:${end}`, result),
-        contextualClosures: contextualClosures.map(node => gate.span(node)),
-        contextualBinders: ([start, end], result) => gate.contextualBinders.set(`${start}:${end}`, result),
-        assignCalls: assignNodes.map(node => gate.span(node)),
-        assignTypes: ([start, end], result) => gate.assignTypes.set(`${start}:${end}`, result),
-        memberReceivers: receiverNodes.map(node => gate.span(node)),
-        iterables: iterableNodes.map(node => gate.span(node)),
-        spreads: spreadNodes.map(node => gate.span(node)),
-        iterable: ([start, end], intrinsic, symbol) => {
-          gate.iterations.set(`${start}:${end}`, intrinsic);
-          if (symbol !== null) gate.wellKnownIterator = symbol;
-        },
-        inKeys: inKeyNodes.map(node => gate.span(node)),
-        hostIn: ([start, end]) => gate.hostIns.add(`${start}:${end}`),
-        receiverTargets: receiverTargetNodes.map(node => gate.span(node)),
-        methodTarget: ([start, end]) => gate.methodTargets.add(`${start}:${end}`),
-        libraryNames: libraryNameNodes.map(node => gate.span(node)),
-        libraryName: ([start, end]) => gate.libraryNames.add(`${start}:${end}`),
-        libraryValues: libraryValueNodes.map(node => gate.span(node)),
-        libraryValue: ([start, end]) => gate.libraryValues.add(`${start}:${end}`),
-        elementReads: elementReadNodes.map(node => gate.span(node)),
-        elementWrites: elementWriteNodes.map(node => gate.span(node)),
-        memberWrites: memberWriteNodes.map(node => gate.span(node)),
-        memberReads: memberReadNodes.map(node => gate.span(node)),
-        lengthReads: lengthReadNodes.map(node => gate.span(node)),
-        subarrayCalls: subarrayCallNodes.map(node => gate.span(node)),
-        byteRead: ([start, end], intrinsic) => gate.byteReads.set(`${start}:${end}`, intrinsic),
-        hostMember: ([start, end], intrinsic) => gate.hostMembers.set(`${start}:${end}`, intrinsic),
-        hostElement: ([start, end]) => gate.hostElements.add(`${start}:${end}`),
-        numberKey: ([start, end]) => gate.numberKeys.add(`${start}:${end}`),
-        openReads: openReadNodes.map(node => gate.span(node)),
-        openRead: ([start, end], intrinsic) => gate.openReads.set(`${start}:${end}`, intrinsic),
-        regexps: regexpNodes.map(node => gate.span(node)),
-        regexp: ([start, end], intrinsic) => gate.regexps.set(`${start}:${end}`, intrinsic),
-        dispatchCalls: dispatchNodes.map(node => gate.span(node)),
-        dispatch: ([start, end], intrinsic) => gate.dispatches.set(`${start}:${end}`, intrinsic),
-        restTargets: restTargets.map(({ node, index }) => ({ span: gate.span(node), index })),
-        restSlice: ([start, end]) => gate.slices.add(`${start}:${end}`),
-        computed: computedNodes.map(node => gate.span(node)),
-        computedType: ([start, end], result) => gate.computedTypes.set(`${start}:${end}`, result),
-        blockTypes: blockNodes.map(node => gate.span(node)),
-        blockType: ([start, end], result) => gate.blockTypes.set(`${start}:${end}`, result),
-        completion: ([start, end], result) => gate.completions.set(`${start}:${end}`, result),
-        meaningless: ([start, end], positions) => gate.meaninglessArguments.set(`${start}:${end}`, positions),
-        symbolNames: symbolNameNodes.map(node => gate.span(node)),
-        keyTypes: keyTypeNodes.map(node => gate.span(node)),
-        keyType: ([start, end], keys) => gate.keyTypes.set(`${start}:${end}`, keys),
-        mappedTypes: mappedNodes.map(node => gate.span(node)),
-        mappedType: ([start, end], members) => gate.mappedMembers.set(`${start}:${end}`, members),
-        symbolName: ([start, end], result) => gate.symbolNames.set(`${start}:${end}`, result),
-        globalTest: ([start, end]) => gate.globalTests.add(`${start}:${end}`),
-        assertionCall: ([start, end]) => gate.assertionCalls.add(`${start}:${end}`),
-        globalIntrinsic: ([start, end], name) => gate.globalIntrinsics.set(`${start}:${end}`, name),
-        globalConstruct: ([start, end]) => gate.globalConstructs.add(`${start}:${end}`),
-        globalRawTemplate: ([start, end]) => gate.globalRawTemplates.add(`${start}:${end}`),
-        globalReceiverApply: ([start, end]) => gate.globalReceiverApplies.add(`${start}:${end}`),
-        enums: enumNodes.map(node => gate.span(node)),
-        enumMember: ([start, end], value) => {
-          for (const info of gate.enums.values())
-            for (const m of info.members) if (m.span[0] === start && m.span[1] === end) m.value = value;
-        },
-        enumMemberRead: ([start, end], member) => gate.enumMemberReads.set(`${start}:${end}`, member.join(":")),
-        importedEnum: (local, members, reverse) => gate.importedEnums.set(local, { members, reverse }),
-        hostGuard: (local, entry, domain, field, tags) =>
-          gate.hostGuards.set(local, { domain, field, tags, onUndefined: entry.onUndefined }),
-        constEnumReads: constEnumNodes.map(node => gate.span(node)),
-        constEnumRead: ([start, end], value) => gate.constEnumReads.set(`${start}:${end}`, value),
-        library: ([start, end], library, local) => {
-          const node = globalNodes.find(n => n.getStart(source) === start && n.end === end);
-          if (node) gate.libraryTypes.set(qualifiedSpelling(node), library);
-          // An imported type the overlay of library types states.
-          else if (library.k === "stated" && importNodes.some(n => n.getStart(source) === start && n.end === end))
-            gate.libraryTypes.set(local, library);
-        },
-        record: identity => gate.recordKeys.add(definitionKey(identity)),
-        requires: (declaration, clauses, parameters, invariants) =>
-          written.push({ declaration, clauses, parameters, invariants }),
-        invariant: (declaration, clauses, representation) =>
-          gate.invariants.set(definitionKey(declaration), { declaration, clauses, representation }),
-        awaited: () => { gate.standardAwaited = true; },
-        resolvable: () => { gate.standardResolvable = true; },
-        awaitable: () => { gate.standardAwaitable = true; },
-        within: () => { gate.standardWithin = true; },
-        fresh: () => { gate.standardFresh = true; },
-        safeInt: () => { gate.standardSafeInt = true; },
-        dense: () => { gate.standardDense = true; },
-        exactOptional: value => { gate.exactOptional = value; },
-        associatedAlias: (name, identity) => {
-          const alias = aliasNodes.find(node => node.name.text === name &&
-            node.getStart(source) === identity.span[0] && node.end === identity.span[1]);
-          if (alias) gate.resolutionAliases.set(name, alias);
-          else gate.fail(null, "an external associated-result alias requires retained symbol resolution");
-        },
-        ...(seen ? { seen } : {}) });
+      declarations = collectDeclarationsFromServices(resolutionFile, services);
       gate.symbolIdentities = declarations.symbols;
     } catch (error) {
       const declared = declarationSpanOf(error);
       const at = declared
-        ? [...importNodes, ...memberNodes, ...localNodes, ...globalNodes, ...globalValueNodes, ...importMetaNodes, ...(firstArray ? [firstArray] : []),
-            ...(firstAsync ? [firstAsync] : []), ...keyNodes, ...ambientNames.map(topStatement), ...staticNodes,
-            ...classTestNodes, ...classReadNodes, ...contextualNodes, ...contextualClosures, ...assignNodes,
-            ...receiverNodes, ...enumNodes, ...constEnumNodes, ...computedNodes, ...symbolNameNodes,
-            ...keyTypeNodes, ...bindingNodes, ...privateNodes, ...blockNodes].find(node =>
-            node.getStart(source) === declared[0] && node.end === declared[1]) ?? expressionAt(source, declared) ?? first
+        ? findDeclarationErrorNode(source, partitioned, bv, ops, ct, memberNodes, declared, first)
         : first;
       const failure = toolFailureOf(error);
       if (failure) gate.toolFailure(at, failure, error);
       gate.fail(at, messageOf(error));
     }
-    if (early[0])
-      gate.fail(early[0], `a read of \`${early[0].text}\` before its declaration: JavaScript throws there (the temporal dead zone)`);
-    // The standard library's well-known symbols the host reads off the
-    // objects a literal or a class's prototype makes: all but
-    // `Symbol.iterator`, whose protocol the model runs, and
-    // `Symbol.hasInstance`, which only `instanceof` reads, off its right
-    // operand (`binary`), and calls where that operand's type states it.
-    gate.hostSymbols = new Set(declarations.symbols.flatMap((s, i) =>
-      s.module.startsWith("typescript/lib/") && s.name !== "iterator" && s.name !== "hasInstance" ? [i] : []));
-    gate.tagSymbols = new Set(declarations.symbols.flatMap((s, i) => isTagSymbol(s) ? [i] : []));
-    for (const { declaration } of declarations.definitions)
-      gate.typeIdentities.add(JSON.stringify([declaration.module, declaration.span, declaration.name]));
-    const defs = new Map<string, TypeDefinition>();
-    for (const d of declarations.definitions) defs.set(definitionKey(d.declaration), d);
-    gate.recordDefinitions = defs;
-    // An imported function's precondition is its signature's, every
-    // form's, as its own module reads it (`moduleArrow`): the importer's
-    // calls establish it (ARITHMETIC.md, "Preconditions").
-    if (written.length > 0)
-      declarations = { ...declarations, values: declarations.values.map(v => {
-        const w = written.find(w => definitionKey(w.declaration) === definitionKey(v.declaration));
-        const at = importNodes.find(n => n.getStart(source) === v.binding.span[0]) ?? first;
-        return w === undefined ? v : { ...v, type: writtenImport(gate, v, w.clauses, w.parameters, w.invariants, at) };
-      }) };
-    for (const root of declarations.roots) {
-      const identity = root.declaration;
-      const definition = declarations.definitions.find(d =>
-        d.declaration.module === identity.module && d.declaration.name === identity.name &&
-        d.declaration.span[0] === identity.span[0] &&
-        d.declaration.span[1] === identity.span[1]);
-      if (!definition)
-        return gate.fail(first, `type definition missing: ${identity.module}#${identity.name}`);
-      const node = [...importNodes, ...localNodes, ...globalNodes].find(n =>
-        n.getStart(source) === root.binding.span[0]) ?? first;
-      gate.registerDeclaredType(root.binding.local,
-        definition.parameters.filter(p => !p.defaulted).length,
-        definition.parameters.length, identity, node,
-        definition.expression ?? gate.fail(first, `a root without an equation: ${identity.module}#${identity.name}`));
-    }
-    // Every collected equation is available by identity, including block
-    // aliases reached only through another alias's equation.
-    for (const definition of declarations.definitions)
-      if (definition.expression)
-        gate.registerEquation(definition.declaration, definition.parameters.length, definition.expression);
+    declarations = applyCollectedDeclarations(source, gate, partitioned, bv, first, declarations, early, written);
   }
   if (gate.exactOptional === undefined) {
     if (tsconfigPath !== undefined && location === null) {
@@ -2954,15 +3007,16 @@ function lowerFile(file: string, carriesContext: boolean,
         gate.exactOptional = options.exactOptionalPropertyTypes === true;
     }
   }
-  // Carried context skips aliases its old fragment could not state. Every
-  // retained declaration now has one source equation, shared with imports.
-  // A function without a body is a declaration, not an example of one.
+  return declarations;
+}
+
+function lowerDeclarationsAndInit(source: SourceFile, checker: Checker, gate: Gate,
+    ctx: FileOmissions, partitioned: PartitionedFile, members: ReadonlyMap<string, NamespaceMember>,
+    initialDeclarations: Ast["declarations"], file: string, absolute: string, text: string,
+    carriesContext: boolean, tsconfigPath: string | undefined, location: string | null): Lowered {
+  let declarations = initialDeclarations;
+  const { fnNodes, fnConstNodes, enumNodes, initNodes, importNodes } = partitioned;
   const declared = carriesContext ? fnNodes.filter((s) => s.body) : fnNodes;
-  // An imported module's function the gate refuses is absent, with the
-  // reason; its other functions stay. Its code is not lowered, so the gate
-  // refuses the module where any of its code, lowered or not, writes the
-  // binding of one of its function declarations: an import reads that
-  // binding as the declaration's closure.
   if (location !== null)
     for (const s of declared)
       if (s.name && writesName(source, s.name.text))
@@ -2974,26 +3028,39 @@ function lowerFile(file: string, carriesContext: boolean,
   const leftOutConst = (c: CertifiableConstFunction, reason: string): void => {
     absent.push({ name: c.name.text, namePos: gate.span(c.name), reason });
   };
-  // An imported module whose top-level code is left out binds none of the
-  // names that code binds: each is absent, and a function reading one is
-  // left out with it.
-  for (const [name, reason] of moduleLeftOut.functions) {
-    const node = source.statements.find((st) => isOmitted(st) && st.name?.text === name);
-    if (node && ts.isFunctionDeclaration(node) && node.name)
-      absent.push({ name, namePos: gate.span(node.name), reason });
+  for (const [name, reason] of ctx.moduleLeftOut.functions) {
+    let foundFn: FunctionDeclaration | undefined;
+    for (const st of source.statements) {
+      if (isOmittedFunction(st, ctx) && st.name?.text === name) {
+        foundFn = st;
+        break;
+      }
+    }
+    if (foundFn && foundFn.name)
+      absent.push({ name, namePos: gate.span(foundFn.name), reason });
     else {
-      const constFn = source.statements.flatMap(omittedConstFunctions).find((c) => c.name.text === name);
+      let constFn: CertifiableConstFunction | undefined;
+      for (const st of source.statements) {
+        for (const c of omittedConstFunctionsOf(st, ctx)) {
+          if (c.name.text === name) {
+            constFn = c;
+            break;
+          }
+        }
+        if (constFn) break;
+      }
       if (constFn) absent.push({ name, namePos: gate.span(constFn.name), reason });
     }
   }
-  if (initRefused !== null || moduleInitLeftOut.size > 0) {
+  const initRefused = ctx.moduleLeftOut.init;
+  if (initRefused !== null || ctx.moduleInitLeftOut.size > 0) {
     const bindsIn = (name: ts.BindingName, reason: string): void => {
       if (ts.isIdentifier(name)) absent.push({ name: name.text, namePos: gate.span(name), reason });
       else for (const e of name.elements) if (ts.isBindingElement(e) && e.name) bindsIn(e.name, reason);
     };
     for (const s of source.statements) {
-      if (!isInitStatement(s)) continue;
-      const stepReason = initRefused ?? moduleInitLeftOut.get(s);
+      if (!isInitStatement(s, location)) continue;
+      const stepReason = initRefused ?? ctx.moduleInitLeftOut.get(s);
       if (stepReason === undefined) continue;
       const reason = `the module's top-level code is left out: ${stepReason}`;
       if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) bindsIn(d.name, reason);
@@ -3002,10 +3069,6 @@ function lowerFile(file: string, carriesContext: boolean,
       else if (ts.isExportAssignment(s)) absent.push({ name: "default", namePos: gate.span(s), reason });
     }
   }
-  // A declaration's overloads, the declarations without a body TypeScript
-  // places right before its implementation, are units of it
-  // (`overloadedDecl`); any other declaration without a body is refused
-  // where it is lowered.
   const overloadsOf = new Map<FunctionDeclaration, FunctionDeclaration[]>();
   const grouped: FunctionDeclaration[] = [];
   let pending: FunctionDeclaration[] = [];
@@ -3028,29 +3091,27 @@ function lowerFile(file: string, carriesContext: boolean,
     return overloads ? gate.overloadedDecl(s, overloads) : [gate.functionDecl(s)];
   };
   type LoweredUnit = { scan: Node; leaveOut: (reason: string) => void; fns: FunctionAst[] };
-  const initialDecls: LoweredUnit[] = location === null
-    ? grouped.map((s) => ({ scan: s, leaveOut: (r) => leftOut(s, r), fns: lowerDecl(s) }))
-    : grouped.flatMap((s): LoweredUnit[] => {
+  const initial: LoweredUnit[] = [];
+  for (const s of grouped) {
+    if (location === null) {
+      initial.push({ scan: s, leaveOut: (r) => leftOut(s, r), fns: lowerDecl(s) });
+    } else {
       try {
-        return [{ scan: s, leaveOut: (r) => leftOut(s, r), fns: lowerDecl(s) }];
+        initial.push({ scan: s, leaveOut: (r) => leftOut(s, r), fns: lowerDecl(s) });
       } catch (error) {
         passToolFailure(error);
         leftOut(s, messageOf(error));
-        return [];
       }
-    });
-  const initialConsts: LoweredUnit[] = fnConstNodes.flatMap((c): LoweredUnit[] => {
+    }
+  }
+  for (const c of fnConstNodes) {
     try {
-      return [{ scan: c.fn, leaveOut: (r) => leftOutConst(c, r), fns: [gate.functionConstDecl(c.decl, c.name, c.fn)] }];
+      initial.push({ scan: c.fn, leaveOut: (r) => leftOutConst(c, r), fns: [gate.functionConstDecl(c.decl, c.name, c.fn)] });
     } catch (error) {
       passToolFailure(error);
       leftOutConst(c, messageOf(error));
-      return [];
     }
-  });
-  const initial: LoweredUnit[] = [...initialDecls, ...initialConsts];
-  // A function left out is no binding of the module's run: a kept function
-  // reading one is left out with it, until no kept function reads one.
+  }
   const absentNames = (): Set<string> => new Set(absent.flatMap((a) => a.name ? [a.name] : []));
   const local = (id: Identifier): string => gate.local(id);
   const firstNames = absentNames();
@@ -3070,43 +3131,61 @@ function lowerFile(file: string, carriesContext: boolean,
     lowered = kept;
   }
   const parsed = lowered.flatMap(({ fns }) => fns);
-  // Every enum's members must have values, whether or not it runs.
   for (const e of enumNodes) gate.enumMembers(e.name.text);
   gate.markEarly(initNodes, new Map<FunctionDeclaration, number>());
-  const init = initNodes.flatMap((s): Stmt[] => ts.isClassDeclaration(s) ? [gate.classStmt(s)]
-    : ts.isEnumDeclaration(s) ? gate.enumStmt(s)
-    : ts.isExportAssignment(s) ? [{ k: "effect", pos: gate.span(s), e: gate.expr(s.expression) }]
-    : [gate.stmt(s)]);
-  // The module's top-level code runs as written: its read of a function left
-  // out refuses the module.
+  const init: Stmt[] = [];
+  for (const s of initNodes) {
+    if (ts.isClassDeclaration(s)) init.push(gate.classStmt(s));
+    else if (ts.isEnumDeclaration(s)) init.push(...gate.enumStmt(s));
+    else if (ts.isExportAssignment(s)) init.push({ k: "effect", pos: gate.span(s), e: gate.expr(s.expression) });
+    else init.push(gate.stmt(s));
+  }
   const leftNames = absentNames();
   for (const s of initNodes) {
     const read = readOf(s, leftNames, local);
     if (read) gate.fail(read, `the module's top-level code reads ${read.text}, a function of its module left out`);
   }
   if (location === null && parsed.length === 0 && init.length === 0) gate.fail(null, "no functions in file");
-  // `%ThrowUninitialized%` was listed where a binding may be early, by
-  // spelling (`earlyCandidate`); the file keeps it only where the lowering
-  // marked one (`markEarly`), so the dependency is exact.
   if (gate.earlyDecls.size === 0)
     declarations = { ...declarations,
       values: declarations.values.filter(v => v.binding.local !== throwUninitializedName) };
   const sourceSha256 = createHash("sha256").update(text).digest("hex");
-  // A module identity is its path from the project's root, the directory of
-  // its tsconfig: where a file names its project, its imports resolve from
-  // there, a snapshot's included.
   const root = tsconfigPath ? (tsconfigPath.endsWith(".json") ? dirname(resolve(tsconfigPath)) : resolve(tsconfigPath))
     : null;
   const importedFrom = importedModules(importNodes, members, checker, declarations.values, root);
   const ast: Ast = { file, sourceSha256, declarations, functions: parsed, init,
-    omittedMentions: [...omittedMentions].sort(), modules: [] };
+    omittedMentions: [...ctx.omittedMentions].sort(), modules: [] };
   const module: ModuleAst | null = location === null ? null : renamedModule({ location, sourceSha256,
     declarations, init, functions: parsed, absent }, absolute, location);
-  // A mapped type over a named type read before the document was complete,
-  // by a term the graph handed the gate, names no declaration.
   if (deferredInAst(ast) || (module !== null && deferredInModule(module)))
     gate.fail(null, "a mapped type's value names its key, over a named type read before its definitions were complete");
   return { ast, module, imported: importedFrom };
+}
+
+function lowerFile(file: string, carriesContext: boolean,
+  tsconfigPath: string | undefined, resolutionFile: string,
+  seen: ((diagnostic: SeenDiagnostic) => void) | undefined, location: string | null,
+  family: { given?: (marker: string) => readonly TagValue[] | undefined;
+    selected?: (selection: ReadonlyMap<string, readonly TagValue[]>) => void },
+  omitted: ReadonlySet<string> = new Set<string>(), moduleLeftOut: ModuleLeftOut = noneLeftOut): Lowered {
+  const absolute = resolve(file);
+  const text = readText(absolute);
+  // An imported module's lowering reads its project rooted at the module.
+  const { file: source, checker, project } = openFile(absolute, text, location !== null ? tsconfigPath : undefined);
+  const gate = new Gate(source);
+  const ctx = buildFileOmissions(source, gate, location, omitted, moduleLeftOut);
+  const members = namespaceMembers(source, checker, (node, message) => gate.fail(node, message),
+    (find) => scanFile(source, ctx, find));
+  gate.namespaceUses = memberUses(members, source);
+  const memberNodes = [...gate.namespaceUses.values()].map(({ use }) => use.node);
+  const partitioned = partitionFileStatements(source, checker, gate, ctx, carriesContext);
+  const bv = scanBindingsAndValues(source, gate, ctx, partitioned, carriesContext);
+  const ops = scanOperations(source, ctx, carriesContext);
+  const ct = scanClassesAndTypes(source, gate, ctx, partitioned, bv.rooted, bv.blockNames, carriesContext);
+  const declarations = collectAndRegisterDeclarations(source, project, gate, ctx, partitioned, bv, ops, ct,
+    members, memberNodes, resolutionFile, tsconfigPath, seen, location, family);
+  return lowerDeclarationsAndInit(source, checker, gate, ctx, partitioned, members, declarations,
+    file, absolute, text, carriesContext, tsconfigPath, location);
 }
 
 /** The program modules a file imports values from: each named or default
@@ -3158,41 +3237,6 @@ function importedModules(importNodes: ImportDeclaration[], members: ReadonlyMap<
   });
 }
 
-
-/* ---------------------------------------------------------------- main -- */
-
-// Run as a command, or lend the type translation to another trusted tool. The
-// annotation encoding must have exactly one implementation: a second one would
-// be a second opinion about what a source type means.
-if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
-  const [file, ...rest] = process.argv.slice(2);
-  const options = new Map<string, string>();
-  for (let [flag, value] = rest; flag !== undefined && value !== undefined &&
-      ["--project", "--typescript-diagnostics"].includes(flag) && !options.has(flag); [flag, value] = rest) {
-    options.set(flag, value);
-    rest.splice(0, 2);
-  }
-  if (!file || rest.length) {
-    process.stderr.write("usage: fragment-parse.mts <file.ts> [--project tsconfig-or-directory]" +
-      " [--typescript-diagnostics out.json]\n");
-    process.exit(2);
-  }
-  // The TypeScript errors the gate read, written whether or not it accepts
-  // the source: a refusal over one of them is located by them.
-  const seen: SeenDiagnostic[] = [];
-  const project = options.get("--project");
-  try {
-    process.stdout.write(JSON.stringify(parseFile(file, false,
-      project ? tsconfigOf(project) : undefined, file, (d) => seen.push(d)), null, 1));
-    close();
-  } catch (error) {
-    process.stderr.write(messageOf(error) + "\n");
-    process.exitCode = 1;
-  } finally {
-    const out = options.get("--typescript-diagnostics");
-    if (out) writeText(out, JSON.stringify(seen, null, 1) + "\n");
-  }
-}
 
 /** An imported function's signature with its precondition
  * (`precondition`) and the type invariants of its parameters' and

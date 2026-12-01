@@ -4812,6 +4812,43 @@ argument before its accessor-specific members are read.
 - **Example:** `blocker-next-compiler-api-callback-view` exercises the
   readonly view and the accessor-name comparison.
 
+### Factoring `fragment-parse.mts` and `declaration-graph.mts` into module-level helpers
+
+`tools/fragment-parse.mts` separates its command-line entry point into
+`dev/fragment-parse.mts` and factors `lowerFile` into module-level request and
+answer helpers (`buildDeclaration*`, `lowerDeclarationsAndInit`).
+`tools/declaration-graph.mts` factors `collectDeclarationsFromServices` into
+explicit-state module-level helpers over `GraphState`, breaks the mutually
+recursive `graphValueScope` and `graphContextualTerm` groups by passing their
+hooks explicitly, and splits `collectGlobalValues` from
+`collectBindingAnswers`.
+
+- **Avoidance:** smaller, non-cyclic functions keep each unit's single-pass
+  graph and SCC within the per-unit step limit and avoid over-wide closure
+  captures across host calls. `TermScope`, `SettleRecords`, `TypeReader`,
+  `DeclarationElaborationContext` and `withoutMeaning` drop the
+  `Modifies<{ values: "any"; spines: "grow" }>` annotation that does not hold
+  for declaration-graph hooks calling `ProbeProgram`, `present` or
+  `passToolFailure`; callback records (`SweepContext`, `Entity`,
+  `ComputedContext`, `NamedRecords`, `SettleRecords`) use arrow properties
+  rather than mutable method signatures; `ReviewedReader` takes a `void`
+  callback; `SweepError` records its span in a factory outside its constructor;
+  and call sites iterating over unrestricted callbacks use `for` loops in place
+  of `Array.prototype.map` / `flatMap`.
+- **Behaviour:** every helper receives the same state, executes the same
+  compiler queries, mutations and throws in the same order, and produces the
+  same `DeclarationDocument` and `Ast`.
+- **Scope:** `declaration-graph.mts` (254 of 254 functions, 6,592 of 6,592
+  statements), `fragment-parse.mts` (62 of 62 functions, 2,019 of 2,019
+  statements), `fragment-expressions.mts` (34 of 34), `fragment-statements.mts`
+  (68 of 68), `fragment-classes.mts` (20 of 20), `fragment-guards.mts` (2 of
+  2), `fragment-parts.mts` (15 of 15), `type-term.mts` (71 of 71),
+  `named-record.mts` (25 of 25), `computed-types.mts` (35 of 35),
+  `written-applications.mts` (23 of 23), and `array-prototype.mts` (13 of 13)
+  all verify at 100% shallow coverage, with initialization accepted. Only
+  `isTupleType` is added to `statedGuards` in `tools/compiler-api.mts` and
+  audited under C6 in `tests/compiler-api.mts`.
+
 ## Host boundaries
 
 Operations of TScert's code on an external service that no rule models,

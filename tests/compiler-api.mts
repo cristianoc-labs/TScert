@@ -966,7 +966,8 @@ const nodeListMembersHold = (list: object, what: string): void => {
     `export const s: "s" = "s";`, "export const t: true = true;", "export const f: false = false;",
     "export const n: 1.5 = 1.5;", "export const b: -12n = -12n;", "export const r: Array<string> = [];",
     "export const u: string | undefined = undefined;", "export const i: { a: 1 } & { b: 2 } = { a: 1, b: 2 };",
-    "export const m: Map<string, number> = new Map();", ""].join("\n"));
+    "export const m: Map<string, number> = new Map();",
+    `export const tup: readonly [string, number] = ["a", 1];`, ""].join("\n"));
   const api = openCompiler({ cwd: dir });
   let met = 0;
   const exercised = new Set<string>();
@@ -1038,13 +1039,23 @@ const nodeListMembersHold = (list: object, what: string): void => {
         met++;
         exercised.add("isTypeReference");
         assert.equal(typeof ownData(type, "objectFlags"), "number");
-        checkType(type.getTarget());
+        const target = type.getTarget();
+        checkType(target);
+        if (syncApi.isTupleType(target)) {
+          met++;
+          exercised.add("isTupleType");
+          assert.equal(typeof ownData(target, "objectFlags"), "number");
+          assert.equal(typeof ownData(target, "fixedLength"), "number");
+          assert.equal(typeof ownData(target, "readonly"), "boolean");
+          const flags = ownData(target, "elementFlags");
+          assert.ok(Array.isArray(flags) && flags.every((f: unknown) => typeof f === "number"));
+        }
       }
     }
   } finally {
     releaseCompiler(api, null);
   }
-  assert.equal(met, 9, "every guarded constant meets its guard");
+  assert.equal(met, 11, "every guarded constant meets its guard");
   assert.deepEqual([...exercised].sort(), statedGuards.map(({ name }) => name).sort(),
     "every stated guard answers true on one of the program's types");
   console.log(`C6: ${statedGuards.length} stated guards declared and loaded as reviewed; each answers true and its promised members are at their declared types, on ${met} types`);

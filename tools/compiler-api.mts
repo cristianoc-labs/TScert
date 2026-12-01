@@ -412,6 +412,8 @@ export const statedGuards: readonly { name: string; text: string; implementation
     implementation: "function isBooleanLiteralType(type) {\n    return (type.flags & TypeFlags.BooleanLiteral) !== 0;\n}" },
   { name: "isTypeReference", text: "export declare function isTypeReference(type: Type): type is TypeReference;",
     implementation: "function isTypeReference(type) {\n    return isObjectType(type) && (type.objectFlags & ObjectFlags.Reference) !== 0;\n}" },
+  { name: "isTupleType", text: "export declare function isTupleType(type: Type): type is TupleType;",
+    implementation: "function isTupleType(type) {\n    return isObjectType(type) && (type.objectFlags & ObjectFlags.Tuple) !== 0;\n}" },
 ];
 
 /** The reading of a view member explicitly marked `request`: each signature

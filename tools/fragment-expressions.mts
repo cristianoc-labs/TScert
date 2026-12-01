@@ -19,7 +19,29 @@ import { closureRequiresTags, plainParameter } from "./bound-annotations.mts";
 import { precondition } from "./fragment-statements.mts";
 import type { Gate } from "./fragment-parse.mts";
 
-export function expr(this: Gate, node: Expression): Modifies<{ values: "any"; spines: "grow" }, Expr> {
+function mapExprs(gate: Gate, nodes: readonly Expression[]): Expr[] {
+  const out: Expr[] = [];
+  for (const n of nodes) out.push(gate.expr(n));
+  return out;
+}
+
+function mapSpreadExprs(gate: Gate, nodes: readonly Expression[]): { args: Expr[]; spreads: number[] } {
+  const args: Expr[] = [];
+  const spreads: number[] = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const arg = nodes[i];
+    if (!arg) continue;
+    if (ts.isSpreadElement(arg)) {
+      spreads.push(i);
+      args.push(gate.spreadOperand(arg));
+    } else {
+      args.push(gate.expr(arg));
+    }
+  }
+  return { args, spreads };
+}
+
+export function expr(this: Gate, node: Expression): Expr {
   const gate: Gate = this;
   // As in `atomsOf`: Expression is one base interface, so each form of
   // expression is recognized by its own predicate.
@@ -48,7 +70,7 @@ export function expr(this: Gate, node: Expression): Modifies<{ values: "any"; sp
   // arguments (`%OwnString%`): the global's reads run nothing.
   if (ts.isPropertyAccessExpression(node) && node.questionDotToken && ts.isCallExpression(node.expression)) {
     const own = gate.globalIntrinsics.get(gate.span(node).join(":"));
-    if (own) return gate.intrinsic(own, gate.span(node), gate.span(node.name), node.expression.arguments.map(a => gate.expr(a)));
+    if (own) return gate.intrinsic(own, gate.span(node), gate.span(node.name), mapExprs(gate, node.expression.arguments));
   }
 
   // A link of an optional chain: the chain up to it is one `optional`.
@@ -125,7 +147,7 @@ export function expr(this: Gate, node: Expression): Modifies<{ values: "any"; sp
     const serialized = gate.globalIntrinsics.get(gate.span(node).join(":"));
     if (serialized)
       return gate.intrinsic(serialized, gate.span(node), gate.span(node.name),
-        (node.expression.arguments ?? []).map(a => gate.expr(a)));
+        mapExprs(gate, node.expression.arguments ?? []));
   }
 
   if (ts.isNewExpression(node)) {
@@ -136,20 +158,15 @@ export function expr(this: Gate, node: Expression): Modifies<{ values: "any"; sp
     const intrinsic = gate.globalIntrinsics.get(gate.span(node).join(":"));
     if (intrinsic)
       return gate.intrinsic(intrinsic, gate.span(node), gate.span(node.expression),
-        (node.arguments ?? []).map(a => gate.expr(a)));
+        mapExprs(gate, node.arguments ?? []));
     // Explicit type arguments name a proposed instantiation; Lean validates
     // that instantiation like any other. The callee is any
     // value; its type decides whether it has construct-only code.
-    const spreads: number[] = [];
-    const args = (node.arguments ?? []).map((arg, i) => {
-      if (!ts.isSpreadElement(arg)) return gate.expr(arg);
-      spreads.push(i);
-      return gate.spreadOperand(arg);
-    });
+    const { args, spreads } = mapSpreadExprs(gate, node.arguments ?? []);
     const callee = gate.selfConstruction(node) ?? gate.expr(node.expression);
     const pos = gate.span(node);
     const hasSpreads = spreads.length > 0;
-    const typeArgs = node.typeArguments?.length ? gate.typeArgumentsOf(node, (t) => t) : undefined;
+    const typeArgs = node.typeArguments?.length ? gate.typeArgumentsOf(node) : undefined;
     if (hasSpreads && typeArgs !== undefined)
       return { k: "new", pos, callee, args, spreads, typeArgs };
     if (hasSpreads) return { k: "new", pos, callee, args, spreads };
@@ -351,12 +368,7 @@ export function expr(this: Gate, node: Expression): Modifies<{ values: "any"; sp
     // `Set`, a `Map` or a host collection iterator, those of `%Spread:K%(e)`,
     // the fresh array of what the host's iterator yields. The literal is a
     // fresh array of its own, whose contract its claim states.
-    const spreads: number[] = [];
-    const elems = node.elements.map((e, i) => {
-      if (!ts.isSpreadElement(e)) return gate.expr(e);
-      spreads.push(i);
-      return gate.spreadOperand(e);
-    });
+    const { args: elems, spreads } = mapSpreadExprs(gate, node.elements);
     return {
       k: "arrayLit",
       pos: gate.span(node),
@@ -537,7 +549,7 @@ export function expr(this: Gate, node: Expression): Modifies<{ values: "any"; sp
       if (ts.isArrayLiteralExpression(written) &&
           !written.elements.some(e => ts.isSpreadElement(e) || ts.isOmittedExpression(e)))
         return { k: "callWithReceiver", pos: gate.span(node), callee: gate.expr(target),
-          receiver: gate.expr(receiver), args: written.elements.map(e => gate.expr(e)) };
+          receiver: gate.expr(receiver), args: mapExprs(gate, written.elements) };
       return { k: "applyWithReceiver", pos: gate.span(node), callee: gate.expr(target),
         receiver: gate.expr(receiver), list: gate.expr(list), requiredList: true };
     }
@@ -553,8 +565,8 @@ export function expr(this: Gate, node: Expression): Modifies<{ values: "any"; sp
     if (filling && ts.isPropertyAccessExpression(filled) && ts.isNewExpression(made) &&
         gate.globalIntrinsics.has(gate.span(made).join(":"))) {
       const call = gate.intrinsic(filling, gate.span(node), gate.span(filled.name),
-        [gate.expr(made), ...node.arguments.map(a => gate.expr(a))]);
-      const typeArgs = gate.typeArgumentsOf(made, () => made);
+        [gate.expr(made), ...mapExprs(gate, node.arguments)]);
+      const typeArgs = gate.typeArgumentsOf(made, made);
       return call.k === "apply" && typeArgs?.length ? { ...call, typeArgs } : call;
     }
     // `Promise.resolve(v)` and the like, which the overlay reads as a call
@@ -562,12 +574,12 @@ export function expr(this: Gate, node: Expression): Modifies<{ values: "any"; sp
     const intrinsic = gate.globalIntrinsics.get(gate.span(node).join(":"));
     if (intrinsic && ts.isPropertyAccessExpression(node.expression))
       return gate.intrinsic(intrinsic, gate.span(node), gate.span(node.expression.name),
-        node.arguments.map(a => gate.expr(a)));
+        mapExprs(gate, node.arguments));
     // `Error(m)`, which the overlay reads as the global's construct: the
     // host runs `new Error(m)`.
     if (gate.globalConstructs.has(gate.span(node).join(":")))
       return { k: "new", pos: gate.span(node), callee: gate.expr(node.expression),
-        args: node.arguments.map(a => gate.expr(a)) };
+        args: mapExprs(gate, node.arguments) };
     // `Object.assign` of the global `Object` is the intrinsic only where
     // TypeScript binds both names to the standard library alone: a
     // declaration augmenting `ObjectConstructor.assign` states another
@@ -601,7 +613,7 @@ export function expr(this: Gate, node: Expression): Modifies<{ values: "any"; sp
           k: "objectAssign",
           pos: gate.span(node),
           target: gate.expr(target),
-          sources: sources.map((a) => gate.expr(a)),
+          sources: mapExprs(gate, sources),
         };
       }
       const { fn, initial } = callable;
@@ -671,7 +683,7 @@ export function expr(this: Gate, node: Expression): Modifies<{ values: "any"; sp
           pos: gate.span(node),
           callee: gate.expr(node.expression.expression),
           receiver: gate.expr(receiver),
-          args: written.elements.map((e) => gate.expr(e)),
+          args: mapExprs(gate, written.elements),
         };
       return {
         k: "applyWithReceiver",
@@ -708,7 +720,7 @@ export function expr(this: Gate, node: Expression): Modifies<{ values: "any"; sp
         pos: gate.span(node),
         callee: gate.expr(node.expression.expression),
         receiver: gate.expr(receiver),
-        args: node.arguments.slice(1).map((arg) => gate.expr(arg)),
+        args: mapExprs(gate, node.arguments.slice(1)),
       };
     }
     if (node.questionDotToken)
@@ -730,7 +742,7 @@ export function expr(this: Gate, node: Expression): Modifies<{ values: "any"; sp
       return { k: "callWithReceiver", pos: gate.span(node),
         callee: { k: "id", pos: gate.span(target), name: binding },
         receiver: { k: "this", pos: gate.span(target.expression) },
-        args: node.arguments.map((arg) => gate.expr(arg)) };
+        args: mapExprs(gate, node.arguments) };
     }
     // A static method is not read from its class but bound on its own, so
     // its call is a plain call: its body reads no receiver it is given. A
@@ -748,7 +760,7 @@ export function expr(this: Gate, node: Expression): Modifies<{ values: "any"; sp
     const byteSubarray = gate.byteReads.get(gate.span(node).join(":"));
     if (byteSubarray !== undefined && ts.isPropertyAccessExpression(target))
       return gate.intrinsic(byteSubarray, gate.span(node), gate.span(target.name),
-        [gate.expr(target.expression), ...node.arguments.map((arg) => gate.expr(arg))]);
+        [gate.expr(target.expression), ...mapExprs(gate, node.arguments)]);
     // `s.m(o, …)`, a string method dispatching to its object argument's
     // well-known-symbol method: `%Dispatch:m%(s, o, …)`, evaluated as
     // written (`regexp.mts`), the intrinsic read at the member's name.
@@ -757,7 +769,7 @@ export function expr(this: Gate, node: Expression): Modifies<{ values: "any"; sp
       if (node.arguments.some((arg) => ts.isSpreadElement(arg)) || node.typeArguments?.length)
         gate.fail(node, "a string method dispatching to a regex takes ordinary arguments");
       return gate.intrinsic(dispatch, gate.span(node), gate.span(target.name),
-        [gate.expr(target.expression), ...node.arguments.map((arg) => gate.expr(arg))]);
+        [gate.expr(target.expression), ...mapExprs(gate, node.arguments)]);
     }
     // A namespace member's call is a call of the binding it reads; the
     // declaration graph refuses one whose callee states its receiver.
@@ -765,15 +777,10 @@ export function expr(this: Gate, node: Expression): Modifies<{ values: "any"; sp
       (ts.isPropertyAccessExpression(target) && !isStatic && gate.namespaceMember(target) === undefined) ||
       ts.isElementAccessExpression(target)
     ) {
-      const spreads: number[] = [];
-      const args = node.arguments.map((arg, i) => {
-        if (!ts.isSpreadElement(arg)) return gate.expr(arg);
-        spreads.push(i);
-        return gate.spreadOperand(arg);
-      });
+      const { args, spreads } = mapSpreadExprs(gate, node.arguments);
       // Explicit type arguments instantiate the method's leading binders;
       // Lean checks the claimed instance against them.
-      const typeArgs = gate.typeArgumentsOf(node, () => node);
+      const typeArgs = gate.typeArgumentsOf(node, node);
       return {
         k: "invoke",
         pos: gate.span(node),
@@ -788,15 +795,10 @@ export function expr(this: Gate, node: Expression): Modifies<{ values: "any"; sp
     // and before every one after it. What it stands for — a tuple's
     // required positions, or elements a variadic callee collects — the
     // checker reads from the claims.
-    const spreads: number[] = [];
-    const args = node.arguments.map((arg, i) => {
-      if (!ts.isSpreadElement(arg)) return gate.expr(arg);
-      spreads.push(i);
-      return gate.spreadOperand(arg);
-    });
+    const { args, spreads } = mapSpreadExprs(gate, node.arguments);
     // Explicit type arguments state the callee's instance; Lean checks the
     // claimed instance against them, as for a method call.
-    const typeArgs = gate.typeArgumentsOf(node, () => node);
+    const typeArgs = gate.typeArgumentsOf(node, node);
     return {
       k: "apply",
       pos: gate.span(node),
@@ -823,14 +825,14 @@ export function expr(this: Gate, node: Expression): Modifies<{ values: "any"; sp
  * spread of any other value is a part of its own, copied where written
  * (SOURCE-MODEL.md, "Object literals"). A key is written once: a later field
  * over an earlier one is refused, as in a literal without spreads. */
-export function objectFields(this: Gate, node: ts.ObjectLiteralExpression, seen: Set<string>): Modifies<{ values: "any"; spines: "grow" }, ObjectPart[]> {
+export function objectFields(this: Gate, node: ts.ObjectLiteralExpression, seen: Set<string>): ObjectPart[] {
   const gate: Gate = this;
   // A computed key whose expression, a name or a member read, TypeScript
   // types as one string or number literal is the key that literal spells:
   // the expression is evaluated first, checked at the literal, then the
   // value (ECMA-262, PropertyDefinitionEvaluation; SOURCE-MODEL.md, "Object
   // literals").
-  const literalKey = (name: Node): { key: string; check: () => Modifies<{ values: "any"; spines: "grow" }, Expr> } | null => {
+  const literalKey = (name: Node): { key: string; check: () => Expr } | null => {
     if (!ts.isComputedPropertyName(name)) return null;
     const result = gate.symbolNames.get(gate.span(name.expression).join(":"));
     if (result === undefined || !result.ok || typeof result.value === "number") return null;
@@ -840,7 +842,7 @@ export function objectFields(this: Gate, node: ts.ObjectLiteralExpression, seen:
       annot: literalTerm(value, span), e: gate.expr(name.expression) }) };
   };
   // The key's check, then the value, evaluated in that order.
-  const valued = (name: Node, value: () => Modifies<{ values: "any"; spines: "grow" }, Expr>): Expr => {
+  const valued = (name: Node, value: () => Expr): Expr => {
     const literal = literalKey(name);
     if (!literal) return value();
     const left = literal.check();
@@ -875,33 +877,36 @@ export function objectFields(this: Gate, node: ts.ObjectLiteralExpression, seen:
     seen.add(text);
     return text;
   };
-  return node.properties.flatMap((f) => {
+  const out: ObjectPart[] = [];
+  for (const f of node.properties) {
     // A field whose key a literal-typed computed key spells is marked, for
     // Lean to compare the key with the literal it checks.
-    const field = (name: Node, part: Extract<ObjectPart, { name: PropertyKey }>): ObjectPart[] => {
-      if (!literalKey(name)) return [part];
+    const pushField = (name: Node, part: Extract<ObjectPart, { name: PropertyKey }>): void => {
+      if (!literalKey(name)) { out.push(part); return; }
       const computed: true = true;
-      return [{ ...part, computed }];
+      out.push({ ...part, computed });
     };
-    if (ts.isMethodDeclaration(f)) return field(f.name, { name: key(f, f.name), e: valued(f.name, () => gate.lambda(f)) });
-    if (ts.isShorthandPropertyAssignment(f) && !f.objectAssignmentInitializer && ts.isIdentifier(f.name))
-      return [{ name: key(f, f.name), e: gate.expr(f.name) }];
+    if (ts.isMethodDeclaration(f)) { pushField(f.name, { name: key(f, f.name), e: valued(f.name, () => gate.lambda(f)) }); continue; }
+    if (ts.isShorthandPropertyAssignment(f) && !f.objectAssignmentInitializer && ts.isIdentifier(f.name)) {
+      out.push({ name: key(f, f.name), e: gate.expr(f.name) }); continue;
+    }
     if (ts.isPropertyAssignment(f)) {
       const name = key(f, f.name);
-      return field(f.name, { name, e: valued(f.name, () => gate.expr(f.initializer)) });
+      pushField(f.name, { name, e: valued(f.name, () => gate.expr(f.initializer)) }); continue;
     }
     if (ts.isSpreadAssignment(f)) {
       let operand: Expression = f.expression;
       while (ts.isParenthesizedExpression(operand)) operand = operand.expression;
-      if (ts.isObjectLiteralExpression(operand)) return gate.objectFields(operand, seen);
+      if (ts.isObjectLiteralExpression(operand)) { out.push(...gate.objectFields(operand, seen)); continue; }
       // A spread of a value copies its own enumerable properties when it
       // is evaluated; which it has is its type's to say, and Lean's.
-      return [{ spread: gate.expr(f.expression) }];
+      out.push({ spread: gate.expr(f.expression) }); continue;
     }
     if (ts.isGetAccessorDeclaration(f) || ts.isSetAccessorDeclaration(f))
       return gate.fail(f, "an accessor runs code where its property is read or written; the heap model has data properties only");
     return gate.fail(f, "expected a plain property; no accessors, methods or spreads");
-  });
+  }
+  return out;
 }
 
 /** An optional chain: `r?.x` evaluates `r` once and is `undefined` where it
@@ -915,7 +920,7 @@ export function objectFields(this: Gate, node: ts.ObjectLiteralExpression, seen:
  * body never runs. */
 export function optionalChain(this: Gate, 
   node: ts.PropertyAccessExpression | ts.ElementAccessExpression | ts.CallExpression | ts.NonNullExpression,
-): Modifies<{ values: "any"; spines: "grow" }, Expr> {
+): Expr {
   const gate: Gate = this;
   const question = ts.isNonNullExpression(node) ? undefined : node.questionDotToken;
   if (question && ts.isCallExpression(node)) {
@@ -946,7 +951,7 @@ export function optionalChain(this: Gate,
  * value: the body of its innermost `optional`, past the saved objects of
  * optional method calls (`withObject`), so that each `?.` before the link
  * skips it. Each node it passes through ends where `node` does. */
-function extendChain(gate: Gate, node: Node, chain: Expr, link: (value: Expr, at: Span) => Modifies<{ values: "any"; spines: "grow" }, Expr>): Modifies<{ values: "any"; spines: "grow" }, Expr> {
+function extendChain(gate: Gate, node: Node, chain: Expr, link: (value: Expr, at: Span) => Expr): Expr {
   const pos: Span = [chain.pos[0], node.end];
   if (chain.k === "withObject") return { ...chain, pos, body: extendChain(gate, node, chain.body, link) };
   if (chain.k !== "optional") return gate.fail(node, "a link of an optional chain without its `?.`");
@@ -963,7 +968,7 @@ function extendChain(gate: Gate, node: Node, chain: Expr, link: (value: Expr, at
  * itself a link of a chain (`r?.o.m?.(a)`, `r?.m?.(a)`), the object is the
  * chain's value, saved inside the chain's body, which the earlier `?.`
  * skips. */
-export function optionalMethodCall(this: Gate, node: ts.CallExpression, target: ts.PropertyAccessExpression): Modifies<{ values: "any"; spines: "grow" }, Expr> {
+export function optionalMethodCall(this: Gate, node: ts.CallExpression, target: ts.PropertyAccessExpression): Expr {
   const gate: Gate = this;
   if (node.arguments.some(ts.isSpreadElement) || node.typeArguments?.length)
     gate.fail(node, "an optional call of a method takes ordinary arguments");
@@ -976,7 +981,7 @@ export function optionalMethodCall(this: Gate, node: ts.CallExpression, target: 
   const method = (read: Expr, pos: Span): Expr => {
     if (read.k !== "read")
       return gate.fail(node, "an optional call of a member read other than as a property of its object is outside the fragment");
-    const args = node.arguments.map((arg) => gate.expr(arg));
+    const args = mapExprs(gate, node.arguments);
     return {
       k: "withObject", pos, at: name, object: read.e,
       body: {
@@ -1011,7 +1016,7 @@ export function optionalMethodCall(this: Gate, node: ts.CallExpression, target: 
  * object replaced; the arguments; then the call with the saved object, read
  * at the call's `(`, as its receiver. Each wrapper's annotation is the
  * obligation it is wherever a cast is written, on the member's value. */
-export function wrappedMethodCall(this: Gate, node: ts.CallExpression, callee: Expr, pos: Span): Modifies<{ values: "any"; spines: "grow" }, Expr> {
+export function wrappedMethodCall(this: Gate, node: ts.CallExpression, callee: Expr, pos: Span): Expr {
   const gate: Gate = this;
   if (node.arguments.some(ts.isSpreadElement) || node.typeArguments?.length)
     gate.fail(node, "a call of a member read through `!`, `as` or `satisfies` takes ordinary arguments");
@@ -1050,7 +1055,7 @@ export function wrappedMethodCall(this: Gate, node: ts.CallExpression, callee: E
   return {
     k: "withObject", pos, at: mark, object,
     body: { k: "callWithReceiver", pos: [mark[0], node.end], callee: method,
-      receiver: saved([paren, paren + 1]), args: node.arguments.map((arg) => gate.expr(arg)) },
+      receiver: saved([paren, paren + 1]), args: mapExprs(gate, node.arguments) },
   };
 }
 
@@ -1059,7 +1064,7 @@ export function chainLink(this: Gate,
   node: ts.PropertyAccessExpression | ts.ElementAccessExpression | ts.CallExpression | ts.NonNullExpression,
   object: Expr,
   pos: Span,
-): Modifies<{ values: "any"; spines: "grow" }, Expr> {
+): Expr {
   const gate: Gate = this;
   if (ts.isNonNullExpression(node)) return { k: "cast", pos, cast: "nonNull", annot: null, e: object };
   if (ts.isPropertyAccessExpression(node)) {
@@ -1085,14 +1090,9 @@ export function chainLink(this: Gate,
     if (node.questionDotToken || object.k !== "cast") gate.fail(node, WRAPPED_MEMBER_CALL);
     return gate.wrappedMethodCall(node, object, pos);
   }
-  const spreads: number[] = [];
-  const args = node.arguments.map((arg, i) => {
-    if (!ts.isSpreadElement(arg)) return gate.expr(arg);
-    spreads.push(i);
-    return gate.spreadOperand(arg);
-  });
+  const { args, spreads } = mapSpreadExprs(gate, node.arguments);
   const method = !node.questionDotToken && (object.k === "read" || object.k === "index");
-  const typeArgs = gate.typeArgumentsOf(node, () => node);
+  const typeArgs = gate.typeArgumentsOf(node, node);
   if (typeArgs?.length && !method)
     gate.fail(node, "explicit type arguments are admitted on a method call only");
   if (method)
@@ -1547,7 +1547,7 @@ export function update(this: Gate,
   token: ts.SyntaxKind,
   rhs: Expression | null,
   post: boolean,
-): Modifies<{ values: "any"; spines: "grow" }, Expr> {
+): Expr {
   const gate: Gate = this;
   const ops: Record<number, ArithOp> = {
     [ts.SyntaxKind.PlusEqualsToken]: "add",
@@ -1592,20 +1592,21 @@ export function update(this: Gate,
  * its last part, so every node has a span of its own and the whole has the
  * template's. */
 export function template(this: Gate, node: ts.TemplateExpression,
-    text: (part: ts.TemplateLiteralLikeNode) => Modifies<{ values: "any"; spines: "grow" }, string> = part => part.text): Modifies<{ values: "any"; spines: "grow" }, Expr> {
+    text: (part: ts.TemplateLiteralLikeNode) => Modifies<{ values: "any"; spines: "grow" }, string> = part => part.text): Expr {
   const gate: Gate = this;
   const start = node.getStart(gate.file);
-  const head: Expr = { k: "lit", pos: gate.span(node.head), lit: { a: "stringlit", v: text(node.head) } };
-  return node.templateSpans.reduce((acc: Expr, part): Expr => {
+  let acc: Expr = { k: "lit", pos: gate.span(node.head), lit: { a: "stringlit", v: text(node.head) } };
+  for (const part of node.templateSpans) {
     const value: Expr = { k: "arith", pos: [start, part.expression.end], op: "add", l: acc, r: gate.expr(part.expression) };
-    return {
+    acc = {
       k: "arith",
       pos: [start, part.literal.end],
       op: "add",
       l: value,
       r: { k: "lit", pos: gate.span(part.literal), lit: { a: "stringlit", v: text(part.literal) } },
     };
-  }, head);
+  }
+  return acc;
 }
 
 /** A part's raw string, ECMA-262's TRV: the source text between its
@@ -1627,7 +1628,7 @@ function rawString(this: Gate, part: ts.TemplateLiteralLikeNode | ts.NoSubstitut
  * concatenation converts each after its own evaluation, and admits only a
  * primitive, whose conversion runs no code and does not throw, so the two
  * orders agree. */
-export function rawTemplate(this: Gate, node: ts.TaggedTemplateExpression): Modifies<{ values: "any"; spines: "grow" }, Expr> {
+export function rawTemplate(this: Gate, node: ts.TaggedTemplateExpression): Expr {
   const gate: Gate = this;
   const written = node.template;
   if (ts.isNoSubstitutionTemplateLiteral(written))
@@ -1680,7 +1681,7 @@ export function staticHasInstance(this: Gate, name: ts.PropertyName): Modifies<{
   return !!identity && identity.module.startsWith("typescript/lib/") && identity.name === "hasInstance";
 }
 
-export function binary(this: Gate, node: BinaryExpression): Modifies<{ values: "any"; spines: "grow" }, Expr> {
+export function binary(this: Gate, node: BinaryExpression): Expr {
   const gate: Gate = this;
   if (node.operatorToken.kind === ts.SyntaxKind.CommaToken)
     return { k: "comma", pos: gate.span(node), left: gate.expr(node.left), right: gate.expr(node.right) };
@@ -1927,12 +1928,14 @@ export function binary(this: Gate, node: BinaryExpression): Modifies<{ values: "
       return reference;
     };
     let rest: Extract<Expr, { k: "arrayAssign" }>["rest"] = null;
-    const targets: ArrayElemAst[] = node.left.elements.flatMap((el, index): ArrayElemAst[] => {
-      if (ts.isOmittedExpression(el)) return [];
+    const targets: ArrayElemAst[] = [];
+    for (let index = 0; index < node.left.elements.length; index++) {
+      const el = node.left.elements[index];
+      if (!el || ts.isOmittedExpression(el)) continue;
       if (ts.isSpreadElement(el)) {
         rest = { index, pos: gate.span(el), target: named(el.expression),
           slice: gate.slices.has(gate.span(node.right).join(":")) };
-        return [];
+        continue;
       }
       const target =
         ts.isBinaryExpression(el) &&
@@ -1944,12 +1947,12 @@ export function binary(this: Gate, node: BinaryExpression): Modifies<{ values: "
         el.operatorToken.kind === ts.SyntaxKind.EqualsToken
           ? el.right
           : null;
-      return [{
+      targets.push({
         index,
         target: named(target),
         default_: dflt ? gate.expr(dflt) : null,
-      }];
-    });
+      });
+    }
     if (targets.length === 0 && !rest) gate.fail(node.left, "an empty pattern binds nothing");
     gate.steppedPattern(ts.isArrayLiteralExpression(skipParentheses(node.right)), gate.assignedSteps(node.left));
     return {
@@ -2188,7 +2191,7 @@ export function lambda(this: Gate,
   node: ArrowFunction | FunctionExpression | FunctionDeclaration | MethodDeclaration,
   instance?: TypeTerm,
   member?: PropertyKey,
-): Modifies<{ values: "any"; spines: "grow" }, Expr> {
+): Expr {
   const gate: Gate = this;
   // A method's accessibility is TypeScript's alone (`CLASS_ACCESS`); a static
   // one is bound on its own (`classStmt`).
@@ -2296,8 +2299,9 @@ export function lambda(this: Gate,
     // Each name is taken where its parameter has just been checked: a
     // narrowing does not survive into the second pass over the same list.
     const bound = new Set<string>();
-    const patterns: (PatternAst | null)[] = parameters.map((p) =>
-      ts.isIdentifier(p.name) ? null : gate.pattern(p.name, bound));
+    const patterns: (PatternAst | null)[] = [];
+    for (const p of parameters)
+      patterns.push(ts.isIdentifier(p.name) ? null : gate.pattern(p.name, bound));
     for (let i = 0; i < parameters.length; i++) {
       const p = parameters[i];
       if (p === undefined) continue;
@@ -2369,13 +2373,18 @@ export function lambda(this: Gate,
       const bindings: Stmt[] = [];
       // Each hidden name's pattern and default, as the source writes them.
       const bound = new Map<string, [PatternAst, Expr | null]>();
-      const params = parameters.map((p, i): LambdaParamAst => {
-        if (ts.isIdentifier(p.name) && !p.initializer)
-          return {
+      const params: LambdaParamAst[] = [];
+      for (let i = 0; i < parameters.length; i++) {
+        const p = parameters[i];
+        if (!p) continue;
+        if (ts.isIdentifier(p.name) && !p.initializer) {
+          params.push({
             name: gate.local(p.name),
             type: p.dotDotDotToken ? gate.restType(p) : gate.closureParamType(p),
             ...rest(p),
-          };
+          });
+          continue;
+        }
         const hidden = parameterName(i);
         const at = gate.span(p.name);
         const target = patterns[i] ?? { k: "name", name: gate.local(identifierOf(p)), pos: at };
@@ -2384,12 +2393,12 @@ export function lambda(this: Gate,
         bindings.push(...gate.parameterBinding(p, node, gate.span(p), target, default_, hidden,
           ts.isIdentifier(p.name) && p.type ? gate.typeOf(p.type, p) : null));
         // A caller may pass `undefined` where there is a default.
-        return {
+        params.push({
           name: hidden,
           type: !p.type ? (p.initializer ? optionalTerm(gate.closureParamType(p), gate.span(p)) : gate.closureParamType(p))
             : p.questionToken || p.initializer ? gate.optionalTypeOf(p.type, p) : gate.typeOf(p.type, p),
-        };
-      });
+        });
+      }
       gate.initializedBefore(node, params.map((q): [PatternAst, Expr | null] =>
         bound.get(q.name) ?? [{ k: "name", name: q.name, pos: gate.span(node) }, null]));
       let statements: Stmt[];
@@ -2434,27 +2443,32 @@ export function lambda(this: Gate,
     const inner: Expr = guard && !isAsync && arrow && booleanForm(value)
       ? { k: "blockBody", pos: gate.span(body), body: [booleanReturn(gate.span(body), value, arrow[0])] }
       : value;
-    const defaults = parameters.map((p) => p.initializer ? gate.expr(p.initializer) : null);
+    const defaults: (Expr | null)[] = [];
+    for (const p of parameters) defaults.push(p.initializer ? gate.expr(p.initializer) : null);
     // A parameter default's own schedule is Lean's (`parameterOrder`).
     gate.initializedBefore(node, parameters.map((p): [PatternAst, Expr | null] =>
       [{ k: "name", name: gate.local(identifierOf(p)), pos: gate.span(p.name) }, null]));
+    const lambdaParams: LambdaParamAst[] = [];
+    for (let i = 0; i < parameters.length; i++) {
+      const p = parameters[i];
+      if (!p) continue;
+      const default_ = defaults[i];
+      lambdaParams.push({
+        name: gate.local(identifierOf(p)),
+        // A defaulted parameter's type is what the body reads; the default
+        // itself is the expression that replaces an omitted argument. A rest
+        // parameter's type is the tuple its arguments are collected into.
+        type: p.dotDotDotToken ? gate.restType(p) : gate.closureParamType(p),
+        ...(default_ ? { default: default_ } : {}),
+        ...rest(p),
+      });
+    }
     return {
       k: "lambda",
       pos: gate.span(node),
       typeParams,
       receiver,
-      params: parameters.map((p, i): LambdaParamAst => {
-        const default_ = defaults[i];
-        return {
-          name: gate.local(identifierOf(p)),
-          // A defaulted parameter's type is what the body reads; the default
-          // itself is the expression that replaces an omitted argument. A rest
-          // parameter's type is the tuple its arguments are collected into.
-          type: p.dotDotDotToken ? gate.restType(p) : gate.closureParamType(p),
-          ...(default_ ? { default: default_ } : {}),
-          ...rest(p),
-        };
-      }),
+      params: lambdaParams,
       result: declaredResult,
       guard,
       stated: written.stated === null ? null : statedExits(written.stated),

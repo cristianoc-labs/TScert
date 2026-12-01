@@ -142,9 +142,11 @@ export function enumStmt(this: Gate, node: ts.EnumDeclaration): Stmt[] {
       if (String(Number(m.name)) === m.name)
         gate.fail(m.node, "an enum member named NaN or Infinity beside a member known only at run time: that member's reverse mapping may replace it");
     const stmts: Stmt[] = [];
-    members.forEach((m, index) => {
+    for (let index = 0; index < members.length; index++) {
+      const m = members[index];
+      if (!m) continue;
       const init = m.node.initializer;
-      if (m.value !== null) return;
+      if (m.value !== null) continue;
       if (!init) return gate.fail(m.node, "an enum member known only at run time needs an initializer");
       gate.enumInit = { name, members, index };
       try {
@@ -153,7 +155,7 @@ export function enumStmt(this: Gate, node: ts.EnumDeclaration): Stmt[] {
       } finally {
         gate.enumInit = null;
       }
-    });
+    }
     // The call is at the declaration from its name, the intrinsic read at
     // the name, the object at the braces, and a member's field at the
     // member, or, holding its value, at its initializer.
@@ -277,7 +279,7 @@ function identityHeritage(subclass: ClassDeclaration, args: readonly TypeNode[],
     arg.typeName.text === names[i] && subclass.typeParameters?.some((p) => p.name.text === names[i]));
 }
 
-export function classStmt(this: Gate, node: ClassDeclaration): Modifies<{ values: "any"; spines: "grow" }, Stmt> {
+export function classStmt(this: Gate, node: ClassDeclaration): Stmt {
   const gate: Gate = this;
   const name = node.name;
   if (!name) return gate.fail(node, "an anonymous class is outside the fragment");
@@ -343,13 +345,14 @@ export function classStmt(this: Gate, node: ClassDeclaration): Modifies<{ values
 
 export function classBody(this: Gate, node: ClassDeclaration, name: ts.Identifier, declaration: DeclarationIdentity,
     typeParams: TypeParamAst[], heritage: ts.HeritageClause | undefined, base: ClassRecord | null,
-    extended: boolean, instantiateBase: boolean): Modifies<{ values: "any"; spines: "grow" }, Stmt> {
+    extended: boolean, instantiateBase: boolean): Stmt {
   const gate: Gate = this;
   const binders = node.typeParameters ?? [];
   const heritageArgs = heritage?.types[0]?.typeArguments ?? [];
   if (base && heritageArgs.length !== base.binders.length)
     gate.fail(heritage ?? node, "base construction requires one explicit heritage argument per binder");
-  const baseArgs = heritageArgs.map((argument) => gate.typeOf(argument, argument));
+  const baseArgs: TypeTerm[] = [];
+  for (const argument of heritageArgs) baseArgs.push(gate.typeOf(argument, argument));
   const baseBindings = new Map<string, TypeTerm>();
   if (base) {
     for (let i = 0; i < base.binders.length; i++) {
@@ -538,27 +541,36 @@ export function classBody(this: Gate, node: ClassDeclaration, name: ts.Identifie
     // argument initializes, and a `destructure` over it, first in the
     // constructor's body, binds the source's name, the default replacing an
     // undefined argument, as a closure's parameter with a default does.
-    const params = constructor ? constructor.parameters.map((p, i, all) => {
-      if (p.initializer && readsThis(p.initializer))
-        gate.fail(p, "a constructor parameter default that reads `this` is outside the fragment: the instance is allocated at the end of the constructor");
-      if (!ts.isIdentifier(p.name) || p.dotDotDotToken)
-        gate.fail(p, "a constructor parameter must be plain, required or optional");
-      if (!p.questionToken && !p.initializer && i > firstOptional(all))
-        gate.fail(p, "a required parameter cannot follow an optional one");
-      if (p.name.text === "undefined") gate.fail(p, "shadowing undefined is outside the fragment");
-      const local = gate.local(p.name);
-      const binding: Stmt | null = p.initializer ? {
-        k: "destructure", pos: gate.span(p), target: { k: "name", name: local, pos: gate.span(p.name) },
-        // The hidden name is read at the whole parameter, a site apart from
-        // its name, which a parameter property's field reads again.
-        default_: gate.expr(p.initializer), init: { k: "id", pos: gate.span(p), name: parameterName(i) },
-      } : null;
-      const fieldType = p.questionToken ? gate.optionalTypeOf(p.type, p) : gate.typeOf(p.type, p);
-      return { name: p.initializer ? parameterName(i) : local, local, field: p.name.text, pos: gate.span(p.name),
-        property: !!p.modifiers?.length, at: gate.span(p),
-        // A caller may pass `undefined` where there is a default.
-        type: p.initializer ? gate.optionalTypeOf(p.type, p) : fieldType, fieldType, binding };
-    }) : base ? implicitParams(base) : [];
+    let params: ConstructorParam[];
+    if (constructor) {
+      const all = constructor.parameters;
+      params = [];
+      for (let i = 0; i < all.length; i++) {
+        const p = all[i];
+        if (!p) continue;
+        if (p.initializer && readsThis(p.initializer))
+          gate.fail(p, "a constructor parameter default that reads `this` is outside the fragment: the instance is allocated at the end of the constructor");
+        if (!ts.isIdentifier(p.name) || p.dotDotDotToken)
+          gate.fail(p, "a constructor parameter must be plain, required or optional");
+        if (!p.questionToken && !p.initializer && i > firstOptional(all))
+          gate.fail(p, "a required parameter cannot follow an optional one");
+        if (p.name.text === "undefined") gate.fail(p, "shadowing undefined is outside the fragment");
+        const local = gate.local(p.name);
+        const binding: Stmt | null = p.initializer ? {
+          k: "destructure", pos: gate.span(p), target: { k: "name", name: local, pos: gate.span(p.name) },
+          // The hidden name is read at the whole parameter, a site apart from
+          // its name, which a parameter property's field reads again.
+          default_: gate.expr(p.initializer), init: { k: "id", pos: gate.span(p), name: parameterName(i) },
+        } : null;
+        const fieldType = p.questionToken ? gate.optionalTypeOf(p.type, p) : gate.typeOf(p.type, p);
+        params.push({ name: p.initializer ? parameterName(i) : local, local, field: p.name.text, pos: gate.span(p.name),
+          property: !!p.modifiers?.length, at: gate.span(p),
+          // A caller may pass `undefined` where there is a default.
+          type: p.initializer ? gate.optionalTypeOf(p.type, p) : fieldType, fieldType, binding });
+      }
+    } else {
+      params = base ? implicitParams(base) : [];
+    }
     // Static methods are bindings of their own, bound first, so that
     // instance members and static initializers may call them. A static
     // field's initializer and a static block run, in member order, before
@@ -868,14 +880,16 @@ export function classBody(this: Gate, node: ClassDeclaration, name: ts.Identifie
         for (const st of body.slice(0, index))
           if (readsThis(st))
             gate.fail(st, "`this` before `super(...)` throws in JavaScript; the instance is allocated at the end of the constructor, so a read or write of it there is refused");
-        prelude = body.slice(0, index).map((st) => gate.stmt(st));
+        prelude = [];
+        for (const st of body.slice(0, index)) prelude.push(gate.stmt(st));
         const superCall = body[index];
         const call = superCall && ts.isExpressionStatement(superCall) && ts.isCallExpression(superCall.expression)
           ? superCall.expression
           : gate.fail(constructor, "a derived constructor calls `super(...)` once, as a statement of its own body");
         for (const a of call.arguments)
           if (ts.isSpreadElement(a) || readsThis(a)) gate.fail(a, "a `super(...)` argument is an ordinary expression not reading `this`");
-        actuals = call.arguments.map((a) => gate.expr(a));
+        actuals = [];
+        for (const a of call.arguments) actuals.push(gate.expr(a));
         at = gate.span(call);
         calleeAt = gate.span(call.expression);
         body = body.slice(index + 1);

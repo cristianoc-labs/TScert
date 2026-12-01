@@ -898,8 +898,8 @@ The sync API's predicates over `Type` test bits of `flags` and
 `objectFlags`, so they are no kind tests. A **stated type guard** is one
 whose promise the contract states (`statedGuards`, T7), for each predicate a
 unit narrows by: `isUnionType`, `isIntersectionType`, `isStringLiteralType`,
-`isNumberLiteralType`, `isBigIntLiteralType`, `isBooleanLiteralType` and
-`isTypeReference`. Each is read at its declaration in
+`isNumberLiteralType`, `isBigIntLiteralType`, `isBooleanLiteralType`,
+`isTypeReference` and `isTupleType`. Each is read at its declaration in
 `dist/api/sync/api.d.ts`, whose text the entry states,
 `isUnionType(type: Type): type is UnionType` among them, as a
 [user-defined guard](SOURCE-ELABORATION.md#user-defined-guards) is: its plain
@@ -915,7 +915,7 @@ promise ([guard recognition](HOST-FAMILIES.md#guard-recognition),
 Cited: TypeScript 7.0.2, `dist/api/sync/api.js`, audited 2026-10-29. Each
 stated guard's implementation is the entry's text, which
 `tests/compiler-api.mts` compares with the function Node loads: it reads
-`type.flags`, and `isTypeReference` through `isObjectType` also
+`type.flags`, and `isTypeReference` and `isTupleType` through `isObjectType` also
 `type.objectFlags`, and the enum objects C1 checks. On a `TypeObject`, the
 only class whose values have a host type reaching `Type`
 ([host provenance](#host-provenance)), these are own data fields its
@@ -1068,7 +1068,7 @@ as regression evidence.
   (regression evidence for that audit).
 - **C6, stated guards.** Each [stated guard](#stated-type-guards) is
   declared as its entry states, and the function Node loads for it, and
-  for `isTypeReference`'s helper `isObjectType`, is the entry's reviewed
+  for `isTypeReference`'s and `isTupleType`'s helper `isObjectType`, is the entry's reviewed
   text; a checker type has own data descriptors for `flags` and
   `objectFlags` (`flags` numeric, `objectFlags` numeric on object types),
   and its prototype defines no accessor; and on
