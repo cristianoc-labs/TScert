@@ -171,6 +171,9 @@ structure Function (ι : Type) where
   proposed by the pass to be returned unchanged at every reachable return
   (`IndexFact.same 0 (p + 1)`), which its unit's returns certify. -/
   returnAlias : Option Nat := none
+  /-- Whether the pass proposes that every normal return yields a fresh array
+  spine (`ExitSchema.freshResult`), which its unit's returns certify. -/
+  fresh : Bool := false
   /-- At a flow node's entry, the execution points of the nodes reachable
   from it, computed where first read; `none` where the lowering states none. -/
   reachable : Option (Thunk (List String)) := none

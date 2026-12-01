@@ -1140,7 +1140,8 @@ def PreparedFile.check (p : PreparedFile) (i : Nat) : IO (String × Option Strin
       [("value", EffectJson.changeName f.value), ("array", EffectJson.changeName f.array), ("view", EffectJson.changeName f.view)]
     let answers := group.answers.map fun (name, value) => (name, value.map fun (v : SourceClaimJson.StandIn) =>
       Json.mkObj [("normal", toJson (v.summary.normal.map footprint)), ("exceptional", toJson (v.summary.exceptional.map footprint)),
-        ("resultFootprint", footprint v.resultFootprint), ("returnAlias", toJson v.returnAlias)])
+        ("resultFootprint", footprint v.resultFootprint), ("returnAlias", toJson v.returnAlias),
+        ("fresh", toJson v.fresh)])
     IO.eprintln (Json.mkObj [("unit", toJson unit), ("answers", toJson answers)]).compress
   if let .ok f := group.planned then
     let raw := (← IO.getEnv "TSCERT_PASS_REFUSALS") == some "raw"
@@ -1586,7 +1587,7 @@ private def establishStepSlice (sc : SourceClaimJson.ImportScope)
     let l ← (p.fr.group i).head?
     let (f, _, _) ← p.fr.units[i]?
     let hasProposal := match lookupAnswer n with
-      | some s => s.footprint != .top || s.resultFootprint != .top || s.onThrow || s.returnAlias.isSome
+      | some s => s.footprint != .top || s.resultFootprint != .top || s.onThrow || s.returnAlias.isSome || s.fresh
       | none => false
     if !hasProposal && f.stated.isNone && !p.fr.statesMore n then none else some l).eraseDups
   if liveRootLeaders.isEmpty then return ([], [])

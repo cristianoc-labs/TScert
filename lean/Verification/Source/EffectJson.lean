@@ -165,29 +165,33 @@ def StatedEffect.footprint (s : StatedEffect) : Footprints.Closed :=
   if s.regions.isEmpty then s.closed else .top
 
 /-- **A claim's exits**: a closed frame on a normal return (with any proposed
-return-alias postcondition `IndexFact.same 0 (p + 1)`), and on a throw
-the same frame where `onThrow`, `⊤` otherwise (`Exits.ofClosed`). -/
-def classExits (c : Footprints.Closed) (onThrow : Bool) (retAlias : Option Nat := none) : Exits ExitSchema :=
+fresh-spine and return-alias postconditions), and on a throw the same frame
+where `onThrow`, `⊤` otherwise (`Exits.ofClosed`). -/
+def classExits (c : Footprints.Closed) (onThrow : Bool) (retAlias : Option Nat := none)
+    (fresh : Bool := false) : Exits ExitSchema :=
   let x := Exits.ofClosed c onThrow
-  match retAlias with
-  | some p => { x with normal := { x.normal with
-      ensures := [.operation (.fact .after 0 (.same 0 (p + 1)))] } }
-  | none => x
+  let ens := (if fresh then [.operation (.freshSpine 0)] else []) ++
+    (match retAlias with
+     | some p => [.operation (.fact .after 0 (.same 0 (p + 1)))]
+     | none => [])
+  if ens.isEmpty then x else { x with normal := { x.normal with ensures := ens } }
 
-/-- **The closed frame, throw flag, and optional return-alias of a claim's exits**,
-where they are such exits (checked: `classExits` of the result is the exits read);
-a throw flag at the frame `⊤`, which states no exit of its own, reads as unset. -/
-def classOfExits (x : Exits ExitSchema) : Except String (Footprints.Closed × Bool × Option Nat) :=
+/-- **The closed frame, throw flag, optional return-alias, and fresh flag of a
+claim's exits**, where they are such exits (checked: `classExits` of the result
+is the exits read); a throw flag at the frame `⊤`, which states no exit of its
+own, reads as unset. -/
+def classOfExits (x : Exits ExitSchema) : Except String (Footprints.Closed × Bool × Option Nat × Bool) :=
   let c := x.normal.frame.classBound
   let retAlias := x.normal.facts.findSome? fun
     | .same 0 (p + 1) => some p
     | _ => none
+  let fresh := decide (Parity.FormulaF.operation (.freshSpine 0) ∈ x.normal.ensures)
   let t := decide (x.exceptional = ⟨x.normal.frame, []⟩) && !decide (c = .top)
-  if classExits c t retAlias = x then .ok (c, t, retAlias)
+  if classExits c t retAlias fresh = x then .ok (c, t, retAlias, fresh)
   else .error "a claim states a closed frame, and a throw within it or none"
 
-theorem classOfExits_sound {x : Exits ExitSchema} {c : Footprints.Closed} {t : Bool} {ra : Option Nat}
-    (h : classOfExits x = .ok (c, t, ra)) : classExits c t ra = x := by
+theorem classOfExits_sound {x : Exits ExitSchema} {c : Footprints.Closed} {t : Bool} {ra : Option Nat} {fr : Bool}
+    (h : classOfExits x = .ok (c, t, ra, fr)) : classExits c t ra fr = x := by
   unfold classOfExits at h
   dsimp only at h
   split at h

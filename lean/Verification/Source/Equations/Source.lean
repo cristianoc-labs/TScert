@@ -52,12 +52,13 @@ def GenericType.map (f : Union → Union) : GenericType → GenericType
       (fs.map fun (k, r, t) => (k, r, f t))
   | .other t => .other (f t)
 
-/-- Replace a generic function's closed footprint and throw bound when its
-effect states no argument regions (matching `ordinarySlots`). -/
-def GenericType.withClosed (fp : Footprints.Closed) (onThrow : Bool) : GenericType → GenericType
+/-- Replace a generic function's closed footprint, throw bound, and fresh flag
+when its effect states no argument regions (matching `ordinarySlots`). -/
+def GenericType.withClosed (fp : Footprints.Closed) (onThrow : Bool) (fresh : Bool := false) :
+    GenericType → GenericType
   | .function r ps e res eff g =>
       let eff' := if !eff.schema.normal.frame.nonClasses.isEmpty then eff
-        else CallEffects.Effect.ofStated fp eff.promise onThrow eff.schema.normal.freshResult
+        else CallEffects.Effect.ofStated fp eff.promise onThrow (eff.schema.normal.freshResult || fresh)
           eff.pre eff.schema.normal.facts []
       .function r ps e res eff' g
   | t => t

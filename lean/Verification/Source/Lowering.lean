@@ -348,7 +348,7 @@ gives of the names it read. -/
     nodePlans := built.nodePlans ++ mainPlans
     footprint := fc.footprint
     onThrow := fc.onThrow
-    fresh := f.stated.any (·.fresh)
+    fresh := f.stated.any (·.fresh) || fc.fresh
     regional := regional
     ensures := ensures
     async := f.async

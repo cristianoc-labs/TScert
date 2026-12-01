@@ -334,6 +334,9 @@ structure Function (ι : Type) where
   /-- Call position `p` proposed by the pass to be returned unchanged at every
   reachable return (`IndexFact.same 0 (p + 1)`). -/
   returnAlias : Option Nat := none
+  /-- Whether the pass proposes that every normal return yields a fresh array
+  spine (`ExitSchema.freshResult`). -/
+  fresh : Bool := false
   /-- Omitted by a document whose closures each advertise one signature. -/
   arrows : Option (List (ArrowClaims ι)) := none
 
@@ -344,11 +347,12 @@ instance [FromJson ι] : FromJson (Function ι) where
   fromJson? j := do
     let name ← j.getObjValAs? String "name"
     let at_ := fun (field : String) (m : String) => s!"the claims of {name}: {field}: {m}"
-    let (footprint, onThrow, returnAlias) ←
+    let (footprint, onThrow, returnAlias, fresh) ←
       (do EffectJson.classOfExits (← fromJson? (← j.getObjVal? "exits"))).mapError (at_ "exits")
-    let (resultFootprint, resultThrow, resultAlias) ←
+    let (resultFootprint, resultThrow, resultAlias, resultFresh) ←
       (do EffectJson.classOfExits (← fromJson? (← j.getObjVal? "resultExits"))).mapError (at_ "resultExits")
-    if resultThrow || resultAlias.isSome then throw (at_ "resultExits" "a returned function's proposed exits bound no throw")
+    if resultThrow || resultAlias.isSome || resultFresh then
+      throw (at_ "resultExits" "a returned function's proposed exits bound no throw")
     let arrows ← match j.getObjVal? "arrows" with
       | .ok a => some <$> fromJson? a
       | .error _ => pure none
@@ -359,7 +363,7 @@ instance [FromJson ι] : FromJson (Function ι) where
     let expressions ← fromJson? (← j.getObjVal? "expressions")
     let contracts ← fromJson? (← j.getObjVal? "contracts")
     return ⟨name, namePos, params, result, entries, expressions, contracts, footprint, onThrow, resultFootprint,
-      returnAlias, arrows⟩
+      returnAlias, fresh, arrows⟩
 
 /-- Absence asserts nothing: a document whose closures each advertise one
 signature states no per-arrow claims, and no producer writes an empty list. -/
@@ -367,7 +371,7 @@ instance [ToJson ι] : ToJson (Function ι) where
   toJson f := Json.mkObj ([("name", toJson f.name), ("namePos", toJson f.namePos),
     ("params", toJson f.params), ("result", toJson f.result),
     ("entries", toJson f.entries), ("expressions", toJson f.expressions),
-    ("contracts", toJson f.contracts), ("exits", toJson (EffectJson.classExits f.footprint f.onThrow f.returnAlias)),
+    ("contracts", toJson f.contracts), ("exits", toJson (EffectJson.classExits f.footprint f.onThrow f.returnAlias f.fresh)),
     ("resultExits", toJson (EffectJson.classExits f.resultFootprint false))] ++
     (match f.arrows with
      | none | some [] => []
@@ -454,6 +458,7 @@ def Function.normalized (f : Function ι) : SourceClaims.Function ι :=
     onThrow := f.onThrow
     resultFootprint := f.resultFootprint
     returnAlias := f.returnAlias
+    fresh := f.fresh
     arrowClaims := (f.arrows.getD []).map fun a => (a.pos, a.rows.map fun row =>
       { toPointData := pointData row.entries row.expressions
         points := pointTable row.entries row.expressions

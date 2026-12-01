@@ -33,6 +33,7 @@ structure StandIn where
   summary : SourceElaboration.ClassSummary := ⟨some .top, some .top⟩
   resultFootprint : Footprints.Closed := .top
   returnAlias : Option Nat := none
+  fresh : Bool := false
   deriving DecidableEq
 
 /-- **A stand-in in today's effect format**: its summary's projection
@@ -51,8 +52,8 @@ def StandIn.onThrow (s : StandIn) : Bool := s.summary.format.2
 /-- The stand-in of today's format: the summary of a closed footprint and a
 throw bound (`ClassSummary.ofFormat`). -/
 def StandIn.ofFormat (name : String) (c : Footprints.Closed) (t : Bool) (r : Footprints.Closed := .top)
-    (retAlias : Option Nat := none) : StandIn :=
-  ⟨name, SourceElaboration.ClassSummary.ofFormat c t, r, retAlias⟩
+    (retAlias : Option Nat := none) (fresh : Bool := false) : StandIn :=
+  ⟨name, SourceElaboration.ClassSummary.ofFormat c t, r, retAlias, fresh⟩
 
 /-- The stand-ins of a file: for the file's functions and for its imports. -/
 structure StandIns where
@@ -187,6 +188,7 @@ structure Established where
   summary : SourceElaboration.ClassSummary
   result : Closed
   returnAlias : Option Nat := none
+  fresh : Bool := false
   visits : Nat
 
 /-- The labels of a file's plans. -/
@@ -195,13 +197,15 @@ abbrev Label (f : FilePlans) : Type := EquationStore.CheckedLabel f.F.equations 
 /-- What the direct route reads of a member's visited steps (`directRead`):
 its body's summary composed over the graph (`composeGraph`), none where the
 composition does not settle; the returned values' functions' footprint,
-whether any return was visited, and any call position returned unchanged at
-every reachable return. -/
+whether any return was visited, any call position returned unchanged at
+every reachable return, and whether every reachable return yields a fresh
+array spine (`VisitRecord.outFresh`). -/
 structure DirectRead where
   summary : Option SourceElaboration.ClassSummary
   result : Closed
   returns : Bool
   returnAlias : Option Nat := none
+  fresh : Bool := false
 
 /-- **A step's local summary from its visit's certificate**
 (`SinglePass.StepCertificate`): at each exit, the meet of the closed bounds
@@ -284,6 +288,7 @@ def directRead (G : NormalGraph ι) (nodes : Array Node) (claimed : Array (Point
   let mut result : Closed := keepAll
   let mut returns := false
   let mut retAliases : Option (List Nat) := none
+  let mut freshResult := true
   for r in records do
     let l := r.label
     if l ≥ n then continue
@@ -291,6 +296,7 @@ def directRead (G : NormalGraph ι) (nodes : Array Node) (claimed : Array (Point
     let c := claimed[l]!
     if node.continuation == .ret then
       returns := true
+      if !r.outFresh then freshResult := false
       let T := match node.expression with
         | .var j => (c.context[j]?).getD c.type
         | _ => c.type
@@ -305,7 +311,7 @@ def directRead (G : NormalGraph ι) (nodes : Array Node) (claimed : Array (Point
           | some prev => some (prev.filter own.contains)
   let returnAlias := retAliases.bind fun qs => qs.head?.map fun q => if receiverless then q + 1 else q
   let locals := localsOf n (records.toList.map fun r => (r.label, unreturning G claimed r.label (localSummary r.certificate)))
-  return ⟨composeGraph nodes start locals, result, returns, returnAlias⟩
+  return ⟨composeGraph nodes start locals, result, returns, returnAlias, returns && freshResult⟩
 
 end
 
@@ -330,7 +336,7 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
   let answers : CertificateProducer.Answered G := {}
   let some (.ok plan) := f.plans[i]? | return none
   let .ok (.graph _ _ r) := plan.certify | return none
-  if r.qualification.isSome || r.async then return some ⟨⟨some .top, some .top⟩, .top, none, 0⟩
+  if r.qualification.isSome || r.async then return some ⟨⟨some .top, some .top⟩, .top, none, false, 0⟩
   let (paramCount, receiverless, aliasEligible) := match f.fr.units[i]? with
     | some (fn, tps, none) =>
       (fn.params.length, !r.receiver,
@@ -459,13 +465,14 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
   -- The route of the less normal bound, its summary (`top` at an exit no
   -- composition settles): the member's summary.
   let topS : SourceElaboration.ClassSummary := ⟨some .top, some .top⟩
-  let S := match read.summary, regionalS with
+  let (S, usedRegional) := match read.summary, regionalS with
     | some a, some b => if (b.normal.getD .top).le (a.normal.getD .top) && !(a.normal.getD .top).le (b.normal.getD .top)
-        then b else a
-    | some a, none => a
-    | none, some b => b
-    | none, none => topS
-  return some ⟨S, if read.returns then read.result else .top, read.returnAlias, visits + visitsB⟩
+        then (b, true) else (a, false)
+    | some a, none => (a, false)
+    | none, some b => (b, true)
+    | none, none => (topS, false)
+  let fresh := read.fresh && !usedRegional && r.stated.all (·.regions.isEmpty)
+  return some ⟨S, if read.returns then read.result else .top, read.returnAlias, fresh, visits + visitsB⟩
 
 /-- A plan's request at `top` with no throw bound: its walk unbounded. -/
 def openAt (f : FilePlans) (i : Nat) : FilePlans :=
@@ -735,7 +742,7 @@ function's footprint keep/keep. -/
   return (r.map fun got =>
     let R := if force.contains "results" then keepAll else got.result
     let R := if (resultWithFootprint fr.d.types f.ret R).isOk then R else .top
-    { name := f.name, summary := got.summary, resultFootprint := R, returnAlias := got.returnAlias },
+    { name := f.name, summary := got.summary, resultFootprint := R, returnAlias := got.returnAlias, fresh := got.fresh },
     drops)
 
 /-- Postorder over a finite graph with at most `size` vertices and
@@ -823,7 +830,7 @@ established summary is within its assumption (`ClassSummary.within`). -/
   let toStandIn (g : Fragment.Fn) (summary : SourceElaboration.ClassSummary) (got : Established) : StandIn :=
     let R := if force.contains "results" then keepAll else got.result
     let R := if (resultWithFootprint fr.d.types g.ret R).isOk then R else .top
-    { name := g.name, summary, resultFootprint := R, returnAlias := got.returnAlias }
+    { name := g.name, summary, resultFootprint := R, returnAlias := got.returnAlias, fresh := got.fresh }
   let fixed : List (Nat × Fragment.Fn × SourceElaboration.ClassSummary) := members.filterMap fun (j, g) =>
     (written g).map (j, g, ·)
   let unwritten : List (Nat × Fragment.Fn) := members.filter fun (_, g) => (written g).isNone

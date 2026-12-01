@@ -42,15 +42,15 @@ footprint. -/
 abbrev QualifiedEffect := EffectJson.StatedEffect × Footprints.Closed
 
 def QualifiedEffect.ofClosed (fp : Footprints.Closed) (onThrow : Bool)
-    (ret : Footprints.Closed := .top) (retAlias : Option Nat := none) : QualifiedEffect :=
-  (⟨fp, onThrow, false, [], retAlias⟩, ret)
+    (ret : Footprints.Closed := .top) (retAlias : Option Nat := none) (fresh : Bool := false) : QualifiedEffect :=
+  (⟨fp, onThrow, fresh, [], retAlias⟩, ret)
 
 /-- The entry effect a module function publishes, matching `ordinarySlots`. -/
 def publishedEffect (f : Fragment.Fn) (c : Function Tree) : QualifiedEffect :=
   let stated : EffectJson.StatedEffect := match f.stated with
     | some s => if !s.regions.isEmpty then ⟨s.closed, s.onThrow, false, s.regions, c.returnAlias⟩
-      else ⟨c.footprint, c.onThrow, s.fresh, [], c.returnAlias⟩
-    | none => ⟨c.footprint, c.onThrow, false, [], c.returnAlias⟩
+      else ⟨c.footprint, c.onThrow, s.fresh || c.fresh, [], c.returnAlias⟩
+    | none => ⟨c.footprint, c.onThrow, c.fresh, [], c.returnAlias⟩
   (stated, c.resultFootprint)
 
 /-- An import a certified unit stands for, read as the unit's module reads
@@ -360,7 +360,7 @@ def ordinarySlots (d : Document EquationStore.State Tree) (ordinary : List Fragm
     match u.stated.bind fun (s : EffectJson.StatedEffect) => if s.regions.isEmpty then none else some s with
     | some s => moduleArrow r s.closed s.onThrow false s.regions retAlias
     | none =>
-      let fresh := u.stated.any (·.fresh : EffectJson.StatedEffect → Bool)
+      let fresh := u.stated.any (·.fresh : EffectJson.StatedEffect → Bool) || (c.map (·.fresh)).getD false
       moduleArrow r ((c.map (·.footprint)).getD .top) ((c.map (·.onThrow)).getD false) fresh [] retAlias
   names.filterMap fun name => do
     let units := overloads.getD name []
@@ -508,7 +508,7 @@ def fileFrontFrom (ast : Json) (prepared : Thunk (Except String Prepared))
         throw "the module initialization's binders are not its generic classes'"
       -- Nothing calls the initialization unit with a receiver.
       pure [(⟨"", span, [], undefinedType, init, false, none, false, none, [], []⟩, binders,
-        ⟨"", span, [], .labels [Labels.undef], c.entries, c.expressions, c.contracts, .top, false, .top, none, c.arrows⟩)]
+        ⟨"", span, [], .labels [Labels.undef], c.entries, c.expressions, c.contracts, .top, false, .top, none, false, c.arrows⟩)]
   -- Initialization order is the initialization unit's own obligation.
   let initOrder := if initUnit.isEmpty then none else match checkInitializationOrder d.types all init with
     | .ok () => none

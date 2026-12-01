@@ -16,7 +16,8 @@ def answersWire (answers : List (String × Option StandIn)) : Json :=
   toJson (answers.map fun (n, s) => (n, s.map fun (v : StandIn) => Json.mkObj [
     ("name", toJson v.name), ("normal", toJson (v.summary.normal.map footprint)),
     ("exceptional", toJson (v.summary.exceptional.map footprint)),
-    ("result", footprint v.resultFootprint), ("alias", toJson v.returnAlias)]))
+    ("result", footprint v.resultFootprint), ("alias", toJson v.returnAlias),
+    ("fresh", toJson v.fresh)]))
 
 private def decodeFootprint (j : Json) : Except String Footprints.Closed := do
   let [v,a,w] := (← j.getArr?).toList | throw "expected three footprint changes"
@@ -31,7 +32,8 @@ def decodeAnswers (wire : Json) : Except String (List (String × Option StandIn)
         if f.isNull then return none
         return some (← decodeFootprint f)
       return (⟨← j.getObjValAs? String "name", ⟨← exit "normal", ← exit "exceptional"⟩,
-        ← decodeFootprint (← j.getObjVal? "result"), ← j.getObjValAs? (Option Nat) "alias"⟩ : StandIn)
+        ← decodeFootprint (← j.getObjVal? "result"), ← j.getObjValAs? (Option Nat) "alias",
+        ← j.getObjValAs? Bool "fresh"⟩ : StandIn)
     return (name, value)
   unless answersWire answers == wire do throw "invalid group proposal encoding"
   return answers

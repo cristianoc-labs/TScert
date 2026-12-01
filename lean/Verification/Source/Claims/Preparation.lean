@@ -280,7 +280,7 @@ def prepareEquationFront (ast : Json) (fileKey : String) (L : SourceLowering) : 
       | none => graphClaim U))
   let ast := ast.setObjVal! "declarations" emptyDeclarations
   let imported := L.values
-  let instantiate (g : GenericValue) (closed : Option (Footprints.Closed × Bool))
+  let instantiate (g : GenericValue) (closed : Option (Footprints.Closed × Bool × Bool))
       (θ : List (String × Json)) (T : EquationStore.State) :
       Except String ((Json × List (String × Option Json)) × EquationStore.State) := do
     let θ ← θ.mapM fun (n, j) => do return (n, ← claimLabels j)
@@ -290,19 +290,20 @@ def prepareEquationFront (ast : Json) (fileKey : String) (L : SourceLowering) : 
       return (T, θ ++ [(EquationLowering.packedName n, P)])) (T, θ)
     let t ← g.type
     let t := match closed with
-      | some (fp, ot) => t.withClosed fp ot
+      | some (fp, ot, fr) => t.withClosed fp ot fr
       | none => t
     let bounds := g.bounds.map fun (n, B) =>
       (n, B.map fun B => graphClaim (normUnion (B.flatMap (rebind T θ))))
     return ((genericClaim T θ t, bounds), T)
   let generics := L.generics.map fun g =>
     let initial := if !g.ownFunction then none
-      else (d.functions.find? fun c => c.name == g.name && c.namePos == g.pos).map fun c => (c.footprint, c.onThrow)
+      else (d.functions.find? fun c => c.name == g.name && c.namePos == g.pos).map fun c =>
+        (c.footprint, c.onThrow, c.fresh)
     ({ name := g.name, pos := g.pos, binders := g.binders,
        widenBinders := g.widenBinders,
        resolution := g.resolution,
        instantiate := instantiate g initial,
-       withFootprint := if g.ownFunction then some (fun fp ot => instantiate g (some (fp, ot))) else none } :
+       withFootprint := if g.ownFunction then some (fun fp ot fr => instantiate g (some (fp, ot, fr))) else none } :
       Instantiable)
   let units := L.units.filterMap fun (path, bs) => do
     let i ← (path.dropPrefix? "/functions/").bind (·.toString.toNat?)

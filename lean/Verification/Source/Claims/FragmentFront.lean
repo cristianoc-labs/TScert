@@ -145,22 +145,23 @@ def fragmentClaims (ast : Json) (fileKey : String) (standIns : StandIns := {}) (
   let primitives : List (PositiveGraphs.GraphRow Nat) := [.clauses [.nul], .clauses [.boolLit true],
     .clauses [.boolLit false], .clauses [.undef]]
   let functions := all.map fun (f, _) =>
-    let (footprint, onThrow, resultFootprint, returnAlias) := match standIns.functions.find? (·.name == f.name), f.stated with
-      | some s, _ => (s.footprint, s.onThrow, s.resultFootprint, s.returnAlias)
+    let (footprint, onThrow, resultFootprint, returnAlias, fresh) := match standIns.functions.find? (·.name == f.name), f.stated with
+      | some s, _ => (s.footprint, s.onThrow, s.resultFootprint, s.returnAlias, s.fresh)
       -- A statement with spine regions proposes `top`, the regional check
       -- of its own regions certifying the statement.
-      | none, some s => if s.regions.isEmpty then (s.closed, s.onThrow, Footprints.Closed.top, none)
-          else (.top, false, .top, none)
+      | none, some s => if s.regions.isEmpty then (s.closed, s.onThrow, Footprints.Closed.top, none, false)
+          else (.top, false, .top, none, false)
       -- Forced (`callees`): a function without a written footprint at
       -- keep/keep; (`throws`) bounding its throws too.
       | none, none =>
-        if force.contains "throws" then (⟨.keep, .keep, .keep⟩, true, .top, none)
-        else if force.contains "callees" then (⟨.keep, .keep, .keep⟩, false, .top, none) else (.top, false, .top, none)
+        if force.contains "throws" then (⟨.keep, .keep, .keep⟩, true, .top, none, false)
+        else if force.contains "callees" then (⟨.keep, .keep, .keep⟩, false, .top, none, false)
+        else (.top, false, .top, none, false)
     Json.mkObj [("name", toJson f.name), ("namePos", toJson f.namePos),
       ("params", Json.arr (f.params.map fun p => Json.mkObj [("name", toJson p.name),
         ("type", annotated "a parameter's type"), ("current", Json.null)]).toArray),
       ("result", annotated "a result type"), ("entries", Json.arr #[]), ("expressions", Json.arr #[]),
-      ("contracts", Json.arr #[]), ("exits", toJson (EffectJson.classExits footprint onThrow returnAlias)),
+      ("contracts", Json.arr #[]), ("exits", toJson (EffectJson.classExits footprint onThrow returnAlias fresh)),
       ("resultExits", toJson (EffectJson.classExits resultFootprint false))]
   let empty := Json.mkObj [("entries", Json.arr #[]), ("expressions", Json.arr #[]), ("contracts", Json.arr #[])]
   EffectCodec.document (Json.mkObj ([("file", toJson fileKey), ("sourceSha256", ast.getObjValD "sourceSha256"),
@@ -277,7 +278,7 @@ def retypeFromFragment (force : List String := []) : Retype Synthesis.Walk := fu
         | .error _ => []
       | none => []
   let freshOf := fun (n : String) => match fr.units.find? (·.1.name == n) with
-    | some (g, _, _) => g.stated.any (·.fresh)
+    | some (g, _, _) => g.stated.any (·.fresh) || (fr.d.functions.find? (·.name == n)).any (·.fresh)
     | none => match module.find? (·.1 == n) with
       | some v => match runCompiler T [] (moduleValueType v) with
         | .ok (A, r) => match PositiveRules.expand (SourceTypes.graph r.types) A with
@@ -566,12 +567,12 @@ their claims' and their slots', as `fragmentClaims` and `fileFront` state a
 stand-in's. -/
 def Front.withStandIns (fr : Front) (sis : List StandIn) : Front :=
   let d := { fr.d with functions := fr.d.functions.map fun c => match sis.find? (·.name == c.name) with
-    | some s => { c with footprint := s.footprint, onThrow := s.onThrow, resultFootprint := s.resultFootprint, returnAlias := s.returnAlias }
+    | some s => { c with footprint := s.footprint, onThrow := s.onThrow, resultFootprint := s.resultFootprint, returnAlias := s.returnAlias, fresh := s.fresh }
     | none => c }
   let ordinary := fr.units.filterMap fun (f, tps, c) => if tps.isEmpty && c.isNone then some f else none
   let slots := ordinarySlots d ordinary (sis.map (·.name))
   let generics := fr.generics.map fun g => match g.withFootprint, sis.find? (·.name == g.name) with
-    | some update, some s => { g with instantiate := update s.footprint s.onThrow }
+    | some update, some s => { g with instantiate := update s.footprint s.onThrow s.fresh }
     | _, _ => g
   { fr with d, generics, moduleFunctions := fr.moduleFunctions.map fun v => ((slots.find? (·.1 == v.1)).getD v) }
 
@@ -580,7 +581,7 @@ footprints, as `fragmentClaims` states a stand-in's. -/
 def withStandIns (claims : Json) (sis : List StandIn) : Json :=
   claims.setObjVal! "functions" (Json.arr ((claims.getObjValAs? (Array Json) "functions").toOption.getD #[] |>.map fun j =>
     match sis.find? (some ·.name == (j.getObjValAs? String "name").toOption) with
-    | some s => (j.setObjVal! "exits" (toJson (EffectJson.classExits s.footprint s.onThrow s.returnAlias))).setObjVal!
+    | some s => (j.setObjVal! "exits" (toJson (EffectJson.classExits s.footprint s.onThrow s.returnAlias s.fresh))).setObjVal!
         "resultExits" (toJson (EffectJson.classExits s.resultFootprint false))
     | none => j))
 
@@ -627,7 +628,8 @@ def Front.statesMore (fr : Front) (n : String) : Bool :=
 /-- Whether the front's claims state a function of that name at more than
 the ordinary effect. -/
 def Front.proposes (fr : Front) (n : String) : Bool :=
-  fr.d.functions.any (fun c => c.name == n && (c.footprint, c.onThrow, c.resultFootprint, c.returnAlias) != (.top, false, .top, none)) ||
+  fr.d.functions.any (fun c => c.name == n &&
+    (c.footprint, c.onThrow, c.resultFootprint, c.returnAlias, c.fresh) != (.top, false, .top, none, false)) ||
     fr.statesMore n
 
 
@@ -683,7 +685,7 @@ def plansOnFront (ast claims : Json) (fr : Front) (frInit : Thunk Front)
   let initWith (sis : List StandIn) : StateM (List (TypedInitialization fr force)) Front := do
     let affects := sis.any fun s => initReads.contains s.name &&
       fr.d.functions.any fun c => c.name == s.name &&
-        (c.footprint, c.onThrow, c.resultFootprint, c.returnAlias) != (s.footprint, s.onThrow, s.resultFootprint, s.returnAlias)
+        (c.footprint, c.onThrow, c.resultFootprint, c.returnAlias, c.fresh) != (s.footprint, s.onThrow, s.resultFootprint, s.returnAlias, s.fresh)
     if sis.isEmpty then return frInit.get
     if !affects then return frInit.get.withStandIns sis
     if let some entry := (← get).find? (·.inputs == sis) then return entry.typed
@@ -720,7 +722,7 @@ def plansOnFront (ast claims : Json) (fr : Front) (frInit : Thunk Front)
       let ((out, dropped), rounds) : (List (String × Option StandIn) × Std.HashMap String SettledDrops) × PassProposals.RoundState _ :=
         (PassProposals.proposals fr order standIns force prior planOf answers).run state
       let computed := out.filterMap (·.2) |>.filter fun s =>
-        s.footprint != .top || s.resultFootprint != .top || s.returnAlias.isSome
+        s.footprint != .top || s.resultFootprint != .top || s.returnAlias.isSome || s.fresh
       let refused := if !force.isEmpty || !standIns.functions.isEmpty then [] else
         out.filterMap fun (n, o) => if o.isNone && !answers.any (·.1 == n) then some n else none
       (computed, refused, dropped, rounds)
@@ -777,7 +779,7 @@ def fragmentPlansAndFront (ast : Json) (fileKey : String) (budget : PositiveCert
   let ast := ast.setObjVal! "modules" (Json.arr #[])
   -- A stand-in's footprint first; then the footprint the module's units
   -- establish.
-  let given := standIns.imports.map fun s => (s.name, QualifiedEffect.ofClosed s.footprint s.onThrow s.resultFootprint s.returnAlias)
+  let given := standIns.imports.map fun s => (s.name, QualifiedEffect.ofClosed s.footprint s.onThrow s.resultFootprint s.returnAlias s.fresh)
   let qualified := given ++ imported.filter fun q => !given.any (·.1 == q.1)
   let depends := depends.filter fun d => !given.any (·.1 == d.1)
   if let some supplied := front then
@@ -1445,8 +1447,8 @@ def FilePlans.groupProposals (f : FilePlans) (i : Nat) : List (String × Option 
   (f.fr.group i).filterMap fun j => match f.fr.units[j]? with
     | some (g, _, none) => if g.async then none else
       some (g.name, (f.fr.d.functions.find? (·.name == g.name)).bind fun c =>
-        if c.footprint == .top && !c.onThrow && c.resultFootprint == .top && c.returnAlias.isNone then none
-        else some (StandIn.ofFormat g.name c.footprint c.onThrow c.resultFootprint c.returnAlias))
+        if c.footprint == .top && !c.onThrow && c.resultFootprint == .top && c.returnAlias.isNone && !c.fresh then none
+        else some (StandIn.ofFormat g.name c.footprint c.onThrow c.resultFootprint c.returnAlias c.fresh))
     | _ => none
 
 /-- The module scope and unbound import reads depend only on the fragment.
