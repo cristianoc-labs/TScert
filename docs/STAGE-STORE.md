@@ -58,6 +58,10 @@ Excluded from every key (`unkeyed`), by role:
 - `pipeline/module-interfaces.mts`: dependency-first orchestration of the
   canonical component checks and importer checks, passing complete requests
   to process stages;
+- `pipeline/unit-scheduler.mts`: cross-file SCC discovery, stated-vs-inferred
+  edge scheduling, persistent `--unit-worker` pool management, link-time
+  row-table verification, and content-addressed `"unit"` store lookup and
+  publication;
 - `pipeline/stage-store.mts`: the store's lookup, validation, publication and
   cleanup;
 - `pipeline/verify-source.mts`: the orchestration of file checks, passing
@@ -173,6 +177,7 @@ execution of a replay-eligible invocation retains its complete stage key.
 | interface plan | the exact Fragment and the selection document |
 | module interface | the component request: its module documents, dependency results and keys, mode, depth, forced proposals; subtype rounds |
 | pass | the exact Fragment and the interfaces document; mode, explicit file identity, depth, names, subtype rounds; forced proposals |
+| unit | the canonical self-relative `UnitInput` wire (SCC members, sliced AST, callee assumptions, binding interfaces, fuel, subtype budget, forced proposals, family selection) |
 | TypeScript diagnostics | source identity, project context and the complete compiler dependency observations |
 
 ## Single-pass module interfaces

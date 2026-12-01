@@ -31,7 +31,8 @@ import { moduleEntries } from "../tools/library-modules.mts";
 import { libraryRegExpNames } from "../tools/regexp.mts";
 import { currentStore, invokeInProcess, invokeProcess, Recorder, readInvocationLog, type AttemptRecord, type Execution, type ProgressEvent, type UnitVerdict } from "./stages.mts";
 import { verifyByUnits } from "./module-interfaces.mts";
-import { decodeContractRead, decodeVerdictLine, decodeWorkerPrepared, isStageName, type ContractRead } from "./stage-execution.mts";
+import { scheduleUnits } from "./unit-scheduler.mts";
+import { canonical, decodeContractRead, decodeVerdictLine, decodeWorkerPrepared, isStageName, type ContractRead, type VerdictLine } from "./stage-execution.mts";
 import type { WorkerPart, WorkerRun } from "./stages.mts";
 import { refusalEnd, verifier, verifierProtocol, type ProcessCall, type Protocol } from "./stage-execution.mts";
 
@@ -376,71 +377,99 @@ function singlePass(recorder: Recorder, artifacts: string, ast: string, fileKey:
   const select = units.select;
   const roots = select === null ? all : all.filter((n) => select.includes(n));
   const names = roots.length === all.length ? "" : roots.join(",");
-  let checked: WorkerRun;
-  try {
-    checked = verifyByUnits(ast, fileKey, names, {
-      mode: 8, fuel: searchDepth, rounds: subtypeRounds ?? 4096, force: [],
-      work: join(artifacts, "interfaces"), invocation: { limitMs: stepTimeoutMs, force: false, recorder },
-    }, hasModules);
-  } catch (error) {
-    // The interface stages' failure, or the worker's.
-    const message = messageOf(error);
-    return { status: "error", artifacts, phase: "check", units: null,
-      detail: /timed-out|timeout-replayed/.test(message)
-        ? `timeout: a module-interface stage did not finish within ${stepTimeoutMs / 1000} s: ${message}` : message };
-  }
-  const over = (execution: string): string =>
-    `timeout: verifier --file-worker did not finish within ${stepTimeoutMs / 1000} s` +
-      (execution === "timeout-replayed" ? " (an earlier attempt; TSCERT_RETRY_TIMEOUTS=1 runs it again)" : "");
-  const failure = (part: WorkerPart, what: string): Outcome => ({ status: "error", artifacts, phase: "check", units: null,
-    detail: `tool failure: verifier --file-worker ${what}: ${part.error?.message ?? (part.stderr.trim().split("\n")[0] || "no output")}` });
-  // The preparation: over its limit, failed, refused (the pass's front),
-  // or the units the selection checks.
-  const { preparation } = checked;
-  const preparationExecution = preparation.execution;
-  if (preparationExecution === "timed-out" || preparationExecution === "timeout-replayed")
-    return { status: "error", artifacts, phase: "check", units: null,
-      detail: `${over(preparationExecution)}: its preparation of the file` };
-  if (preparationExecution === "failed" || preparation.status === null) return failure(preparation, "failed preparing the file");
-  if (preparation.status !== 0) {
-    const refused = verifierRefusal({ code: preparation.status, out: preparation.stdout,
-      detail: preparation.stderr.trim() || preparation.stdout.trim(), record: preparation.record }, "--file-worker");
-    writeFileSync(join(artifacts, "pass.log"), preparation.stderr);
-    if (refused === null) throw Error("tool failure: verifier --file-worker exited with status 0 and no preparation");
-    return readDiagnostic(refused)?.kind === "direct-obligation"
-      ? { status: refusalStatus(refused), artifacts, phase: "search", detail: named(refused), units: null }
-      : { status: "unsupported", artifacts, phase: "proposal", detail: named(refused), units: null };
-  }
-  const prepared = decodeWorkerPrepared(wireText(Buffer.from(preparation.stdout), "verifier --file-worker").trim());
-  const lines: string[] = prepared.established.map((u) =>
-    JSON.stringify({ unit: u, members: [u], accepted: true, depends: [], elaboration: null, contracts: [] }));
-  const log: string[] = [];
-  const selectedUnits = new Map(prepared.selected.map(u => [u.unit, u]));
-  for (const part of checked.parts) {
-    const unit = part.part === null ? undefined : selectedUnits.get(part.part);
-    if (unit === undefined) throw Error(`tool failure: verifier --file-worker answered ${part.part ?? "its preparation"}, no unit it selects`);
-    if (part.execution === "timed-out" || part.execution === "timeout-replayed") {
-      // A unit over its limit: its own refusal.
-      lines.push(JSON.stringify({ unit: unit.unit, members: unit.members, refusal: over(part.execution), elaboration: null,
-        contracts: [] }));
-      log.push(`unit ${unit.unit}: ${over(part.execution)}`);
-      continue;
+  let decoded: VerdictLine[];
+  if (process.env["TSCERT_UNIT_SCHEDULER"] === "1") {
+    const scheduled = scheduleUnits({
+      fragmentPath: ast,
+      fragmentJson: readFileSync(ast, "utf8"),
+      fileKey,
+      select: roots.length === all.length ? null : roots,
+      fuel: searchDepth,
+      rounds: subtypeRounds ?? 4096,
+      force: [],
+      counting: process.env["TSCERT_COUNTS"] !== undefined,
+      familySelection: units.selection ? canonical(units.selection) : "",
+      limitMs: stepTimeoutMs,
+      storeForce: false,
+      recorder,
+    });
+    writeFileSync(join(artifacts, "pass.log"), scheduled.log.join("\n"));
+    if (scheduled.kind === "front-refusal") {
+      return readDiagnostic(scheduled.detail)?.kind === "direct-obligation"
+        ? { status: refusalStatus(scheduled.detail), artifacts, phase: "search", detail: named(scheduled.detail), units: null }
+        : { status: "unsupported", artifacts, phase: "proposal", detail: named(scheduled.detail), units: null };
     }
-    if (part.execution === "failed" && part.error?.message.startsWith("memory limit") === true) {
-      // A unit over the memory limit: no verdict, its failure said.
-      log.push(`unit ${unit.unit}: tool failure: ${part.error.message}`);
-      continue;
+    if (scheduled.kind === "tool-failure") {
+      return { status: "error", artifacts, phase: "check", units: null, detail: scheduled.detail };
     }
-    if (part.execution === "failed") return failure(part, `failed checking ${unit.unit}`);
-    const line = wireText(Buffer.from(part.stdout), "verifier --file-worker").trim();
-    lines.push(line);
-    log.push(line);
+    decoded = scheduled.lines;
+  } else {
+    let checked: WorkerRun;
+    try {
+      checked = verifyByUnits(ast, fileKey, names, {
+        mode: 8, fuel: searchDepth, rounds: subtypeRounds ?? 4096, force: [],
+        work: join(artifacts, "interfaces"), invocation: { limitMs: stepTimeoutMs, force: false, recorder },
+      }, hasModules);
+    } catch (error) {
+      // The interface stages' failure, or the worker's.
+      const message = messageOf(error);
+      return { status: "error", artifacts, phase: "check", units: null,
+        detail: /timed-out|timeout-replayed/.test(message)
+          ? `timeout: a module-interface stage did not finish within ${stepTimeoutMs / 1000} s: ${message}` : message };
+    }
+    const over = (execution: string): string =>
+      `timeout: verifier --file-worker did not finish within ${stepTimeoutMs / 1000} s` +
+        (execution === "timeout-replayed" ? " (an earlier attempt; TSCERT_RETRY_TIMEOUTS=1 runs it again)" : "");
+    const failure = (part: WorkerPart, what: string): Outcome => ({ status: "error", artifacts, phase: "check", units: null,
+      detail: `tool failure: verifier --file-worker ${what}: ${part.error?.message ?? (part.stderr.trim().split("\n")[0] || "no output")}` });
+    // The preparation: over its limit, failed, refused (the pass's front),
+    // or the units the selection checks.
+    const { preparation } = checked;
+    const preparationExecution = preparation.execution;
+    if (preparationExecution === "timed-out" || preparationExecution === "timeout-replayed")
+      return { status: "error", artifacts, phase: "check", units: null,
+        detail: `${over(preparationExecution)}: its preparation of the file` };
+    if (preparationExecution === "failed" || preparation.status === null) return failure(preparation, "failed preparing the file");
+    if (preparation.status !== 0) {
+      const refused = verifierRefusal({ code: preparation.status, out: preparation.stdout,
+        detail: preparation.stderr.trim() || preparation.stdout.trim(), record: preparation.record }, "--file-worker");
+      writeFileSync(join(artifacts, "pass.log"), preparation.stderr);
+      if (refused === null) throw Error("tool failure: verifier --file-worker exited with status 0 and no preparation");
+      return readDiagnostic(refused)?.kind === "direct-obligation"
+        ? { status: refusalStatus(refused), artifacts, phase: "search", detail: named(refused), units: null }
+        : { status: "unsupported", artifacts, phase: "proposal", detail: named(refused), units: null };
+    }
+    const prepared = decodeWorkerPrepared(wireText(Buffer.from(preparation.stdout), "verifier --file-worker").trim());
+    const lines: string[] = prepared.established.map((u) =>
+      JSON.stringify({ unit: u, members: [u], accepted: true, depends: [], elaboration: null, contracts: [] }));
+    const log: string[] = [];
+    const selectedUnits = new Map(prepared.selected.map(u => [u.unit, u]));
+    for (const part of checked.parts) {
+      const unit = part.part === null ? undefined : selectedUnits.get(part.part);
+      if (unit === undefined) throw Error(`tool failure: verifier --file-worker answered ${part.part ?? "its preparation"}, no unit it selects`);
+      if (part.execution === "timed-out" || part.execution === "timeout-replayed") {
+        // A unit over its limit: its own refusal.
+        lines.push(JSON.stringify({ unit: unit.unit, members: unit.members, refusal: over(part.execution), elaboration: null,
+          contracts: [] }));
+        log.push(`unit ${unit.unit}: ${over(part.execution)}`);
+        continue;
+      }
+      if (part.execution === "failed" && part.error?.message.startsWith("memory limit") === true) {
+        // A unit over the memory limit: no verdict, its failure said.
+        log.push(`unit ${unit.unit}: tool failure: ${part.error.message}`);
+        continue;
+      }
+      if (part.execution === "failed") return failure(part, `failed checking ${unit.unit}`);
+      const line = wireText(Buffer.from(part.stdout), "verifier --file-worker").trim();
+      lines.push(line);
+      log.push(line);
+    }
+    writeFileSync(join(artifacts, "pass.log"), log.join("\n"));
+    decoded = lines.map(decodeVerdictLine);
   }
-  writeFileSync(join(artifacts, "pass.log"), log.join("\n"));
   // The file's refusal beside its units': the first elaboration refusal
   // among the selected groups, as their units' lines state it, in the order
   // their checks run.
-  const decoded = lines.map(decodeVerdictLine);
   const elaboration = decoded.map((l) => l.elaboration).find((e) => e !== null) ?? null;
   // The contracts each of the file's units' checks read, as its line records them.
   const firstLines = new Map<string, ReturnType<typeof decodeVerdictLine>>();
