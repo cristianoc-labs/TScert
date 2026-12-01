@@ -315,7 +315,7 @@ theorem replayedUnit_sound {u v : UnitCheck.UnitInput} {digest : String → δ}
       let order := (PassProposals.calleesFirst fr membersIdx).filter (!fr.isInitialization ·)
       let front : PlanningFront u.force := {
         claims, raw := fr, qualified := imp.imports.qualified,
-        proposalInputs := some ⟨order, [], imp.known, false⟩
+        proposalInputs := some ⟨order, fr.init.flatMap SourceElaboration.stmtNames, imp.known, false⟩
       }
       let names := some [memberName (fr.unitId i)]
       UnitCheck.unitPlan u imp.imports imp.est imp.tables imp.sameFileChecks names front imp.known = .ok (f₀, updated) ∧

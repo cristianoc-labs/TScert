@@ -61,7 +61,10 @@ structure UnitInterface where
 - `stated`: explicit stated annotation assumed optimistically; caller emits an
   `assumed` `RowTable` for link-time `rowTablesAgree`.
 - `certified`: verified interface from the callee SCC; `RowTable` checked inside
-  this unit via `importerRowsMap`. -/
+  this unit via `importerRowsMap`.
+- `sameFile`: accepted same-file callee whose contract is not cross-module
+  `RowTable`-certifiable (e.g. generic, rest-variadic, or non-laid-out);
+  ignored (ordinary) if supplied for a cross-file import. -/
 inductive CalleeAssumption where
   | ordinary
   | stated (effect : QualifiedEffect)
@@ -72,6 +75,10 @@ inductive CalleeAssumption where
       (post : List HeapKnowledge.IndexFact)
       (promise : Option CallEffects.TypePromise)
       (rowTable : RowTable)
+      (unit : String)
+  | sameFile (effect : QualifiedEffect)
+      (post : List HeapKnowledge.IndexFact)
+      (promise : Option CallEffects.TypePromise)
       (unit : String)
 
 /-- Complete self-contained input for checking one SCC unit. -/
@@ -249,6 +256,13 @@ def encodeCalleeAssumption : CalleeAssumption → Json
       ("rowTable", rowTable.toWire),
       ("unit", toJson unit)
     ]
+  | .sameFile effect ensures guard unit => Json.mkObj [
+      ("kind", toJson "sameFile"),
+      ("effect", encodeQualifiedEffect effect),
+      ("ensures", toJson ensures),
+      ("guard", toJson guard),
+      ("unit", toJson unit)
+    ]
 
 def decodeCalleeAssumption (j : Json) : Except String CalleeAssumption := do
   match ← j.getObjValAs? String "kind" with
@@ -270,6 +284,13 @@ def decodeCalleeAssumption (j : Json) : Except String CalleeAssumption := do
     let rowTable ← decodeFullRowTable (← jField j "rowTable")
     let unit ← j.getObjValAs? String "unit"
     return .certified effect ensures guard rowTable unit
+  | "sameFile" =>
+    fieldsExactly j ["kind", "effect", "ensures", "guard", "unit"]
+    let effect ← decodeQualifiedEffect (← jField j "effect")
+    let ensures : List HeapKnowledge.IndexFact ← fromJson? (← jField j "ensures")
+    let guard : Option CallEffects.TypePromise ← fromJson? (← jField j "guard")
+    let unit ← j.getObjValAs? String "unit"
+    return .sameFile effect ensures guard unit
   | other => throw s!"unknown callee assumption kind '{other}'"
 
 def encodeBudget (b : PositiveCertificates.SearchBudget) : Json :=
@@ -404,7 +425,9 @@ explicitly marked `.stated` or `.certified` in `u.callees` is stripped to the
 ordinary contract (`stated := null`, `guard := null`, `ensures := []`). -/
 private def applyCalleeAssumptionToStub (fn : Json) : Option CalleeAssumption → Json
   | none | some .ordinary => stripFunctionContract fn
-  | some (.stated eff post promise _) | some (.certified eff post promise _ _) =>
+  | some (.stated eff post promise _)
+  | some (.certified eff post promise _ _)
+  | some (.sameFile eff post promise _) =>
     match fn with
     | .obj _ =>
       let s := eff.1
@@ -511,7 +534,7 @@ def unitImports (u : UnitInput) (fr : Front) (memberIndices : List Nat) : UnitIm
   for (localName, assumption) in u.callees do
     if importedNames.contains localName then
       match assumption with
-      | .ordinary => pure ()
+      | .ordinary | .sameFile .. => pure ()
       | .stated eff _ _ uid =>
         qualified := qualified ++ [(localName, eff)]
         if !uid.isEmpty then depends := depends ++ [(localName, [uid])]
@@ -536,6 +559,8 @@ def unitImports (u : UnitInput) (fr : Front) (memberIndices : List Nat) : UnitIm
         let remoteName := (tbl.interfaces.head?.map Prod.fst).getD localName
         known := known ++ [(localName, standInOfEffect localName eff)]
         sameFileChecks := sameFileChecks ++ [(localName, remoteName, tbl)]
+      | .sameFile eff _ _ _ =>
+        known := known ++ [(localName, standInOfEffect localName eff)]
   -- Every non-member function stub in `ast.functions` not named in `u.callees`
   -- receives an explicit `none` so `PassProposals` never proposes on empty bodies.
   for (fn, _, initClaims) in fr.units do
@@ -570,7 +595,7 @@ with `(f₀, updated)`, `i` is selected, and `passGroupMode8` accepts `f.fr.grou
     let order := (PassProposals.calleesFirst fr membersIdx).filter (!fr.isInitialization ·)
     let front : PlanningFront u.force := {
       claims, raw := fr, qualified := imp.imports.qualified,
-      proposalInputs := some ⟨order, [], imp.known, false⟩
+      proposalInputs := some ⟨order, fr.init.flatMap SourceElaboration.stmtNames, imp.known, false⟩
     }
     let names := some [memberName (fr.unitId i)]
     unitPlan u imp.imports imp.est imp.tables imp.sameFileChecks names front imp.known = .ok (f₀, updated) ∧
@@ -628,6 +653,10 @@ private def publishUnitInterface (f : FilePlans) (i : Nat) : UnitInterface := Id
         match f.fr.d.functions.find? (fun c => c.name == fn.name && c.namePos == fn.namePos) with
         | some c =>
           let eff := publishedEffect fn c
+          let sameFileIface : FunctionInterface := {
+            name := fn.name, certified := false, effect := eff, ensures := fn.ensures,
+            guard := fn.guard.map guardPromise, rowTable := RowTable.empty, unit := unitWire
+          }
           let ifaceOpt := match ifaceOf fn.name, f.slots.lookup fn.name with
             | [A], _ => some A
             | [], some A => some A
@@ -642,12 +671,11 @@ private def publishUnitInterface (f : FilePlans) (i : Nat) : UnitInterface := Id
                 -- so if `checkModuleTable` rejects, `moduleRowsAgree` cannot succeed.
                 let ok := checkModuleTable f.F.store t pos && checkModuleEntry t pos fn.name I
                 if ok then
-                  ({ name := fn.name, certified := true, effect := eff, ensures := fn.ensures,
-                     guard := fn.guard.map guardPromise, rowTable := t, unit := unitWire } : FunctionInterface)
-                else FunctionInterface.ordinary fn.name unitWire
-              | .error _ => FunctionInterface.ordinary fn.name unitWire
-            | none => FunctionInterface.ordinary fn.name unitWire
-          | _, _ => FunctionInterface.ordinary fn.name unitWire
+                  ({ sameFileIface with certified := true, rowTable := t } : FunctionInterface)
+                else sameFileIface
+              | .error _ => sameFileIface
+            | none => sameFileIface
+          | _, _ => sameFileIface
         | none => FunctionInterface.ordinary fn.name unitWire
       out := out ++ [(fn.name, .function published)]
     | some (_, _, some _) =>
@@ -715,7 +743,7 @@ private def computeUnit (u : UnitInput) : UnitOutput × UnitAcceptance u :=
       let order := (PassProposals.calleesFirst fr membersIdx).filter (!fr.isInitialization ·)
       let front : PlanningFront u.force := {
         claims, raw := fr, qualified := imp.imports.qualified,
-        proposalInputs := some ⟨order, [], imp.known, false⟩
+        proposalInputs := some ⟨order, fr.init.flatMap SourceElaboration.stmtNames, imp.known, false⟩
       }
       let names := some [memberName (fr.unitId i)]
       let ⟨(f₀, updated), hp⟩ ← success (unitPlan u imp.imports imp.est imp.tables imp.sameFileChecks names front imp.known)
@@ -813,7 +841,7 @@ private partial def isNonCallableReturn (j : Json) : Bool :=
     | .error _ => false
   | .ok "literal" | .ok "array" | .ok "tuple" => true
   | .ok "union" =>
-    match j.getObjValAs? (Array Json) "members" with
+    match j.getObjValAs? (Array Json) "parts" with
     | .ok ms => !ms.isEmpty && ms.all isNonCallableReturn
     | .error _ => false
   | _ => false
@@ -910,7 +938,8 @@ def inspectModule (rawAst : Json) (location : String) : Except String Json := do
       -- that cannot expand to a callable (`isNonCallableReturn`).
       let statedTight := fn.stated.any fun s =>
         s.closed == ⟨.keep, .keep, .keep⟩ || !s.regions.isEmpty
-      let parallelEligible := tps.isEmpty && !fn.async && statedTight && isNonCallableReturn fn.ret
+      let parallelEligible := tps.isEmpty && !fn.async && !fn.params.any (·.rest) &&
+        statedTight && isNonCallableReturn fn.ret
       Json.mkObj [
         ("effect", encodeQualifiedEffect eff),
         ("ensures", toJson fn.ensures),
@@ -1143,7 +1172,7 @@ private def planPhysicalUnit (u : UnitInput) : Except String (FilePlans × Nat) 
   let order := (PassProposals.calleesFirst fr membersIdx).filter (!fr.isInitialization ·)
   let front : PlanningFront u.force := {
     claims, raw := fr, qualified := imp.imports.qualified,
-    proposalInputs := some ⟨order, [], imp.known, false⟩
+    proposalInputs := some ⟨order, fr.init.flatMap SourceElaboration.stmtNames, imp.known, false⟩
   }
   let names := some [memberName (fr.unitId i)]
   let (f₀, _) ← unitPlan u imp.imports imp.est imp.tables imp.sameFileChecks names front imp.known
