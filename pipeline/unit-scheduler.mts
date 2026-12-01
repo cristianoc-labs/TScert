@@ -1328,13 +1328,14 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         callees.push([e.localName, { kind: "ordinary" }]);
         continue;
       }
+      const calleeUnit = e.sameFile ? "" : `callee:${e.localName}#${e.remoteName}`;
       if (e.kind === "stated" && fb === undefined && e.stated !== null) {
         callees.push([e.localName, {
           kind: "stated",
           effect: e.stated.effect,
           ensures: e.stated.ensures,
           guard: e.stated.guard,
-          unit: e.target.wireUnitId,
+          unit: calleeUnit,
         }]);
         continue;
       }
@@ -1353,7 +1354,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
             ensures: member.ensures,
             guard: member.guard,
             rowTable: member.rowTable,
-            unit: e.target.wireUnitId,
+            unit: calleeUnit,
           }]);
         } else if (e.sameFile) {
           callees.push([e.localName, {
@@ -1361,7 +1362,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
             effect: member.effect,
             ensures: member.ensures,
             guard: member.guard,
-            unit: e.target.wireUnitId,
+            unit: calleeUnit,
           }]);
         } else {
           callees.push([e.localName, { kind: "ordinary" }]);
@@ -1900,6 +1901,9 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     for (const dep of rawDeps) {
       if (dep.startsWith("module:")) {
         out.add(dep);
+      } else if (dep.startsWith("callee:")) {
+        const edge = node.functionEdges.find((e) => !e.sameFile && `callee:${e.localName}#${e.remoteName}` === dep);
+        if (edge !== undefined && edge.target !== node) out.add(edge.target.wireUnitId);
       } else if (dep === "init") {
         const initTarget = modBuilt?.initNode;
         if (initTarget !== undefined && initTarget !== null && initTarget !== node) out.add(initTarget.wireUnitId);
@@ -1928,9 +1932,10 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       if (e.kind === "stated" && fb === undefined) {
         out.add(e.target.wireUnitId);
       } else {
-        const member = e.target.output?.members.get(e.remoteName);
-        if (member !== undefined && member.kind === "function" && member.certified &&
-            (e.sameFile || isClosedAccepted(e.target))) {
+        const acceptedTarget = e.target.output?.verdict.accepted === true;
+        const member = acceptedTarget ? e.target.output?.members.get(e.remoteName) : undefined;
+        if (member !== undefined && member.kind === "function" &&
+            (e.sameFile || (member.certified && isClosedAccepted(e.target)))) {
           out.add(e.target.wireUnitId);
         }
       }
