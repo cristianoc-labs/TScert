@@ -26,9 +26,65 @@ import { claimWaitMs, currentStore, retryingTimeouts, type AttemptRecord, type C
 import type { Store } from "./stage-store.mts";
 
 // ---------------------------------------------------------------------------
-// Strict JSON helpers (zero `any`, zero unchecked casts)
+// Strict JSON helpers (zero `any`, zero unchecked casts, lossless 64-bit integers)
+// Lean's `ReplayKey` encodes `UInt64` (e.g. IEEE-754 `numLit` bit patterns like
+// `4607182418800017408`) as bare JSON integers > Number.MAX_SAFE_INTEGER.
+// Wrap unquoted integer tokens of >= 16 digits in a per-process nonce string
+// before `JSON.parse`, and restore them verbatim when serializing wire JSON.
 
 type JsonRecord = { readonly [key: string]: Canonical };
+
+const u64Nonce = `__TSCERT_U64_${randomUUID().replaceAll("-", "")}_`;
+const u64QuotePattern = new RegExp(`"${u64Nonce}(-?\\d{16,})"`, "g");
+const hasLongIntPattern = /\d{16}/;
+
+function protectLargeInts(raw: string): string {
+  if (!hasLongIntPattern.test(raw)) return raw;
+  let out = "";
+  let i = 0;
+  const n = raw.length;
+  while (i < n) {
+    const ch = raw[i];
+    if (ch === "\"") {
+      let j = i + 1;
+      while (j < n) {
+        const c = raw[j];
+        if (c === "\\") { j += 2; continue; }
+        if (c === "\"") { j++; break; }
+        j++;
+      }
+      out += raw.slice(i, j);
+      i = j;
+      continue;
+    }
+    if ((ch === "-" && i + 1 < n && raw[i + 1] >= "0" && raw[i + 1] <= "9") || (ch !== undefined && ch >= "0" && ch <= "9")) {
+      let j = ch === "-" ? i + 1 : i;
+      while (j < n && raw[j] >= "0" && raw[j] <= "9") j++;
+      const digits = j - (ch === "-" ? i + 1 : i);
+      const next = raw[j];
+      const isFloat = next === "." || next === "e" || next === "E";
+      if (!isFloat && digits >= 16) {
+        out += `"${u64Nonce}${raw.slice(i, j)}"`;
+        i = j;
+        continue;
+      }
+      if (isFloat) {
+        while (j < n && /[0-9eE.+\-]/.test(raw[j] ?? "")) j++;
+      }
+      out += raw.slice(i, j);
+      i = j;
+      continue;
+    }
+    out += ch ?? "";
+    i++;
+  }
+  return out;
+}
+
+function stringifyWire(value: Canonical): string {
+  const s = JSON.stringify(value);
+  return s.includes(u64Nonce) ? s.replace(u64QuotePattern, "$1") : s;
+}
 
 const isCanonicalList = (value: Canonical | undefined): value is readonly Canonical[] => Array.isArray(value);
 
@@ -47,7 +103,7 @@ function isCanonical(value: unknown): value is Canonical {
 function parseJson(raw: string, what: string): Canonical {
   let value: unknown;
   try {
-    value = JSON.parse(raw);
+    value = JSON.parse(protectLargeInts(raw));
   } catch (error) {
     throw Error(`${what}: invalid JSON: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -425,7 +481,8 @@ type ActiveJob = {
   written: number;
   startedAt: number;
   cpuBefore: { userMs: number; systemMs: number; peakBytes: number } | null;
-  stopping: boolean;
+  timedOut: boolean;
+  writeFailed: boolean;
   killAt: number;
   lostAt: number;
 };
@@ -475,7 +532,7 @@ export class UnitWorkerPool implements Disposable {
   /** Enqueue one JSON-line request; its `onDone` fires during `step()`. */
   submit(request: Canonical, limitMs: number, onDone: (reply: WorkerReply) => void): void {
     if (this.disposed) throw Error("UnitWorkerPool is disposed");
-    const payload = Buffer.from(JSON.stringify(request) + "\n", "utf8");
+    const payload = Buffer.from(stringifyWire(request) + "\n", "utf8");
     this.pending.push({ payload, limitMs, onDone });
     this.dispatch();
   }
@@ -532,7 +589,8 @@ export class UnitWorkerPool implements Disposable {
         written: 0,
         startedAt: performance.now(),
         cpuBefore,
-        stopping: false,
+        timedOut: false,
+        writeFailed: false,
         killAt: Infinity,
         lostAt: Infinity,
       };
@@ -542,7 +600,7 @@ export class UnitWorkerPool implements Disposable {
   }
 
   private flushStdin(slot: WorkerSlot, job: ActiveJob): boolean {
-    if (job.written >= job.req.payload.length || job.stopping) return false;
+    if (job.written >= job.req.payload.length || job.timedOut || job.writeFailed) return false;
     let wroteAny = false;
     try {
       while (job.written < job.req.payload.length) {
@@ -552,9 +610,8 @@ export class UnitWorkerPool implements Disposable {
         wroteAny = true;
       }
     } catch {
-      // EPIPE or write failure: worker has died; handled when ended() / finish() runs.
-      slot.proc.signal("SIGKILL");
-      job.stopping = true;
+      // EPIPE or write failure: worker has exited; let stage-runner finish its report.
+      job.writeFailed = true;
       job.lostAt = performance.now() + lostGraceMs;
     }
     return wroteAny;
@@ -596,7 +653,7 @@ export class UnitWorkerPool implements Disposable {
         progressed = true;
       }
       const nl = slot.buffer.indexOf("\n");
-      if (nl >= 0 && !job.stopping) {
+      if (nl >= 0 && !job.timedOut) {
         const line = slot.buffer.slice(0, nl).replace(/\r$/, "");
         slot.buffer = slot.buffer.slice(nl + 1);
         const cpuAfter = slot.proc.cpu();
@@ -617,7 +674,7 @@ export class UnitWorkerPool implements Disposable {
         progressed = true;
         if (end.exceeded !== null) {
           job.req.onDone({ kind: "memory-limit", message: end.error?.message ?? "memory limit exceeded", elapsedMs, cpu });
-        } else if (job.stopping && ended) {
+        } else if (job.timedOut && ended) {
           job.req.onDone({ kind: "timed-out", elapsedMs, cpu });
         } else {
           const stderrFirst = text(end.stderrBytes).trim().split("\n")[0] ?? "";
@@ -627,12 +684,12 @@ export class UnitWorkerPool implements Disposable {
         }
         continue;
       }
-      if (!job.stopping && now - job.startedAt > job.req.limitMs) {
-        job.stopping = true;
+      if (!job.timedOut && now - job.startedAt > job.req.limitMs) {
+        job.timedOut = true;
         slot.proc.signal("SIGTERM");
         job.killAt = now + lostGraceMs;
         progressed = true;
-      } else if (job.stopping && now > job.killAt) {
+      } else if (job.timedOut && now > job.killAt) {
         slot.proc.signal("SIGKILL");
         job.killAt = Infinity;
         job.lostAt = now + lostGraceMs;
@@ -1281,20 +1338,34 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         }]);
         continue;
       }
-      // `inferred` or `fallback === "certified"`: consume target's certified interface
-      // only when target is closed-accepted (matching `establishChecked` across modules).
-      const member = e.target.output?.members.get(e.remoteName);
-      const canCertify = member !== undefined && member.kind === "function" && member.certified &&
-        (e.sameFile || isClosedAccepted(e.target));
-      if (canCertify) {
-        callees.push([e.localName, {
-          kind: "certified",
-          effect: member.effect,
-          ensures: member.ensures,
-          guard: member.guard,
-          rowTable: member.rowTable,
-          unit: e.target.wireUnitId,
-        }]);
+      // `inferred` or `fallback === "certified"`: consume target's published interface.
+      // Cross-file imports require `certified: true` and closed-accepted target
+      // (matching `establishChecked` across modules); accepted same-file callees
+      // that are not `RowTable`-certifiable (generic, rest-variadic, non-laid-out)
+      // use `kind: "sameFile"`.
+      const acceptedTarget = e.target.output?.verdict.accepted === true;
+      const member = acceptedTarget ? e.target.output?.members.get(e.remoteName) : undefined;
+      if (member !== undefined && member.kind === "function") {
+        if (member.certified && (e.sameFile || isClosedAccepted(e.target))) {
+          callees.push([e.localName, {
+            kind: "certified",
+            effect: member.effect,
+            ensures: member.ensures,
+            guard: member.guard,
+            rowTable: member.rowTable,
+            unit: e.target.wireUnitId,
+          }]);
+        } else if (e.sameFile) {
+          callees.push([e.localName, {
+            kind: "sameFile",
+            effect: member.effect,
+            ensures: member.ensures,
+            guard: member.guard,
+            unit: e.target.wireUnitId,
+          }]);
+        } else {
+          callees.push([e.localName, { kind: "ordinary" }]);
+        }
       } else {
         callees.push([e.localName, { kind: "ordinary" }]);
       }
@@ -1667,13 +1738,31 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     return { kind: "tool-failure", detail: firstPass.detail, log };
   }
 
-  // 6. Link-time check for parallel `stated` edges + single-step fallback
-  //    (`certified` when callee accepted with a tightened/different RowTable,
-  //     `ordinary` when callee refused, timed out, or was uncertified).
+  // 6. Link-time check for parallel `stated` edges + single-step fallback:
+  //    - function `stated` edges: `certified` when callee accepted with a
+  //      tightened/different RowTable, `ordinary` when callee refused/uncertified.
+  //    - `:init` `stated` (`written`) edges: if caller was refused and `:init`
+  //      published a tighter `claimed` BindingInterface (e.g. a const closure
+  //      annotated with an arrow type), re-check caller with `:init`'s bindings.
   for (let round = 0; round < reachableNodes.length + 1; round++) {
     const toRecheck = new Set<SccNode>();
     for (const node of reachableNodes) {
-      if (node.output === null || !node.output.verdict.accepted) continue;
+      if (node.output === null) continue;
+      if (!node.output.verdict.accepted) {
+        if (node.initEdge !== null && node.initEdge.kind === "stated" &&
+            node.initEdge.target.output?.verdict.accepted === true) {
+          const initOut = node.initEdge.target.output;
+          const hasTighter = node.initEdge.readBindings.some((b) => {
+            const m = initOut.members.get(b);
+            return m !== undefined && m.kind === "binding" && m.bindingKind !== "written";
+          });
+          if (hasTighter) {
+            node.initEdge.kind = "inferred";
+            toRecheck.add(node);
+          }
+        }
+        continue;
+      }
       for (const e of node.functionEdges) {
         if (e.kind !== "stated" || e.cut || node.fallbackState.has(e.localName) || e.stated === null) continue;
         const target = e.target;
@@ -1705,8 +1794,9 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
             }
           }
         }
+        const sameFileAccepted = e.sameFile && iface !== undefined && iface.kind === "function";
         if (!ok) {
-          node.fallbackState.set(e.localName, certifiedTarget ? "certified" : "ordinary");
+          node.fallbackState.set(e.localName, (certifiedTarget || sameFileAccepted) ? "certified" : "ordinary");
           toRecheck.add(node);
         }
       }
