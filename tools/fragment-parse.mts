@@ -1623,7 +1623,14 @@ type Lowered = { ast: Ast; module: ModuleAst | null; imported: ImportedModule[] 
  * spelling such a name keeps it. An imported module's own declarations, which
  * its lowering names by its path, named by its identity in the importer's
  * documents. */
-function renamedModule(module: ModuleAst, from: string, to: string): ModuleAst {
+type SelfRenamedParts = {
+  declarations: Ast["declarations"];
+  init: Stmt[];
+  functions: FunctionAst[];
+};
+
+function renameSelfParts(partsIn: SelfRenamedParts, from: string, to: string): SelfRenamedParts {
+  if (from === to) return partsIn;
   const name = (x: string): string => x.split(`@${from}:`).join(`@${to}:`);
   const identity = (id: DeclarationIdentity): DeclarationIdentity => id.module === from ? { ...id, module: to } : id;
   const slots = (r: ResolutionSlots | null): ResolutionSlots | null =>
@@ -1641,8 +1648,16 @@ function renamedModule(module: ModuleAst, from: string, to: string): ModuleAst {
     ({ ...p, name: name(p.name), bound: p.bound && term(p.bound), resolution: slots(p.resolution) });
   const site = (at: string): string => at.startsWith(`${from}#`) ? `${to}${at.slice(from.length)}` : at;
   const parts = deepPartMap(term, param);
-  return { ...module, declarations: mapDocument(module.declarations, { type: term, param, identity, site }),
-    init: module.init.map(parts.stmt), functions: module.functions.map(f => mapFunctionParts(f, parts)) };
+  return {
+    declarations: mapDocument(partsIn.declarations, { type: term, param, identity, site }),
+    init: partsIn.init.map(parts.stmt),
+    functions: partsIn.functions.map(f => mapFunctionParts(f, parts)),
+  };
+}
+
+function renamedModule(module: ModuleAst, from: string, to: string): ModuleAst {
+  const renamed = renameSelfParts(module, from, to);
+  return { ...module, declarations: renamed.declarations, init: renamed.init, functions: renamed.functions };
 }
 
 /** Whether the top-level `const` statement `s` declares one name, written
@@ -1718,6 +1733,7 @@ type FileOmissions = {
   omitted: ReadonlySet<string>;
   moduleLeftOut: ModuleLeftOut;
   omittedSteps: Set<number>;
+  promotedConstFunctions: ReadonlyMap<Statement, CertifiableConstFunction[]>;
   moduleInitLeftOut: Map<Statement, string>;
   running: boolean;
   omittedMentions: Set<string>;
@@ -1827,22 +1843,73 @@ function isUnchangeableInitializer(e: Expression | undefined): boolean {
     (ts.isPrefixUnaryExpression(x) && x.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(x.operand)));
 }
 
-/** In an imported module (`location !== null`), top-level `const` bindings
- * initialized to function literals with written signatures are lowered and
- * certified as module functions rather than part of `init`. */
-function moduleConstFunctionsOf(s: Statement, location: string | null): CertifiableConstFunction[] | null {
-  return location !== null ? certifiableConstFunctionStmt(s) : null;
-}
-
-/** The initialization's statements: every top-level statement but the
- * declarations that run nothing and the imports. */
-function isInitStatement(s: Statement, location: string | null): boolean {
+/** Whether a top-level statement executes in module initialization before
+ * considering promoted `const` function bindings. */
+function isPlainInitStatement(s: Statement): boolean {
   return !(isTypeAlias(s) || ts.isInterfaceDeclaration(s) || ts.isFunctionDeclaration(s) || isImport(s) ||
     (ts.isExportDeclaration(s) && !!s.moduleSpecifier) ||
     ts.isEmptyStatement(s) || ((ts.isClassDeclaration(s) || ts.isVariableStatement(s)) && isAmbientDeclaration(s)) ||
     (ts.isEnumDeclaration(s) && !!s.modifiers?.some(m => m.kind === ts.SyntaxKind.DeclareKeyword ||
-      m.kind === ts.SyntaxKind.ConstKeyword)) ||
-    moduleConstFunctionsOf(s, location) !== null);
+      m.kind === ts.SyntaxKind.ConstKeyword)));
+}
+
+/** Top-level `const` bindings initialized to function literals with written
+ * signatures that no earlier initialization statement can directly or
+ * transitively read before initialization: promoted to module functions
+ * identically for direct files and imported modules. */
+function computePromotedConstFunctions(source: SourceFile): Map<Statement, CertifiableConstFunction[]> {
+  const fnMentions = new Map<string, Set<string>>();
+  for (const s of source.statements) {
+    if (ts.isFunctionDeclaration(s) && s.name && s.body) {
+      fnMentions.set(s.name.text, mentionsOfNode(s.body));
+    } else {
+      const constFns = certifiableConstFunctionStmt(s);
+      if (constFns !== null) {
+        for (const c of constFns) fnMentions.set(c.name.text, mentionsOfNode(c.fn));
+      }
+    }
+  }
+  const promoted = new Map<Statement, CertifiableConstFunction[]>();
+  const earlierInitReach = new Set<string>();
+  const markReachable = (s: Statement): void => {
+    const queue: string[] = [];
+    for (const id of mentionsOfNode(s)) {
+      if (!earlierInitReach.has(id)) {
+        earlierInitReach.add(id);
+        queue.push(id);
+      }
+    }
+    let qi = 0;
+    while (qi < queue.length) {
+      const name = queue[qi];
+      qi++;
+      if (name === undefined) continue;
+      const bodyIds = fnMentions.get(name);
+      if (!bodyIds) continue;
+      for (const next of bodyIds) {
+        if (!earlierInitReach.has(next)) {
+          earlierInitReach.add(next);
+          queue.push(next);
+        }
+      }
+    }
+  };
+  for (const s of source.statements) {
+    const constFns = certifiableConstFunctionStmt(s);
+    if (constFns !== null && constFns.every((c) => !earlierInitReach.has(c.name.text))) {
+      promoted.set(s, constFns);
+      continue;
+    }
+    if (isPlainInitStatement(s)) markReachable(s);
+  }
+  return promoted;
+}
+
+/** The initialization's statements: every top-level statement but the
+ * declarations that run nothing, the imports, and the promoted `const`
+ * functions. */
+function isInitStatement(s: Statement, promotedConstFunctions: ReadonlyMap<Statement, CertifiableConstFunction[]>): boolean {
+  return isPlainInitStatement(s) && !promotedConstFunctions.has(s);
 }
 
 function bindingsOfInitStmt(s: Statement): string[] {
@@ -1874,7 +1941,8 @@ function mentionsOfNode(n: Node): Set<string> {
  * statement or transitively omitted function, are kept so functions reading
  * only them remain certifiable. */
 function computeModuleInitLeftOut(source: SourceFile, location: string | null,
-    moduleLeftOut: ModuleLeftOut): Map<Statement, string> {
+    moduleLeftOut: ModuleLeftOut,
+    promotedConstFunctions: ReadonlyMap<Statement, CertifiableConstFunction[]>): Map<Statement, string> {
   const moduleInitLeftOut = new Map<Statement, string>();
   const initRefused = moduleLeftOut.init;
   if (location === null || initRefused !== null || moduleLeftOut.initSteps.size === 0)
@@ -1885,7 +1953,7 @@ function computeModuleInitLeftOut(source: SourceFile, location: string | null,
     if (start > lastOmitted) lastOmitted = start;
     if (!defaultReason) defaultReason = reason;
   }
-  const initStatements = source.statements.filter(s => isInitStatement(s, location));
+  const initStatements = source.statements.filter(s => isInitStatement(s, promotedConstFunctions));
   // Initial pass: keep only pure literal `const` statements strictly after `lastOmitted`.
   let keptStmts: Statement[] = [];
   const keptNames = new Set<string>();
@@ -1924,7 +1992,7 @@ function computeModuleInitLeftOut(source: SourceFile, location: string | null,
             fnChanged = true;
           }
         } else {
-          for (const c of moduleConstFunctionsOf(s, location) ?? []) {
+          for (const c of promotedConstFunctions.get(s) ?? []) {
             if (!omittedFnNodes.has(c.decl) &&
                 (omittedNames.has(c.name.text) || [...mentionsOfNode(c.fn)].some((id) => omittedNames.has(id)))) {
               omittedFnNodes.add(c.decl);
@@ -1965,13 +2033,14 @@ function isOmittedFunction(s: Node, ctx: FileOmissions): s is FunctionDeclaratio
 }
 
 function omittedConstFunctionsOf(s: Statement, ctx: FileOmissions): CertifiableConstFunction[] {
-  return (moduleConstFunctionsOf(s, ctx.location) ?? []).filter((c) => ctx.moduleLeftOut.functions.has(c.name.text));
+  return (ctx.promotedConstFunctions.get(s) ?? []).filter(
+    (c) => ctx.omitted.has(c.name.text) || ctx.moduleLeftOut.functions.has(c.name.text));
 }
 
 function isStepLeftOut(source: SourceFile, s: Statement, ctx: FileOmissions): boolean {
-  return (ctx.moduleLeftOut.init !== null && isInitStatement(s, ctx.location)) ||
+  return (ctx.moduleLeftOut.init !== null && isInitStatement(s, ctx.promotedConstFunctions)) ||
     ctx.moduleInitLeftOut.has(s) ||
-    ctx.omittedSteps.size > 0 && isInitStatement(s, ctx.location) &&
+    ctx.omittedSteps.size > 0 && isInitStatement(s, ctx.promotedConstFunctions) &&
     (ctx.omittedSteps.has(s.getStart(source)) || (ctx.running && ts.isVariableStatement(s) &&
       !!(s.declarationList.flags & ts.NodeFlags.Const) &&
       !s.declarationList.declarations.every(d => isUnchangeableInitializer(d.initializer))));
@@ -2004,10 +2073,11 @@ function buildFileOmissions(source: SourceFile, gate: Gate, location: string | n
     omitted: ReadonlySet<string>, moduleLeftOut: ModuleLeftOut): FileOmissions {
   const omittedSteps = new Set([...omitted].flatMap(n => n.startsWith(`${initOmission}@`)
     ? [Number(n.slice(initOmission.length + 1))] : []));
-  const moduleInitLeftOut = computeModuleInitLeftOut(source, location, moduleLeftOut);
+  const promotedConstFunctions = computePromotedConstFunctions(source);
+  const moduleInitLeftOut = computeModuleInitLeftOut(source, location, moduleLeftOut, promotedConstFunctions);
   const running = source.statements.some(s => omittedSteps.has(s.getStart(source)) && !isFunctionConstantStatement(s));
   const ctx: FileOmissions = {
-    location, omitted, moduleLeftOut, omittedSteps, moduleInitLeftOut, running,
+    location, omitted, moduleLeftOut, omittedSteps, promotedConstFunctions, moduleInitLeftOut, running,
     omittedMentions: new Set<string>(), omittedSpans: [],
   };
   const mentionedIn = (n: Node): void => {
@@ -2155,10 +2225,10 @@ function partitionFileStatements(source: SourceFile, checker: Checker, gate: Gat
       }
     }
     else if (ts.isVariableStatement(s)) {
-      const constFns = moduleConstFunctionsOf(s, ctx.location);
-      if (constFns !== null) {
+      const constFns = ctx.promotedConstFunctions.get(s);
+      if (constFns !== undefined) {
         for (const c of constFns) {
-          if (ctx.moduleLeftOut.functions.has(c.name.text)) {
+          if (ctx.omitted.has(c.name.text) || ctx.moduleLeftOut.functions.has(c.name.text)) {
             if (!ambientNames.some((n) => n.text === c.name.text)) ambientNames.push(c.name);
           } else fnConstNodes.push(c);
         }
@@ -3012,7 +3082,7 @@ function collectAndRegisterDeclarations(source: SourceFile, project: Project, ga
 
 function lowerDeclarationsAndInit(source: SourceFile, checker: Checker, gate: Gate,
     ctx: FileOmissions, partitioned: PartitionedFile, members: ReadonlyMap<string, NamespaceMember>,
-    initialDeclarations: Ast["declarations"], file: string, absolute: string, text: string,
+    initialDeclarations: Ast["declarations"], file: string, selfFile: string, text: string,
     carriesContext: boolean, tsconfigPath: string | undefined, location: string | null): Lowered {
   let declarations = initialDeclarations;
   const { fnNodes, fnConstNodes, enumNodes, initNodes, importNodes } = partitioned;
@@ -3059,7 +3129,7 @@ function lowerDeclarationsAndInit(source: SourceFile, checker: Checker, gate: Ga
       else for (const e of name.elements) if (ts.isBindingElement(e) && e.name) bindsIn(e.name, reason);
     };
     for (const s of source.statements) {
-      if (!isInitStatement(s, location)) continue;
+      if (!isInitStatement(s, ctx.promotedConstFunctions)) continue;
       const stepReason = initRefused ?? ctx.moduleInitLeftOut.get(s);
       if (stepReason === undefined) continue;
       const reason = `the module's top-level code is left out: ${stepReason}`;
@@ -3105,11 +3175,15 @@ function lowerDeclarationsAndInit(source: SourceFile, checker: Checker, gate: Ga
     }
   }
   for (const c of fnConstNodes) {
-    try {
+    if (location === null) {
       initial.push({ scan: c.fn, leaveOut: (r) => leftOutConst(c, r), fns: [gate.functionConstDecl(c.decl, c.name, c.fn)] });
-    } catch (error) {
-      passToolFailure(error);
-      leftOutConst(c, messageOf(error));
+    } else {
+      try {
+        initial.push({ scan: c.fn, leaveOut: (r) => leftOutConst(c, r), fns: [gate.functionConstDecl(c.decl, c.name, c.fn)] });
+      } catch (error) {
+        passToolFailure(error);
+        leftOutConst(c, messageOf(error));
+      }
     }
   }
   const absentNames = (): Set<string> => new Set(absent.flatMap((a) => a.name ? [a.name] : []));
@@ -3153,10 +3227,11 @@ function lowerDeclarationsAndInit(source: SourceFile, checker: Checker, gate: Ga
   const root = tsconfigPath ? (tsconfigPath.endsWith(".json") ? dirname(resolve(tsconfigPath)) : resolve(tsconfigPath))
     : null;
   const importedFrom = importedModules(importNodes, members, checker, declarations.values, root);
-  const ast: Ast = { file, sourceSha256, declarations, functions: parsed, init,
-    omittedMentions: [...ctx.omittedMentions].sort(), modules: [] };
+  const selfParts = renameSelfParts({ declarations, init, functions: parsed }, selfFile, file);
+  const ast: Ast = { file, sourceSha256, declarations: selfParts.declarations, functions: selfParts.functions,
+    init: selfParts.init, omittedMentions: [...ctx.omittedMentions].sort(), modules: [] };
   const module: ModuleAst | null = location === null ? null : renamedModule({ location, sourceSha256,
-    declarations, init, functions: parsed, absent }, absolute, location);
+    declarations, init, functions: parsed, absent }, selfFile, location);
   if (deferredInAst(ast) || (module !== null && deferredInModule(module)))
     gate.fail(null, "a mapped type's value names its key, over a named type read before its definitions were complete");
   return { ast, module, imported: importedFrom };
@@ -3185,7 +3260,7 @@ function lowerFile(file: string, carriesContext: boolean,
   const declarations = collectAndRegisterDeclarations(source, project, gate, ctx, partitioned, bv, ops, ct,
     members, memberNodes, resolutionFile, tsconfigPath, seen, location, family);
   return lowerDeclarationsAndInit(source, checker, gate, ctx, partitioned, members, declarations,
-    file, absolute, text, carriesContext, tsconfigPath, location);
+    file, resolve(resolutionFile), text, carriesContext, tsconfigPath, location);
 }
 
 /** The program modules a file imports values from: each named or default

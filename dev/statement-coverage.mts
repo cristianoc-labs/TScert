@@ -167,7 +167,9 @@ function classMember(node: ts.Node, name: string): string {
 
 /** A statement's class, by the outcome of the unit owning it. */
 export function classify(unit: Unit, outcomes: Outcomes): UnitClass {
-  const s = outcomes(unit.file, unit.scope === "census" ? unit.fn : ":init");
+  const s = unit.scope === "census" ? outcomes(unit.file, unit.fn)
+    : unit.scope === "outside" ? (outcomes(unit.file, unit.fn) ?? outcomes(unit.file, ":init"))
+    : outcomes(unit.file, ":init");
   if (!s) return notRun;
   if (s.status === "verified") return verifiedClass;
   return s.detail.startsWith("timeout:") ? "timeout" : `${s.status}/${s.phase}`;

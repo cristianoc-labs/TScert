@@ -704,7 +704,62 @@ structure DeclarationSites where
   symbols : Array Json
   localNames : Std.HashMap String String
 
+/-- Normalize self-module binder names (`@<self>:`), resolution slots, and
+application site labels (`<self>#`) to `"group.ts"` without touching literal
+values or property keys. Mirrors `renameSelfParts` in `fragment-parse.mts`. -/
+private def replaceSelfBinder (selfFile s : String) : String :=
+  if selfFile.isEmpty then s else s.replace s!"@{selfFile}:" "@group.ts:"
+
+private def normalizeSelfResolution (selfFile : String) (j : Json) : Json :=
+  match j with
+  | .obj _ =>
+    let j := match j.getObjValAs? String "observation" with
+      | .ok s => j.setObjVal! "observation" (.str (replaceSelfBinder selfFile s))
+      | .error _ => j
+    match j.getObjValAs? String "result" with
+    | .ok s => j.setObjVal! "result" (.str (replaceSelfBinder selfFile s))
+    | .error _ => j
+  | _ => j
+
+private partial def normalizeSelfModule (selfFile : String) (j : Json) : Json :=
+  if selfFile.isEmpty then j else
+  match j with
+  | .arr xs => .arr (xs.map (normalizeSelfModule selfFile))
+  | .obj fields =>
+    let isBinder := j.getObjValD "k" == .str "binder"
+    let sitePrefix := s!"{selfFile}#"
+    let normParam : Json → Json := fun p => match p with
+      | .obj pfields =>
+        Json.mkObj (pfields.toList.map fun (pk, pv) =>
+          if pk == "name" then
+            match pv with
+            | .str s => (pk, .str (replaceSelfBinder selfFile s))
+            | _ => (pk, pv)
+          else if pk == "resolution" then
+            (pk, normalizeSelfResolution selfFile pv)
+          else (pk, normalizeSelfModule selfFile pv))
+      | other => normalizeSelfModule selfFile other
+    Json.mkObj (fields.toList.map fun (k, v) =>
+      if isBinder && k == "name" then
+        match v with
+        | .str s => (k, .str (replaceSelfBinder selfFile s))
+        | _ => (k, v)
+      else if (k == "binders" || k == "parameters" || k == "typeParams") then
+        match v with
+        | .arr ps => (k, .arr (ps.map normParam))
+        | _ => (k, normalizeSelfModule selfFile v)
+      else if k == "site" then
+        match v with
+        | .str s =>
+          if s.startsWith sitePrefix then (k, .str ("group.ts#" ++ (s.drop sitePrefix.length).toString))
+          else (k, v)
+        | _ => (k, v)
+      else (k, normalizeSelfModule selfFile v))
+  | _ => j
+
 def DeclarationSites.of (ast : Json) : DeclarationSites := Id.run do
+  let selfFile := (ast.getObjValAs? String "file").toOption.getD ""
+  let normMod := fun (m : Json) => if !selfFile.isEmpty && m == .str selfFile then .str "group.ts" else m
   let symbols := (Fragment.symbolIdentities [ast]).eraseDups.toArray
   let ast := ast.setObjVal! "modules" (.arr #[])
   let doc := ast.getObjValD "declarations"
@@ -721,15 +776,16 @@ def DeclarationSites.of (ast : Json) : DeclarationSites := Id.run do
     let k := key id
     let i := counts.getD k 0 + 1
     counts := counts.insert k i
-    let named := Json.mkObj [("module", k.1), ("name", k.2)]
+    let named := Json.mkObj [("module", normMod k.1), ("name", k.2)]
     -- Distinct declarations can share a spelling in the input document.
     -- Keep the ordinal only where lookup needs the distinction.
-    let canonical := if span id == (0,0) then id
+    let canonical := if span id == (0,0) then
+        if !selfFile.isEmpty && k.1 == .str selfFile then id.setObjVal! "module" (.str "group.ts") else id
       else if multiplicities.getD k 0 == 1 then named
       else named.setObjVal! "occurrence" (toJson i)
     relative := relative.insert id canonical
     physical := physical.insert canonical id
-  let subst := fun row => Id.run (mapSites (pure ∘ toJson) relative row)
+  let subst := fun row => normalizeSelfModule selfFile (Id.run (mapSites (pure ∘ toJson) relative row))
   let mut replacements := relative
   let mut occurrences : Std.HashMap Json Nat := {}
   for k in ["definitions", "values", "roots"] do
@@ -740,9 +796,11 @@ def DeclarationSites.of (ast : Json) : DeclarationSites := Id.run do
       let ownerKey := toJson (k, relative.getD id id, (row.getObjValD "binding").getObjValD "local")
       let occurrence := occurrences.getD ownerKey 0
       occurrences := occurrences.insert ownerKey (occurrence + 1)
-      let normalized := nameTypeSites (toJson (ownerKey, occurrence)) relative body
+      let normalized := normalizeSelfModule selfFile (nameTypeSites (toJson (ownerKey, occurrence)) relative body)
       let normalized := if let .ok b := binding then normalized.setObjVal! "binding" b else normalized
       replacements := replacements.insert row normalized
+  for row in rows "applications" do
+    replacements := replacements.insert row (subst row)
   let mut locals := {}
   for fn in (ast.getObjValAs? (Array Json) "functions").toOption.getD #[] do
     let body := subst fn
@@ -757,11 +815,19 @@ def DeclarationSites.of (ast : Json) : DeclarationSites := Id.run do
     replacements := replacements.insert row (subst row)
   return ⟨replacements, physical, symbols, locals⟩
 
+/-- Rebuild every JSON object in ascending key order so two semantically equal
+JSON values share one `Std.TreeMap.Raw` shape and one `Slice.wire` key regardless
+of how the input JSON serialized its object keys. -/
+private partial def canonicalJson : Json → Json
+  | .arr xs => .arr (xs.map canonicalJson)
+  | .obj kvs => Json.mkObj (kvs.toList.map fun (k, v) => (k, canonicalJson v))
+  | j => j
+
 def Slice.relative (s : Slice) (decls : DeclarationSites) : Except String (Slice × Sites) := do
   let replace := fun (doc : Json) (k : String) =>
     doc.setObjVal! k (.arr (((doc.getObjValAs? (Array Json) k).toOption.getD #[]).map fun row =>
       decls.rows.getD row row))
-  let doc := ["values","definitions","roots"].foldl replace (s.ast.getObjValD "declarations")
+  let doc := ["values","definitions","roots","applications"].foldl replace (s.ast.getObjValD "declarations")
   let ast := replace s.ast "functions"
   let ast := if s.bindings.isSome then
       ast.setObjVal! "init" (Id.run (mapSites (pure ∘ toJson) decls.rows (ast.getObjValD "init")))
@@ -831,10 +897,11 @@ def Slice.relative (s : Slice) (decls : DeclarationSites) : Except String (Slice
     (a.getObjValAs? String "name").toOption.getD "" ≤ (b.getObjValAs? String "name").toOption.getD ""
   let ast := ast.setObjVal! "functions" (toJson ordered)
   let sites := { sites with declarations := decls.physicalIds, symbols := sitesSymbols, moduleUnits }
-  let ast := ast.setObjVal! "file" "group.ts" |>.setObjVal! "sourceSha256" (toJson (String.ofList (List.replicate 64 '0')))
-  let definitions := (s.missing.definitions.map fun id => decls.rows.getD id id).mergeSort (fun a b => a.compress ≤ b.compress)
+  let ast := canonicalJson (ast.setObjVal! "file" "group.ts" |>.setObjVal! "sourceSha256" (toJson (String.ofList (List.replicate 64 '0'))))
+  let definitions := (s.missing.definitions.map fun id => canonicalJson (decls.rows.getD id id)).mergeSort (fun a b => a.compress ≤ b.compress)
   let names := fun (ns : List String) => (ns.map fun n => decls.localNames.getD n n).mergeSort
   let missing := { s.missing with definitions, roots := names s.missing.roots, values := names s.missing.values }
+  bindings := bindings.map fun env => { env with origins := env.origins.map (·.map canonicalJson) }
   return ({ s with ast, force, tables, imports, established, missing, bindings }, sites)
 
 /-- Splitting the functions by membership for diagnostics retains their
