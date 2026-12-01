@@ -168,6 +168,7 @@ export type InspectedUnit = {
   refKey: string;
   unitId: string;
   name: string;
+  namePos: [number, number];
   localDeps: string[];
   initBindingsRead: string[];
   imports: ModuleImportRef[];
@@ -297,12 +298,16 @@ function decodeInspectedModule(parsed: Canonical): InspectedModule {
         parallelEligible: asBool(s["parallelEligible"], "stated.parallelEligible"),
       };
     }
+    const namePosArr = asArray(u["namePos"], "unit.namePos");
+    if (namePosArr.length !== 2) throw Error("unit.namePos must be [start, end]");
+    const namePos: [number, number] = [asNumber(namePosArr[0], "unit.namePos[0]"), asNumber(namePosArr[1], "unit.namePos[1]")];
     const unboundFree = u["unboundFree"] === undefined ? [] : asStringArray(u["unboundFree"], "unit.unboundFree");
     return {
       ref,
       refKey: canonical(ref),
       unitId: asString(u["unitId"], "unit.unitId"),
       name: asString(u["name"], "unit.name"),
+      namePos,
       localDeps: asStringArray(u["localDeps"], "unit.localDeps"),
       initBindingsRead: asStringArray(u["initBindingsRead"], "unit.initBindingsRead"),
       imports,
@@ -1163,8 +1168,14 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
             ? { kind: "front-refusal", detail: targetBuilt.detail, log }
             : { kind: "tool-failure", detail: targetBuilt.detail, log };
         }
+        const targetInspected = targetMod.inspected;
+        if (targetInspected === null || !targetInspected.stableFunctions.includes(imp.name)) continue;
         const targetNode = targetBuilt.built.byFnName.get(imp.name);
         if (targetNode === undefined || targetNode === node) continue;
+        const withinSpan = targetNode.members.some(
+          (u) => u.name === imp.name && imp.span[0] <= u.namePos[0] && u.namePos[1] <= imp.span[1],
+        );
+        if (!withinSpan) continue;
         seenFnEdge.add(imp.local);
         const targetUnit = targetNode.members.find((u) => u.name === imp.name) ?? null;
         node.functionEdges.push({
@@ -1265,21 +1276,64 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
   }
 
   // Compute unbound imports via `--unit-worker 8` (`SourceClaimJson.unboundImports`)
-  // when the fragment carries imported program modules.
+  // when the fragment carries imported program modules. Fail closed on worker
+  // timeout or error so `FilePlans.refuseUnbound` is never silently bypassed.
   const unboundByModule = new Map<string, Canonical>();
   if (rawModules.length > 0) {
-    const queryUnbound = (docWithModules: Canonical): Canonical => {
+    const queryUnbound = (
+      docWithModules: Canonical,
+      label: string,
+    ): { ok: true; unbound: Canonical } | { ok: false; detail: string } => {
       const reply = pool.callSync({ op: "unbound-imports", ast: docWithModules }, options.limitMs);
-      if (reply.kind !== "ok") return [];
-      const parsed = parseJson(reply.line, "unbound-imports");
-      if (decodeWorkerError(parsed) !== null) return [];
-      return asObject(parsed, "unbound-imports")["unbound"] ?? [];
+      if (reply.kind === "timed-out") {
+        return {
+          ok: false,
+          detail: `timeout: verifier --unit-worker unbound-imports (${label}) did not finish within ${options.limitMs / 1000} s`,
+        };
+      }
+      if (reply.kind !== "ok") {
+        return {
+          ok: false,
+          detail: `tool failure: verifier --unit-worker unbound-imports (${label}) failed: ${reply.message}`,
+        };
+      }
+      let parsed: Canonical;
+      try {
+        parsed = parseJson(reply.line, "unbound-imports");
+      } catch (error) {
+        return {
+          ok: false,
+          detail: `tool failure: verifier --unit-worker unbound-imports (${label}): ${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
+      const err = decodeWorkerError(parsed);
+      if (err !== null) {
+        return {
+          ok: false,
+          detail: `tool failure: verifier --unit-worker unbound-imports (${label}): ${err}`,
+        };
+      }
+      const unboundVal = asObject(parsed, "unbound-imports")["unbound"];
+      if (unboundVal === undefined) {
+        return { ok: false, detail: `tool failure: verifier --unit-worker unbound-imports (${label}): missing unbound field` };
+      }
+      return { ok: true, unbound: unboundVal };
     };
-    unboundByModule.set(mainLocation, queryUnbound(fragment));
+    const mainUnbound = queryUnbound(fragment, mainLocation);
+    if (!mainUnbound.ok) {
+      log.push(mainUnbound.detail);
+      return { kind: "tool-failure", detail: mainUnbound.detail, log };
+    }
+    unboundByModule.set(mainLocation, mainUnbound.unbound);
     for (const [loc, entry] of modulesByLocation) {
       if (entry.isMain || entry.inspected === null) continue;
       if (entry.inspected.units.some((u) => u.imports.some((imp) => modulesByLocation.has(imp.module)))) {
-        unboundByModule.set(loc, queryUnbound({ ...entry.ast, modules: rawModules }));
+        const modUnbound = queryUnbound({ ...entry.ast, modules: rawModules }, loc);
+        if (!modUnbound.ok) {
+          log.push(modUnbound.detail);
+          return { kind: "tool-failure", detail: modUnbound.detail, log };
+        }
+        unboundByModule.set(loc, modUnbound.unbound);
       }
     }
   }
@@ -1448,6 +1502,14 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
 
   const readyQueue: SccNode[] = reachableNodes.filter((n) => n.inferredRemaining === 0);
   const claimWaiters: PreparedUnit[] = [];
+  const activeClaims = new Set<() => void>();
+  const acquireClaim = (prep: PreparedUnit, release: () => void): void => {
+    const wrapped = (): void => {
+      if (activeClaims.delete(wrapped)) release();
+    };
+    activeClaims.add(wrapped);
+    prep.release = wrapped;
+  };
   let inFlightProjects = 0;
   let inFlightChecks = 0;
   let fatalError: string | null = null;
@@ -1671,7 +1733,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
           claimWaiters.push(prep);
           return;
         }
-        prep.release = claimed;
+        acquireClaim(prep, claimed);
         if (tryStoreReplay(prep, isRecheck)) return;
       }
       dispatchCheck(prep, isRecheck);
@@ -1712,7 +1774,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
             const claimed = store.claim("unit", prep.key);
             if (claimed !== "held") {
               claimWaiters.splice(i, 1);
-              prep.release = claimed;
+              acquireClaim(prep, claimed);
               if (!tryStoreReplay(prep, isRecheck)) dispatchCheck(prep, isRecheck);
               progressed = true;
             }
@@ -1724,10 +1786,9 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       }
       return fatalError === null ? { ok: true } : { ok: false, detail: fatalError };
     } finally {
-      for (const prep of claimWaiters) {
-        prep.release?.();
-        prep.release = null;
-      }
+      for (const release of [...activeClaims]) release();
+      activeClaims.clear();
+      for (const prep of claimWaiters) prep.release = null;
       claimWaiters.length = 0;
     }
   };
@@ -1803,32 +1864,82 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       }
     }
     if (toRecheck.size === 0) break;
-    // Re-run invalidated callers (and cascade if any re-checked caller's published interface changed).
-    const beforeDigests = new Map<SccNode, string | null>();
-    for (const node of toRecheck) {
-      beforeDigests.set(node, node.lastInterfaceDigest);
-      node.recheckCount++;
-      readyQueue.push(node);
-    }
-    const recheckPass = runQueue(true);
-    if (!recheckPass.ok) {
-      log.push(recheckPass.detail);
-      return { kind: "tool-failure", detail: recheckPass.detail, log };
-    }
-    const cascade: SccNode[] = [];
-    for (const node of toRecheck) {
-      if (node.lastInterfaceDigest !== beforeDigests.get(node)) {
-        for (const dep of node.dependents) {
-          if (!toRecheck.has(dep) && !cascade.includes(dep)) cascade.push(dep);
-        }
+    // Re-run invalidated callers and propagate interface or acceptance changes
+    // transitively across the downstream non-cut DAG in topological order.
+    const nonCutDepsOf = (n: SccNode): SccNode[] => {
+      const deps: SccNode[] = [];
+      for (const e of n.functionEdges) {
+        if (!e.cut && !deps.includes(e.target)) deps.push(e.target);
+      }
+      if (n.initEdge !== null && !deps.includes(n.initEdge.target)) deps.push(n.initEdge.target);
+      return deps;
+    };
+    const nonCutDependents = new Map<SccNode, SccNode[]>();
+    for (const n of reachableNodes) nonCutDependents.set(n, []);
+    for (const n of reachableNodes) {
+      for (const target of nonCutDepsOf(n)) {
+        nonCutDependents.get(target)?.push(n);
       }
     }
-    if (cascade.length > 0) {
-      for (const dep of cascade) readyQueue.push(dep);
-      const cascadePass = runQueue(true);
-      if (!cascadePass.ok) {
-        log.push(cascadePass.detail);
-        return { kind: "tool-failure", detail: cascadePass.detail, log };
+    const readsTargetInterface = (dep: SccNode, target: SccNode): boolean => {
+      if (dep.initEdge !== null && dep.initEdge.target === target && dep.initEdge.kind === "inferred") return true;
+      return dep.functionEdges.some((e) => {
+        if (e.cut || e.target !== target) return false;
+        const fb = dep.fallbackState.get(e.localName);
+        return (e.kind === "inferred" && fb !== "ordinary") || fb === "certified";
+      });
+    };
+    const pending = new Set<SccNode>(toRecheck);
+    for (let waveStep = 0; pending.size > 0 && waveStep < reachableNodes.length + 1; waveStep++) {
+      // Transitive downstream cone of `pending`: no node in `pending` runs before
+      // any upstream node in `cone` that could still change its inputs.
+      const cone = new Set<SccNode>(pending);
+      const stack: SccNode[] = [...pending];
+      while (stack.length > 0) {
+        const cur = stack.pop();
+        if (cur === undefined) break;
+        for (const dep of nonCutDependents.get(cur) ?? []) {
+          if (!cone.has(dep)) {
+            cone.add(dep);
+            stack.push(dep);
+          }
+        }
+      }
+      let wave = [...pending].filter((n) => nonCutDepsOf(n).every((u) => !cone.has(u)));
+      if (wave.length === 0) {
+        // Defensive fallback if an un-cut init cycle ever arose: break by lowest sortKey.
+        const first = [...pending].sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0))[0];
+        if (first !== undefined) wave = [first];
+      }
+      const beforeState = new Map<SccNode, { digest: string | null; accepted: boolean; closed: boolean }>();
+      for (const n of wave) {
+        pending.delete(n);
+        beforeState.set(n, {
+          digest: n.lastInterfaceDigest,
+          accepted: n.output?.verdict.accepted === true,
+          closed: isClosedAccepted(n),
+        });
+        n.recheckCount++;
+        readyQueue.push(n);
+      }
+      const wavePass = runQueue(true);
+      if (!wavePass.ok) {
+        log.push(wavePass.detail);
+        return { kind: "tool-failure", detail: wavePass.detail, log };
+      }
+      for (const n of wave) {
+        const before = beforeState.get(n);
+        const afterAccepted = n.output?.verdict.accepted === true;
+        const afterClosed = isClosedAccepted(n);
+        const changed = before === undefined ||
+          n.lastInterfaceDigest !== before.digest ||
+          afterAccepted !== before.accepted ||
+          afterClosed !== before.closed;
+        if (changed) {
+          for (const dep of nonCutDependents.get(n) ?? []) {
+            if (readsTargetInterface(dep, n)) pending.add(dep);
+          }
+        }
       }
     }
   }
