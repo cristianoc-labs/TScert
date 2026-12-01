@@ -2074,10 +2074,15 @@ function buildFileOmissions(source: SourceFile, gate: Gate, location: string | n
   const omittedSteps = new Set([...omitted].flatMap(n => n.startsWith(`${initOmission}@`)
     ? [Number(n.slice(initOmission.length + 1))] : []));
   const promotedConstFunctions = computePromotedConstFunctions(source);
+  const omittedNames = new Set(omitted);
+  for (const [s, fns] of promotedConstFunctions) {
+    if (omittedSteps.has(s.getStart(source)))
+      for (const c of fns) omittedNames.add(c.name.text);
+  }
   const moduleInitLeftOut = computeModuleInitLeftOut(source, location, moduleLeftOut, promotedConstFunctions);
   const running = source.statements.some(s => omittedSteps.has(s.getStart(source)) && !isFunctionConstantStatement(s));
   const ctx: FileOmissions = {
-    location, omitted, moduleLeftOut, omittedSteps, promotedConstFunctions, moduleInitLeftOut, running,
+    location, omitted: omittedNames, moduleLeftOut, omittedSteps, promotedConstFunctions, moduleInitLeftOut, running,
     omittedMentions: new Set<string>(), omittedSpans: [],
   };
   const mentionedIn = (n: Node): void => {

@@ -1087,7 +1087,7 @@ function mergeRecords(paths: string): CensusRecord {
 
 /** A detail without its line, column and span: the blocker it names. */
 const blocker = (detail: string): string =>
-  detail.replace(/\(line \d+, col \d+\)/, "").replace(/ at \[\d+,\d+\).*/, "").slice(0, 140);
+  detail.slice(0, 500).replace(/\(line \d+, col \d+\)/, "").replace(/ at \[\d+,\d+\).*/, "").slice(0, 140);
 
 /** The initializations that block deep status, each with its own refusal
  * and how many functions' deep status it blocks first. */
@@ -1292,7 +1292,9 @@ function refusals(c: Census, record: string): {
     group.weight += 10 / (10 + n);
     group.statements += n;
     group.functions++;
-    group.sites.push(`${key} (${n} statements): ${r.own.detail}`);
+    const stripped = r.own.detail.slice(0, 1200).replace(/\nobligation-diagnostic:[\s\S]*$/, "");
+    const summaryDetail = r.own.detail.length > 1200 ? `${stripped}…` : stripped;
+    group.sites.push(`${key} (${n} statements): ${summaryDetail}`);
     groups.set(`${reason}\n${text}`, group);
   }
   return { groups: [...groups.values()].sort((a, b) => b.weight - a.weight || b.functions - a.functions),
