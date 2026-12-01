@@ -34,16 +34,18 @@ that establishes what the refusal asks, at acceptable cost:
    its callers admit. Passing the verifier shows no equivalence. The
    avoided form is listed under [constructs avoided](#constructs-avoided),
    and its case is written in the equivalent form, which verifies.
-5. **A host boundary:** a necessary operation on an external service that
-   no rule can model moves to the smallest module performing it, whose
-   signatures only the intended host value inhabits and grant no more than
-   the operation: its callers are verified against them, its own functions
-   stay refused, and its contract is audited against the service and
-   stated with every effect ([host boundaries](#host-boundaries)).
+5. **A trusted extern wrapper (at a host boundary):** a necessary operation
+   of the JavaScript/Node runtime or an external package that no rule
+   models is confined to the smallest unverified module performing it, whose
+   exported signatures only the intended host value inhabits and grant no
+   more than the operation: callers verify against those signatures, the
+   wrapper's own functions stay refused, and its contract is audited against
+   the runtime or package and stated with every effect
+   ([trusted extern wrappers](#host-boundaries)).
 6. **A trusted unit:** local code exempt from checking, for a narrow unit
    the owner approves, reported with its full contract and what depends on
-   it. It is never disguised as a host boundary, and no route falls back
-   to it.
+   it. It is never disguised as a trusted extern wrapper, and no route falls
+   back to it.
 7. **A proof:** a Lean proof of the property, where the semantics it needs
    exist or building them has wider value. A proof whose hypotheses state
    the host's behaviour keeps those assumptions.
@@ -54,7 +56,7 @@ correct program no route answers yet stays a gap, open work in
 pressure is evidence of value, not permission to weaken safety.
 
 What TScert verifies of its own front end is its source as it stands: code
-checked, host boundaries and their contracts, trusted units and refused
+checked, trusted extern wrappers and their contracts, trusted units and refused
 functions are reported apart, and a result under a host contract is no proof
 of the host's implementation.
 
@@ -4865,11 +4867,13 @@ hooks explicitly, and splits `collectGlobalValues` from
 - **Behaviour:** returns the same own string `code` without invoking getters, and `undefined` for non-objects or non-string values; every comparison with `"ENOENT"`, `"ENOTDIR"`, and `"EISDIR"` produces the same Boolean.
 - **Scope:** `tools/thrown.mts#stringFieldOf` verifies and disconnects `tools/files.mts` from `thrown.mts#fieldOf`.
 
-## Host boundaries
+<a id="host-boundaries"></a>
+## Trusted extern wrappers
 
-Operations of TScert's code on an external service that no rule models,
-each in the smallest module performing it, its callers verified against
-its signatures and its own functions refused ([deciding](#deciding-what-a-refusal-of-tscerts-code-calls-for)).
+Minimal unverified modules at a host boundary, each confining an operation
+of the JavaScript/Node runtime or an external package that no rule models,
+with callers verified against its audited signatures and its own functions
+refused ([deciding](#deciding-what-a-refusal-of-tscerts-code-calls-for)).
 
 ### The compiler client's prototype
 

@@ -237,10 +237,13 @@ it. Areas follow the pipeline's order; terms are alphabetical within each.
 - **caller contract**: the assumption that a value meeting a structural annotation is a plain data object whose stated fields are data properties, whose stated optional field reads, own or inherited, a value of its type where `in` finds it and `undefined` where it does not, and which neither owns nor inherits a key its type's key bounds exclude, a value at `Error` holding its `message` and `name` as strings that are not enumerable own properties; it covers parameters, imports, library and host results and arguments external code passes to callbacks ([trust surface](DESIGN.md#trust-surface)).
 - **external code**: code outside the checked units, assumed to preserve the contracts of the program's values it holds ([trust surface](DESIGN.md#trust-surface)).
 - **F1–F5**: a host family's trust rows: F1 supplied members (F1′ their modeled realization), F2 runtime stability, F3 guard identity (each guard-table entry describes the function Node runs), F4 transparent tag reads, F5 unwritten constants ([trust rows](HOST-FAMILIES.md#trust-rows)).
+- **host boundary**: the interface between verified program code and an operation of the JavaScript/Node runtime or an external package outside the calculus model ([trusted extern wrappers](SOURCE-REWRITES.md#host-boundaries)).
 - **T1–T8**: the compiler API's trust rows: T1 node invariant, T2 guards, T3 node methods (no server request, no client code but `forEachChild`'s visitors), T4 restricted values, T5 enum objects, T6 sync API, T7 stated type guards, T8 external code ([trust](COMPILER-API.md#trust)).
 - **trust row**: one assumption of the trust surface, with where it is stated ([trust surface](DESIGN.md#trust-surface)).
 - **trust surface**: everything the safety theorem does not establish, each item a premise or a trusted tool ([trust surface](DESIGN.md#trust-surface)).
+- **trusted extern wrapper**: a minimal unverified module at a host boundary that confines an unmodeled runtime or external-package operation behind an audited external signature; its implementation stays refused while callers verify against its signature ([deciding](SOURCE-REWRITES.md#deciding-what-a-refusal-of-tscerts-code-calls-for)).
 - **trusted tool**: a component whose correctness acceptance relies on: the parser, lowering, decoding, TypeScript's checker, Lean, the store's replay ([trust surface](DESIGN.md#trust-surface)).
+- **trusted unit**: local program code exempt from checking by owner approval, reported with its full contract and dependents, distinct from a trusted extern wrapper ([deciding](SOURCE-REWRITES.md#deciding-what-a-refusal-of-tscerts-code-calls-for)).
 
 ## Project process
 
