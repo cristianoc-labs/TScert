@@ -328,20 +328,36 @@ type OwnResult = { status: string; phase: string; detail: string };
  * the stage invocations of every round; and, per function and for the
  * initialization (`initOmission`), its recursive group and the nodes the
  * census adds to its unit's own dependencies. */
-/** A file's progress line: its functions, each verified, rejected (its unit
- * checked and refused) or omitted (refused before its unit's check), and its
- * initialization, accepted or rejected, with the statements left out of it. */
-function progress(run: FileRun, omitted: Map<string, OwnResult>): string {
+/** The declared-function counts of a file run (matching `functionRows` and
+ * `summary`, with promoted top-level `const` functions folded into
+ * initialization): verified, rejected (checked and refused) and omitted. */
+function fileFunctionCounts(run: FileRun, omitted: ReadonlyMap<string, OwnResult>,
+    selectedFunctions: readonly string[] | null = null): { verified: number; rejected: number; omitted: number } {
+  const single = new Map([[run.file, run]]);
+  let verified = 0, rejected = 0, omittedCount = 0;
+  for (const { name } of run.model) {
+    if (name === initOmission || (selectedFunctions && !selectedFunctions.includes(name))) continue;
+    if (omitted.has(name)) { omittedCount++; continue; }
+    const own = ownResult(single, run.file, name)?.own ?? null;
+    if (own?.status === "verified") verified++;
+    else rejected++;
+  }
+  return { verified, rejected, omitted: omittedCount };
+}
+/** A file's progress line: its declared functions, each verified, rejected
+ * (its unit checked and refused) or omitted (refused before its unit's
+ * check), and its initialization (promoted `const` functions included),
+ * accepted or rejected, with the statements left out of it. */
+function progress(run: FileRun, omitted: Map<string, OwnResult>, selectedFunctions: readonly string[] | null = null): string {
   if (run.front) return `refused: ${run.front.detail.slice(0, 100)}`;
-  const functions = (ok: boolean): number => run.units.filter((u) => (u.status === "verified") === ok)
-    .reduce((n, u) => n + u.members.filter((m) => m !== "init").length, 0);
-  const verified = functions(true), rejected = functions(false);
+  const { verified, rejected, omitted: omittedFunctions } = fileFunctionCounts(run, omitted, selectedFunctions);
   const statements = [...omitted.keys()].filter((k) => k.startsWith(`${initOmission}@`)).length;
-  const omittedFunctions = omitted.size - statements;
-  const init = run.units.find((u) => u.members.includes("init"));
+  const initOwn = run.initCode || run.units.some((u) => !run.model.some((m) => u.members.some((mem) => memberName(mem) === m.name)))
+    ? ownResult(new Map([[run.file, run]]), run.file, initOmission)?.own ?? null
+    : null;
   return `${verified} of ${verified + rejected + omittedFunctions} functions verified` +
     (rejected ? `, ${rejected} rejected` : "") + (omittedFunctions ? `, ${omittedFunctions} omitted` : "") +
-    (init ? `; initialization ${init.status === "verified" ? "accepted" : "rejected"}` : "") +
+    (initOwn ? `; initialization ${initOwn.status === "verified" ? "accepted" : "rejected"}` : "") +
     (statements ? `, ${statements} statement${statements === 1 ? "" : "s"} left out` : "");
 }
 export type FileRun = {
@@ -792,11 +808,12 @@ async function census(args: string[]): Promise<void> {
         const run = await runFile(root, project, models, models(file), select, known, onProgress, familySelection);
         active.delete(file);
         runs.set(file, run);
-        roundVerified += run.units.filter((u) => u.status === "verified").reduce((n, u) => n + u.members.filter((m) => m !== "init").length, 0);
-        roundRejected += run.units.filter((u) => u.status !== "verified").reduce((n, u) => n + u.members.filter((m) => m !== "init").length, 0);
+        const fnCounts = fileFunctionCounts(run, known, functions);
+        roundVerified += fnCounts.verified;
+        roundRejected += fnCounts.rejected + fnCounts.omitted;
         const filesLeft = due.length - ++finished;
         const overall = due.length > 1 ? ` · total: ${roundVerified} verified, ${roundRejected} rejected, ${filesLeft} files left` : "";
-        process.stderr.write(`  [${finished}/${due.length}] ${file}: ${progress(run, known)}${overall}\n`);
+        process.stderr.write(`  [${finished}/${due.length}] ${file}: ${progress(run, known, functions)}${overall}\n`);
       }));
     } finally {
       clearInterval(heartbeat);
