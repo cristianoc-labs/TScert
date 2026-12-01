@@ -73,10 +73,8 @@ const cpuMs = (r: AttemptRecord): number => "userMs" in r.cpu ? r.cpu.userMs + r
 const ranOf = (r: AttemptRecord): boolean => r.execution === "executed" || r.execution === "timed-out" ||
   r.execution === "failed";
 
-/** An attempt's description: its argument vector and input digests, and,
- * for a part of a worker stage (`invokeWorker`), the part: null for the
- * worker's preparation, a unit's identity, or undefined for any other
- * stage. */
+/** An attempt's description: its argument vector and input digests, and an
+ * optional part identity (undefined for ordinary stages). */
 type Manifest = { argv: string[]; inputs: Map<string, string | null>; part: string | null | undefined };
 function manifestOf(r: AttemptRecord): Manifest {
   let m = r.manifest;
@@ -130,10 +128,10 @@ function report(directory: string, sourceList: string[], jsonOut: string | null)
     s.cpuMs += cpuMs(r);
     totalMs += cpuMs(r);
     const m = manifestOf(r);
-    const names = r.stage === "pass" ? (m.argv.at(-1) ?? null) : null;
+    const names = r.stage === "unit" ? (m.argv.at(-1) ?? null) : null;
     if (r.execution === "timed-out") {
       s.timedOut++;
-      if (r.stage === "pass" && names === "" && m.part === undefined) timedOutWholeMs += cpuMs(r);
+      if (r.stage === "unit" && names === "" && m.part === undefined) timedOutWholeMs += cpuMs(r);
       else timedOutUnitMs += cpuMs(r);
       continue;
     }
@@ -176,23 +174,23 @@ function report(directory: string, sourceList: string[], jsonOut: string | null)
   /** Which site a second attempt's occurrence repeats the first's at. */
   const across = (first: Attempt, other: Attempt): Site => {
     const stageA = first.record.stage, stageB = other.record.stage;
-    if (stageA !== stageB || stageA !== "pass") return sites.roles;
+    if (stageA !== stageB || stageA !== "unit") return sites.roles;
     if (first.fragment !== other.fragment) return sites.omission;
     if (first.names !== other.names) return first.names !== "" && other.names !== "" || attemptsTimedOut.has(other.fragment ?? "")
       ? sites.unitFallback : sites.dependency;
     if (first.part === null && other.part === null) return sites.restart;
     return sites.sameKey;
   };
-  // The fragments whose whole-file pass timed out: their unit stages are
+  // The fragments whose whole-file unit check timed out: their unit stages are
   // the fallback.
   const attemptsTimedOut = new Set<string>();
   for (const r of records)
-    if (r.stage === "pass" && r.execution === "timed-out" && manifestOf(r).argv.at(-1) === "")
+    if (r.stage === "unit" && r.execution === "timed-out" && manifestOf(r).argv.at(-1) === "")
       attemptsTimedOut.add(manifestOf(r).inputs.get("fragment.json") ?? "");
   for (const [, list] of occurrences) {
     // The occurrence that counts as the processing: the first in the item's
-    // own file's pass, else the first.
-    const ownFile = (o: Occurrence): boolean => o.attempt.record.stage === "pass" &&
+    // own file's unit check, else the first.
+    const ownFile = (o: Occurrence): boolean => o.attempt.record.stage === "unit" &&
       o.attempt.own !== null && o.item.startsWith(o.attempt.own);
     const canonical = list.find(ownFile) ?? list[0];
     for (const o of list) {
@@ -304,7 +302,7 @@ function report(directory: string, sourceList: string[], jsonOut: string | null)
   };
   addSite(`${sites.roles} (parse level)`, parseRepeated);
   addSite(`${sites.omission} (parse level)`, parseOmitted);
-  if (timedOutWholeMs > 0) bySite.set(sites.wholeTimeout, { count: [...records].filter((r) => r.stage === "pass" &&
+  if (timedOutWholeMs > 0) bySite.set(sites.wholeTimeout, { count: [...records].filter((r) => r.stage === "unit" &&
     r.execution === "timed-out" && manifestOf(r).argv.at(-1) === "").length, ms: timedOutWholeMs });
   // Per function: the attempts that worked on it and its traversals.
   // (a worker's pieces one stage: its preparations and its units' checks)

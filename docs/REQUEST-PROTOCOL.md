@@ -23,69 +23,37 @@ Build from `lean` with `lake build`; the executable is
 `.lake/build/bin/verifier`. Its modes (`lean/Main.lean`):
 
 ```sh
-verifier --verify-interface-stage 8 <ast.json> <interfaces.json> <file-key> <depth> <names>
-verifier --file-worker 8            <ast.json> <interfaces.json> <file-key> <depth> <names>
-verifier --module-interface-plan    <ast.json> <selection.json>
-verifier --module-interface         <request.json>
+verifier --check-unit 8             <unit-input.json>
+verifier --unit-worker 8
 verifier --lower-control-flow       <ast.json>
 ```
 
-- `<file-key>` is the identity of the checked file: the key the requests
-  are reconstructed under, the Fragment's `file`.
-- A file's **units** are the groups of its functions that reach each other
-  by name, its initialization among them where its mentions place it
-  ([units](CENSUS.md#function-coverage-and-release-thresholds)). A group is
-  named by its first member, `name@offset` for a function and `init` for the
-  initialization. `<names>` names a selection's roots, comma-separated (a
-  function's name, `:init` for the initialization); the command checks the
-  groups with a member among the roots or among the units their code
-  reaches by name, closed (`RequestCli.selectionClosure`): the units the
-  roots' verdicts rest on. Empty, every unit. A run's request names its
-  roots (`UnitSelection.select`, the census's, the pretext tier's and
-  `dev/check-functions.mts`'s), its interface plan the modules those units'
-  code reaches; a unit depended on with no verdict leaves its dependents
-  unverified.
-- `--verify-interface-stage 8` checks each selected unit by the single pass
-  (`RequestCli.verifyUnitsFile`, `FilePlans.passGroupMode8`): its types
-  computed by the walk, every loop head's candidates inferred
-  (`HeadInference`), its imports read at the entries `<interfaces.json>`
-  establishes. The interfaces document is trusted input: the pipeline
-  writes it from the module checks it binds by content, and the verifier
-  does not authenticate where it comes from, so an invocation with another
-  interfaces document checks the units under the entries that document
-  states. It prints each module unit the interfaces establish, and
-  then each selected unit's verdict, one line each,
-  `{"unit","members","accepted","depends"}` or
-  `{"unit","members","refusal"}`,
-  whose acceptance `SourceClaimJson.PassUnit.mode8Accepted_sound` states.
-  With every unit accepted it exits 0; otherwise the first refusal is the
-  command's. `<depth>` limits a step's expression proof-search depth; it is
-  not an execution budget and is not part of the request or the safety
-  theorem. A refusal names the obligation at its source span, the pass's own
-  text on the next line. With `TSCERT_PASS_REFUSALS=raw` the pass also
-  writes its raw refusal to standard error. The controls supply adversarial proposals explicitly with
-  `--force-proposals name[,name…]` before the mode, after any
-  `--subtype-rounds` option. A control recorded as `TSCERT_FORCE=name`
-  uses that argument. `TSCERT_COUNTS`, `TSCERT_OBSERVE` and `TSCERT_PROFILE` print
-  the pass's counts, its state at a point and its timings on standard error;
-  `TSCERT_PROFILE` also writes, in every mode, the work table
-  `work.jsonl` in the working directory ([work](SINGLE-PASS.md#work)).
-  `TSCERT_DUMP` prints, in every mode and for every walk the pass makes
-  (a unit's, a closure's, a proposal's), each node's term and continuation,
-  the slots it or a later node reads (`reads:`, `all` for every slot), the
-  names at its slots, and the facts after its step marked `+` where the
-  step added them and `-` where it dropped them
-  (`SinglePass.walkText`, `DebugText`); a slot is `#i` and a name `nK`, and
-  `[if nC]`/`[unless nC]` marks a fact holding where the Boolean `nC` is
-  true or false.
-- `--file-worker 8` takes the same arguments and checks the same units by
-  the same computation ([the file worker](#the-file-worker)), the units it
-  checks named by request lines on standard input.
-- `--module-interface-plan` discovers the component DAG of the module graph
-  for a selection (function names and explicit own-module roots) and prints
-  it; `--module-interface` checks one component's request
-  (`{modules, names, dependencies, force, fuel, mode}`) and prints its closed
-  interfaces ([certified imports](SOURCE-CONTRACTS.md#certified-imports)).
+- `--check-unit 8 <unit-input.json>` checks one canonical self-relative SCC
+  `UnitInput` by the single pass (`UnitCheck.checkUnitFile`,
+  `FilePlans.passGroupMode8`), printing its `UnitOutput` JSON line (verdict,
+  published `UnitInterface`, and caller-side `assumed` row tables) and exiting
+  0 on an accepted verdict or 1 on a refusal.
+- `--unit-worker 8` is a persistent JSON-line worker (`UnitCheck.unitWorker`)
+  serving `inspect-module`, `unbound-imports`, `project-unit`, `check-unit`,
+  `match-rows`, and `render-refusal` over standard input/output for
+  `pipeline/unit-scheduler.mts`
+  ([the stage store](STAGE-STORE.md#single-pass-module-interfaces)).
+- A file's **units** are the strongly connected components of its functions
+  that reach each other by name, its initialization among them where its
+  mentions place it
+  ([units](CENSUS.md#function-coverage-and-release-thresholds)). A unit is
+  named by its leader, `name@offset` for a function and `init` for the
+  initialization. A run's request names its roots (`UnitSelection.select`),
+  and the scheduler checks every unit those roots reach across the file and
+  its imported modules; a unit depended on with no verdict leaves its
+  dependents unverified.
+- `<depth>` limits a step's expression proof-search depth; it is not an
+  execution budget and is not part of the request or the safety theorem. With
+  `TSCERT_PASS_REFUSALS=raw` the pass also writes its raw refusal to standard
+  error. Controls supply adversarial proposals in `UnitInput.force` (or
+  `--force-proposals name[,name…]` before `--check-unit 8`). `TSCERT_COUNTS`,
+  `TSCERT_OBSERVE`, `TSCERT_PROFILE`, and `TSCERT_DUMP` print diagnostic
+  counts, point states, timings (`work.jsonl`), and walk traces.
 - `--lower-control-flow` prints the execution graphs Lean builds from the
   Fragment (`SourceFlow.document`,
   [the execution graph](SOURCE-CLAIMS.md#execution-graph)); `make lowering`

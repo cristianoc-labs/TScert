@@ -36,9 +36,8 @@ function installedNativeDirectory(): string {
 const nativeDirectory = installed ? installedNativeDirectory() : null;
 
 /** The stages of the pipeline's entry point (STAGE-STORE.md). */
-export type StageName = "parse" | "module" | "lower" | "interface-plan" | "module-interface" | "pass" | "unit" | "diagnostics";
-export const stageNames: readonly StageName[] = ["parse", "module", "lower", "interface-plan", "module-interface", "pass",
-  "unit", "diagnostics"];
+export type StageName = "parse" | "module" | "lower" | "unit" | "diagnostics";
+export const stageNames: readonly StageName[] = ["parse", "module", "lower", "unit", "diagnostics"];
 export const isStageName = (value: unknown): value is StageName => stageNames.some((s) => s === value);
 
 /** The repository's build of the audited program, the Lean verifier, at its
@@ -111,7 +110,7 @@ const repository = resolve(here, "..");
  * publishes or records attempts, orchestrates stages over inputs their
  * manifests bind, or presents outcomes. */
 export const unkeyed: readonly string[] = [
-  "pipeline/stages.mts", "pipeline/stage-store.mts", "pipeline/module-interfaces.mts", "pipeline/unit-scheduler.mts", "pipeline/verify-source.mts", "pipeline/run-cases.mts",
+  "pipeline/stages.mts", "pipeline/stage-store.mts", "pipeline/unit-scheduler.mts", "pipeline/verify-source.mts", "pipeline/run-cases.mts",
   "pipeline/cases.mts",
   "pipeline/run-example.mts", "pipeline/fixture-links.mts", "tools/diagnostic.mts", "tools/diagnostic-view.mts",
   "tools/claim-text.mts", "tools/fact-text.mts", "tools/unchecked.mts", "tools/shadow-contracts.mts", "tools/strip-types.mts",
@@ -689,11 +688,8 @@ export function profileDirectory(): string | null {
 export const workRole = "work.jsonl";
 
 /** A verifier invocation, its command line read by its modes:
- * `[--subtype-rounds n] --module-interface-plan <fragment> <selection>`,
- * `… --module-interface <request>`,
- * `… --verify-interface-stage <mode> <fragment> <interfaces> <file-key> <depth> <names>`,
- * `… --file-worker <mode> <fragment> <interfaces> <file-key> <depth> <names>` (a worker stage, `startProcess`),
- * `… --lower-control-flow <fragment>`. */
+ * `[--subtype-rounds n] [--force-proposals …] --check-unit <mode> <unit.json>`
+ * or `--lower-control-flow <fragment>`. */
 export function verifierCall(program: string, args: readonly string[],
     environment: Readonly<Record<string, string>> = {}): ProcessCall {
   const budget = args[0] === "--subtype-rounds" ? args.slice(0, 2).map((t) => ({ text: t })) : [];
@@ -704,21 +700,12 @@ export function verifierCall(program: string, args: readonly string[],
   // records its work table (`TSCERT_PROFILE` in its environment, so in the
   // stage's key) and writes it as the output `work.jsonl`.
   const profiled = profileDirectory() !== null;
-  // A shadowed request (`TSCERT_GROUP_SHADOW`): the worker also checks each
-  // group on the whole file and compares (docs/drafts/function-replay.md),
-  // the setting in the stage's key.
-  const shadow = process.env["TSCERT_GROUP_SHADOW"];
-  const settings = { ...environment, ...(profiled ? { TSCERT_PROFILE: "1" } : {}), ...(shadow ? { TSCERT_GROUP_SHADOW: shadow } : {}) };
+  const settings = { ...environment, ...(profiled ? { TSCERT_PROFILE: "1" } : {}) };
   const call = (stage: StageName, list: Argument[]): ProcessCall =>
     ({ stage, program, arguments: [...budget, ...controls, { text: mode }, ...list, ...(profiled ? [{ written: workRole }] : [])],
       environment: settings, protocol: verifierProtocol });
-  if (mode === "--module-interface-plan" && rest.length === 2)
-    return call("interface-plan", [{ input: "fragment.json", path: rest[0] }, { input: "selection.json", path: rest[1] }]);
-  if (mode === "--module-interface" && rest.length === 1)
-    return { ...call("module-interface", [{ input: "request.json", path: rest[0] }]), protocol: { refusal: null } };
-  if ((mode === "--verify-interface-stage" || mode === "--file-worker") && rest.length === 6)
-    return call("pass", [{ text: rest[0] }, { input: "fragment.json", path: rest[1] },
-      { input: "interfaces.json", path: rest[2] }, ...rest.slice(3).map((text) => ({ text }))]);
+  if (mode === "--check-unit" && rest.length === 2)
+    return call("unit", [{ text: rest[0] }, { input: "unit.json", path: rest[1] }]);
   if (mode === "--lower-control-flow" && rest.length === 1)
     return call("lower", [{ input: "fragment.json", path: rest[0] }]);
   throw Error(`not a verifier stage: ${args.join(" ")}`);
@@ -737,7 +724,6 @@ export type BoundProcess = {
   inputFiles: readonly (readonly [string, Buffer])[];
   outputs: readonly { role: string; path: string | null }[];
   manifest: Canonical;
-  sliceImplementation: Canonical;
   input: string;
   ineligible: string | null;
 };
@@ -806,8 +792,7 @@ export function bindProcess(call: ProcessCall): BoundProcess {
       : "unidentified" in runner ? runner.unidentified
       : "unidentified" in runtime ? runtime.unidentified : null);
   return { program, argv, environment: call.environment, protocol: call.protocol, inputFiles, outputs, manifest,
-    sliceImplementation: { code: manifest.code, runtime: manifest.runtime, executable: manifest.implementation,
-      runner: manifest.runner, environment: manifest.environment }, input: canonical(manifest), ineligible };
+    input: canonical(manifest), ineligible };
 }
 
 /** A fresh directory for a process stage of `stage` to run in. */
@@ -1032,122 +1017,6 @@ export function decodeContractRead(value: unknown, what: string): ContractRead {
   const r = exactFields(read, ["module", "name", "specifier", "imported", "local"], what);
   return { value: { module: text(r, "module"), name: text(r, "name"), specifier: text(r, "specifier"),
     imported: text(r, "imported"), local: text(r, "local") } };
-}
-/** The file worker's preparation line, read field by field. */
-export function decodeWorkerPrepared(text: string): WorkerPrepared {
-  const what = "the file worker's preparation line";
-  const parsed: unknown = JSON.parse(text);
-  const { selected, established } = exactFields(parsed, ["selected", "established"], what);
-  if (!Array.isArray(selected) || !isStrings(established)) throw Error(`${what}: malformed`);
-  return { selected: selected.map((u: unknown): WorkerUnit => {
-    const { unit, members } = exactFields(u, ["unit", "members"], `${what}'s unit`);
-    if (typeof unit !== "string" || !isStrings(members)) throw Error(`${what}: a unit without its members`);
-    return { unit, members };
-  }), established };
-}
-
-/** A process stage started under the runner, read while it runs
- * (`startProcess`). */
-export type Started = {
-  /** The bytes of its standard output written since the last call. */
-  readOutput(): Buffer;
-  /** Whether the runner has ended: its report's last line is written. */
-  ended(): boolean;
-  /** The program's CPU time and peak memory so far, as the runner reads
-   * them (`stage-runner --cpu`), or null where they are not read. */
-  cpu(): { userMs: number; systemMs: number; peakBytes: number } | null;
-  /** Signal the runner (SIGTERM: it signals the program's group and kills it
-   * after its grace; SIGKILL: its watchdog kills the group). */
-  signal(signal: "SIGTERM" | "SIGKILL"): void;
-  /** Its output file of `role` as written so far, or null. */
-  output(role: string): Buffer | null;
-  /** Once ended: how the program ended, its standard error, the runner's
-   * account of its CPU time, its output files, and the descriptors closed. */
-  finish(): { status: number | null; signal: NodeJS.Signals | null; error: Error | undefined; expired: boolean;
-    exceeded: number | null; stderrBytes: Buffer; cpu: Cpu; produced: [string, Buffer][] };
-};
-
-/** Start a bound process stage in `directory`, a fresh empty directory, as
- * `executeProcess` runs one, with `stdin` as its standard input, and return
- * at once: its standard output, standard error and the runner's report are
- * files, unlinked, read while it runs. The runner's own limit is `limitMs`;
- * a caller enforcing a finer clock signals the runner (`Started.signal`). */
-export function startProcess(bound: BoundProcess, directory: string, limitMs: number, stdin: Buffer): Started {
-  for (const [role, bytes] of bound.inputFiles) writeFileSync(join(directory, role), bytes);
-  const files: number[] = [];
-  for (const name of ["stdin", "stdout", "stderr", "report"]) {
-    const path = `${directory}.${name}`;
-    if (name === "stdin") writeFileSync(path, stdin);
-    files.push(openSync(path, name === "stdin" ? "r" : "w+"));
-    unlinkSync(path);
-  }
-  const [stdinFile, stdoutFile, stderrFile, reportFile] = files;
-  const child = spawn(runnerBuild, [String(limitMs), String(memoryLimitBytes), bound.program, ...bound.argv], {
-    cwd: directory, env: { ...bound.environment }, stdio: [stdinFile, stdoutFile, stderrFile, reportFile] });
-  let spawnError: Error | undefined;
-  child.on("error", (error) => { spawnError = error; });
-  closeSync(stdinFile);
-  let read = 0;
-  let closed = false;
-  const report = (): string => readDescriptor(reportFile).toString("utf8");
-  const runnerPid = child.pid;
-  return {
-    readOutput(): Buffer {
-      const size = fstatSync(stdoutFile).size;
-      if (size <= read) return Buffer.alloc(0);
-      const bytes = Buffer.alloc(size - read);
-      let n = 0;
-      while (n < bytes.length) {
-        const got = readSync(stdoutFile, bytes, n, bytes.length - n, read + n);
-        if (got <= 0) break;
-        n += got;
-      }
-      read += n;
-      return bytes.subarray(0, n);
-    },
-    ended(): boolean {
-      if (runnerPid === undefined) return true;
-      return /^(cpu \d+ \d+ \d+|runner \S+ \d+)$/m.test(report());
-    },
-    cpu(): { userMs: number; systemMs: number; peakBytes: number } | null {
-      const pid = /^child (\d+)$/m.exec(report())?.[1];
-      if (pid === undefined) return null;
-      const p = spawnSync(runnerBuild, ["--cpu", pid], { encoding: "utf8" });
-      const used = p.status === 0 ? /^cpu (\d+) (\d+) (\d+)\n$/.exec(p.stdout) : null;
-      return used ? { userMs: Number(used[1]) / 1000, systemMs: Number(used[2]) / 1000, peakBytes: Number(used[3]) } : null;
-    },
-    signal(signal: "SIGTERM" | "SIGKILL"): void {
-      try {
-        if (runnerPid !== undefined) process.kill(runnerPid, signal);
-      } catch {
-        // (the runner has ended)
-      }
-    },
-    output(role: string): Buffer | null {
-      return readOrAbsent(join(directory, role));
-    },
-    finish() {
-      const text = report();
-      const stderrBytes = readDescriptor(stderrFile);
-      if (!closed) for (const fd of files.slice(1)) closeSync(fd);
-      closed = true;
-      const r = readReport(text);
-      const error = spawnError ?? (r.execErrno !== null
-        ? Object.assign(Error(`spawn ${bound.program} ${errnoNames.get(r.execErrno) ?? r.execErrno}`),
-          { code: errnoNames.get(r.execErrno) ?? String(r.execErrno), errno: -r.execErrno })
-        : r.runnerFailure !== null ? Error(`the stage runner failed: ${r.runnerFailure}`)
-        : r.exceeded !== null ? Error(`memory limit: its footprint reached ${(r.exceeded / 2 ** 30).toFixed(1)} GiB, over ` +
-          `the limit of ${(memoryLimitBytes / 2 ** 30).toFixed(1)} GiB (TSCERT_STAGE_MEMORY)`)
-        : runnerPid === undefined ? Error("the stage runner did not start") : undefined);
-      const produced: [string, Buffer][] = [];
-      for (const o of bound.outputs) {
-        const bytes = readOrAbsent(join(directory, o.role));
-        if (bytes !== null) produced.push([o.role, bytes]);
-      }
-      return { status: r.execErrno === null && r.runnerFailure === null ? r.exit : null, signal: r.signal, error,
-        expired: r.expired, exceeded: r.exceeded, stderrBytes, cpu: r.cpu, produced };
-    },
-  };
 }
 
 /** The implementation identity of a `"unit"` stage (verifier executable +

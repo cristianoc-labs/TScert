@@ -55,9 +55,6 @@ Excluded from every key (`unkeyed`), by role:
 
 - `pipeline/stages.mts`: the replay policy (forcing, finished and timeout
   lookup, retrying timeouts, publication calls) and the attempt records;
-- `pipeline/module-interfaces.mts`: dependency-first orchestration of the
-  canonical component checks and importer checks, passing complete requests
-  to process stages;
 - `pipeline/unit-scheduler.mts`: cross-file SCC discovery, stated-vs-inferred
   edge scheduling, persistent `--unit-worker` pool management, link-time
   row-table verification, and content-addressed `"unit"` store lookup and
@@ -174,75 +171,48 @@ execution of a replay-eligible invocation retains its complete stage key.
 | parse | source bytes and logical identity; project and resolution context; active host-family descriptions; the functions read at their declared signatures (`omitted`); the complete filesystem observations of parsing, declaration collection and host activation, its imported modules' stages' included |
 | module | an imported module's path and identity in the importer's documents; the project; active host-family descriptions; whether the run gives a tag selection; its observations, its reads of the selection by family among them ([shared work](#shared-work)) |
 | lower | the exact Fragment document |
-| interface plan | the exact Fragment and the selection document |
-| module interface | the component request: its module documents, dependency results and keys, mode, depth, forced proposals; subtype rounds |
-| pass | the exact Fragment and the interfaces document; mode, explicit file identity, depth, names, subtype rounds; forced proposals |
 | unit | the canonical self-relative `UnitInput` wire (SCC members, sliced AST, callee assumptions, binding interfaces, fuel, subtype budget, forced proposals, family selection) |
 | TypeScript diagnostics | source identity, project context and the complete compiler dependency observations |
 
 ## Single-pass module interfaces
 
-A check uses the `interface-plan`, `module-interface` and `pass` process
-stages (`verifierCall`). Discovery (`--module-interface-plan`) consumes the
-whole fragment and a selection document (function names and explicit
-own-module roots) and returns a dependency-ordered DAG of the strongly
-connected components of the module graph for the `(module, function)` pairs
-the requested roots reach transitively (every function for an explicit
-`ownModule` root); a component's members are ordered by module location,
-each member's requested function names sorted canonically, and ready
-components ordered by their first location. The orchestrator
-(`prepareInterfaces`, `pipeline/module-interfaces.mts`) resolves each
-outgoing dependency before invoking its parent's stage, and therefore
-before acquiring its execution claim. Each component request
-(`--module-interface`) contains its complete module documents, each member's
-requested function names (`names`), its dependencies' result bytes and keys,
-the forced proposals, the fuel and the mode; subtype rounds are an explicit
-argument. The standard process
-manifest binds the request file by content, alongside executable,
-libraries, runner, runtime and adapter. Changes propagate through the
-component DAG. An own-file publication supplies the parser's canonical
-module document (`ownModule`), with the imported path's location and
-declaration identities.
+A check (`pipeline/verify-source.mts`, the case runner, and `dev/census.mts`)
+runs the parse stage and then schedules every reachable strongly connected
+component across the checked file and its imported modules through one uniform
+`unit` stage (`pipeline/unit-scheduler.mts`, driving a bounded persistent pool
+of `verifier --unit-worker 8` processes under `stage-runner` with an 8 GiB
+memory limit and per-unit timeout isolation).
 
-When slice replay is active (`TSCERT_SLICE_DRIVER=1`, suppressed under
-`TSCERT_FORCE=imports`, `TSCERT_GROUP_REPLAY=0` and diagnostic modes), each
-`--module-interface` process shares the `"pass"` stage's relative-slice
-store with `--file-worker 8` over the same `slice-lookup` / `slice-reply`
-channel (`createSliceChannel`, `pipeline/stages.mts`). Self-module
-declarations and binders are normalized to `"group.ts"` and JSON object keys
-are canonicalized in `Slice.relative` (`lean/Verification/Source/GroupProjection.lean`),
-so a group verified directly or under one importer replays across importers
-requesting different subsets or relative paths. The stage's `limitMs`
-applies to each slice miss and to idle periods rather than the whole
-component process, and the closed interface JSON is emitted on
-`interface-result <json>` and published under the `module-interface` entry.
+Discovery (`inspect-module`) inspects each reachable module once, builds the
+flat cross-file SCC graph with deterministic lexicographic acyclic cuts to
+`ordinary` for cross-file cycles, and classifies each dependency edge as
+`stated` (eligible to check in parallel) or `inferred` (waits for the callee's
+published `UnitInterface`). For each ready SCC, `project-unit` builds a
+canonical self-relative `UnitInput` (self-module paths normalized to
+`"self.ts"`, JSON object keys canonicalized, callee unit IDs location-invariant)
+and its serialized `wire` string. The `unit` stage key hashes implementation
+identity (`bindUnitImplementation`: verifier executable, libraries, runner,
+keyed `pipeline/` modules, Node runtime, child environment) together with
+`sha256(wire)`, so a unit verified directly or through any importer at any
+relative path replays directly from the store with zero misses.
 
-`module-interface` has a success-only exit protocol. Completed semantic
-refusals give ordinary entries; malformed requests, timeouts and operational
-failures give no interface. A caller consumes only the output returned by
-`invokeProcess`, which validates a replay's manifest and payload integrity.
-An interface file supplied outside that boundary is not an authenticated
-module check. The importer stage binds its fragment and interfaces as
-explicit input files, and suppresses measurement output so repeated
-executions have the same payload. What an interface contains, what
-establishes an entry and how an importer binds one are
+On a cache miss, cross-process `Store.claim("unit", key)` deduplicates
+concurrent executions, `check-unit` verifies the SCC and publishes its
+`UnitOutput` (verdict, published `FunctionInterface` / `BindingInterface`
+entries with bounded `RowTable`s, and caller-side `assumed` row tables) under
+`entries/unit/<key>`. After parallel `stated` edges complete, link-time
+verification (`match-rows`) checks each assumed row table against the callee's
+published `RowTable`; any mismatch or callee refusal falls back to `certified`
+or `ordinary` and propagates changes transitively across the downstream DAG in
+topological order. Refusals are rendered back to physical file coordinates on
+demand via `render-refusal`. What an interface contains, what establishes an
+entry, and how an importer binds one are
 [certified imports](SOURCE-CONTRACTS.md#certified-imports)'.
 
-A check (`pipeline/verify-source.mts`, the case runner and every caller
-through it) runs the parse stage, then the file's `pass` stage, a
-[worker stage](#worker-stages) (`--file-worker 8`), and the interface stages
-it needs (`verifyByUnits`): the interface stages run for the modules the
-selected units reach, then the file's stage runs once at those interfaces
-(for a file with no modules, at an empty interfaces document). The worker
-prepares the file once and checks its selected units one after another;
-each unit's result is an entry of its own, and a unit over its limit is that
-unit's refusal, a timeout, and its dependents'. Where an interface stage
-fails (a timeout, a refusal, an operational failure), the file's stage does
-not run: no unit has a verdict, and the file's outcome is an error naming
-that failure. A unit counts as
-verified only with every unit it depends on accepted; a unit the pass
-refuses is `unverified` (phase `search`), a refusal of the pass's front
-`unsupported` (phase `proposal`).
+A unit counts as verified only with every unit it depends on accepted; a unit
+the pass refuses is `unverified` (phase `search`), a refusal of the pass's
+front `unsupported` (phase `proposal`), and a per-unit timeout or memory-limit
+abort isolates only that unit and its dependents while respawning that worker.
 
 ## Observed stages
 
