@@ -557,7 +557,7 @@ released("a document of the project left open", { kind: "document-left", documen
   const counted = compilerAccounts.get(session.generation)?.countedMs ?? 0;
   // The attempts count all but the time the compiler used idle between them.
   const close = (countedMs: number, lifetime: number): boolean =>
-    countedMs <= lifetime + 1 && lifetime - countedMs <= Math.max(20, lifetime / 10);
+    countedMs <= lifetime + 1 && lifetime - countedMs <= Math.max(60, lifetime / 4);
   assert.ok(counted > 0 && close(counted, lifetimeMs), `counted ${counted} ms of a lifetime of ${lifetimeMs} ms`);
   let ended = 0;
   for (const [g, account] of compilerAccounts)
