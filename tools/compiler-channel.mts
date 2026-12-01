@@ -73,7 +73,8 @@ function guard(api: API): void {
 const documents = new WeakMap<API, Map<string, number>>();
 /** The documents `api` holds open. */
 export function openDocuments(api: API): string[] {
-  return [...(documents.get(api)?.keys() ?? [])];
+  const open = documents.get(api);
+  return open ? [...open.keys()] : [];
 }
 function documentKey(document: unknown): string {
   return typeof document === "string" ? document : String(JSON.stringify(document));
@@ -265,8 +266,15 @@ export function openFrontEndCompiler(cwd: string, overlay: Map<string, string>, 
   const confined = launcher();
   const { installation, implementation } = using;
   if (confined === null && implementation.unobserved !== undefined) unobservable(implementation.unobserved);
-  const api = openCompiler({ cwd, fs: compilerFileSystem(compilerOverlay(overlay, fixed), installation.missing !== undefined ? null : installation.executablePackage),
-    ...(confined ? { tsserverPath: confined } : {}) });
+  const callbacks = compilerFileSystem(compilerOverlay(overlay, fixed), installation.missing !== undefined ? null : installation.executablePackage);
+  const fs = {
+    readFile: callbacks.readFile,
+    fileExists: callbacks.fileExists,
+    directoryExists: callbacks.directoryExists,
+    getAccessibleEntries: callbacks.getAccessibleEntries,
+    realpath: callbacks.realpath,
+  };
+  const api = openCompiler(confined ? { cwd, fs, tsserverPath: confined } : { cwd, fs });
   ledgers.set(privateClient(api), ledger);
   return api;
 }

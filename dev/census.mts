@@ -107,6 +107,9 @@ export type SourceModel = {
   types: Set<string>;
   /** The values its initialization binds: constants, cells, classes and enums. */
   values: Set<string>;
+  /** Top-level `const` bindings initialized to function expressions, which
+   * lowering may promote out of module initialization into module functions. */
+  constFunctions: Set<string>;
   /** The function its `export default function` declares, if any. */
   defaultFunction: string | null;
   lineStarts: number[];
@@ -139,6 +142,7 @@ export function sourceModel(root: string, file: string): SourceModel {
   const initMentions = new Set<string>();
   const types = new Set<string>();
   const values = new Set<string>();
+  const constFunctions = new Set<string>();
   let defaultFunction: string | null = null;
   let hasInit = false;
   for (const s of tree.statements) {
@@ -183,10 +187,15 @@ export function sourceModel(root: string, file: string): SourceModel {
       hasInit = true;
       const mentions = identifiers(s, new Set());
       for (const m of mentions) initMentions.add(m);
-      if (ts.isVariableStatement(s))
-        for (const d of s.declarationList.declarations) for (const n of identifiers(d.name, new Set())) values.add(n);
+      const isConstFn = functionConstant(s);
+      if (ts.isVariableStatement(s)) {
+        for (const d of s.declarationList.declarations) {
+          for (const n of identifiers(d.name, new Set())) values.add(n);
+          if (isConstFn && ts.isIdentifier(d.name)) constFunctions.add(d.name.text);
+        }
+      }
       if ((ts.isClassDeclaration(s) || ts.isEnumDeclaration(s)) && s.name) values.add(s.name.text);
-      statements.push({ ...span, kind: "init", mentions, functions: functionConstant(s) });
+      statements.push({ ...span, kind: "init", mentions, functions: isConstFn });
     } else statements.push({ ...span, kind: "other" });
   }
   // Recursive groups: functions that reach each other by the names their code mentions.
@@ -206,7 +215,7 @@ export function sourceModel(root: string, file: string): SourceModel {
   const lineStarts = [0];
   for (let i = 0; i < text.length; i++) if (text[i] === "\n") lineStarts.push(i + 1);
   return { file, text, statements, functions, initMentions, hasInit, imports, loads: [...loads], reexports, types,
-    values, defaultFunction, lineStarts };
+    values, constFunctions, defaultFunction, lineStarts };
 }
 
 /** Whether a statement is a constant whose every initializer is a function
@@ -369,8 +378,17 @@ function ownResult(runs: ReadonlyMap<string, FileRun>, file: string, name: strin
   if (omitted) return { unit: name, own: omitted.refusal, depends: [] };
   if (run.front) return { unit: name, own: run.front, depends: [] };
   const u = run.units.find((x) => x.unit === name || x.members.some((mem) => memberName(mem) === name));
-  if (!u && name === initOmission && !run.initCode)
-    return { unit: name, own: { status: "verified", phase: "-", detail: "" }, depends: [] };
+  const modelNames = name === initOmission ? new Set(run.model.map((x) => x.name)) : null;
+  const promotedInitUnits = modelNames
+    ? run.units.filter((x) => !x.members.some((mem) => mem === "init" || modelNames.has(memberName(mem))))
+    : [];
+  const promotedDeps = promotedInitUnits.flatMap((p) => p.members.map((m) => nodeKey(file, memberName(m))));
+  if (!u && name === initOmission && !run.initCode) {
+    const failed = promotedInitUnits.find((p) => p.status !== "verified");
+    return failed
+      ? { unit: failed.unit, own: { status: failed.status, phase: failed.phase, detail: failed.detail }, depends: promotedDeps }
+      : { unit: name, own: { status: "verified", phase: "-", detail: "" }, depends: promotedDeps };
+  }
   if (!u) return null;
   const toNode = (d: string): NodeKey => {
     if (!d.startsWith("module:")) return nodeKey(file, memberName(d));
@@ -387,7 +405,9 @@ function ownResult(runs: ReadonlyMap<string, FileRun>, file: string, name: strin
       return nodeKey(targetFile, initOmission);
     return nodeKey(targetFile, targetName);
   };
-  return { unit: u.unit, own: { status: u.status, phase: u.phase, detail: u.detail }, depends: u.depends.map(toNode) };
+  const depends = u.depends.map(toNode);
+  if (promotedDeps.length > 0) depends.push(...promotedDeps);
+  return { unit: u.unit, own: { status: u.status, phase: u.phase, detail: u.detail }, depends };
 }
 
 /** A node's dependencies: its unit's own, accepted, and the census's edges. */
@@ -561,7 +581,8 @@ export async function runFile(root: string, project: string, models: (file: stri
     ({ name, group: name === initOmission ? [name] : m.functions.get(name)?.group ?? [name],
       edges: censusEdges(models, m, name) }));
   const done = (front: OwnResult | null, units: UnitResult[]): FileRun =>
-    ({ file: m.file, sourceSha256: sha256(m.text), rounds, front, units, invocations, model, initCode: m.hasInit,
+    ({ file: m.file, sourceSha256: sha256(m.text), rounds, front, units, invocations, model,
+      initCode: m.hasInit && (front !== null || !select.includes(initOmission) || units.some((u) => u.members.includes("init"))),
       omitted: [...omitted].map(([name, refusal]) => ({ name, refusal })) });
   for (;;) {
     let outcome: OwnResult & { units: UnitResult[] | null };
@@ -686,8 +707,16 @@ async function census(args: string[]): Promise<void> {
   };
   for (let round = 1; ; round++) {
     // A file whose initialization runs nothing has nothing to check for it.
-    const checked = (file: string, names: Set<string>): string[] =>
-      [...names].filter((n) => n !== initOmission || models(file).hasInit).sort();
+    // When initialization is selected, include top-level `const` functions that
+    // lowering may have promoted out of `module.init` into `module.functions`.
+    const checked = (file: string, names: Set<string>): string[] => {
+      const m = models(file);
+      const selected = [...names].filter((n) => n !== initOmission || m.hasInit);
+      if (names.has(initOmission)) {
+        for (const fn of m.constFunctions) selected.push(fn);
+      }
+      return [...new Set(selected)].sort();
+    };
     const due = [...want].filter(([file, names]) => checked(file, names).length > 0 &&
       ran.get(file) !== checked(file, names).join(","));
     // A module whose initialization runs nothing, wanted for its initialization alone, is recorded unchecked.

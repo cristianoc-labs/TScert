@@ -4849,6 +4849,14 @@ hooks explicitly, and splits `collectGlobalValues` from
   `isTupleType` is added to `statedGuards` in `tools/compiler-api.mts` and
   audited under C6 in `tests/compiler-api.mts`.
 
+### Union iterator spread and mutable options record in `compiler-channel.mts`
+
+`tools/compiler-channel.mts#openDocuments` spreads `documents.get(api)?.keys() ?? []`, a union of `MapIterator<string>` and an array, which the element-read lowering refuses. `tools/compiler-channel.mts#openFrontEndCompiler` builds `openCompiler`'s argument with a conditional spread `...(confined ? { tsserverPath: confined } : {})` and passes `compilerFileSystem`'s `CompilerFileSystem` (required mutable fields) where `APIOptions.fs` expects `FileSystem` (optional mutable fields).
+
+- **Rewrite:** `openDocuments` tests the map lookup (`open ? [...open.keys()] : []`) so the spread operates directly on the `MapIterator<string>`. `openFrontEndCompiler` copies `compilerFileSystem`'s five own function fields into a fresh object literal allocated at `FileSystem` (repair: mutating an optional field of `APIOptions.fs` cannot violate `CompilerFileSystem`'s required fields) and selects `confined ? { cwd, fs, tsserverPath: confined } : { cwd, fs }` without a conditional spread.
+- **Behaviour:** `openDocuments` returns the same fresh `string[]` of open document keys in insertion order, or `[]` when absent. `openFrontEndCompiler` constructs an options object with the same own properties in the same order and the same callback functions; `compilerFileSystem`'s returned record is unaliased and discarded after copying its five own fields.
+- **Scope:** `compiler-channel.mts` verifies 22 of 24 functions and its initialization (98 of 135 statements); only `openCompiler` and `releaseCompiler` remain omitted at the compiler-API construction and method-wrapping boundary.
+
 ## Host boundaries
 
 Operations of TScert's code on an external service that no rule models,
