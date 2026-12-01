@@ -18,9 +18,9 @@ The [effect-qualified call contract](../SEMANTICS.md#effect-qualified-call-contr
 of a signature, written as a [stated effect](../SOURCE-ELABORATION.md#stated-effects)
 and proved from the callee's code by the declaration-effect check
 ([inferred call effects](../SOURCE-ELABORATION.md#inferred-call-effects-elaboration-and-certification)),
-over the [checked control-flow graph](../PROGRAM-TYPING.md#checked-control-flow-graphs)
+over the [checked control-flow graph](../STATE-AND-REFINEMENT.md#checked-control-flow-graphs)
 a unit lowers to, with its promise in the language of
-[stored knowledge](../PROGRAM-TYPING.md#stored-knowledge-and-how-it-is-read)
+[stored knowledge](../STATE-AND-REFINEMENT.md#stored-knowledge-and-how-it-is-read)
 (cited). A guard's and an assertion's promise are such contracts; a source
 contract (§1) is the same contract with a precondition, a postcondition
 and a frame written by the program, the frame a closed footprint
@@ -33,7 +33,7 @@ and the acceptance conjunct that certify a contract (§5).
 
 A unit $`f`$ lowers to a graph $`P`$ with input context $`\Gamma`$, entry
 label $`s`$ and goal $`R`$
-([checked control-flow graphs](../PROGRAM-TYPING.md#checked-control-flow-graphs)).
+([checked control-flow graphs](../STATE-AND-REFINEMENT.md#checked-control-flow-graphs)).
 Its entry environment $`\rho`$ holds the receiver, the parameters and the
 captures in the order [graph code](../SEMANTICS.md#graph-code) fixes; write
 $`r_0`$ for the receiver and $`\vec a`$ for the actuals. A **source
@@ -169,7 +169,7 @@ checked by its compiler); the clause names are Dafny's.
 What a unit **exports** to its callers is a **knowledge contract**
 $`\models_K\{K_p\}\,f\,\{K_q\}[\Phi]`$: stored knowledge $`K_p`$ over
 $`r_0,\vec a`$ and $`K_q`$ over the result, $`r_0`$ and $`\vec a`$, in the
-language of [stored knowledge](../PROGRAM-TYPING.md#stored-knowledge-and-how-it-is-read)
+language of [stored knowledge](../STATE-AND-REFINEMENT.md#stored-knowledge-and-how-it-is-read)
 with the atoms of §4. It states, for every budget $`n`$, world $`W`$, heap
 $`h`$ and environment $`\rho`$ with $`\mathrm{EnvOk}(\Gamma,\rho,n,W)`$,
 $`\mathrm{WorldAdm}(W)`$, $`\mathrm{HeapOk}(n,W,h)`$ and
@@ -252,7 +252,7 @@ gives the unbounded statement.
 
 A postcondition conditional on the result (`r === -1 ? A : B`) has
 $`K_q`$ facts under an observation of the result slot, the form the
-conditional yields of [a membership test](../PROGRAM-TYPING.md#a-membership-test)
+conditional yields of [a membership test](../STATE-AND-REFINEMENT.md#a-membership-test)
 take (cited).
 
 | Theorem | Status |
@@ -274,7 +274,7 @@ Contracts need four more atoms:
   constant: both are numbers in IEEE order, neither NaN. It names only the
   environment, so it joins $`\Pi`$ and survives writes and calls, the
   argument the separation facts use (cited:
-  [separation facts](../PROGRAM-TYPING.md#separation-facts)).
+  [separation facts](../STATE-AND-REFINEMENT.md#separation-facts)).
 - **Integer** $`\mathsf{int}(x)`$: a safe integer, $`|x|\le 2^{53}-1`$. With
   it, a link $`r=x\oplus y`$ for $`\oplus\in\{+,-\}`$ gives exact difference
   bounds where the exact result is a safe integer, and $`r=x\ggg 1`$ gives
@@ -309,9 +309,9 @@ keeps $`S_g`$ keeps the atom.
 
 **Rules.** A comparison is typed at `true` or `false` where order atoms
 decide it (beside `arith`, whose result is never a singleton; cited:
-[operators](../PROGRAM-TYPING.md#operators)); a comparison's branch edges add
+[operators](../EXPRESSION-TYPING.md#operators)); a comparison's branch edges add
 its outcome, the false edge $`\neg(x<y)`$, which gives $`y\le x`$ only with
-both non-NaN, as [refinement under an observed outcome](../PROGRAM-TYPING.md#refinement-under-an-observed-outcome)
+both non-NaN, as [refinement under an observed outcome](../STATE-AND-REFINEMENT.md#refinement-under-an-observed-outcome)
 adds a tag's outcome; ranges of one helper join
 ($`[a,c)\cup[c',b)\supseteq[a,b)`$ where $`c'\le c`$).
 
@@ -340,7 +340,7 @@ nothing.
 knowledge and each loop head's assertion; the search and the checker work
 as today. An `invariant` closure is a **hint**: the producer reads it as
 the assertion of the loop's cut, which every incoming edge proves (cited:
-[supplied point claims](../PROGRAM-TYPING.md#supplied-point-claims-and-incoming-edges)).
+[supplied point claims](../STATE-AND-REFINEMENT.md#supplied-point-claims-and-incoming-edges)).
 It has no part in §1 or §3, so a wrong or misplaced invariant fails
 verification. Decided automatically: nullness and shapes, equalities,
 orders and integer bounds, and helper atoms carried by their supports or

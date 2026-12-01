@@ -57,7 +57,7 @@ verification status.
 
 A fact proposed at a loop head is a candidate, kept where every edge into
 the head establishes it
-([source observation checkpoints](PROGRAM-TYPING.md#source-observation-checkpoints)).
+([source observation checkpoints](STATE-AND-REFINEMENT.md#source-observation-checkpoints)).
 A refused graph's record lists in `candidatesLeftOut` every candidate left
 out of it: `{ "label", "sourceMap", "edgeFrom", "edgeSourceMap",
 "fact" }`, the entry's node and source map, the node whose edge into the entry
@@ -325,7 +325,7 @@ obligations. Graph failures use `edge-coverage`, with destination `sourceMap` ro
 `heap-observation`; `requiredKnowledge` at the destination identifies the actual
 cell facts. Ordinary closure/compositional proofs use `expression-claim` with the
 same role for uniform invariant justification. These are proof failures,
-not exporter refusals. [Program typing](PROGRAM-TYPING.md#source-observation-checkpoints)
+not exporter refusals. [State and refinement](STATE-AND-REFINEMENT.md#source-observation-checkpoints)
 owns their interpretation.
 
 ## Scope of a record
@@ -404,7 +404,31 @@ A binding is shown by its descriptor's name where that is a source name
 (an identifier or a path of them), else by the source text of its span.
 A linear fact is printed with a positive multiple of each term on its
 side, `t <= 2^53 - 1` as `safeInteger(t)`, and a tautology not at all.
-Types are printed in the claim language ([CLAIM-LANGUAGE](CLAIM-LANGUAGE.md)),
+Types are printed in the [structural claim text](#structural-claim-text),
 lifted from the record's table to depth 3, a row the record's `names` lists
 shown by its name. The presentation describes the failed requirement, not a
 counterexample: a refusal means not established, not refuted.
+
+### Structural claim text
+
+`tools/claim.mts` declares `ClaimType`, `Atom`, `Field`, `RecordAtom`, and
+`FunctionAtom` (`decodeClaimType` validates recursively). `tools/claim-text.mts`
+supplies `printType` and `lift`, which lifts a normalized graph label list
+through its row table into structural claim text to a depth bound (3 for
+diagnostics), refusing rather than erasing an unsupported requirement.
+
+| Form | Meaning |
+| --- | --- |
+| `unknown`, `never` | Top and empty union |
+| `boolean`, `null`, `undefined`, `string`, `number`, `SafeInt` | Primitive and safe-integer types |
+| `true`, `false`, `"text"`, `3` | Literal types |
+| `A \| B` | Union |
+| `{ name: A, optional?: B }`, `{ "a,b": A }` | Required, optional, and quoted fields |
+| `{ value: A = (B) }` | Storage invariant `A` and current-content assertion `B` |
+| `(A, B) => C`, `((A) => B) & { value: C }` | Callables and callable objects |
+| `T`, `<T>(arg0: T) => T` | Type parameters and quantified callables (`extends A` when bounded) |
+| `T @{...}` | Explicit nondefault object metadata (`call`, `construct`, `array`, `indexes`, `and`) |
+
+Arrows inside unions or carrying metadata are parenthesized. Unrepresentable
+atoms print as `(unavailable)` (which is never a type). A named row in the
+table's `names` prints by name; an absent row prints as `type n`.

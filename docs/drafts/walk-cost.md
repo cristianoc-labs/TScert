@@ -134,7 +134,7 @@ edgeKnowledge (CertificateProducer.lean:1575), checked at ControlFlow.lean:448
 ```
 
 `memberSlotSlice` is the slice of the membership test
-([PROGRAM-TYPING.md, "A membership test"](../PROGRAM-TYPING.md#a-membership-test)):
+([PROGRAM-TYPING.md, "A membership test"](../STATE-AND-REFINEMENT.md#a-membership-test)):
 
 ```math
 \mathsf{slice}_{\mathsf{true}}(A, S) = \bigcup_{t\in S}\sigma(A, t, \mathsf{true})
@@ -507,7 +507,7 @@ dumps, not run).
 | The narrowing in the claims | `Synthesis.lean:3281` (each operand the union of its slices at the other's singletons) | the same rule, so the claims ask for what the pass proves: the synthesis computes $`\mathsf{slice}_q(\Gamma(x), \mathsf{tags}(\Gamma(y)))`$ by the same definitions |
 
 The prose about the split moves to the documents that own it.
-[PROGRAM-TYPING.md](../PROGRAM-TYPING.md#a-membership-test) gains "A strict
+[PROGRAM-TYPING.md](../STATE-AND-REFINEMENT.md#a-membership-test) gains "A strict
 comparison" after "A membership test", stating the tags, the rule, the
 observation and (E1) to (E4). Its membership slice reads `ObservedSub` on
 the true side. The paragraphs of SOURCE-ELABORATION.md ("`x === y` with `x`

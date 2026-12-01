@@ -10,7 +10,7 @@ The basis of the work that relates the verifier to the paper
 deciders of the single pass, each with its own soundness theorem, which
 the acceptance theorem `PassUnit.mode8Accepted_sound` reads. They are
 implicit to different degrees: a rule is stated by its code, and its
-documentation ([PROGRAM-TYPING.md](../PROGRAM-TYPING.md),
+documentation ([PROGRAM-TYPING.md](../EXPRESSION-TYPING.md),
 [FOOTPRINTS.md](../FOOTPRINTS.md), [ARITHMETIC.md](../ARITHMETIC.md) and
 the comments of the deciders) states it as far as it does.
 

@@ -18,7 +18,7 @@ estimate; every lemma below that no theorem names needs a Lean proof.
 
 Structure-directed comparison: the covered-pairs relation and its engine
 ([positive types](../POSITIVE-TYPES.md#covered-pairs)), the
-[catalogue of selection rules](../UNION-SHAPES.md#3-the-catalogue), and
+[catalogue of selection rules](../POSITIVE-TYPES.md#candidate-selection), and
 instantiation of parameterized equations
 ([recursive equations](../RECURSIVE-EQUATIONS.md#4-subtyping)) (cited).
 Every comparison the procedure establishes carries its proof
@@ -82,7 +82,7 @@ an unestablished question.
 
 The candidates of a source clause $`a`$ in a target $`B`$ are
 `ClauseSelection.candidates G a B`: the clauses of $`B`$ that R1–R5
-([UNION-SHAPES](../UNION-SHAPES.md#3-the-catalogue)) leave. R3 excludes $`b`$
+([UNION-SHAPES](../POSITIVE-TYPES.md#candidate-selection)) leave. R3 excludes $`b`$
 when some constraint $`(f, B_k)`$ of $`b`$ (`fixedOf b`), with $`B_k`$ plain,
 has the source with entries at $`f`$ each holding a literal $`B_k`$ does not
 admit (`litExcl`). With $`V_j`$ the literals of the source's $`j`$-th entry

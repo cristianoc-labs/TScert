@@ -6,7 +6,7 @@ TypeScript compiler API's nodes (`kind`), ESTree and Babel nodes (`type`) and
 DOM nodes (`nodeType`). The library also exports **guard functions** whose
 code is a test of the tag (`ts.isIdentifier`, `t.isIdentifier`).
 TScert narrows program-declared discriminated unions by a literal field
-([union shapes](UNION-SHAPES.md), R3). A host family is the external case:
+([union shapes](POSITIVE-TYPES.md#candidate-selection), R3). A host family is the external case:
 the declared type of a family member (`Node`, `Expression`) does not spell
 the union of its shapes, and the guards are library code.
 
@@ -285,7 +285,7 @@ leaves the operand in the target (`familyMember`). A field test reaches the
 record arms through the field slice, a set-valued field answering as its
 elements do. A field's current contents at a set are its elements' atoms
 (`HeapKnowledge.primitive`). Clause selection
-([union shapes](UNION-SHAPES.md), R2 and R3) reads a set as the literals it
+([union shapes](POSITIVE-TYPES.md#candidate-selection), R2 and R3) reads a set as the literals it
 admits. A computed key at a tag set enumerates its elements, as a key at a
 union of literals does, in a read and in a key-adding allocation
 (`splitSets`, `KeyedOk`).
@@ -898,7 +898,7 @@ obligation that $`x`$ is within the guard's declared parameter type $`P`$:
 
 with $`\mathsf{member}`$ the calculus's tests of each tag in turn,
 `true` where one holds
-([a membership test](PROGRAM-TYPING.md#a-membership-test)). Lean lowers it
+([a membership test](STATE-AND-REFINEMENT.md#a-membership-test)). Lean lowers it
 to a read of $`x.\tau`$ into a slot of its own, then the test of that
 slot, at the `member-yield` rule: where the test answers `true`, $`x`$'s
 object is at the arms of its type whose tag meets $`K_g`$; where `false`,
@@ -925,7 +925,7 @@ argument. A member path narrows with [stable members](#stable-members).
 On the guard's admitted domain the test is exactly the guard: `true` on an
 argument whose tag is in $`K_g`$, `false` otherwise, by the entry. The
 `false` edge subtracts $`K_g`$ from what $`x`$ already holds
-([member-split](PROGRAM-TYPING.md#a-membership-test)): an arm of the object
+([member-split](STATE-AND-REFINEMENT.md#a-membership-test)): an arm of the object
 whose tag is one of the set's tags, or a set of tags all in $`K_g`$, is
 dropped (a `Token` arm of its tag set, under `isToken`'s `false`); an arm
 whose tag set is partly in $`K_g`$ is read at the rest of its set, an
@@ -955,13 +955,13 @@ value is and is not `undefined` ($`\mathsf{tagSlice}_G(A,\mathsf{isUndef},\cdot)
 
 with $`r_g`$ the throw of a fresh `TypeError` where $`u_g = \mathsf{throws}`$,
 the error the calculus's abstraction of one, a fresh object owning no key,
-as at [a member of `null` or `undefined`](PROGRAM-TYPING.md#members-of-primitives-and-nullish-values),
+as at [a member of `null` or `undefined`](EXPRESSION-TYPING.md#members-of-primitives-and-nullish-values),
 and `false` where $`u_g = \mathsf{false}`$. The domain obligation and the
 membership test are `host-guard-operand`'s, at $`A_{\lnot\mathtt{u}}`$.
 Where $`A`$ has no `undefined` slice, or $`u_g = \mathsf{unadmitted}`$, the
 call is `host-guard-operand`'s, so an `undefined` argument of an
 unadmitted entry fails the obligation. The edges refine $`s`$
-([member-yield](PROGRAM-TYPING.md#a-membership-test)) to
+([member-yield](STATE-AND-REFINEMENT.md#a-membership-test)) to
 
 ```math
 \begin{aligned}
@@ -1107,7 +1107,7 @@ so no refined view of the root follows from it.
 
 A read $`r\leftarrow x.f`$ records the read link $`x.f\mapsto r`$: the
 object in $`x`$ holds $`\rho(r)`$ at its field $`f`$ in the current heap
-(`readFrame`, [checked expression postconditions](PROGRAM-TYPING.md#checked-expression-postconditions)).
+(`readFrame`, [checked expression postconditions](STATE-AND-REFINEMENT.md#checked-expression-postconditions)).
 A later read of $`x.f`$ where the link holds gives that value:
 
 ```math
@@ -1141,7 +1141,7 @@ one's slot, at the union of the two guards' arms where the condition holds.
 
 A cell fact ($`x.f\mapsto R`$, read by `read-sliced`) states a predicate of a
 location's current value, which survives a write a
-[separation fact](PROGRAM-TYPING.md#separation-facts) separates from the
+[separation fact](STATE-AND-REFINEMENT.md#separation-facts) separates from the
 location; a read link states the value itself, whose every
 refinement a linked read sees.
 
@@ -1167,7 +1167,7 @@ next read of `m.name` is by `read-linked`. The guard's signature
 (`guard-value`) remains the reading of a guard used as a value. A
 user-defined guard's call on a member path refines the slot of its read the
 same way where the call keeps the heap
-([a call that keeps the heap](PROGRAM-TYPING.md#a-call-that-keeps-the-heap)),
+([a call that keeps the heap](STATE-AND-REFINEMENT.md#a-call-that-keeps-the-heap)),
 the path's witness holding the value the call was passed.
 
 #### Entries
@@ -1176,7 +1176,7 @@ Branch scopes hold an administrative **witness** for each member path read
 by their condition, and for each member path an expression statement's call
 passes as an actual: an assertion function's call narrows that read, the
 witness's newest, from its return on
-([a call that keeps the heap](PROGRAM-TYPING.md#a-call-that-keeps-the-heap)).
+([a call that keeps the heap](STATE-AND-REFINEMENT.md#a-call-that-keeps-the-heap)).
 A read maps its result into the witness slot; a branch
 edge checks the refined type of that slot and projects its read links.
 A path not read on an incoming short-circuit edge has the top type and no
@@ -1221,7 +1221,7 @@ read establishes, and an edge after a call that discards the link need not
 carry it (`compiler-api-optional-field-join`). Every incoming edge,
 including a loop backedge, checks each mapped witness's type and each link's
 receiver and field, segment by segment. The rule is
-[witness-edge](PROGRAM-TYPING.md#witness-edges), proved by
+[witness-edge](STATE-AND-REFINEMENT.md#witness-edges), proved by
 `ControlFlow.witness_edge_sound` for any receiver slot. Calls and writes
 discard read links but those of [stable links](#stable-links), segment by
 segment, so a path's chain survives a call where every segment is stable;
@@ -1261,7 +1261,7 @@ So a path's refinement holds from its test until the root's next write on
 every path into the read: a write between them, one on a loop's back edge
 into a loop head that states the refinement, and one in a `try` block whose
 `finally` reads the path each leave an incoming edge without the link, which
-[witness-edge](PROGRAM-TYPING.md#witness-edges) refuses. A write of $`x`$
+[witness-edge](STATE-AND-REFINEMENT.md#witness-edges) refuses. A write of $`x`$
 is its statement's own (a write nested in an expression makes $`x`$ a
 cell): the assignment or update an expression statement is, or a target of
 a destructuring assignment, whose later targets and defaults run after the
@@ -1354,7 +1354,7 @@ cell's claim states stable, every other arm being `null` or `undefined`,
 holds through every step, an optional link (a read of a member the object
 may lack) among them, and so does a cell fact of such a read
 ([linked reads](#linked-reads)): the rule
-[stable-link](PROGRAM-TYPING.md#checked-expression-postconditions), for
+[stable-link](STATE-AND-REFINEMENT.md#checked-expression-postconditions), for
 every term $`t`$, a call, a write or a closure's run, on the term's normal
 return. A claim with an object arm that does not state $`f`$ stable keeps
 no link through $`f`$.

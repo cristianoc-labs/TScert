@@ -1,5 +1,5 @@
 // A guard's false edge over an arm whose tag is a set (HOST-FAMILIES.md,
-// "Calls"; PROGRAM-TYPING.md, "A membership test"): where `isToken` answers
+// "Calls"; STATE-AND-REFINEMENT.md, "A membership test"): where `isToken` answers
 // false, the `Token` arm of the set `DotToken | CommaToken`, all of which
 // `isToken` accepts, is gone, so the node is the computed name; where
 // `isDotToken` answers false, the same arm is read at its rest, a

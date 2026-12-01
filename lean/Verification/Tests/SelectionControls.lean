@@ -5,7 +5,7 @@ meta import Verification.Types.ClauseSelection
 
 @[expose] public section
 
-/-! Controls for clause selection's exclusions on tag sets (UNION-SHAPES.md,
+/-! Controls for clause selection's exclusions on tag sets (POSITIVE-TYPES.md,
 R3; HOST-FAMILIES.md, "Tag sets"). Selection is pruning: a target clause it
 excludes is never tried, which no pipeline outcome shows, so a selection
 reading literals alone, and not a set's elements, fails here. -/

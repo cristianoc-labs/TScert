@@ -256,3 +256,38 @@ by the owner.
   description of the work.
 - Agent briefs require records in this format (paste the principles and the
   format into the brief).
+
+## Commit-record vocabulary
+
+Project-process and commit-record terms used in records and review pages:
+
+- **`⚠`**: after an Effect line's old outcome, marks that outcome unsound (an acceptance of an unsafe program) ([the record](#the-record)).
+- **Before / After**: the old and new forms of a modified object ([the record](#the-record)).
+- **change block**: a heading `<Kind> <added|modified|removed> (<object>):` and its body ([the record](#the-record)).
+- **commit record**: a commit message stating the change as a semantic diff with its reason, sections, and trailers ([the record](#the-record)).
+- **Counterexample**: for a refusal, the program it excludes and what Node prints for it ([the record](#the-record)).
+- **deep dive**: a checked-in slide deck explaining a design or piece of work end to end ([STYLE.md](../../../docs/STYLE.md#decks)).
+- **draft**: a design kept under `docs/drafts/` for the owner's decision; `§n` and `Dn` cite its sections and decisions ([DESIGN.md](../../../docs/DESIGN.md#documentation-map)).
+- **Effect line**: one pipeline case with its kind, outcome before and after, and reason ([the record](#the-record)).
+- **forged:** (in `Tests:`): a control feeding the verifier a tampered document or claim ([the record](#the-record)).
+- **Gap**: what stays unsupported after the change, and what it needs ([the record](#the-record)).
+- **gap**: a case or construct unsupported for a tracked reason in `WORK.md` rather than a principled refusal ([the record](#the-record)).
+- **investigation**: a `WORK.md` row for a failure whose cause is not yet established ([AGENTS.md](../../../AGENTS.md#conventions)).
+- **kind** (of a change): one of the closed change-block kinds listed in [the record](#the-record).
+- **Measured**: a numeric measurement before and after, with its source and date ([the record](#the-record)).
+- **method-effects draft**: the design of stated effects for class methods and fields (`D1`–`D8`) ([method-effects.md](../../../docs/drafts/method-effects.md)).
+- **negative case** / **positive case**: a pipeline case expected to be refused / expected to verify ([the record](#the-record)).
+- **object** (of a change): the stage and concept named in parentheses on a change-block heading ([the record](#the-record)).
+- **Outcome**: the trailer giving the change's result (`verified`, `refused`, `gap`, or `no-behaviour-change`) ([the record](#the-record)).
+- **owner**: the project maintainer who decides designs kept as drafts ([DESIGN.md](../../../docs/DESIGN.md#documentation-map)).
+- **Parts**: the trailer listing the layers a change touches (`lean-rules`, `parser`, `wire`, `trust`, etc.) ([the record](#the-record)).
+- **record page**: a commit record rendered as HTML by `make semantic-diff` / `node dev/commit-records.mts` ([rendering](#rendering)).
+- **refused**: rejected by the pipeline, at source processing (`unsupported`) or checking (`unverified`) ([the record](#the-record)).
+- **review** (of a branch): the independent review a branch passes before merge ([AGENTS.md](../../../AGENTS.md#how-a-pull-request-lands)).
+- **semantic diff**: the delta on high-level objects code implements (rules, lowerings, trust assumptions) ([principles](#principles)).
+- **Soundness**: the section stating why a change is sound or where it is proved ([the record](#the-record)).
+- **Trust** (trailer): the new trust sentence a change adds, or `none` ([the record](#the-record)).
+- **Units**: the trailer naming functions whose verdicts change, as `file#function` ([the record](#the-record)).
+- **Why**: the opening section stating the problem in concrete terms ([principles](#principles)).
+- **WORK row** / **status table**: the single place tracking open work and progress ([WORK.md](../../../WORK.md#status)).
+

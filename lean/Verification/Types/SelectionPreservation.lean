@@ -4,7 +4,7 @@ public import Verification.Types.PositiveCertificates
 
 @[expose] public section
 
-/-! Selection preserves a completed certificate (docs/UNION-SHAPES.md §2.2).
+/-! Selection preserves a completed certificate (docs/POSITIVE-TYPES.md, "Candidate selection").
 A valid closed family's premise relation is sound, so each covering it
 chooses is by a candidate (`ClauseSelection.covers_candidate`): the same
 table, read with candidates only, is a valid certificate. What this does not

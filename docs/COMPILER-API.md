@@ -333,7 +333,7 @@ A record clause $`\mathsf{Ref}(\varphi;\psi;\omega;\mu;\beta)`$
 ([records](POSITIVE-TYPES.md#records)) has invariant fields $`\varphi`$,
 which the write rule consumes ($`a.f\leftarrow a'`$ needs
 $`(f{:}A)\in\varphi`$,
-[judgments](PROGRAM-TYPING.md#judgments-and-constructor-views)), and
+[judgments](EXPRESSION-TYPING.md#judgments-and-constructor-views)), and
 readonly views $`\psi`$. A view $`(f{:}A)\in\psi`$ holds of an object whose
 field $`f`$ is a location whose stored contract implies $`⟦A⟧`$ at every
 smaller index and world (`viewT`), and world extension preserves it
@@ -719,7 +719,7 @@ when it enters: the classification is an assumption about the package's
 values, not a fact the pipeline establishes. The model's value is an ordinary dense
 readonly array of the $`v_i`$, under `Array.prototype`'s contract, so the
 operations of the table are the existing readonly-array rules, `l[i]` at a
-`number` key [`%ElementAt%`'s](PROGRAM-TYPING.md#reads-at-an-index-from-the-length)
+`number` key [`%ElementAt%`'s](EXPRESSION-TYPING.md#reads-at-an-index-from-the-length)
 among them, and
 `Array.isArray` gives `true` as it does at run time. A node list is a
 restricted value ([restricted values](HOST-FAMILIES.md#restricted-values)): every operation
@@ -964,7 +964,7 @@ refused, and so are bigints but for `^`, which also takes two bigint
 operands, and `~`, which also takes one: the calculus's `xor` states both. A flag test `(t.flags & TypeFlags.Union) !== 0`
 is arithmetic on numbers and a comparison. The operators are the calculus's
 binary operators, with their step rule and the one typing rule `arith`
-([judgments](PROGRAM-TYPING.md#judgments-and-constructor-views)).
+([judgments](EXPRESSION-TYPING.md#judgments-and-constructor-views)).
 
 ## Binding the contract to the implementation
 

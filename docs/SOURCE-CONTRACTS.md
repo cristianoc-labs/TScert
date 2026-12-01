@@ -9,7 +9,7 @@ promises. The lowering of statements, guards and iteration that consumes
 these contracts is in [Source elaboration](SOURCE-ELABORATION.md).
 
 The prerequisites are the judgments and state rules in
-[Program typing](PROGRAM-TYPING.md), declaration equations and binders in
+[Program typing](EXPRESSION-TYPING.md), declaration equations and binders in
 [Recursive equations](RECURSIVE-EQUATIONS.md), and graph types in
 [Positive types](POSITIVE-TYPES.md). Types are finite unions of graph labels;
 $`\Gamma`$ assigns types to variables, and $`\Gamma\vdash_G t:A`$ is the core
@@ -1210,7 +1210,7 @@ result keeps them too),
 the object literals it returns with their exact
 keys ([literals a spread copies](SOURCE-ELABORATION.md#literals-a-spread-copies)),
 which the closure's code is then checked at
-([generic closures](CALLABLES.md#overloads-polymorphism-and-binding)). In
+([generic closures](EXPRESSION-TYPING.md#call-schemes)). In
 **module-scheme**, $`g`$ is a generic module function, certified at every
 assignment of its binders (`TolerantFrames.nodeChecked_reassign`), or an import,
 assumed at its declaration: either way it meets $`\vec A\to R`$ at each
@@ -1390,7 +1390,7 @@ A generic body's bounded binder is interpreted as the intersection of its
 parameter row and its declared bound. The bound may contain other parameters
 in scope, as in `T extends Ref<U>`, or name one directly, as in `U extends T`.
 This retains the parameter's identity and the bound's member contracts
-([generic bodies](CALLABLES.md#overloads-polymorphism-and-binding)).
+([generic bodies](EXPRESSION-TYPING.md#call-schemes)).
 
 ## Implied bounds
 
@@ -1567,7 +1567,7 @@ a promise, or no bound, keeps them apart, and a call still checks the bound
 `pipeline/cases.mts`).
 
 The body is certified at every admitted assignment
-([generic closures](PROGRAM-TYPING.md)), and every call supplies a certificate
+([generic closures](EXPRESSION-TYPING.md)), and every call supplies a certificate
 classifying its type argument, from which $`O_T`$, and $`R_T`$ where $`T`$
 owns it, follow ([claims](SOURCE-CLAIMS.md)). A union certificate's arms
 classify the input's parts in any order (`SourceResolution.check`). A
@@ -1675,7 +1675,7 @@ its bound:
 ```
 
 The class value's type is $`\mathsf{Ctors}(\mathsf{new}(\vec D)\Rightarrow C;\ \overline{f_i{:}T_i})`$
-([classes](PROGRAM-TYPING.md#judgments-and-constructor-views)). A read `C.f` of a static
+([classes](EXPRESSION-TYPING.md#judgments-and-constructor-views)). A read `C.f` of a static
 field, where TypeScript binds it to the member (`staticReads`), is the class
 value's field read, `C.[[self]]`'s in the class's methods, which run only
 once the class value exists, and a call `C.f()` of one is a method call, the
@@ -2459,7 +2459,7 @@ states the key a readonly `number` member and a stable key
 ([stable keys](HOST-FAMILIES.md#stable-keys)), the overlay's statement of
 the same host assumption: its location holds one value for the view's life.
 So every step preserves a fact naming the length, a write of a number field
-among them ([frame conditions](PROGRAM-TYPING.md#frame-conditions),
+among them ([frame conditions](FOOTPRINTS.md#frame-conditions),
 `typed-array-length-across-field-write`). A read at the length is `undefined` (`invalid-typed-array-read-at-length`,
 run under Node), and so is a read of one view below another's length
 (`invalid-typed-array-read-other-length`, run under Node); both are refused.
@@ -3158,7 +3158,7 @@ the narrower number index where both admit it. A key every value of
 which is a number — `number`, a numeric literal, or a union of them — is a
 computed `number` key (`index-read-dict-union`). No write in place through an
 index is typed: a write at a key known only at run time is a
-[key-adding write](PROGRAM-TYPING.md#key-adding-writes) on a local's own
+[key-adding write](EXPRESSION-TYPING.md#key-adding-writes) on a local's own
 object, its copy with an allocation at the key over it. A numeric property name is the key its value's `ToString` spells
 (`numericKey` in `type-term.mts`), and a number key of a receiver claimed only
 at records is the [named access](SOURCE-ELABORATION.md#keyed-access-at-a-singleton-key) of that key.
@@ -3228,7 +3228,7 @@ that `typeof o === "object"` and `o !== null` leave
 ([slices of the value universe](SOURCE-MODEL.md#slices-of-the-value-universe-by-tag-tests)) are. The result is
 `unknown`, so the read states no type of the key: no field, no ownership
 and no write follows from it, and a write at the key stays a
-[key-adding write](PROGRAM-TYPING.md#key-adding-writes)
+[key-adding write](EXPRESSION-TYPING.md#key-adding-writes)
 (`invalid-open-read-write`). The eligibility check recognizes the type shape,
 which an explicit annotation can also state, or the guard; the signature
 holds of every object, so neither proves anything the read relies on, and
@@ -4004,7 +4004,7 @@ form, the form at a safe integer $`i`$ with $`0\le i<\mathrm{strLength}(s)`$,
 which is its own ToIntegerOrInfinity: a number, a safe integer
 $`0\le r\le\mathtt{0x10FFFF}`$ with
 $`r\le\mathtt{0xFFFF}+2^{20}(\mathrm{strLength}(s)-i-1)`$, since a code point past
-`0xFFFF` takes positions $`i`$ and $`i+1`$ ([code points](PROGRAM-TYPING.md#code-points)).
+`0xFFFF` takes positions $`i`$ and $`i+1`$ ([code points](EXPRESSION-TYPING.md#code-points)).
 The model's string is a sequence of scalar values, its UTF-16 code units the
 JavaScript string's but where a lone surrogate reads as U+FFFD
 ([strings](SEMANTICS.md#operational-language)); the contract states only
@@ -4707,7 +4707,7 @@ CR LF and CR a LF) and $`e_1,\ldots,e_n`$ its substitutions,
 
 with each $`h_i`$ a string literal of the calculus, so the right side is a
 template literal's concatenation over the raw strings
-([operators](PROGRAM-TYPING.md#operators)); with no
+([operators](EXPRESSION-TYPING.md#operators)); with no
 substitution it is the string $`h_0`$. The host's steps (ECMA-262,
 TaggedTemplate evaluation and `String.raw`): `Get(String, "raw")`, which finds
 the standard function under the approved policy that standard objects are
@@ -5472,7 +5472,7 @@ the checked options run no client code. This contract uses the standard-object a
 of the [trust surface](DESIGN.md#trust-surface). The library's structural
 `Error` interface retains its existing contract.
 
-The existing [merge checks](PROGRAM-TYPING.md#allocation-from-parts) validate
+The existing [merge checks](EXPRESSION-TYPING.md#allocation-from-parts) validate
 `Object.assign` onto a constructed target at an audited native constructor
 binding whose contract allocates an unpublished identity. The standard global
 `Error` is such a binding; a local or parameter of the same name has a

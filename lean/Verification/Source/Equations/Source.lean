@@ -197,7 +197,7 @@ def packRest (f : Json) : Option (String × Json) := do
 
 /-- A module function as its body sees it: a rest typed by its own type
 parameter is the array the call collects at that parameter's bound, the
-elements every instance's argument list has (PROGRAM-TYPING.md, "Judgments
+elements every instance's argument list has (EXPRESSION-TYPING.md, "Judgments
 and constructor views"). Its signature keeps the pack. -/
 def restView (f : Json) : Json :=
   match packRest f, f.getObjValAs? (Array Json) "params" with
@@ -445,7 +445,7 @@ def lowerSource (ast claims : Json) : M (List (String × Union) × List (String 
       values := values ++ [(name, span, ← lowerType { site := path } (← field v "type"))]
     else
       -- A binder typing both a value and a rest's argument lists: its rest
-      -- reads its packed name (PROGRAM-TYPING.md, "Judgments and constructor
+      -- reads its packed name (EXPRESSION-TYPING.md, "Judgments and constructor
       -- views").
       let packed := tps.toList.filterMap fun p => do
         let n ← (p.getObjValAs? String "name").toOption

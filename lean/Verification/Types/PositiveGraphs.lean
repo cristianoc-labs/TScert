@@ -81,7 +81,7 @@ satisfying heap of any future world holds, form a list `P` admits two levels
 down, its contents being typed one level down: reading the spine and
 spreading it are a step each. A packed binder's
 values are its value component's members that are packable by its list
-component, so a spread of one is a list of the binder (PROGRAM-TYPING.md,
+component, so a spread of one is a list of the binder (EXPRESSION-TYPING.md,
 "Packed binders"). -/
 def Packable (P : WorldFamily (List Val)) : Fam := fun n W v =>
   ∀ j (hj : j + 1 ≤ n) (U : WorldT (j + 1)), WExt (trunc (j + 1) hj W) U → ∀ h, HeapOk (j + 1) U h →

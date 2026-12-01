@@ -254,7 +254,7 @@ key a bound excludes), or both fix one field, as an invariant field or a
 readonly view, at types whose clauses meet in none, since the field's one
 location holds one value, of both types (`field_value`). A fact about a slot
 keeps the fact's labels the slot's type does not exclude
-(PROGRAM-TYPING.md, "Refinement by a fact"). -/
+(STATE-AND-REFINEMENT.md, "Refinement by a fact"). -/
 
 /-- The fields a record clause fixes: its invariant fields and its views,
 the length view aside. -/
@@ -435,7 +435,7 @@ theorem factFilter_hint [DecidableEq ι] {G : NormalGraph ι} (hint : ∀ b, G.o
 
 Where a membership test of the tags `ts` answered `false`, each tag's test
 answered `false` of the tested value, so the value is of no clause each of
-whose elements one of the tags answers `true` of (PROGRAM-TYPING.md, "A
+whose elements one of the tags answers `true` of (STATE-AND-REFINEMENT.md, "A
 membership test", member-split). -/
 
 /-- Each element of a clause, a tag set's literals or the clause itself,

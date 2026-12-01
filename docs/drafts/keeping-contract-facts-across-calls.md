@@ -6,7 +6,7 @@ Part of [checked bound annotations](checked-bound-annotations.md) (#115). Drafte
 
 [Type invariants](../ARITHMETIC.md#type-invariants) are boundary contracts:
 callers establish parameter facts; bodies establish result and retained-parameter facts.
-[Frame conditions](../PROGRAM-TYPING.md#frame-conditions), stated and checked by
+[Frame conditions](../FOOTPRINTS.md#frame-conditions), stated and checked by
 [footprints](../FOOTPRINTS.md), determine which facts are preserved between boundaries.
 [Type invariants and sealed handles](../ARITHMETIC.md#type-invariants)
 supply the same interpretation for records and their opaque handles.

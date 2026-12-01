@@ -1,6 +1,6 @@
 // A write at an index the program computes, behind the guard that checks it:
 // the mask makes it an index, the comparison bounds it by the length, so the
-// write lands on an element or appends (PROGRAM-TYPING.md, "Writes at a
+// write lands on an element or appends (EXPRESSION-TYPING.md, "Writes at a
 // checked index"). Census functions: pretext's index writes (#94).
 export function set(xs: number[], k: number, v: number): void {
   if ((k & 0x7fffffff) !== k || k > xs.length) throw new RangeError("index");

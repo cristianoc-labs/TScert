@@ -74,7 +74,7 @@ A parameter point and an entry binding both carry `name`, `type` and
 is a list, possibly empty, of `{array,index}`, each naming two value bindings
 of the entry: the index binding's value is an array index at most the length
 of the array binding's spine, which the entry's knowledge states and every
-edge into it checks ([writes at a checked index](PROGRAM-TYPING.md#writes-at-a-checked-index)).
+edge into it checks ([writes at a checked index](EXPRESSION-TYPING.md#writes-at-a-checked-index)).
 Entry `quantified` is a list, possibly empty, of `{name, path, stop, body}`:
 the array the fields `path` read from the value binding `name` give, the term
 `stop` (`{name, path, term}`) bounding its indices, and `body`, a list of
@@ -479,7 +479,7 @@ Direct calculus spine operations use an array-index singleton; their spine
 represents element locations. A source read `xs[k]` at a key typed as
 `number` is lowered to the host intrinsic `%ElementAt%`. It can read an
 element below the length, another numeric own property, or `undefined`,
-under the stated host assumptions. [Source array reads](PROGRAM-TYPING.md)
+under the stated host assumptions. [Source array reads](EXPRESSION-TYPING.md)
 defines that lowering; [the trust surface](DESIGN.md#trust-surface) states
 the numeric-property assumptions. Destructuring
 reads follow the modeled iterator contract. A pattern rest is a fresh array
@@ -522,7 +522,7 @@ Elaboration checks an assertion in one of two ways. If every plain record
 alternative's declared read result implies the asserted type, an ordinary
 property-read typing obligation checks it; the asserted type can be nonprimitive.
 Otherwise, a point observation requires a supported finite predicate from the
-[assertion grammar](POSITIVE-TYPES.md#state-assertion-grammar), justified by
+[assertion grammar](STATE-AND-REFINEMENT.md#state-assertion-grammar), justified by
 the graph checkpoint. A nonprimitive candidate supplies its supported nullish
 exclusions; each read must independently prove the requested result from the
 storage contract and those observations. Other nonprimitive assertions require
@@ -532,7 +532,7 @@ Entry assertions form the graph node's interface, and expression
 observations are checked at the evaluated result: their meaning is in
 [current-content assertions](SOURCE-MODEL.md#current-content-assertions), and
 the exact obligations in
-[source observation checkpoints](PROGRAM-TYPING.md#source-observation-checkpoints).
+[source observation checkpoints](STATE-AND-REFINEMENT.md#source-observation-checkpoints).
 A failed observation is a located proof obligation.
 
 ## Record alternative absorption

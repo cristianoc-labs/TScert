@@ -830,7 +830,7 @@ The `Object.assign` branch of `expr` in `tools/fragment-expressions.mts`
 requires a target, rejects spread arguments, and binds
 `const [target, ...sources] = node.arguments`. Its length test establishes
 that a target is present at run time. The array contract states no lower
-length bound ([index reads](PROGRAM-TYPING.md#reads-at-an-index-from-the-length)),
+length bound ([index reads](EXPRESSION-TYPING.md#reads-at-an-index-from-the-length)),
 so the destructured value's checked type includes `undefined`.
 
 - **Runtime check:** `target === undefined` calls `gate.fail` before
@@ -1058,7 +1058,7 @@ declared `bindings?: Map<Node, Map<string, Node>>`. A value of type `Gate`
 may lack an optional key, so the write may add a key to the object, which
 the gate's other holders see; the calculus types a key-adding write only as
 the copy of a local's own fresh object
-([key-adding writes](PROGRAM-TYPING.md#key-adding-writes)), so the write is
+([key-adding writes](EXPRESSION-TYPING.md#key-adding-writes)), so the write is
 refused on principle (`invalid-optional-write-alias`).
 
 - **Rewrite:** the field is always owned, `bindings: Map<Node, Map<string,
@@ -1083,7 +1083,7 @@ callback is unrestricted, `map` takes its signature with holes
 (`invalid-map-method-call-effect`, run under Node: a `Names` whose `local`
 pops the mapped array leaves a hole). The array mapped here is local and
 reaches no such method, which only separating storage an unknown call cannot
-reach would show ([deferred precision](FOOTPRINTS.md#deferred-extra-precision)).
+reach would show ([deferred precision](FOOTPRINTS.md#argument-path-spine-regions)).
 
 - **Rewrite:** each array is built by a `for...of` loop pushing onto a fresh
   `BindingAst[]`, calling the methods in the same order; `push` keeps the
@@ -1106,7 +1106,7 @@ statement of `{value: any, spine: grow}` on the gate's lowering code, which
 does not hold of a body calling them, although no reader keeps either stack
 and no other code reaches the site lists. Showing that a shrinking spine is
 unreachable from the caller is the
-[deferred precision](FOOTPRINTS.md#deferred-extra-precision). The rewrite
+[deferred precision](FOOTPRINTS.md#argument-path-spine-regions). The rewrite
 is an exception to the stance above, approved by the owner for the
 statements that need it (D5, 2026-10-23).
 
@@ -1481,13 +1481,13 @@ list.
 isList(atom.optional)`, and a function atom's parameters by
 `atom.params.map(…)` after `typeText(atom.this, state)`. `typeText` writes
 `state.printable`, so the call keeps no heap fact
-([a call that keeps the heap](PROGRAM-TYPING.md#a-call-that-keeps-the-heap)),
+([a call that keeps the heap](STATE-AND-REFINEMENT.md#a-call-that-keeps-the-heap)),
 and the second read of the field is at its contract, a JSON value that may
 be no array ("a read of map through a field holding an object beside null
 or undefined"; `invalid-guard-field-call`, run under Node, is a callback
 that writes the field). The atom is parsed data `state` does not reach,
 which only separating storage an unknown call cannot reach would show
-([deferred precision](FOOTPRINTS.md#deferred-extra-precision)).
+([deferred precision](FOOTPRINTS.md#argument-path-spine-regions)).
 
 - **Rewrite:** each tested field is read into a constant before the first
   call of `typeText`: `const requiredTypes = atom.required`, `optionalTypes`,
@@ -3007,7 +3007,7 @@ success alternative carries the identity record.
 - **Repair:** the result annotation retains the absent identity established
   by all three failure constructors. `current` keeps that fact when it
   builds the failure alternative of `CompilerImplementation`; the existing
-  [object-allocation checks](PROGRAM-TYPING.md#objects-and-records) check
+  [object-allocation checks](EXPRESSION-TYPING.md#objects-and-records) check
   each producer and the returned `Current` record.
 - **Scope:** `Identification` is private to the module. Its values come
   from `identify`, called by `current` for its captured identity and again
@@ -3029,7 +3029,7 @@ as a step of unknown effect: a command's main block (`if` at the top level,
 outside the fragment) in the first two, a `WeakSet` no reviewed entry
 admits in the third. After it, a module constant that is neither a
 function nor a primitive literal is read at its annotation, and without one
-is no value ([units](DESIGN.md#function-coverage-and-release-thresholds)).
+is no value ([units](CENSUS.md#function-coverage-and-release-thresholds)).
 The five had none ("unbound name contents", `opened`, `SUPPRESSION`,
 `REASON`, `answers`).
 
@@ -3422,7 +3422,7 @@ result holes ([an inferred map result with an unrestricted callback](#an-inferre
 `tools/files.mts#observedNoting` allocates its `Recording` without a
 `stage` key and executes `if (stage) recording.stage = true` before
 passing the record to `attemptOf`, `inheritLedger` or the active set.
-The existing [key-adding write rule](PROGRAM-TYPING.md#key-adding-writes)
+The existing [key-adding write rule](EXPRESSION-TYPING.md#key-adding-writes)
 checks the write on this fresh record against `stage?: true`.
 `observed` and the process-cache and resolution callers share this
 construction; `newLedger` constructs a record without a stage key.
@@ -3665,7 +3665,7 @@ saved local `s` holds a session through the writes to module state.
 non-stage, non-ledger recording as dependent on a named input. `Recording`
 requires `readsInput: boolean`; `observedNoting` and `newLedger` initialize
 it to `false`. The assignment `r.readsInput = true` uses the existing
-[write rule](PROGRAM-TYPING.md#key-adding-writes) for a field already
+[write rule](EXPRESSION-TYPING.md#key-adding-writes) for a field already
 present. `optional-write` shows the required field and an alias
 reading it after the write.
 
@@ -3873,8 +3873,8 @@ the following return copies the named part. The same traversal supplies
 `deepPartMap`, `directParts`, `forEachPart`, `fragmentTypes`, `moduleHolds`
 and `astHolds`.
 
-- **Route:** avoidance through the existing [branch refinements](PROGRAM-TYPING.md#refinement-under-an-observed-outcome)
-  and [object merge checks](PROGRAM-TYPING.md#allocation-from-parts).
+- **Route:** avoidance through the existing [branch refinements](STATE-AND-REFINEMENT.md#refinement-under-an-observed-outcome)
+  and [object merge checks](EXPRESSION-TYPING.md#allocation-from-parts).
 - **Avoided form and cost:** a conditional expression whose arms spread
   the tested object. Closure expression plans refine tested slots by tags;
   the optional field's observation needs the statement graph's read links
@@ -3889,7 +3889,7 @@ and `astHolds`.
   mutation or asynchronous effect, and keeps `m` as the method receiver.
 - **Scope:** `blocker-prep-optional-part-spread` uses the build-part union's
   named arm and optional `spread?: never`, with the mapper's stated `grow`
-  effect. The [merge proposal](PROGRAM-TYPING.md#allocation-from-parts) retains
+  effect. The [merge proposal](EXPRESSION-TYPING.md#allocation-from-parts) retains
   optional fields at the empty type: they state that the key is absent.
   Every proposed merge remains subject to the existing merge checker.
   The rewrite adds no external assumption.
@@ -4509,7 +4509,7 @@ an interface states under one name: it found the entry for the name with
 `find`, and replaced it with a copy holding one more member by
 `own[own.indexOf(existing)] = …`. The key is typed `number`, and a write at
 a key no contract names has no rule
-([arrays](PROGRAM-TYPING.md#arrays)): `indexOf`
+([arrays](EXPRESSION-TYPING.md#arrays)): `indexOf`
 gives -1 for an element it does not find, and a write at or past the
 length extends the array, leaving holes (`blocker-array-index-of-write`).
 Support would relate the index to the array's elements and length, for
@@ -4754,7 +4754,7 @@ r: gate.expr(…) }; acc = { … } }`, which the pass refused at the loop's
 entry. The `for...of` form verifies: the loop's head separates the iterator
 from the fields its type names, which each fresh record's allocation
 separates from the record's fields
-([No general frame rule](PROGRAM-TYPING.md#no-general-frame-rule);
+([No general frame rule](FOOTPRINTS.md#support-and-respect);
 `blocker-for-of-fresh-record`).
 
 - **Avoided form and cost:** the `reduce` form below, of the same cost.
@@ -5321,7 +5321,7 @@ An entry stating no refinement of the path's prefix, as in
 `tools/fragment-classes.mts#ownClass` after `cls !== gate.selfClass?.name`,
 states `unknown` for the witness; the edge covers it by the subtype of the
 tested type, the
-[tested-slot obligation](PROGRAM-TYPING.md#refinement-under-an-observed-outcome)'s
+[tested-slot obligation](STATE-AND-REFINEMENT.md#refinement-under-an-observed-outcome)'s
 Boolean case (`nested-witness-optional-receiver`).
 
 `blocker-prep-project-after-check` exercises the compiler project guard.

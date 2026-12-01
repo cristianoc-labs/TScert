@@ -1,4 +1,4 @@
-// A typed array's length from its construction (PROGRAM-TYPING.md,
+// A typed array's length from its construction (EXPRESSION-TYPING.md,
 // "Typed arrays"): `new Uint8Array(n)` at a safe integer `n ≥ 0` states
 // `view(result) = n` (its construct signature's postcondition), so a builder
 // allocating the view at `widths.length` returns a record whose invariant

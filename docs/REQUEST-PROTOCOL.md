@@ -34,7 +34,7 @@ verifier --lower-control-flow       <ast.json>
   are reconstructed under, the Fragment's `file`.
 - A file's **units** are the groups of its functions that reach each other
   by name, its initialization among them where its mentions place it
-  ([units](DESIGN.md#function-coverage-and-release-thresholds)). A group is
+  ([units](CENSUS.md#function-coverage-and-release-thresholds)). A group is
   named by its first member, `name@offset` for a function and `init` for the
   initialization. `<names>` names a selection's roots, comma-separated (a
   function's name, `:init` for the initialization); the command checks the
@@ -239,7 +239,7 @@ tests are not a proof of fidelity to external source text.
 | `start`   | The designated control-flow entry label.                                                                                                                                                                                                                                     |
 | `inputs`  | External argument types in slot order. The designated entry context must equal this contract; `[]` for closed invocation. The input contract is a premise of the safety theorem, never inferred from point claims.                                                        |
 | `codes`   | The graph code the program creates ([code requests](#code-requests)); `[]` when there is none.                                                                                                                                                                               |
-| `entrySeparation` | The separation the request assumes of its inputs beside their types, `{depth, facts}` as a knowledge's ([separation facts](PROGRAM-TYPING.md#separation-facts)), `{"depth": 0, "facts": []}` for none: a premise of the safety theorem, as `inputs` is; the entry's knowledge may state what follows from it. |
+| `entrySeparation` | The separation the request assumes of its inputs beside their types, `{depth, facts}` as a knowledge's ([separation facts](STATE-AND-REFINEMENT.md#separation-facts)), `{"depth": 0, "facts": []}` for none: a premise of the safety theorem, as `inputs` is; the entry's knowledge may state what follows from it. |
 | `promise` | `null`, or a guard's promise `[asserts, [slot, T]]`: the returns establish a type guard's `true` or `false` (`asserts` false) or an assertion function's `undefined` (true), each `true` or `undefined` with the input in entry slot `slot` a value of `T`; `result` is then the plain result. |
 
 A type is a list of type labels, interpreted as their union; the empty list
@@ -269,7 +269,7 @@ A row is one of:
 - a **parameter row** `{"param": i, "name": n, "kind": k}`, which names its
   own label $`i`$, in `n` the binder it stands for (the name has no
   meaning), and its mandatory kind `"value"`, `"arguments"` or `"packed"`
-  ([packed binders](PROGRAM-TYPING.md#packed-binders)), preserved by
+  ([packed binders](EXPRESSION-TYPING.md#packed-binders)), preserved by
   instantiation and binder renaming;
 - a **meet row** `{"meet": p, "clauses": [...], "also": [...]}`, the value
   parameter row $`p`$ within the clauses (`V & DepSafe`), and the value
@@ -594,7 +594,7 @@ result is pushed: `{"label": 3, "mapping": [0, 2]}` gives target slot zero
 source slot zero and target slot one source slot two; `null` means identity
 selection, and a missing `mapping` is refused. A `handler` is where a throw
 out of the node's expression goes, the thrown value pushed first as a bind
-pushes a value ([handlers](PROGRAM-TYPING.md#checked-control-flow-graphs)).
+pushes a value ([handlers](STATE-AND-REFINEMENT.md#checked-control-flow-graphs)).
 
 | Continuation                                             | JSON                                          |
 | -------------------------------------------------------- | --------------------------------------------- |
@@ -691,7 +691,7 @@ evidence is bounds checked.
 ### Rules
 
 A derivation node names the
-[typing rule](PROGRAM-TYPING.md#judgments-and-constructor-views) it applies:
+[typing rule](EXPRESSION-TYPING.md#judgments-and-constructor-views) it applies:
 `var`, `nul`, `undef`, `tru`, `fls`, `truLit`, `flsLit`, `numLit`, `num`,
 `strLit`, `str`, `bigintLit`, `bigint`, `funGraph`, `funGraphSelf`,
 `ctorScheme`, `ctorGraph`, `callableGraph`, `app`, `letE`, `alloc`, `read`, `readView`,
@@ -728,9 +728,9 @@ inductive's constructors and a rule added there extends the protocol;
   dictionary with no own-key bound, naming neither the prototype key nor
   the spine key; `merge`, an allocation from parts, whose two premises type
   the accumulator and the source, with subtype proofs `subs` for copied
-  fields ([allocation from parts](PROGRAM-TYPING.md#allocation-from-parts));
+  fields ([allocation from parts](EXPRESSION-TYPING.md#allocation-from-parts));
   `makeKey`, whose two premises type the key and the initializer
-  ([at a computed key](PROGRAM-TYPING.md#allocation-at-a-computed-key));
+  ([at a computed key](EXPRESSION-TYPING.md#allocation-at-a-computed-key));
   `read`, `write`; `readOptional` with `element` and `undef`; `readDict`
   with `keys`, `element` and `undef`; `indexDict` with `keys`, `keyKeys`,
   `element` and `undef`; `readView`, a field named among a record's or a
@@ -842,7 +842,7 @@ one arm per member, each member's view of `f` at `A` (a view of `length`
 only at a type shown to exclude some number, as `readView` requires) and
 each comparison accepted by the
 ordinary subtype checker
-([read summaries](PROGRAM-TYPING.md#read-summaries)). An entry states no
+([read summaries](EXPRESSION-TYPING.md#read-summaries)). An entry states no
 location, heap fact or cached value, and a summary field beside these is
 refused.
 
@@ -869,7 +869,7 @@ accepted certificate shape.
 
 `knowledge` and `output` each contain `cells`, `values`, `links`,
 `separation` and `elems`
-([checked expression postconditions](PROGRAM-TYPING.md#checked-expression-postconditions)).
+([checked expression postconditions](STATE-AND-REFINEMENT.md#checked-expression-postconditions)).
 
 - `cells` and `values` are lists of `{slot, contents, field}` facts: for a
   cell, about the named field of the object in the slot; for a value, about
@@ -891,7 +891,7 @@ accepted certificate shape.
   addressed by level, level `l` naming slot `depth - 1 - l`: the fields
   `fields` of the object at level `slot` (`null`: every own location of it)
   and the fields of each partner `[level, [field, …]]` are different
-  locations ([separation facts](PROGRAM-TYPING.md#separation-facts)), a
+  locations ([separation facts](STATE-AND-REFINEMENT.md#separation-facts)), a
   timeless fact established by allocation and the reason a write to one
   cell keeps facts about another. A separation stating no fact is
   `{"depth": 0, "facts": []}`.
@@ -907,7 +907,7 @@ predicates are checked on every incoming edge; a predicate the rules do not
 support still requires a proof that the storage contract implies the claim.
 
 The effect checker binds to the root expression sequent and runs on the
-[view](PROGRAM-TYPING.md#stored-knowledge-and-how-it-is-read) of the
+[view](STATE-AND-REFINEMENT.md#stored-knowledge-and-how-it-is-read) of the
 node's `knowledge`; the output it computes must establish `output`. Each
 outgoing edge reads `output` through its view and checks that its facts
 establish the destination's
@@ -1051,3 +1051,12 @@ It rests on the graph theorem `run_sound_single_pass`
 (`TolerantFramesSinglePassSound.lean`), which reuses graph safety,
 including cycles, heap changes and explicit slot maps. The pass is
 incomplete; a refusal is not a proof of untypability.
+
+## TypeScript wire decoders
+
+The TypeScript front end mirrors the Lean wire datatypes with strict JSON decoders checked by `tools/tsconfig.json`:
+
+- `tools/type-graph.mts` declares `Clause`, `Arrow`, `Row`, and `TypeGraph` against `PositiveNormalization.Clause` and `RequestJson.lean` (`decodeGraph` validates every constructor, field, and label reference).
+- `tools/calculus.mts` declares `Term`, `CallCode`, and `Tag` against `Semantics/Calculus/Calculus.lean` (`decodeTerm`, `decodeTag`, `showTerm`, `showTag`), keeping native slot indices beside source-map context tables.
+- `tools/control-flow.mts` declares `Target`, `Continuation`, and `ProgramNode` against `Programs/ControlFlow.lean` (`decodeNode`).
+- `tools/diagnostic.mts` and `tools/diagnostic-view.mts` decode and render failure records ([OBLIGATION-DIAGNOSTICS.md](OBLIGATION-DIAGNOSTICS.md#presentation)).

@@ -43,7 +43,7 @@ defines. The papers' sort $`\mathit{SafeInt}`$ is the arithmetic-rules work's
   `number` by every value check.
 - **The clause reader** (`tools/bound-annotations.mts`): a comparison
   requires each operand stated integral, by `safeInteger(...)`, to keep the
-  clause's JavaScript reading ([ARITHMETIC.md](../ARITHMETIC.md#the-clause-language)).
+  clause's JavaScript reading ([ARITHMETIC.md](../ANNOTATIONS.md#the-clause-language)).
 
 ## The problem
 

@@ -15,7 +15,7 @@ public import Verification.Semantics.Framing.SurvivalSeparation
 /-! # Writes at a checked index
 
 The index facts (`HeapKnowledge.IndexAtom`) and the write they admit
-(PROGRAM-TYPING.md, "Writes at a checked index"). A guard
+(EXPRESSION-TYPING.md, "Writes at a checked index"). A guard
 `(k & m) !== k || k > xs.length`, `m` a mask whose `ToInt32` is a natural
 below `2^31`, states them in four steps: the conjunction is an index
 (`index-mask`), strict equality with an index is one where it answers `true`
@@ -4426,7 +4426,7 @@ theorem writeAtoms_holds [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι
     · rw [List.getElem?_set_ne (Ne.symm hl), List.getElem?_append_left hlt]
     · intro c hc'; cases hc'
 
-/-! ## The length after a write at the length (PROGRAM-TYPING.md, "Writes at a checked index")
+/-! ## The length after a write at the length (EXPRESSION-TYPING.md, "Writes at a checked index")
 
 A write `x[k] = v` at `0 ≤ k ≤ |x|` leaves `|x| = max(|x|_before, k + 1)`
 with the index `k` present: a present cell keeps the spine, and a fresh

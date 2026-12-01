@@ -751,7 +751,7 @@ structure SearchBudget where
   rounds : Nat := 4096
   /-- Whether table growth and coverage read only the target clauses that can
   cover a source clause (`ClauseSelection.candidates`, R1–R5 of
-  docs/UNION-SHAPES.md); a comparison this refuses is redone without where
+  docs/POSITIVE-TYPES.md); a comparison this refuses is redone without where
   `rerun` holds. -/
   select : Bool := true
   /-- Whether a comparison selection does not establish is redone without it:

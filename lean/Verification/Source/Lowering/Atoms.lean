@@ -1052,7 +1052,7 @@ Mappings discard only the temporaries introduced by this expression. -/
     let K ← exprType fc key
     -- A key of type `number` into a homogeneous writable array is the key's
     -- slot: the write is certified where the knowledge bounds it
-    -- (`IndexWrites.boundedWriteCheck`, PROGRAM-TYPING.md, "Writes at a
+    -- (`IndexWrites.boundedWriteCheck`, EXPRESSION-TYPING.md, "Writes at a
     -- checked index"). Any other key names one index or is refused.
     let G := SourceTypes.graph (← table)
     let index ← if runtimeNumberKey G K && (IndexWrites.writableElement G B).isSome then pure (Tm.var 1)

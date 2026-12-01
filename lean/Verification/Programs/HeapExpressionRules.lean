@@ -399,7 +399,7 @@ stated for it is of finitely many primitive predicates. -/
   if fieldOperand (expand G Ref) fld then fieldSets G (fieldTys (expand G Ref) fld) else none
 
 /-- What the types of `Γ` state of the cells `wanted` names, by slot and
-field (`typed-cell`, PROGRAM-TYPING.md, "Facts a type states"): a read of the
+field (`typed-cell`, STATE-AND-REFINEMENT.md, "Facts a type states"): a read of the
 field gives a value of the type its location's contract admits. -/
 @[nospecialize] def typedCells (G : NormalGraph ι) (Γ : List (Ty ι)) (wanted : List (Nat × PropKey)) : Facts :=
   wanted.filterMap fun (s, fld) => do

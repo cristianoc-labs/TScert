@@ -4,7 +4,7 @@
 // bound. `??=` writes the binding's cell only where it holds `null` or
 // `undefined`, and `build` keeps the heap, so `getProfile` changes no
 // location holding an object, a number or a spine: it is within
-// `{value: init, spine: keep}` (PROGRAM-TYPING.md, "Frame conditions"). A
+// `{value: init, spine: keep}` (FOOTPRINTS.md, "Frame conditions"). A
 // call at that footprint keeps every fact over a path's objects, numbers and
 // lengths: `walk` reads `prepared.segmentFlags[i]!` below
 // `prepared.widths.length` after the call, and `stepped` reads at a cursor's

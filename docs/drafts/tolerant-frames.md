@@ -18,11 +18,11 @@ Each claim is labelled **proved** (with its Lean name on `main`),
   check `stable K S Φ` (proved: `stable_sound`, `frame_sound`,
   `Post.compose`, `transport_sound`; `Footprints.lean`,
   `FootprintStability.lean`, `FootprintRebase.lean`).
-- [Frame conditions](../PROGRAM-TYPING.md#frame-conditions) owns the
+- [Frame conditions](../FOOTPRINTS.md#frame-conditions) owns the
   preservation of index facts, term by term, from a class-level change
   $`\chi`$ and local evidence (`fact-kept`, `fact-grown`, `stable-first`,
   `view-stable`; proved: `keptIndicesWith_holds`).
-- [Separation facts](../PROGRAM-TYPING.md#separation-facts),
+- [Separation facts](../STATE-AND-REFINEMENT.md#separation-facts),
   [spine separation](../ARITHMETIC.md#spine-separation) and
   [element regions](../FOOTPRINTS.md#element-regions) own the forms of
   disjointness knowledge.

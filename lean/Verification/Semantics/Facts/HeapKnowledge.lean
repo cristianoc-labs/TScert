@@ -9056,7 +9056,7 @@ theorem typeSets_mem {G : NormalGraph ι} {Γ : List (Ty ι)} {ρ n W} (he : Env
 
 /-- What every live read link states of its cell where its value's slot has
 a type denoting finitely many primitive predicates (`link-fact`,
-PROGRAM-TYPING.md, "A call that keeps the heap"): reading the field gives that
+STATE-AND-REFINEMENT.md, "A call that keeps the heap"): reading the field gives that
 value, so it meets one of them. -/
 def typedLinkFacts (G : NormalGraph ι) (Γ : List (Ty ι)) (k : Knowledge) : Facts :=
   let sets := typeSets G Γ

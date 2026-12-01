@@ -1,17 +1,17 @@
 # Draft: separation facts for heap knowledge
 
 The design of separation facts. The rules are stated formally in
-[separation facts](../PROGRAM-TYPING.md#separation-facts), their JSON
+[separation facts](../STATE-AND-REFINEMENT.md#separation-facts), their JSON
 spelling in [heap facts](../REQUEST-PROTOCOL.md#heap-facts). Claims are
 labelled **proved** (with the Lean name) or **cited** (with the document
 and its scope).
 
 ## The existing mechanism this extends
 
-The [heap state assertions](../PROGRAM-TYPING.md#heap-state-and-assertions)
+The [heap state assertions](../STATE-AND-REFINEMENT.md#heap-state-and-assertions)
 checked on every incoming edge, whose knowledge holds cell facts, value
 facts and read and alias links
-([stored knowledge](../PROGRAM-TYPING.md#stored-knowledge-and-how-it-is-read);
+([stored knowledge](../STATE-AND-REFINEMENT.md#stored-knowledge-and-how-it-is-read);
 cited). A separation fact is one more kind of entry of that knowledge,
 spelled as the other entries are ([heap facts](../REQUEST-PROTOCOL.md#heap-facts)), and read by a write as the other facts
 are.

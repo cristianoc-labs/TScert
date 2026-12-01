@@ -475,7 +475,7 @@ singleton; NaN, which no equality test finds, is not one. -/
 /-- Whether a key's claim is numbers alone: every clause of the number kind
 (`Clause.primKind`) — a key whose every value is a number, however spelled —
 whose write into a homogeneous writable array is certified where the
-knowledge bounds it (PROGRAM-TYPING.md, "Writes at a checked index"). -/
+knowledge bounds it (EXPRESSION-TYPING.md, "Writes at a checked index"). -/
 def runtimeNumberKey (G : PositiveGraphs.NormalGraph ι) (K : Ty ι) : Bool :=
   let cs := PositiveNormalization.splitSets (PositiveRules.expand G K)
   !cs.isEmpty && cs.all fun c => c.primKind == some .num
@@ -513,7 +513,7 @@ spine a write at a `number` key may write (`IndexWrites.writableElement`). -/
     if string && decide (Answers G K .isNum true) then return .element else
     -- A write at a `number` key into a homogeneous writable array: the write
     -- is certified where the knowledge bounds the key
-    -- (PROGRAM-TYPING.md, "Writes at a checked index").
+    -- (EXPRESSION-TYPING.md, "Writes at a checked index").
     if writable && runtimeNumberKey G K then return .element else do
       let _ ← locatedIndex key.span K
       pure .element

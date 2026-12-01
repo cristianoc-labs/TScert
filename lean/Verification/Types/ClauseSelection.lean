@@ -5,7 +5,7 @@ public import Verification.Types.PositiveRules
 @[expose] public section
 
 /-! Selection of the target clauses that can cover a source clause
-(docs/UNION-SHAPES.md, rules R1–R5). A target clause the selection excludes
+(docs/POSITIVE-TYPES.md, rules R1–R5). A target clause the selection excludes
 covers the source under no sound table: by its outer shape (R1), its
 primitive cell (R2), a literal discriminant (R3), a key it requires that the
 source lacks (R4), or the bound a dictionary needs of a record (R5). The

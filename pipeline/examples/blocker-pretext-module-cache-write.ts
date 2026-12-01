@@ -3,7 +3,7 @@
 // A module-level cache, a `Partial<Record<…>>`, filled at a key known only
 // at run time, the write's value returned: every mention of the cache is an
 // access, so the module owns its object, and the key-adding write is the copy
-// written to the cache's cell after the right side (PROGRAM-TYPING.md,
+// written to the cache's cell after the right side (EXPRESSION-TYPING.md,
 // "Key-adding writes").
 type Table = "a" | "b";
 const cache: Partial<Record<Table, number[]>> = {};

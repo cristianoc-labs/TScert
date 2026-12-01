@@ -11,7 +11,7 @@ published record's own mutation, and of records stored in other structures.
 precondition of each parameter whose type names its record and a
 postcondition of each result, and of each parameter its function does not
 reassign, kept between boundaries by
-[frame conditions](../PROGRAM-TYPING.md#frame-conditions) and
+[frame conditions](../FOOTPRINTS.md#frame-conditions) and
 [footprints](../FOOTPRINTS.md); a sealed handle states it over its
 representation's fields. A value given the record's type by a cast, a
 spread, a native or a read of another structure's field carries no fact.
