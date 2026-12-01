@@ -1760,6 +1760,7 @@ type PartitionedFile = {
   initNodes: Statement[];
   ambientNames: Identifier[];
   exportedNames: Set<string>;
+  isModule: boolean;
 };
 
 type BindingValueScans = {
@@ -2279,15 +2280,17 @@ function partitionFileStatements(source: SourceFile, checker: Checker, gate: Gat
     node.forEachChild(findLocalClasses);
   };
   if (!carriesContext) scanFile(source, ctx, findLocalClasses);
-  gate.strict = prologue.strict || importNodes.length > 0 || reexportNodes.length > 0 ||
+  const isModule = importNodes.length > 0 || reexportNodes.length > 0 || exportedNames.size > 0 ||
     interfaceNodes.some(node => node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) ||
     source.statements.some(st =>
       (ts.isExportAssignment(st) && !st.isExportEquals) ||
-      ((ts.isFunctionDeclaration(st) || ts.isVariableStatement(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) &&
+      ((ts.isFunctionDeclaration(st) || ts.isVariableStatement(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st) ||
+        ts.isTypeAliasDeclaration(st)) &&
         st.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)));
+  gate.strict = prologue.strict || isModule;
   return {
     aliasNodes, interfaceNodes, classNodes, fnNodes, fnConstNodes,
-    importNodes, reexportNodes, enumNodes, initNodes, ambientNames, exportedNames,
+    importNodes, reexportNodes, enumNodes, initNodes, ambientNames, exportedNames, isModule,
   };
 }
 
@@ -3041,7 +3044,7 @@ function collectAndRegisterDeclarations(source: SourceFile, project: Project, ga
     family: { given?: (marker: string) => readonly TagValue[] | undefined;
       selected?: (selection: ReadonlyMap<string, readonly TagValue[]>) => void }): Ast["declarations"] {
   let declarations: Ast["declarations"] = { roots: [], definitions: [], values: [], symbols: [], applications: [] };
-  const builtinsAt: Node | undefined = bv.firstArray ?? (location !== null || partitioned.importNodes.length ? source : undefined);
+  const builtinsAt: Node | undefined = bv.firstArray ?? (location !== null || partitioned.isModule ? source : undefined);
   const first = firstDeclarationRoot(partitioned, bv, ops, ct, builtinsAt);
   if (first !== undefined) {
     for (const node of partitioned.importNodes) {
