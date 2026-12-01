@@ -385,22 +385,47 @@ def unitOutputAccepted (bytes : String) : Bool :=
 
 private def stripFunctionContract (fn : Json) : Json :=
   match fn with
-  | .obj kvs =>
-    let filtered := kvs.toList.filter fun (k, _) => k != "stated" && k != "ensures" && k != "guard"
-    Json.mkObj filtered
+  | .obj _ =>
+    fn.setObjVal! "stated" Json.null
+      |>.setObjVal! "guard" Json.null
+      |>.setObjVal! "ensures" (.arr #[])
   | other => other
 
-/-- The AST consumed by `checkUnit`: `modules` cleared, and any non-member
-function stub explicitly marked `.ordinary` in `u.callees` stripped of stated
-effects, postconditions, and guards so a caller sees strictly the ordinary
-signature. -/
+private def guardMatchesPromise (g : Json) (p : CallEffects.TypePromise) : Bool :=
+  match g.getObjValAs? Nat "param", g.getObjValAs? Bool "asserts" with
+  | .ok param, .ok asserts =>
+    let gp : CallEffects.TypePromise := if asserts then .asserts param else .guards param
+    gp == p
+  | _, _ => false
+
+/-- Rewrite a non-member function stub so its contract is controlled strictly
+by `CalleeAssumption` (never by arbitrary unverified stub JSON). Any stub not
+explicitly marked `.stated` or `.certified` in `u.callees` is stripped to the
+ordinary contract (`stated := null`, `guard := null`, `ensures := []`). -/
+private def applyCalleeAssumptionToStub (fn : Json) : Option CalleeAssumption → Json
+  | none | some .ordinary => stripFunctionContract fn
+  | some (.stated eff post promise _) | some (.certified eff post promise _ _) =>
+    match fn with
+    | .obj _ =>
+      let s := eff.1
+      let statedJson : Json :=
+        if s.regions.isEmpty && s.closed == .top && !s.fresh then Json.null
+        else toJson ({ s with retAlias := if s.regions.isEmpty then none else s.retAlias } : EffectJson.StatedEffect).exits
+      let guardJson : Json := match promise with
+        | none => Json.null
+        | some p =>
+          let existing := fn.getObjValD "guard"
+          if guardMatchesPromise existing p then existing else Json.null
+      fn.setObjVal! "stated" statedJson
+        |>.setObjVal! "guard" guardJson
+        |>.setObjVal! "ensures" (toJson post)
+    | other => other
+
+/-- The AST consumed by `checkUnit`: `modules` cleared, and every non-member
+function stub rewritten strictly according to `u.callees` (unlisted or
+`.ordinary` stubs stripped to ordinary contracts). -/
 def unitAst (u : UnitInput) : Json := Id.run do
   let ast := u.ast.setObjVal! "modules" (.arr #[])
-  let ordinaryNames : Std.HashSet String := u.callees.foldl (init := {}) fun s (n, a) =>
-    match a with
-    | .ordinary => s.insert n
-    | _ => s
-  if ordinaryNames.isEmpty then return ast
   let memberFnNames : Std.HashSet String := u.members.foldl (init := {}) fun s r =>
     match r with
     | .declaration n _ => s.insert n
@@ -408,7 +433,8 @@ def unitAst (u : UnitInput) : Json := Id.run do
   let fns := (ast.getObjValAs? (Array Json) "functions").toOption.getD #[]
   let fns' := fns.map fun fn =>
     let name := (fn.getObjValAs? String "name").toOption.getD ""
-    if ordinaryNames.contains name && !memberFnNames.contains name then stripFunctionContract fn else fn
+    if memberFnNames.contains name then fn
+    else applyCalleeAssumptionToStub fn (u.callees.lookup name)
   return ast.setObjVal! "functions" (.arr fns')
 
 /-- Build the unit's lowered `Front`, installing any incoming `BindingInterface`
@@ -450,45 +476,25 @@ theorem unitPlan_overStore {u : UnitInput} {imports : GroupImports} {est : Estab
   cases h2
   exact PassUnit.refuseCalleeRows_overStore (PassUnit.groupImportsPlan_overStore h1)
 
-/-- The exact soundness premise established when `checkUnit` accepts `u`:
-the unit was planned by `unitPlan`, its leader is selected, and `passGroupMode8`
-accepted its group over `preparedMode8`. -/
-@[expose] def UnitPremise (u : UnitInput) : Prop :=
-  ∃ (imports : GroupImports) (est : Established) (tables : List (String × RowTable))
-    (sameFileChecks : List (String × String × RowTable)) (names : Option (List String))
-    (front : PlanningFront u.force) (updated : Option (PlanningFront u.force))
-    (known : List (String × Option StandIn)) (f₀ : FilePlans) (i : Nat) (deps : List String),
-    unitPlan u imports est tables sameFileChecks names front known = .ok (f₀, updated) ∧
-    i ∈ (PassUnit.preparedMode8 u.force {} true f₀).fr.selected names ∧
-    (let f := PassUnit.preparedMode8 u.force {} true f₀
-     (f.passGroupMode8 true u.force (f.givenAt {}) u.fuel (f.fr.group i)
-       (counting := u.counting) (located := true)).2.1) = .ok deps
-
-private abbrev UnitAcceptance (u : UnitInput) := { ok : Bool // ok = true → UnitPremise u }
-
-private def noUnitAcceptance (u : UnitInput) : UnitAcceptance u :=
-  ⟨false, fun h => by contradiction⟩
-
-private def success {ε α : Type} (x : Except ε α) : Except ε { a // x = .ok a } :=
-  match x with
-  | .ok a => .ok ⟨a, rfl⟩
-  | .error e => .error e
-
-private def encodeUnitFailure (failure : PassDiagnostic) : String :=
-  (toJson (StoredFailure.ofFailure failure)).compress
-
 private def standInOfEffect (name : String) (eff : QualifiedEffect) : Option StandIn :=
   if eff.1.regions.isEmpty then
     some (StandIn.ofFormat name eff.1.closed eff.1.onThrow eff.2 eff.1.retAlias)
   else none
 
+/-- Partitioned callee inputs computed from `u.callees` and `fr`. -/
+structure UnitImportData where
+  imports : GroupImports
+  est : Established
+  tables : List (String × RowTable)
+  sameFileChecks : List (String × String × RowTable)
+  known : List (String × Option StandIn)
+  statedNames : List String
+
 /-- Partition `u.callees` into cross-file `GroupImports` + `Established` +
 `RowTable`s, same-file certified `RowTable` checks, same-file `known` stand-ins,
 and the list of `Stated` callee local names requiring caller-side `assumed`
 row tables. -/
-private def unitImports (u : UnitInput) (fr : Front) (memberIndices : List Nat) :
-    GroupImports × Established × List (String × RowTable) × List (String × String × RowTable) ×
-      List (String × Option StandIn) × List String := Id.run do
+def unitImports (u : UnitInput) (fr : Front) (memberIndices : List Nat) : UnitImportData := Id.run do
   let importedNames : Std.HashSet String := fr.imported.foldl (fun s (n, _, _) => s.insert n) {}
   let memberNames : Std.HashSet String := memberIndices.foldl (init := {}) fun s j =>
     match fr.units[j]? with
@@ -535,7 +541,56 @@ private def unitImports (u : UnitInput) (fr : Front) (memberIndices : List Nat) 
   for (fn, _, initClaims) in fr.units do
     if initClaims.isNone && !memberNames.contains fn.name && !known.any (·.1 == fn.name) then
       known := known ++ [(fn.name, none)]
-  return (⟨reads, qualified, depends, u.unbound⟩, est, tables, sameFileChecks, known, statedNames.eraseDups)
+  return {
+    imports := ⟨reads, qualified, depends, u.unbound⟩,
+    est, tables, sameFileChecks, known, statedNames := statedNames.eraseDups
+  }
+
+/-- The exact soundness premise established when `checkUnit` accepts `u`:
+`u.mode = 8`, `unitFront u` lowers to `(claims, raw)`, `u.members` maps via
+`UnitNames.ofFront` to leader `i` and `membersIdx`, `unitImports u fr membersIdx`
+supplies the unit's callee assumptions and row-table checks, `unitPlan` succeeds
+with `(f₀, updated)`, `i` is selected, and `passGroupMode8` accepts `f.fr.group i`. -/
+@[expose] def UnitPremise (u : UnitInput) : Prop :=
+  ∃ (claims : Json) (raw : Front) (leader : UnitRef) (i : Nat) (membersIdx : List Nat)
+    (updated : Option (PlanningFront u.force)) (f₀ : FilePlans) (deps : List String),
+    u.mode = 8 ∧
+    unitFront u = .ok (claims, raw) ∧
+    u.members.head? = some leader ∧
+    let hasInit := u.members.contains .initialization
+    let owned := (u.ownedCells ++ (u.bindings.filter (·.2.ownedCell)).map (·.1)).eraseDups
+    let initOrd := if hasInit then u.initOrder <|> raw.initOrder else u.initOrder
+    let fr₀ := { raw with moduleOwned := owned, initOrder := initOrd }
+    let refs := (UnitNames.ofFront fr₀).references
+    (refs.finIdxOf? leader).map Fin.val = some i ∧
+    u.members.mapM (fun id => match (Std.HashMap.ofList refs.toList.zipIdx).get? id with
+      | some j => Except.ok j | none => .error s!"missing unit member {repr id}") = .ok membersIdx ∧
+    let fr := { fr₀ with groupTable := membersIdx.foldl (fun gs j => gs.setIfInBounds j membersIdx) fr₀.groupTable }
+    let imp := unitImports u fr membersIdx
+    let order := (PassProposals.calleesFirst fr membersIdx).filter (!fr.isInitialization ·)
+    let front : PlanningFront u.force := {
+      claims, raw := fr, qualified := imp.imports.qualified,
+      proposalInputs := some ⟨order, [], imp.known, false⟩
+    }
+    let names := some [memberName (fr.unitId i)]
+    unitPlan u imp.imports imp.est imp.tables imp.sameFileChecks names front imp.known = .ok (f₀, updated) ∧
+    i ∈ (PassUnit.preparedMode8 u.force {} true f₀).fr.selected names ∧
+    (let f := PassUnit.preparedMode8 u.force {} true f₀
+     (f.passGroupMode8 true u.force (f.givenAt {}) u.fuel (f.fr.group i)
+       (counting := u.counting) (located := true)).2.1) = .ok deps
+
+private abbrev UnitAcceptance (u : UnitInput) := { ok : Bool // ok = true → UnitPremise u }
+
+private def noUnitAcceptance (u : UnitInput) : UnitAcceptance u :=
+  ⟨false, fun h => by contradiction⟩
+
+private def success {ε α : Type} (x : Except ε α) : Except ε { a // x = .ok a } :=
+  match x with
+  | .ok a => .ok ⟨a, rfl⟩
+  | .error e => .error e
+
+private def encodeUnitFailure (failure : PassDiagnostic) : String :=
+  (toJson (StoredFailure.ofFailure failure)).compress
 
 /-- The ordinary fallback `UnitInterface` emitted whenever a unit is refused. -/
 private def ordinaryFallbackInterface (members : List UnitRef) : UnitInterface :=
@@ -547,9 +602,11 @@ private def ordinaryFallbackInterface (members : List UnitRef) : UnitInterface :
 private def guardPromise (g : Fragment.Guard) : CallEffects.TypePromise :=
   if g.asserts then .asserts g.param else .guards g.param
 
-/-- Build the canonical `UnitInterface` for an accepted SCC unit `f` at leader `i`. -/
+/-- Build the canonical `UnitInterface` for an accepted SCC unit `f` at leader `i`.
+Uses SCC-scoped `laidOutIn` so non-member same-file callees are treated as
+outside slots (discharged by `EdgeRowCheck`) rather than internal linked members. -/
 private def publishUnitInterface (f : FilePlans) (i : Nat) : UnitInterface := Id.run do
-  let (laid, _) := f.laidOut
+  let (laid, _) := f.laidOutIn (some (f.fr.group i))
   let captured := fun (j : Nat) => match f.plans[j]? with
     | some (.ok (.graph _ _ r)) =>
       let names := f.fr.captureNames j
@@ -577,16 +634,19 @@ private def publishUnitInterface (f : FilePlans) (i : Nat) : UnitInterface := Id
             | _, _ => none
           match tps.isEmpty && laid.contains fn.name, ifaceOpt with
           | true, some I =>
-            let (rows, ifs, pos) := encodeRowTableWithMap f.F.store [(fn.name, I)]
-            match decodeRowTable rows ifs with
-            | .ok t =>
-              let ok := (checkModuleTable f.F.store t pos && checkModuleEntry t pos fn.name I) ||
-                moduleRowsAgree f.F.store t fn.name I
-              if ok then
-                ({ name := fn.name, certified := true, effect := eff, ensures := fn.ensures,
-                   guard := fn.guard.map guardPromise, rowTable := t, unit := unitWire } : FunctionInterface)
-              else FunctionInterface.ordinary fn.name unitWire
-            | .error _ => FunctionInterface.ordinary fn.name unitWire
+            match encodeBoundedRowTableWithMap f.F.store [(fn.name, I)] with
+            | some (rows, ifs, pos) =>
+              match decodeRowTable rows ifs with
+              | .ok t =>
+                -- `t` holds only this function's reachable region under the bijection `pos`,
+                -- so if `checkModuleTable` rejects, `moduleRowsAgree` cannot succeed.
+                let ok := checkModuleTable f.F.store t pos && checkModuleEntry t pos fn.name I
+                if ok then
+                  ({ name := fn.name, certified := true, effect := eff, ensures := fn.ensures,
+                     guard := fn.guard.map guardPromise, rowTable := t, unit := unitWire } : FunctionInterface)
+                else FunctionInterface.ordinary fn.name unitWire
+              | .error _ => FunctionInterface.ordinary fn.name unitWire
+            | none => FunctionInterface.ordinary fn.name unitWire
           | _, _ => FunctionInterface.ordinary fn.name unitWire
         | none => FunctionInterface.ordinary fn.name unitWire
       out := out ++ [(fn.name, .function published)]
@@ -617,10 +677,10 @@ private def buildAssumedTables (f : FilePlans) (i : Nat) (statedNames : List Str
     match matching with
     | [] => continue
     | A :: rest =>
-      let (rows, ifs, pos) := encodeRowTableWithMap f.F.store [(localName, A)]
+      let some (rows, ifs, pos) := encodeBoundedRowTableWithMap f.F.store [(localName, A)]
+        | throw s!"assumed callee '{localName}': caller interface rows exceed bounded finite table"
       let t ← decodeRowTable rows ifs
-      let ok0 := (checkModuleTable f.F.store t pos && checkModuleEntry t pos localName A) ||
-        moduleRowsAgree f.F.store t localName A
+      let ok0 := checkModuleTable f.F.store t pos && checkModuleEntry t pos localName A
       let okRest := rest.all fun A' => moduleRowsAgree f.F.store t localName A'
       unless ok0 && okRest do
         throw s!"assumed callee '{localName}': caller interface rows refused by the store-map check"
@@ -632,72 +692,75 @@ private def computeUnit (u : UnitInput) : UnitOutput × UnitAcceptance u :=
   let leader := u.members.headD .initialization
   let fallback := ordinaryFallbackInterface u.members
   let run : Except String (UnitOutput × UnitAcceptance u) := do
-    unless u.mode == 8 do throw "unit mode must be 8"
-    let (claims, raw) ← unitFront u
-    let hasInit := u.members.contains .initialization
-    let owned := (u.ownedCells ++ (u.bindings.filter (·.2.ownedCell)).map (·.1)).eraseDups
-    let initOrd := if hasInit then u.initOrder <|> raw.initOrder else u.initOrder
-    let fr := { raw with moduleOwned := owned, initOrder := initOrd }
-    let refs := (UnitNames.ofFront fr).references
-    let some ⟨leaderRef, _⟩ := u.members.head?.attach | throw "empty unit member list"
-    let some ⟨idx, _⟩ := (refs.finIdxOf? leaderRef).attach | throw "missing unit leader"
-    let i := idx.val
-    let indices := Std.HashMap.ofList refs.toList.zipIdx
-    let indexOf := fun (id : UnitRef) => match indices.get? id with
-      | some j => Except.ok j
-      | none => .error s!"missing unit member {repr id}"
-    let membersIdx ← u.members.mapM indexOf
-    unless (fr.group i).mergeSort (· ≤ ·) == membersIdx.mergeSort (· ≤ ·) do
-      throw "unit input changes group membership"
-    let groups := membersIdx.foldl (fun gs j => gs.setIfInBounds j membersIdx) fr.groupTable
-    let fr := { fr with groupTable := groups }
-    let (imports, est, tables, sameFileChecks, known, statedNames) := unitImports u fr membersIdx
-    let order := (PassProposals.calleesFirst fr membersIdx).filter (!fr.isInitialization ·)
-    let front : PlanningFront u.force := {
-      claims, raw := fr, qualified := imports.qualified,
-      proposalInputs := some ⟨order, [], known, false⟩
-    }
-    let names := some [memberName (fr.unitId i)]
-    let ⟨(f₀, updated), hp⟩ ← success (unitPlan u imports est tables sameFileChecks names front known)
-    let f := PassUnit.preparedMode8 u.force {} true f₀
-    let contracts := f.contractReads (f.fr.group i)
-    if hsel : i ∈ f.fr.selected names then
-      let printed := (f.passGroupMode8 true u.force (f.givenAt {}) u.fuel (f.fr.group i)
-        (counting := u.counting) (located := true) (print := encodeUnitFailure)).2.1
-      match hprint : printed with
-      | .ok deps =>
-        let assumed ← buildAssumedTables f i statedNames
-        let iface := publishUnitInterface f i
-        have hacc : (f.passGroupMode8 true u.force (f.givenAt {}) u.fuel (f.fr.group i)
-            (counting := u.counting) (located := true)).2.1 = .ok deps := by
-          have same := f.passGroupMode8_print u.force (f.givenAt {}) u.fuel (f.fr.group i)
-            none u.counting encodeUnitFailure
-          change printed.toOption = _ at same
-          rw [hprint] at same
-          cases hreal : (f.passGroupMode8 true u.force (f.givenAt {}) u.fuel (f.fr.group i)
-              (counting := u.counting) (located := true)).2.1 with
-          | error _ => simp [hreal, Except.toOption] at same
-          | ok ds =>
-            simp only [hreal, Except.toOption, Option.some.injEq] at same
-            rw [same]
-        let permit : UnitAcceptance u := ⟨true, fun _ =>
-          ⟨imports, est, tables, sameFileChecks, names, front, updated, known, f₀, i, deps, hp, hsel, hacc⟩⟩
-        let uNames := UnitNames.ofFront f.fr
-        let mut extDeps : List String := []
-        let mut locDeps : List UnitRef := []
-        for d in deps do
-          match uNames.fromWire.get? d with
-          | some ref => locDeps := locDeps ++ [ref]
-          | none => extDeps := extDeps ++ [d]
-        return (⟨.accepted leader u.members extDeps.eraseDups locDeps.eraseDups contracts, iface, assumed⟩, permit)
-      | .error rawFail =>
-        let failure : StoredFailure := match Json.parse rawFail >>= fromJson? with
-          | .ok sf => sf
-          | .error _ => .text rawFail
-        let elaboration := f.elaborationRefusal (some [memberName (f.fr.unitId i)])
-        return (⟨.refused leader u.members failure elaboration contracts, fallback, []⟩, noUnitAcceptance u)
+    if hmode : u.mode = 8 then
+      let ⟨(claims, raw), hfront⟩ ← success (unitFront u)
+      let hasInit := u.members.contains .initialization
+      let owned := (u.ownedCells ++ (u.bindings.filter (·.2.ownedCell)).map (·.1)).eraseDups
+      let initOrd := if hasInit then u.initOrder <|> raw.initOrder else u.initOrder
+      let fr₀ := { raw with moduleOwned := owned, initOrder := initOrd }
+      let refs := (UnitNames.ofFront fr₀).references
+      let some ⟨leaderRef, hleader⟩ := u.members.head?.attach | throw "empty unit member list"
+      let some ⟨idx, hidx⟩ := (refs.finIdxOf? leaderRef).attach | throw "missing unit leader"
+      let i := idx.val
+      let indices := Std.HashMap.ofList refs.toList.zipIdx
+      let indexOf := fun (id : UnitRef) => match indices.get? id with
+        | some j => Except.ok j
+        | none => .error s!"missing unit member {repr id}"
+      let ⟨membersIdx, hmembers⟩ ← success (u.members.mapM indexOf)
+      unless (fr₀.group i).mergeSort (· ≤ ·) == membersIdx.mergeSort (· ≤ ·) do
+        throw "unit input changes group membership"
+      let groups := membersIdx.foldl (fun gs j => gs.setIfInBounds j membersIdx) fr₀.groupTable
+      let fr := { fr₀ with groupTable := groups }
+      let imp := unitImports u fr membersIdx
+      let order := (PassProposals.calleesFirst fr membersIdx).filter (!fr.isInitialization ·)
+      let front : PlanningFront u.force := {
+        claims, raw := fr, qualified := imp.imports.qualified,
+        proposalInputs := some ⟨order, [], imp.known, false⟩
+      }
+      let names := some [memberName (fr.unitId i)]
+      let ⟨(f₀, updated), hp⟩ ← success (unitPlan u imp.imports imp.est imp.tables imp.sameFileChecks names front imp.known)
+      let f := PassUnit.preparedMode8 u.force {} true f₀
+      let contracts := f.contractReads (f.fr.group i)
+      if hsel : i ∈ f.fr.selected names then
+        let printed := (f.passGroupMode8 true u.force (f.givenAt {}) u.fuel (f.fr.group i)
+          (counting := u.counting) (located := true) (print := encodeUnitFailure)).2.1
+        match hprint : printed with
+        | .ok deps =>
+          let assumed ← buildAssumedTables f i imp.statedNames
+          let iface := publishUnitInterface f i
+          have hacc : (f.passGroupMode8 true u.force (f.givenAt {}) u.fuel (f.fr.group i)
+              (counting := u.counting) (located := true)).2.1 = .ok deps := by
+            have same := f.passGroupMode8_print u.force (f.givenAt {}) u.fuel (f.fr.group i)
+              none u.counting encodeUnitFailure
+            change printed.toOption = _ at same
+            rw [hprint] at same
+            cases hreal : (f.passGroupMode8 true u.force (f.givenAt {}) u.fuel (f.fr.group i)
+                (counting := u.counting) (located := true)).2.1 with
+            | error _ => simp [hreal, Except.toOption] at same
+            | ok ds =>
+              simp only [hreal, Except.toOption, Option.some.injEq] at same
+              rw [same]
+          let permit : UnitAcceptance u := ⟨true, fun _ =>
+            ⟨claims, raw, leaderRef, i, membersIdx, updated, f₀, deps,
+              hmode, hfront, hleader, congrArg (Option.map Fin.val) hidx, hmembers, hp, hsel, hacc⟩⟩
+          let uNames := UnitNames.ofFront f.fr
+          let mut extDeps : List String := []
+          let mut locDeps : List UnitRef := []
+          for d in deps do
+            match uNames.fromWire.get? d with
+            | some ref => locDeps := locDeps ++ [ref]
+            | none => extDeps := extDeps ++ [d]
+          return (⟨.accepted leader u.members extDeps.eraseDups locDeps.eraseDups contracts, iface, assumed⟩, permit)
+        | .error rawFail =>
+          let failure : StoredFailure := match Json.parse rawFail >>= fromJson? with
+            | .ok sf => sf
+            | .error _ => .text rawFail
+          let elaboration := f.elaborationRefusal (some [memberName (f.fr.unitId i)])
+          return (⟨.refused leader u.members failure elaboration contracts, fallback, []⟩, noUnitAcceptance u)
+      else
+        throw "unit leader is not selected"
     else
-      throw "unit leader is not selected"
+      throw "unit mode must be 8"
   match run with
   | .ok res => res
   | .error reason =>
@@ -739,12 +802,20 @@ theorem replayedUnitAccepted_premise {u v : UnitInput} (h : u.wire = v.wire)
 
 /-! ## Module inspection and per-SCC unit projection (for Stage 2 `UnitScheduler`) -/
 
-private partial def hasCallableType : Json → Bool
-  | .arr xs => xs.any hasCallableType
-  | .obj kvs =>
-    let j := Json.obj kvs
-    j.getObjValD "a" == .str "function" || j.getObjValD "k" == .str "scheme" ||
-      kvs.toList.any fun (_, v) => hasCallableType v
+/-- Conservative check that a Fragment return type AST cannot expand to a
+callable (excludes `ref` aliases, functions, schemes, objects, intersections,
+type parameters, and `unknown`). -/
+private partial def isNonCallableReturn (j : Json) : Bool :=
+  match j.getObjValAs? String "k" with
+  | .ok "atom" =>
+    match j.getObjValAs? String "name" with
+    | .ok n => ["number", "string", "boolean", "void", "undefined", "null", "never", "bigint", "symbol"].contains n
+    | .error _ => false
+  | .ok "literal" | .ok "array" | .ok "tuple" => true
+  | .ok "union" =>
+    match j.getObjValAs? (Array Json) "members" with
+    | .ok ms => !ms.isEmpty && ms.all isNonCallableReturn
+    | .error _ => false
   | _ => false
 
 /-- Extract a module's declaration graph metadata so the TS `UnitScheduler`
@@ -789,18 +860,24 @@ def inspectModule (rawAst : Json) (location : String) : Except String Json := do
   let bound := init.flatMap Fragment.Stmt.bound
   let initTargetNames := (bound ++ bound.map Fragment.selfBindingOf ++ genericClasses).eraseDups
   let valueImports : Std.HashMap String Json := Id.run do
-    let mut m : Std.HashMap String Json := {}
     let vals := ((ast.getObjValD "declarations").getObjValAs? (Array Json) "values").toOption.getD #[]
+    let mut entries : List (String × Json) := []
     for v in vals do
       if let .ok localName := (v.getObjValD "binding").getObjValAs? String "local" then
         if let .ok decl := v.getObjVal? "declaration" then
           if let (.ok mod, .ok name, .ok span) :=
               (decl.getObjValAs? String "module", decl.getObjValAs? String "name",
                (fromJson? (decl.getObjValD "span") : Except String Span)) then
-            m := m.insert localName (Json.mkObj [
+            entries := entries ++ [(localName, Json.mkObj [
               ("local", toJson localName), ("module", toJson mod),
               ("name", toJson name), ("span", toJson span)
-            ])
+            ])]
+    -- Reject ambiguous duplicate localNames, matching `Imports.documentReads`.
+    let names := entries.map Prod.fst
+    let mut m : Std.HashMap String Json := {}
+    for (localName, row) in entries do
+      if names.count localName == 1 then
+        m := m.insert localName row
     return m
   -- Build unit list and Front.indexed-identical intra-file edge & SCC tables.
   let mut fnCounts : Std.HashMap String Nat := {}
@@ -828,7 +905,12 @@ def inspectModule (rawAst : Json) (location : String) : Except String Json := do
       let eff : QualifiedEffect := match fn.stated with
         | some s => (s, .top)
         | none => QualifiedEffect.ofClosed .top false .top
-      let parallelEligible := tps.isEmpty && !fn.async && !hasCallableType fn.ret
+      -- Parallel-eligible iff PassProposals skips tightening (`PassProposals.proposeOne`):
+      -- explicit `stated` at `keepAll` or with spine regions, and a return type
+      -- that cannot expand to a callable (`isNonCallableReturn`).
+      let statedTight := fn.stated.any fun s =>
+        s.closed == ⟨.keep, .keep, .keep⟩ || !s.regions.isEmpty
+      let parallelEligible := tps.isEmpty && !fn.async && statedTight && isNonCallableReturn fn.ret
       Json.mkObj [
         ("effect", encodeQualifiedEffect eff),
         ("ensures", toJson fn.ensures),
@@ -839,6 +921,7 @@ def inspectModule (rawAst : Json) (location : String) : Except String Json := do
       ("ref", toJson ref),
       ("unitId", toJson unitId),
       ("name", toJson fn.name),
+      ("namePos", toJson fn.namePos),
       ("localDeps", toJson localDeps),
       ("initBindingsRead", toJson initReads),
       ("imports", Json.arr impReads.toArray),
@@ -860,6 +943,7 @@ def inspectModule (rawAst : Json) (location : String) : Except String Json := do
       ("ref", toJson UnitRef.initialization),
       ("unitId", toJson "init"),
       ("name", toJson ":init"),
+      ("namePos", toJson ((0, 0) : Span)),
       ("localDeps", toJson localDeps),
       ("initBindingsRead", Json.arr #[]),
       ("imports", Json.arr impReads.toArray),
@@ -988,10 +1072,14 @@ private def projectUnitRaw (req : Json) (extraOptional : List String := []) : Ex
   let code := Json.arr #[sliced.getObjValD "functions", sliced.getObjValD "init", toJson physicalOrigins]
   let names := (bodyReads ++ bodyEntries.map (·.2.2.name) ++ sigEntries.map (·.2.2.name) ++
     calleeNames ++ effectiveBindings.map Prod.fst).eraseDups
-  let readBuiltins := callees.any fun (_, a) => match a with
+  -- Keep `ArrayProto` whenever the file declares it (every imported module,
+  -- every importing file, and every file using arrays), so same-file and
+  -- cross-file SCC units share a consistent `builtins` presence for `BuiltinsRel`.
+  let hasArrayProto := declIndex.definitions.contains EquationLowering.arrayProtoIdentity
+  let readBuiltins := hasArrayProto || callees.any fun (_, a) => match a with
     | .certified _ _ _ tbl _ => tbl.builtins.isSome
     | _ => false
-  let (declarations, missing) := declIndex.slice code names readBuiltins
+  let (declarations, missing) := declIndex.slice code names readBuiltins (keepApplications := true)
   let sliced := sliced.setObjVal! "declarations" declarations
   let owned := ownedIn moduleOwned names code
   -- Compute initOrder on the full module AST before slicing whenever `:init` is checked.
@@ -1051,14 +1139,14 @@ private def planPhysicalUnit (u : UnitInput) : Except String (FilePlans × Nat) 
   let membersIdx ← u.members.mapM indexOf
   let groups := membersIdx.foldl (fun gs j => gs.setIfInBounds j membersIdx) fr.groupTable
   let fr := { fr with groupTable := groups }
-  let (imports, est, tables, sameFileChecks, known, _) := unitImports u fr membersIdx
+  let imp := unitImports u fr membersIdx
   let order := (PassProposals.calleesFirst fr membersIdx).filter (!fr.isInitialization ·)
   let front : PlanningFront u.force := {
-    claims, raw := fr, qualified := imports.qualified,
-    proposalInputs := some ⟨order, [], known, false⟩
+    claims, raw := fr, qualified := imp.imports.qualified,
+    proposalInputs := some ⟨order, [], imp.known, false⟩
   }
   let names := some [memberName (fr.unitId i)]
-  let (f₀, _) ← unitPlan u imports est tables sameFileChecks names front known
+  let (f₀, _) ← unitPlan u imp.imports imp.est imp.tables imp.sameFileChecks names front imp.known
   return (PassUnit.preparedMode8 u.force {} true f₀, i)
 
 /-- Render a refused `UnitOutput.verdict` back into physical file coordinates

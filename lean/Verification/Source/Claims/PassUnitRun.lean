@@ -291,20 +291,41 @@ theorem mode8Accepted_sound {f : FilePlans} {i : Nat}
 /-- **Safety of a replayed per-SCC unit verdict** (proved): under SHA-256
 collision resistance on the canonical `UnitInput.wire`, an accepted output
 published by `UnitCheck.unitResult` establishes `Mode8Accepted` and
-`PassUnitSafe` for every member of `u`. -/
+`PassUnitSafe` for the exact front, leader, member indices, and imports of `u`. -/
 theorem replayedUnit_sound {u v : UnitCheck.UnitInput} {digest : String → δ}
     (hkey : digest u.wire = digest v.wire)
     (hcoll : digest u.wire = digest v.wire → u.wire = v.wire)
     {out : UnitCheck.UnitOutput} {bytes : String}
     (hpub : UnitCheck.unitResult v = .ok (out, bytes))
     (hacc : UnitCheck.unitOutputAccepted bytes = true) :
-    ∃ imports est tables sameFileChecks names front updated known f₀ i,
-      UnitCheck.unitPlan u imports est tables sameFileChecks names front known = .ok (f₀, updated) ∧
+    ∃ claims raw leader i membersIdx updated f₀,
+      u.mode = 8 ∧
+      UnitCheck.unitFront u = .ok (claims, raw) ∧
+      u.members.head? = some leader ∧
+      let hasInit := u.members.contains .initialization
+      let owned := (u.ownedCells ++ (u.bindings.filter (·.2.ownedCell)).map (·.1)).eraseDups
+      let initOrd := if hasInit then u.initOrder <|> raw.initOrder else u.initOrder
+      let fr₀ := { raw with moduleOwned := owned, initOrder := initOrd }
+      let refs := (GroupProjection.UnitNames.ofFront fr₀).references
+      (refs.finIdxOf? leader).map Fin.val = some i ∧
+      u.members.mapM (fun id => match (Std.HashMap.ofList refs.toList.zipIdx).get? id with
+        | some j => Except.ok j | none => .error s!"missing unit member {repr id}") = .ok membersIdx ∧
+      let fr := { fr₀ with groupTable := membersIdx.foldl (fun gs j => gs.setIfInBounds j membersIdx) fr₀.groupTable }
+      let imp := UnitCheck.unitImports u fr membersIdx
+      let order := (PassProposals.calleesFirst fr membersIdx).filter (!fr.isInitialization ·)
+      let front : PlanningFront u.force := {
+        claims, raw := fr, qualified := imp.imports.qualified,
+        proposalInputs := some ⟨order, [], imp.known, false⟩
+      }
+      let names := some [memberName (fr.unitId i)]
+      UnitCheck.unitPlan u imp.imports imp.est imp.tables imp.sameFileChecks names front imp.known = .ok (f₀, updated) ∧
       Mode8Accepted (preparedMode8 u.force {} true f₀) i ∧
       PassUnitSafe (preparedMode8 u.force {} true f₀) i := by
-  obtain ⟨imports, est, tables, sameFileChecks, names, front, updated, known, f₀, i, deps, hp, hsel, ha⟩ :=
+  obtain ⟨claims, raw, leader, i, membersIdx, updated, f₀, deps,
+    hmode, hfront, hleader, hidx, hmembers, hp, hsel, ha⟩ :=
     UnitCheck.replayedUnitAccepted_premise (hcoll hkey) hpub hacc
-  exact ⟨imports, est, tables, sameFileChecks, names, front, updated, known, f₀, i, hp,
+  exact ⟨claims, raw, leader, i, membersIdx, updated, f₀,
+    hmode, hfront, hleader, hidx, hmembers, hp,
     Mode8Accepted.unit hp hsel ha, unitVerdict_sound hp ha⟩
 
 end Verification.SourceClaimJson.PassUnit

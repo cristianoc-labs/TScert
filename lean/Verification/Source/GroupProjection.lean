@@ -312,7 +312,7 @@ structure MissingReads where
 implicit reads. The second result names every requested definition absent
 from the document, including absent references of reached definitions. -/
 def DeclarationIndex.slice (index : DeclarationIndex) (code : Json) (names : List String)
-    (readBuiltins := false) (captured : List String := []) : Json × MissingReads := Id.run do
+    (readBuiltins := false) (captured : List String := []) (keepApplications := false) : Json × MissingReads := Id.run do
   let ordered := fun (rows : List (Nat × Json)) =>
     Json.arr ((rows.mergeSort (fun a b => a.1 ≤ b.1)).map Prod.snd).toArray
   let early := Fragment.throwUninitializedName
@@ -322,8 +322,12 @@ def DeclarationIndex.slice (index : DeclarationIndex) (code : Json) (names : Lis
   let names := (Std.HashSet.ofList names).toList
   let roots := ordered (names.flatMap (index.roots.getD · []))
   let values := ordered (names.flatMap (index.values.getD · []))
-  -- Preparation checks every written type argument before publishing any unit.
-  let inputs := Json.arr #[code, roots, values]
+  -- Legacy preparation checks every written type argument before publishing any
+  -- unit; per-SCC units have no separate preparation stage and carry them here.
+  let applications : Json := if keepApplications then
+      .arr ((index.document.getObjValAs? (Array Json) "applications").toOption.getD #[])
+    else .arr #[]
+  let inputs := Json.arr #[code, roots, values, applications]
   let initial := identities inputs {}
   let mut resolutionRead := reachesResolution inputs
   let initial := if resolutionRead then index.resolution.foldl (·.insert ·) initial else initial
@@ -342,7 +346,7 @@ def DeclarationIndex.slice (index : DeclarationIndex) (code : Json) (names : Lis
         seen := seen.insert child
         if index.definitions.contains child then active := child :: active
   let doc := index.document.setObjVal! "roots" roots |>.setObjVal! "values" values
-    |>.setObjVal! "definitions" (ordered definitions) |>.setObjVal! "applications" (.arr #[])
+    |>.setObjVal! "definitions" (ordered definitions) |>.setObjVal! "applications" applications
   let missingResolution := if resolutionRead then
       [ImplicitDependency.stable, .promise].filter (!index.resolution.any ·.selects) else []
   return (doc, ⟨seen.toList.filter (!index.definitions.contains ·),
@@ -773,6 +777,12 @@ private partial def normalizeSelfModule (selfFile selfName : String) (j : Json) 
       else if (k == "binders" || k == "parameters" || k == "typeParams") then
         match v with
         | .arr ps => (k, .arr (ps.map normParam))
+        | _ => (k, normalizeSelfModule selfFile selfName v)
+      else if k == "scope" then
+        match v with
+        | .arr levels => (k, .arr (levels.map fun lvl => match lvl with
+          | .arr ps => .arr (ps.map normParam)
+          | _ => normalizeSelfModule selfFile selfName lvl))
         | _ => (k, normalizeSelfModule selfFile selfName v)
       else if k == "site" then
         match v with
