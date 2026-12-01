@@ -11,7 +11,7 @@
 // here and returning an entry whose stored description is its own.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeFileSync }
+import { closeSync, constants as fsConstants, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeFileSync, writeSync }
   from "node:fs";
 import { createRequire } from "node:module";
 import { arch, constants, platform, release } from "node:os";
@@ -36,9 +36,9 @@ function installedNativeDirectory(): string {
 const nativeDirectory = installed ? installedNativeDirectory() : null;
 
 /** The stages of the pipeline's entry point (STAGE-STORE.md). */
-export type StageName = "parse" | "module" | "lower" | "interface-plan" | "module-interface" | "pass" | "diagnostics";
+export type StageName = "parse" | "module" | "lower" | "interface-plan" | "module-interface" | "pass" | "unit" | "diagnostics";
 export const stageNames: readonly StageName[] = ["parse", "module", "lower", "interface-plan", "module-interface", "pass",
-  "diagnostics"];
+  "unit", "diagnostics"];
 export const isStageName = (value: unknown): value is StageName => stageNames.some((s) => s === value);
 
 /** The repository's build of the audited program, the Lean verifier, at its
@@ -111,7 +111,7 @@ const repository = resolve(here, "..");
  * publishes or records attempts, orchestrates stages over inputs their
  * manifests bind, or presents outcomes. */
 export const unkeyed: readonly string[] = [
-  "pipeline/stages.mts", "pipeline/stage-store.mts", "pipeline/module-interfaces.mts", "pipeline/verify-source.mts", "pipeline/run-cases.mts",
+  "pipeline/stages.mts", "pipeline/stage-store.mts", "pipeline/module-interfaces.mts", "pipeline/unit-scheduler.mts", "pipeline/verify-source.mts", "pipeline/run-cases.mts",
   "pipeline/cases.mts",
   "pipeline/run-example.mts", "pipeline/fixture-links.mts", "tools/diagnostic.mts", "tools/diagnostic-view.mts",
   "tools/claim-text.mts", "tools/fact-text.mts", "tools/unchecked.mts", "tools/shadow-contracts.mts", "tools/strip-types.mts",
@@ -1146,6 +1146,177 @@ export function startProcess(bound: BoundProcess, directory: string, limitMs: nu
       }
       return { status: r.execErrno === null && r.runnerFailure === null ? r.exit : null, signal: r.signal, error,
         expired: r.expired, exceeded: r.exceeded, stderrBytes, cpu: r.cpu, produced };
+    },
+  };
+}
+
+/** The implementation identity of a `"unit"` stage (verifier executable +
+ * libraries, stage runner, keyed `pipeline/` modules, Node runtime, and child
+ * environment), or why it is not replay-eligible. */
+export type UnitImplementation = {
+  manifest: {
+    readonly code: Canonical;
+    readonly runtime: Canonical;
+    readonly implementation: Canonical;
+    readonly runner: Canonical;
+    readonly environment: Canonical;
+  };
+  ineligible: string | null;
+};
+
+export function bindUnitImplementation(program: string,
+    environment: Readonly<Record<string, string>> = {}): UnitImplementation {
+  const resolved = resolve(program);
+  const implementation = executableIdentity(resolved, environment);
+  const runner = runnerIdentity();
+  const runtime = nodeIdentity();
+  const ineligible = codeFailure(processCode)
+    ?? ("unidentified" in implementation ? implementation.unidentified
+      : "unidentified" in runner ? runner.unidentified
+      : "unidentified" in runtime ? runtime.unidentified : null);
+  return {
+    manifest: {
+      code: "identity" in processCode ? processCode.identity : null,
+      runtime: "identity" in runtime ? runtime.identity : null,
+      implementation: "identity" in implementation ? implementation.identity : null,
+      runner: "identity" in runner ? runner.identity : null,
+      environment,
+    },
+    ineligible,
+  };
+}
+
+/** A persistent worker process started under `stage-runner` with a non-blocking
+ * FIFO standard input and unlinked file standard output, error and report. */
+export type PersistentProcess = {
+  /** Non-blocking write of `buf` starting at `offset`; returns bytes written (0 on EAGAIN). */
+  writeStdin(buf: Buffer, offset: number): number;
+  /** Close stdin cleanly, sending EOF to the worker. */
+  closeStdin(): void;
+  /** Bytes written to stdout since the last call. */
+  readOutput(): Buffer;
+  /** Whether the runner has finished and written its final report line. */
+  ended(): boolean;
+  /** Current CPU time and peak memory of the child via `stage-runner --cpu`, or null. */
+  cpu(): { userMs: number; systemMs: number; peakBytes: number } | null;
+  /** Signal the stage runner (SIGTERM or SIGKILL). */
+  signal(signal: "SIGTERM" | "SIGKILL"): void;
+  /** Close remaining descriptors and return the runner's final report. */
+  finish(): { status: number | null; signal: NodeJS.Signals | null; error: Error | undefined; expired: boolean;
+    exceeded: number | null; stderrBytes: Buffer; cpu: Cpu };
+};
+
+/** Start a persistent worker process under `stage-runner` in `directory` with
+ * an unlinked POSIX FIFO as its blocking stdin (non-blocking write end held by
+ * the parent) and unlinked files for stdout, stderr, and the runner report. */
+export function startPersistentProcess(program: string, argv: readonly string[],
+    environment: Readonly<Record<string, string>>, directory: string, backstopMs: number): PersistentProcess {
+  const fifoPath = `${directory}.stdin.fifo`;
+  const mk = spawnSync("mkfifo", [fifoPath], { encoding: "utf8" });
+  if (mk.status !== 0)
+    throw Error(`mkfifo failed for persistent worker: ${(mk.stderr || mk.error?.message || "unknown error").trim()}`);
+  let dummyReader = -1;
+  let writerFd = -1;
+  let childStdin = -1;
+  const files: number[] = [];
+  try {
+    dummyReader = openSync(fifoPath, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
+    writerFd = openSync(fifoPath, fsConstants.O_WRONLY | fsConstants.O_NONBLOCK);
+    childStdin = openSync(fifoPath, fsConstants.O_RDONLY);
+    closeSync(dummyReader);
+    dummyReader = -1;
+    unlinkSync(fifoPath);
+    for (const name of ["stdout", "stderr", "report"]) {
+      const path = `${directory}.${name}`;
+      files.push(openSync(path, "w+"));
+      unlinkSync(path);
+    }
+  } catch (error) {
+    if (dummyReader >= 0) closeSync(dummyReader);
+    if (writerFd >= 0) closeSync(writerFd);
+    if (childStdin >= 0) closeSync(childStdin);
+    for (const fd of files) closeSync(fd);
+    try { unlinkSync(fifoPath); } catch { /* already unlinked */ }
+    throw error;
+  }
+  const [stdoutFile, stderrFile, reportFile] = files;
+  const child = spawn(runnerBuild, [String(backstopMs), String(memoryLimitBytes), resolve(program), ...argv], {
+    cwd: directory, env: { ...environment }, stdio: [childStdin, stdoutFile, stderrFile, reportFile] });
+  let spawnError: Error | undefined;
+  child.on("error", (error) => { spawnError = error; });
+  closeSync(childStdin);
+  let stdinClosed = false;
+  let read = 0;
+  let closed = false;
+  const report = (): string => readDescriptor(reportFile).toString("utf8");
+  const runnerPid = child.pid;
+  const closeWriter = (): void => {
+    if (!stdinClosed) {
+      stdinClosed = true;
+      closeSync(writerFd);
+    }
+  };
+  return {
+    writeStdin(buf: Buffer, offset: number): number {
+      if (stdinClosed) throw Error("worker stdin is closed");
+      try {
+        return writeSync(writerFd, buf, offset, buf.length - offset);
+      } catch (error) {
+        if (error instanceof Error && "code" in error && (error.code === "EAGAIN" || error.code === "EWOULDBLOCK"))
+          return 0;
+        throw error;
+      }
+    },
+    closeStdin(): void {
+      closeWriter();
+    },
+    readOutput(): Buffer {
+      const size = fstatSync(stdoutFile).size;
+      if (size <= read) return Buffer.alloc(0);
+      const bytes = Buffer.alloc(size - read);
+      let n = 0;
+      while (n < bytes.length) {
+        const got = readSync(stdoutFile, bytes, n, bytes.length - n, read + n);
+        if (got <= 0) break;
+        n += got;
+      }
+      read += n;
+      return bytes.subarray(0, n);
+    },
+    ended(): boolean {
+      if (runnerPid === undefined) return true;
+      return /^(cpu \d+ \d+ \d+|runner \S+ \d+)$/m.test(report());
+    },
+    cpu(): { userMs: number; systemMs: number; peakBytes: number } | null {
+      const pid = /^child (\d+)$/m.exec(report())?.[1];
+      if (pid === undefined) return null;
+      const p = spawnSync(runnerBuild, ["--cpu", pid], { encoding: "utf8" });
+      const used = p.status === 0 ? /^cpu (\d+) (\d+) (\d+)\n$/.exec(p.stdout) : null;
+      return used ? { userMs: Number(used[1]) / 1000, systemMs: Number(used[2]) / 1000, peakBytes: Number(used[3]) } : null;
+    },
+    signal(signal: "SIGTERM" | "SIGKILL"): void {
+      try {
+        if (runnerPid !== undefined) process.kill(runnerPid, signal);
+      } catch {
+        // (the runner has ended)
+      }
+    },
+    finish() {
+      closeWriter();
+      const text = report();
+      const stderrBytes = readDescriptor(stderrFile);
+      if (!closed) for (const fd of files) closeSync(fd);
+      closed = true;
+      const r = readReport(text);
+      const error = spawnError ?? (r.execErrno !== null
+        ? Object.assign(Error(`spawn ${program} ${errnoNames.get(r.execErrno) ?? r.execErrno}`),
+          { code: errnoNames.get(r.execErrno) ?? String(r.execErrno), errno: -r.execErrno })
+        : r.runnerFailure !== null ? Error(`the stage runner failed: ${r.runnerFailure}`)
+        : r.exceeded !== null ? Error(`memory limit: its footprint reached ${(r.exceeded / 2 ** 30).toFixed(1)} GiB, over ` +
+          `the limit of ${(memoryLimitBytes / 2 ** 30).toFixed(1)} GiB (TSCERT_STAGE_MEMORY)`)
+        : runnerPid === undefined ? Error("the stage runner did not start") : undefined);
+      return { status: r.execErrno === null && r.runnerFailure === null ? r.exit : null, signal: r.signal, error,
+        expired: r.expired, exceeded: r.exceeded, stderrBytes, cpu: r.cpu };
     },
   };
 }

@@ -1,0 +1,1915 @@
+// Cross-file per-SCC unit scheduler, persistent `--unit-worker 8` pool,
+// content-addressed `"unit"` stage-store integration, and link-time row-table
+// verification (docs/drafts/per-scc-interfaces.md).
+import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
+import { availableParallelism } from "node:os";
+import { StringDecoder } from "node:string_decoder";
+import {
+  bindUnitImplementation,
+  canonical,
+  codeFailure,
+  decodeContractRead,
+  executionDirectory,
+  processCode,
+  resourcePolicy,
+  sha256,
+  startPersistentProcess,
+  text,
+  verifier,
+  type Canonical,
+  type ContractRead,
+  type PersistentProcess,
+  type UnitImplementation,
+} from "./stage-execution.mts";
+import { claimWaitMs, currentStore, retryingTimeouts, type AttemptRecord, type Cpu, type Execution, type Recorder, type Replay, type UnitVerdict } from "./stages.mts";
+import type { Store } from "./stage-store.mts";
+
+// ---------------------------------------------------------------------------
+// Strict JSON helpers (zero `any`, zero unchecked casts)
+
+type JsonRecord = { readonly [key: string]: Canonical };
+
+const isCanonicalList = (value: Canonical | undefined): value is readonly Canonical[] => Array.isArray(value);
+
+function isJsonRecord(value: Canonical | undefined): value is JsonRecord {
+  return value !== undefined && value !== null && typeof value === "object" && !isCanonicalList(value);
+}
+
+function isCanonical(value: unknown): value is Canonical {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (Array.isArray(value)) return value.every(isCanonical);
+  if (typeof value === "object") return Object.values(value).every(isCanonical);
+  return false;
+}
+
+function parseJson(raw: string, what: string): Canonical {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch (error) {
+    throw Error(`${what}: invalid JSON: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!isCanonical(value)) throw Error(`${what}: non-JSON value`);
+  return value;
+}
+
+function asObject(value: Canonical | undefined, what: string): JsonRecord {
+  if (!isJsonRecord(value)) throw Error(`${what}: expected object`);
+  return value;
+}
+
+function asArray(value: Canonical | undefined, what: string): readonly Canonical[] {
+  if (!isCanonicalList(value)) throw Error(`${what}: expected array`);
+  return value;
+}
+
+function asString(value: Canonical | undefined, what: string): string {
+  if (typeof value !== "string") throw Error(`${what}: expected string`);
+  return value;
+}
+
+function asBool(value: Canonical | undefined, what: string): boolean {
+  if (typeof value !== "boolean") throw Error(`${what}: expected boolean`);
+  return value;
+}
+
+function asNumber(value: Canonical | undefined, what: string): number {
+  if (typeof value !== "number") throw Error(`${what}: expected number`);
+  return value;
+}
+
+function asStringArray(value: Canonical | undefined, what: string): string[] {
+  return asArray(value, what).map((item, i) => asString(item, `${what}[${i}]`));
+}
+
+function asSpan(value: Canonical | undefined, what: string): [number, number] {
+  const pair = asArray(value, what);
+  if (pair.length !== 2) throw Error(`${what}: expected 2-element span`);
+  return [asNumber(pair[0], `${what}[0]`), asNumber(pair[1], `${what}[1]`)];
+}
+
+// ---------------------------------------------------------------------------
+// Wire types & decoders for `--unit-worker 8`
+
+export type ModuleImportRef = {
+  local: string;
+  module: string;
+  name: string;
+  span: [number, number];
+};
+
+export type StatedInfo = {
+  effect: Canonical;
+  ensures: Canonical;
+  guard: Canonical;
+  parallelEligible: boolean;
+};
+
+export type InspectedUnit = {
+  ref: Canonical;
+  refKey: string;
+  unitId: string;
+  name: string;
+  localDeps: string[];
+  initBindingsRead: string[];
+  imports: ModuleImportRef[];
+  stated: StatedInfo | null;
+  async: boolean;
+  generic: boolean;
+  unboundFree: string[];
+};
+
+export type InspectedInitBinding = {
+  name: string;
+  written: boolean;
+  ownedCell: boolean;
+  bindingInterface: Canonical | null;
+};
+
+export type InspectedModule = {
+  location: string;
+  units: InspectedUnit[];
+  groups: Canonical[][];
+  unitIds: Map<string, string>;
+  initBindings: InspectedInitBinding[];
+  ownedCells: string[];
+  stableFunctions: string[];
+  classes: string[];
+};
+
+export type ProjectedUnit = {
+  input: Canonical;
+  wire: string;
+  declMap: Map<string, Canonical>;
+  unitIds: Map<string, string>;
+};
+
+export type FunctionInterfaceWire = {
+  kind: "function";
+  name: string;
+  certified: boolean;
+  effect: Canonical;
+  ensures: Canonical;
+  guard: Canonical;
+  rowTable: Canonical;
+  unit: string;
+  raw: Canonical;
+};
+
+export type BindingInterfaceWire = {
+  kind: "binding";
+  name: string;
+  bindingKind: string;
+  ownedCell: boolean;
+  bindingEnv: Canonical;
+  raw: Canonical;
+};
+
+export type MemberInterfaceWire = FunctionInterfaceWire | BindingInterfaceWire;
+
+export type UnitVerdictWire =
+  | {
+      accepted: true;
+      unit: Canonical;
+      members: readonly Canonical[];
+      depends: string[];
+      localDepends: readonly Canonical[];
+      contracts: readonly Canonical[];
+      raw: Canonical;
+    }
+  | {
+      accepted: false;
+      unit: Canonical;
+      members: readonly Canonical[];
+      refusal: Canonical;
+      elaboration: string | null;
+      contracts: readonly Canonical[];
+      raw: Canonical;
+    };
+
+export type UnitOutputWire = {
+  verdict: UnitVerdictWire;
+  members: Map<string, MemberInterfaceWire>;
+  assumed: Map<string, Canonical>;
+  rawLine: string;
+};
+
+export type RenderedRefusal = {
+  refusal: string;
+  elaboration: string | null;
+  contracts: readonly ContractRead[];
+};
+
+function decodeWorkerError(parsed: Canonical): string | null {
+  if (isJsonRecord(parsed)) {
+    const err = parsed["error"];
+    if (typeof err === "string" && Object.keys(parsed).length === 1) return err;
+  }
+  return null;
+}
+
+function decodeInspectedModule(parsed: Canonical): InspectedModule {
+  const obj = asObject(parsed, "inspect-module");
+  const location = asString(obj["location"], "inspect-module.location");
+  const rawUnits = asArray(obj["units"], "inspect-module.units");
+  const units: InspectedUnit[] = rawUnits.map((raw, i) => {
+    const u = asObject(raw, `inspect-module.units[${i}]`);
+    const ref = u["ref"];
+    if (ref === undefined) throw Error(`inspect-module.units[${i}].ref missing`);
+    const rawImports = asArray(u["imports"], `inspect-module.units[${i}].imports`);
+    const imports: ModuleImportRef[] = rawImports.map((impRaw, j) => {
+      const imp = asObject(impRaw, `inspect-module.units[${i}].imports[${j}]`);
+      return {
+        local: asString(imp["local"], "import.local"),
+        module: asString(imp["module"], "import.module"),
+        name: asString(imp["name"], "import.name"),
+        span: asSpan(imp["span"], "import.span"),
+      };
+    });
+    const rawStated = u["stated"];
+    let stated: StatedInfo | null = null;
+    if (rawStated !== undefined && rawStated !== null) {
+      const s = asObject(rawStated, `inspect-module.units[${i}].stated`);
+      if (s["effect"] === undefined || s["ensures"] === undefined || s["guard"] === undefined)
+        throw Error(`inspect-module.units[${i}].stated missing fields`);
+      stated = {
+        effect: s["effect"],
+        ensures: s["ensures"],
+        guard: s["guard"],
+        parallelEligible: asBool(s["parallelEligible"], "stated.parallelEligible"),
+      };
+    }
+    const unboundFree = u["unboundFree"] === undefined ? [] : asStringArray(u["unboundFree"], "unit.unboundFree");
+    return {
+      ref,
+      refKey: canonical(ref),
+      unitId: asString(u["unitId"], "unit.unitId"),
+      name: asString(u["name"], "unit.name"),
+      localDeps: asStringArray(u["localDeps"], "unit.localDeps"),
+      initBindingsRead: asStringArray(u["initBindingsRead"], "unit.initBindingsRead"),
+      imports,
+      stated,
+      async: asBool(u["async"], "unit.async"),
+      generic: asBool(u["generic"], "unit.generic"),
+      unboundFree,
+    };
+  });
+  const initBindings: InspectedInitBinding[] = asArray(obj["initBindings"], "inspect-module.initBindings").map((raw, i) => {
+    const b = asObject(raw, `initBindings[${i}]`);
+    const ifaceRaw = b["interface"];
+    const bindingInterface = ifaceRaw === undefined || ifaceRaw === null ? null : ifaceRaw;
+    return {
+      name: asString(b["name"], "initBinding.name"),
+      written: asBool(b["written"], "initBinding.written"),
+      ownedCell: asBool(b["ownedCell"], "initBinding.ownedCell"),
+      bindingInterface,
+    };
+  });
+  const groups: Canonical[][] = asArray(obj["groups"], "inspect-module.groups").map((g, i) =>
+    [...asArray(g, `inspect-module.groups[${i}]`)],
+  );
+  const unitIds = new Map<string, string>();
+  for (const pairRaw of asArray(obj["unitIds"], "inspect-module.unitIds")) {
+    const pair = asArray(pairRaw, "inspect-module.unitIds entry");
+    if (pair.length !== 2 || pair[0] === undefined) throw Error("inspect-module.unitIds entry must be [ref, id]");
+    unitIds.set(canonical(pair[0]), asString(pair[1], "unitIds id"));
+  }
+  return {
+    location,
+    units,
+    groups,
+    unitIds,
+    initBindings,
+    ownedCells: asStringArray(obj["ownedCells"], "inspect-module.ownedCells"),
+    stableFunctions: asStringArray(obj["stableFunctions"], "inspect-module.stableFunctions"),
+    classes: asStringArray(obj["classes"], "inspect-module.classes"),
+  };
+}
+
+function decodeProjectedUnit(parsed: Canonical): ProjectedUnit {
+  const obj = asObject(parsed, "project-unit");
+  const input = obj["input"];
+  if (input === undefined) throw Error("project-unit.input missing");
+  const wire = asString(obj["wire"], "project-unit.wire");
+  const declMap = new Map<string, Canonical>();
+  if (obj["declMap"] !== undefined && obj["declMap"] !== null) {
+    for (const pairRaw of asArray(obj["declMap"], "project-unit.declMap")) {
+      const pair = asArray(pairRaw, "project-unit.declMap entry");
+      if (pair.length !== 2 || pair[0] === undefined || pair[1] === undefined)
+        throw Error("project-unit.declMap entry must be a pair");
+      declMap.set(canonical(pair[0]), pair[1]);
+    }
+  }
+  const unitIds = new Map<string, string>();
+  if (obj["unitIds"] !== undefined && obj["unitIds"] !== null) {
+    for (const pairRaw of asArray(obj["unitIds"], "project-unit.unitIds")) {
+      const pair = asArray(pairRaw, "project-unit.unitIds entry");
+      if (pair.length !== 2 || pair[0] === undefined) throw Error("project-unit.unitIds entry must be [ref, id]");
+      unitIds.set(canonical(pair[0]), asString(pair[1], "project-unit.unitIds id"));
+    }
+  }
+  return { input, wire, declMap, unitIds };
+}
+
+function decodeUnitOutput(rawLine: string): UnitOutputWire {
+  const parsed = parseJson(rawLine, "UnitOutput");
+  const workerErr = decodeWorkerError(parsed);
+  if (workerErr !== null) throw Error(`unit-worker check-unit error: ${workerErr}`);
+  const obj = asObject(parsed, "UnitOutput");
+  const vRaw = obj["verdict"];
+  const vObj = asObject(vRaw, "UnitOutput.verdict");
+  const accepted = asBool(vObj["accepted"], "verdict.accepted");
+  const unit = vObj["unit"];
+  if (unit === undefined || vRaw === undefined) throw Error("verdict.unit missing");
+  const membersList = asArray(vObj["members"], "verdict.members");
+  const contracts = asArray(vObj["contracts"], "verdict.contracts");
+  let verdict: UnitVerdictWire;
+  if (accepted) {
+    const localDepends = vObj["localDepends"] === undefined ? [] : asArray(vObj["localDepends"], "verdict.localDepends");
+    verdict = {
+      accepted: true,
+      unit,
+      members: membersList,
+      depends: asStringArray(vObj["depends"], "verdict.depends"),
+      localDepends,
+      contracts,
+      raw: vRaw,
+    };
+  } else {
+    const refusal = vObj["refusal"];
+    if (refusal === undefined) throw Error("verdict.refusal missing");
+    const elabRaw = vObj["elaboration"];
+    const elaboration = elabRaw === null || elabRaw === undefined ? null : asString(elabRaw, "verdict.elaboration");
+    verdict = {
+      accepted: false,
+      unit,
+      members: membersList,
+      refusal,
+      elaboration,
+      contracts,
+      raw: vRaw,
+    };
+  }
+  const ifaceObj = asObject(obj["interface"], "UnitOutput.interface");
+  const members = new Map<string, MemberInterfaceWire>();
+  for (const entryRaw of asArray(ifaceObj["members"], "interface.members")) {
+    const pair = asArray(entryRaw, "interface.members entry");
+    if (pair.length !== 2 || pair[1] === undefined) throw Error("interface.members entry must be [name, iface]");
+    const keyName = asString(pair[0], "interface.members name");
+    const mObj = asObject(pair[1], "member interface");
+    const kind = asString(mObj["kind"], "member interface kind");
+    if (kind === "function") {
+      const effect = mObj["effect"], ensures = mObj["ensures"], guard = mObj["guard"], rowTable = mObj["rowTable"];
+      if (effect === undefined || ensures === undefined || guard === undefined || rowTable === undefined)
+        throw Error("function interface missing fields");
+      members.set(keyName, {
+        kind: "function",
+        name: asString(mObj["name"], "function interface name"),
+        certified: asBool(mObj["certified"], "function interface certified"),
+        effect,
+        ensures,
+        guard,
+        rowTable,
+        unit: asString(mObj["unit"], "function interface unit"),
+        raw: pair[1],
+      });
+    } else if (kind === "binding") {
+      const bindingEnv = mObj["bindingEnv"];
+      if (bindingEnv === undefined) throw Error("binding interface missing bindingEnv");
+      members.set(keyName, {
+        kind: "binding",
+        name: asString(mObj["name"], "binding interface name"),
+        bindingKind: asString(mObj["bindingKind"], "binding interface bindingKind"),
+        ownedCell: asBool(mObj["ownedCell"], "binding interface ownedCell"),
+        bindingEnv,
+        raw: pair[1],
+      });
+    } else {
+      throw Error(`unknown member interface kind: ${kind}`);
+    }
+  }
+  const assumed = new Map<string, Canonical>();
+  for (const entryRaw of asArray(obj["assumed"], "UnitOutput.assumed")) {
+    const pair = asArray(entryRaw, "assumed entry");
+    if (pair.length !== 2 || pair[1] === undefined) throw Error("assumed entry must be [localName, rowTable]");
+    assumed.set(asString(pair[0], "assumed localName"), pair[1]);
+  }
+  return { verdict, members, assumed, rawLine };
+}
+
+// ---------------------------------------------------------------------------
+// Persistent `--unit-worker 8` pool (synchronous poll loop, per-request timeout & OOM isolation)
+
+const pauseArray = new Int32Array(new SharedArrayBuffer(4));
+const workerPollMs = 2;
+const claimPollMs = 50;
+const lostGraceMs = 2_000;
+const workerBackstopMs = 3_600_000;
+
+export type WorkerReply =
+  | { kind: "ok"; line: string; elapsedMs: number; cpu: Cpu }
+  | { kind: "timed-out"; elapsedMs: number; cpu: Cpu }
+  | { kind: "memory-limit"; message: string; elapsedMs: number; cpu: Cpu }
+  | { kind: "failed"; message: string; elapsedMs: number; cpu: Cpu };
+
+type PendingRequest = {
+  payload: Buffer;
+  limitMs: number;
+  onDone: (reply: WorkerReply) => void;
+};
+
+type ActiveJob = {
+  req: PendingRequest;
+  written: number;
+  startedAt: number;
+  cpuBefore: { userMs: number; systemMs: number; peakBytes: number } | null;
+  stopping: boolean;
+  killAt: number;
+  lostAt: number;
+};
+
+type WorkerSlot = {
+  directory: string;
+  proc: PersistentProcess;
+  decoder: StringDecoder;
+  buffer: string;
+  active: ActiveJob | null;
+};
+
+function defaultConcurrency(): number {
+  const given = process.env["TSCERT_UNIT_JOBS"];
+  if (given !== undefined && given !== "") {
+    const n = Number(given);
+    if (Number.isSafeInteger(n) && n >= 1) return n;
+  }
+  return Math.max(1, availableParallelism());
+}
+
+/** Bounded pool of persistent Lean `--unit-worker 8` processes running under
+ * `stage-runner` (8 GiB memory limit + watchdog cleanup). Workers are spawned
+ * lazily up to `maxWorkers`; a timed-out, OOM, or crashed worker is killed and
+ * discarded while all other workers continue unaffected. */
+export class UnitWorkerPool implements Disposable {
+  private readonly program: string;
+  private readonly environment: Readonly<Record<string, string>>;
+  private readonly maxWorkers: number;
+  private readonly workers: WorkerSlot[] = [];
+  private readonly pending: PendingRequest[] = [];
+  private disposed = false;
+
+  constructor(program: string = verifier, environment: Readonly<Record<string, string>> = {},
+      maxWorkers: number = defaultConcurrency()) {
+    this.program = program;
+    this.environment = environment;
+    this.maxWorkers = Math.max(1, maxWorkers);
+  }
+
+  get inFlight(): number {
+    let n = this.pending.length;
+    for (const w of this.workers) if (w.active !== null) n++;
+    return n;
+  }
+
+  /** Enqueue one JSON-line request; its `onDone` fires during `step()`. */
+  submit(request: Canonical, limitMs: number, onDone: (reply: WorkerReply) => void): void {
+    if (this.disposed) throw Error("UnitWorkerPool is disposed");
+    const payload = Buffer.from(JSON.stringify(request) + "\n", "utf8");
+    this.pending.push({ payload, limitMs, onDone });
+    this.dispatch();
+  }
+
+  /** Run a single request synchronously to completion (used for fast setup/link calls). */
+  callSync(request: Canonical, limitMs: number): WorkerReply {
+    let reply: WorkerReply | null = null;
+    this.submit(request, limitMs, (r) => { reply = r; });
+    while (reply === null) {
+      const progressed = this.step();
+      if (reply === null && !progressed) Atomics.wait(pauseArray, 0, 0, workerPollMs);
+    }
+    return reply;
+  }
+
+  private spawnWorker(): WorkerSlot {
+    const directory = executionDirectory("unit");
+    const proc = startPersistentProcess(this.program, ["--unit-worker", "8"], this.environment, directory, workerBackstopMs);
+    const slot: WorkerSlot = {
+      directory,
+      proc,
+      decoder: new StringDecoder("utf8"),
+      buffer: "",
+      active: null,
+    };
+    this.workers.push(slot);
+    return slot;
+  }
+
+  private destroyWorker(slot: WorkerSlot): ReturnType<PersistentProcess["finish"]> {
+    const idx = this.workers.indexOf(slot);
+    if (idx >= 0) this.workers.splice(idx, 1);
+    const end = slot.proc.finish();
+    try {
+      rmSync(slot.directory, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup of worker directory.
+    }
+    return end;
+  }
+
+  private dispatch(): void {
+    while (this.pending.length > 0) {
+      let slot = this.workers.find((w) => w.active === null);
+      if (slot === undefined) {
+        if (this.workers.length >= this.maxWorkers) break;
+        slot = this.spawnWorker();
+      }
+      const req = this.pending.shift();
+      if (req === undefined) break;
+      const cpuBefore = slot.proc.cpu();
+      const job: ActiveJob = {
+        req,
+        written: 0,
+        startedAt: performance.now(),
+        cpuBefore,
+        stopping: false,
+        killAt: Infinity,
+        lostAt: Infinity,
+      };
+      slot.active = job;
+      this.flushStdin(slot, job);
+    }
+  }
+
+  private flushStdin(slot: WorkerSlot, job: ActiveJob): boolean {
+    if (job.written >= job.req.payload.length || job.stopping) return false;
+    let wroteAny = false;
+    try {
+      while (job.written < job.req.payload.length) {
+        const n = slot.proc.writeStdin(job.req.payload, job.written);
+        if (n <= 0) break;
+        job.written += n;
+        wroteAny = true;
+      }
+    } catch {
+      // EPIPE or write failure: worker has died; handled when ended() / finish() runs.
+      slot.proc.signal("SIGKILL");
+      job.stopping = true;
+      job.lostAt = performance.now() + lostGraceMs;
+    }
+    return wroteAny;
+  }
+
+  private cpuDelta(before: { userMs: number; systemMs: number; peakBytes: number } | null,
+      after: { userMs: number; systemMs: number; peakBytes: number } | null): Cpu {
+    if (after === null) return { unavailable: "the unit worker's CPU time was not read" };
+    if (before === null) {
+      return {
+        userMs: after.userMs,
+        systemMs: after.systemMs,
+        peakBytes: after.peakBytes,
+        covers: "the unit worker over this request",
+      };
+    }
+    return {
+      userMs: Math.max(0, after.userMs - before.userMs),
+      systemMs: Math.max(0, after.systemMs - before.systemMs),
+      peakBytes: after.peakBytes,
+      covers: "the unit worker over this request",
+    };
+  }
+
+  /** Advance all active workers by one non-blocking poll tick. Returns true if
+   * any I/O or completion occurred. */
+  step(): boolean {
+    this.dispatch();
+    let progressed = false;
+    const now = performance.now();
+    // Snapshot array since failed/timed-out workers are removed during iteration.
+    for (const slot of [...this.workers]) {
+      const job = slot.active;
+      if (job === null) continue;
+      if (this.flushStdin(slot, job)) progressed = true;
+      const chunk = slot.proc.readOutput();
+      if (chunk.length > 0) {
+        slot.buffer += slot.decoder.write(chunk);
+        progressed = true;
+      }
+      const nl = slot.buffer.indexOf("\n");
+      if (nl >= 0 && !job.stopping) {
+        const line = slot.buffer.slice(0, nl).replace(/\r$/, "");
+        slot.buffer = slot.buffer.slice(nl + 1);
+        const cpuAfter = slot.proc.cpu();
+        const elapsedMs = performance.now() - job.startedAt;
+        slot.active = null;
+        progressed = true;
+        job.req.onDone({ kind: "ok", line, elapsedMs, cpu: this.cpuDelta(job.cpuBefore, cpuAfter) });
+        continue;
+      }
+      const ended = slot.proc.ended();
+      if (ended || now > job.lostAt) {
+        if (!ended) slot.proc.signal("SIGKILL");
+        const end = this.destroyWorker(slot);
+        const elapsedMs = performance.now() - job.startedAt;
+        const cpu: Cpu = "userMs" in end.cpu
+          ? this.cpuDelta(job.cpuBefore, { userMs: end.cpu.userMs, systemMs: end.cpu.systemMs, peakBytes: end.cpu.peakBytes ?? 0 })
+          : end.cpu;
+        progressed = true;
+        if (end.exceeded !== null) {
+          job.req.onDone({ kind: "memory-limit", message: end.error?.message ?? "memory limit exceeded", elapsedMs, cpu });
+        } else if (job.stopping && ended) {
+          job.req.onDone({ kind: "timed-out", elapsedMs, cpu });
+        } else {
+          const stderrFirst = text(end.stderrBytes).trim().split("\n")[0] ?? "";
+          const reason = end.error?.message ?? (end.signal ? `killed by ${end.signal}`
+            : `exited with status ${end.status}: ${stderrFirst || "no output"}`);
+          job.req.onDone({ kind: "failed", message: reason, elapsedMs, cpu });
+        }
+        continue;
+      }
+      if (!job.stopping && now - job.startedAt > job.req.limitMs) {
+        job.stopping = true;
+        slot.proc.signal("SIGTERM");
+        job.killAt = now + lostGraceMs;
+        progressed = true;
+      } else if (job.stopping && now > job.killAt) {
+        slot.proc.signal("SIGKILL");
+        job.killAt = Infinity;
+        job.lostAt = now + lostGraceMs;
+        progressed = true;
+      }
+    }
+    this.dispatch();
+    return progressed;
+  }
+
+  [Symbol.dispose](): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const slot of [...this.workers]) {
+      slot.proc.closeStdin();
+      slot.proc.signal("SIGTERM");
+    }
+    const deadline = performance.now() + 500;
+    while (this.workers.length > 0 && performance.now() < deadline) {
+      for (const slot of [...this.workers]) {
+        if (slot.proc.ended()) this.destroyWorker(slot);
+      }
+      if (this.workers.length > 0) Atomics.wait(pauseArray, 0, 0, 5);
+    }
+    for (const slot of [...this.workers]) {
+      slot.proc.signal("SIGKILL");
+      this.destroyWorker(slot);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Tarjan SCC (deterministic order)
+
+function tarjanScc(count: number, edges: readonly (readonly number[])[]): number[][] {
+  let index = 0;
+  const indices = new Int32Array(count).fill(-1);
+  const lowlink = new Int32Array(count).fill(-1);
+  const onStack = new Uint8Array(count);
+  const stack: number[] = [];
+  const components: number[][] = [];
+
+  function strongConnect(v: number): void {
+    indices[v] = index;
+    lowlink[v] = index;
+    index++;
+    stack.push(v);
+    onStack[v] = 1;
+    for (const w of edges[v] ?? []) {
+      if (indices[w] === -1) {
+        strongConnect(w);
+        if (lowlink[w] < lowlink[v]) lowlink[v] = lowlink[w];
+      } else if (onStack[w] === 1) {
+        if (indices[w] < lowlink[v]) lowlink[v] = indices[w];
+      }
+    }
+    if (lowlink[v] === indices[v]) {
+      const comp: number[] = [];
+      for (;;) {
+        const w = stack.pop();
+        if (w === undefined) break;
+        onStack[w] = 0;
+        comp.push(w);
+        if (w === v) break;
+      }
+      comp.sort((a, b) => a - b);
+      components.push(comp);
+    }
+  }
+
+  for (let v = 0; v < count; v++) {
+    if (indices[v] === -1) strongConnect(v);
+  }
+  return components;
+}
+
+// ---------------------------------------------------------------------------
+// Cross-file SCC graph model
+
+type ModuleEntry = {
+  location: string;
+  isMain: boolean;
+  ast: JsonRecord;
+  absentNames: Set<string>;
+  inspected: InspectedModule | null;
+};
+
+type FunctionEdge = {
+  localName: string;
+  remoteName: string;
+  target: SccNode;
+  sameFile: boolean;
+  cut: boolean;
+  kind: "stated" | "inferred" | "ordinary";
+  stated: StatedInfo | null;
+};
+
+type InitEdge = {
+  target: SccNode;
+  readBindings: string[];
+  readsClass: boolean;
+  allWritten: boolean;
+  writtenInterfaces: [string, Canonical][];
+  kind: "stated" | "inferred" | "include-init";
+};
+
+type SccNode = {
+  key: string;
+  sortKey: string;
+  location: string;
+  isMain: boolean;
+  leaderUnitId: string;
+  wireUnitId: string;
+  members: InspectedUnit[];
+  memberRefs: Canonical[];
+  memberUnitIds: string[];
+  hasInit: boolean;
+  functionEdges: FunctionEdge[];
+  initEdge: InitEdge | null;
+  dependents: SccNode[];
+  // Scheduling & execution state:
+  inferredRemaining: number;
+  fallbackState: Map<string, "certified" | "ordinary">;
+  recheckCount: number;
+  projected: ProjectedUnit | null;
+  output: UnitOutputWire | null;
+  lastInterfaceDigest: string | null;
+  execution: Execution | null;
+  timeoutLimitMs: number | null;
+  timeoutAttempt: string | null;
+  memoryError: string | null;
+  toolError: string | null;
+  renderedRefusal: RenderedRefusal | null;
+};
+
+// ---------------------------------------------------------------------------
+// Contract remapping & fallback StoredFailure string formatting
+
+function remapContractRead(raw: Canonical, declMap: ReadonlyMap<string, Canonical>): ContractRead | null {
+  if (isJsonRecord(raw) && "member" in raw) {
+    const member = asObject(raw["member"], "contract.member");
+    const decl = member["declaration"];
+    if (decl !== undefined) {
+      const physical = declMap.get(canonical(decl)) ?? decl;
+      const remapped: Canonical = {
+        member: {
+          ...member,
+          declaration: physical,
+        },
+      };
+      try {
+        return decodeContractRead(remapped, "unit contract read");
+      } catch {
+        return null;
+      }
+    }
+  }
+  try {
+    return decodeContractRead(raw, "unit contract read");
+  } catch {
+    return null;
+  }
+}
+
+function fallbackFormatStoredFailure(failure: Canonical): string {
+  if (typeof failure === "string") return failure;
+  if (isJsonRecord(failure)) {
+    const planning = failure["planning"];
+    if (typeof planning === "string") return planning;
+    const textVal = failure["text"];
+    if (typeof textVal === "string") return textVal;
+    const located = failure["located"];
+    if (isJsonRecord(located)) {
+      const heading = typeof located["heading"] === "string" ? located["heading"] : "";
+      const reason = typeof located["reason"] === "string" ? located["reason"] : "";
+      return heading ? `${heading}: ${reason}` : reason || JSON.stringify(failure);
+    }
+  }
+  return JSON.stringify(failure);
+}
+
+// ---------------------------------------------------------------------------
+// Public entry point: schedule & check units of one parsed fragment
+
+export type UnitScheduleOptions = {
+  fragmentPath: string;
+  fragmentJson: string;
+  fileKey: string;
+  select: readonly string[] | null;
+  fuel: number;
+  rounds: number;
+  force: readonly string[];
+  counting: boolean;
+  familySelection: string;
+  limitMs: number;
+  storeForce: boolean;
+  recorder: Recorder | null;
+  program?: string;
+  concurrency?: number;
+};
+
+export type ScheduledUnitLine =
+  | {
+      unit: string;
+      members: string[];
+      accepted: true;
+      depends: string[];
+      elaboration: string | null;
+      contracts: ContractRead[];
+    }
+  | {
+      unit: string;
+      members: string[];
+      refusal: string;
+      elaboration: string | null;
+      contracts: ContractRead[];
+    };
+
+export type UnitScheduleResult =
+  | {
+      kind: "front-refusal";
+      detail: string;
+      log: string[];
+    }
+  | {
+      kind: "tool-failure";
+      detail: string;
+      log: string[];
+    }
+  | {
+      kind: "verdicts";
+      lines: ScheduledUnitLine[];
+      log: string[];
+    };
+
+/** Discover cross-file SCCs, execute them in parallel through the persistent
+ * `--unit-worker 8` pool and content-addressed `"unit"` stage store, link-check
+ * parallel `stated` edges (with single-step `Ordinary` refusal fallback), and
+ * return verdict lines matching `verify-source.mts`. */
+export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult {
+  const fragment = asObject(parseJson(options.fragmentJson, "fragment.json"), "fragment.json");
+  const mainLocation = asString(fragment["file"], "fragment.file");
+  const mainDoc: JsonRecord = { ...fragment, modules: [] };
+  const modulesByLocation = new Map<string, ModuleEntry>();
+  const mainEntry: ModuleEntry = {
+    location: mainLocation,
+    isMain: true,
+    ast: mainDoc,
+    absentNames: new Set(),
+    inspected: null,
+  };
+  modulesByLocation.set(mainLocation, mainEntry);
+
+  const rawModules = asArray(fragment["modules"], "fragment.modules");
+  for (let i = 0; i < rawModules.length; i++) {
+    const m = asObject(rawModules[i], `fragment.modules[${i}]`);
+    const location = asString(m["location"], `modules[${i}].location`);
+    const absentNames = new Set<string>();
+    for (const a of asArray(m["absent"], `modules[${i}].absent`)) {
+      absentNames.add(asString(asObject(a, "absent")["name"], "absent.name"));
+    }
+    const doc: JsonRecord = {
+      file: location,
+      sourceSha256: m["sourceSha256"] ?? "",
+      declarations: m["declarations"] ?? {},
+      init: m["init"] ?? [],
+      functions: m["functions"] ?? [],
+      modules: [],
+      omittedMentions: [],
+    };
+    modulesByLocation.set(location, {
+      location,
+      isMain: false,
+      ast: doc,
+      absentNames,
+      inspected: null,
+    });
+  }
+
+  const program = options.program ?? verifier;
+  const workerEnv: Record<string, string> = {};
+  if (process.env["TSCERT_PASS_REFUSALS"] === "raw") workerEnv["TSCERT_PASS_REFUSALS"] = "raw";
+  const unitImpl: UnitImplementation = bindUnitImplementation(program, workerEnv);
+  const store: Store | null = currentStore();
+  const storeForced = options.storeForce || store === null;
+  const budget: Canonical = { rounds: options.rounds, select: true, rerun: true };
+  const log: string[] = [];
+
+  using pool = new UnitWorkerPool(program, workerEnv, options.concurrency);
+
+  // Helper: call `inspect-module` for one module (cached in `entry.inspected`).
+  const inspectOne = (entry: ModuleEntry): { ok: true; inspected: InspectedModule } | { ok: false; kind: "refusal" | "error"; detail: string } => {
+    if (entry.inspected !== null) return { ok: true, inspected: entry.inspected };
+    const startedAt = performance.now();
+    const reply = pool.callSync({ op: "inspect-module", ast: entry.ast, location: entry.location }, options.limitMs);
+    if (reply.kind === "timed-out" || reply.kind === "memory-limit" || reply.kind === "failed") {
+      const execution: Execution = reply.kind === "timed-out" ? "timed-out" : "failed";
+      options.recorder?.finish({
+        attempt: randomUUID(),
+        stage: "unit",
+        key: null,
+        ineligible: unitImpl.ineligible ?? "inspect-module",
+        manifest: { stage: "unit", op: "inspect-module", location: entry.location },
+        context: { program, directory: "unit-worker" },
+        forced: storeForced,
+        limitMs: options.limitMs,
+        execution,
+        exitStatus: null,
+        elapsedMs: performance.now() - startedAt,
+        cpu: reply.cpu,
+        replay: null,
+      });
+      if (reply.kind === "timed-out")
+        return { ok: false, kind: "error", detail: `timeout: verifier --unit-worker inspect-module did not finish within ${options.limitMs / 1000} s` };
+      return { ok: false, kind: "error", detail: `tool failure: verifier --unit-worker inspect-module failed: ${reply.message}` };
+    }
+    const parsed = parseJson(reply.line, "inspect-module reply");
+    const err = decodeWorkerError(parsed);
+    if (err !== null) return { ok: false, kind: "refusal", detail: `reject: ${err}` };
+    entry.inspected = decodeInspectedModule(parsed);
+    return { ok: true, inspected: entry.inspected };
+  };
+
+  // 1. Inspect main module and build its intra-file SCCs.
+  const mainInspected = inspectOne(mainEntry);
+  if (!mainInspected.ok) {
+    log.push(mainInspected.detail);
+    return mainInspected.kind === "refusal"
+      ? { kind: "front-refusal", detail: mainInspected.detail, log }
+      : { kind: "tool-failure", detail: mainInspected.detail, log };
+  }
+
+  // Per-module intra-file SCC builder.
+  const sccsByModule = new Map<string, {
+    nodes: SccNode[];
+    byFnName: Map<string, SccNode>;
+    byRefKey: Map<string, SccNode>;
+    initNode: SccNode | null;
+  }>();
+  const allNodes = new Map<string, SccNode>();
+
+  const buildModuleSccs = (entry: ModuleEntry): {
+    ok: true;
+    built: { nodes: SccNode[]; byFnName: Map<string, SccNode>; byRefKey: Map<string, SccNode>; initNode: SccNode | null };
+  } | { ok: false; kind: "refusal" | "error"; detail: string } => {
+    const existing = sccsByModule.get(entry.location);
+    if (existing !== undefined) return { ok: true, built: existing };
+    const res = inspectOne(entry);
+    if (!res.ok) return res;
+    const ins = res.inspected;
+    const unitByRefKey = new Map<string, InspectedUnit>(ins.units.map((u) => [u.refKey, u]));
+    const nodes: SccNode[] = [];
+    const byFnName = new Map<string, SccNode>();
+    const byRefKey = new Map<string, SccNode>();
+    let initNode: SccNode | null = null;
+    for (const groupRefs of ins.groups) {
+      const members = groupRefs.map((ref) => {
+        const u = unitByRefKey.get(canonical(ref));
+        if (u === undefined) throw Error(`inspect-module group references unknown unit ${canonical(ref)}`);
+        return u;
+      });
+      const leader = members[0];
+      if (leader === undefined) continue;
+      const leaderUnitId = leader.unitId;
+      const wireUnitId = entry.isMain ? leaderUnitId : `module:${entry.location}#${leaderUnitId}`;
+      const node: SccNode = {
+        key: `${entry.location}#${leaderUnitId}`,
+        sortKey: `${entry.location}\0${leaderUnitId}`,
+        location: entry.location,
+        isMain: entry.isMain,
+        leaderUnitId,
+        wireUnitId,
+        members,
+        memberRefs: members.map((m) => m.ref),
+        memberUnitIds: members.map((m) => m.unitId),
+        hasInit: members.some((m) => m.unitId === "init"),
+        functionEdges: [],
+        initEdge: null,
+        dependents: [],
+        inferredRemaining: 0,
+        fallbackState: new Map(),
+        recheckCount: 0,
+        projected: null,
+        output: null,
+        lastInterfaceDigest: null,
+        execution: null,
+        timeoutLimitMs: null,
+        timeoutAttempt: null,
+        memoryError: null,
+        toolError: null,
+        renderedRefusal: null,
+      };
+      nodes.push(node);
+      allNodes.set(node.key, node);
+      for (const m of members) {
+        byRefKey.set(m.refKey, node);
+        if (m.unitId === "init") initNode = node;
+        else byFnName.set(m.name, node);
+      }
+    }
+    const built = { nodes, byFnName, byRefKey, initNode };
+    sccsByModule.set(entry.location, built);
+    return { ok: true, built };
+  };
+
+  const mainBuilt = buildModuleSccs(mainEntry);
+  if (!mainBuilt.ok) {
+    log.push(mainBuilt.detail);
+    return mainBuilt.kind === "refusal"
+      ? { kind: "front-refusal", detail: mainBuilt.detail, log }
+      : { kind: "tool-failure", detail: mainBuilt.detail, log };
+  }
+
+  // 2. Discover transitively reachable SCCs across files starting from selected roots.
+  const select = options.select;
+  const rootNodes = mainBuilt.built.nodes.filter((n) => {
+    if (select === null) return true;
+    return n.members.some((m) => select.includes(m.name) || (m.unitId === "init" && select.includes(":init")));
+  });
+
+  const reachableSet = new Set<SccNode>();
+  const exploreQueue: SccNode[] = [];
+  const enqueueExplore = (node: SccNode): void => {
+    if (!reachableSet.has(node)) {
+      reachableSet.add(node);
+      exploreQueue.push(node);
+    }
+  };
+  for (const r of rootNodes) enqueueExplore(r);
+
+  while (exploreQueue.length > 0) {
+    const node = exploreQueue.shift();
+    if (node === undefined) break;
+    const modEntry = modulesByLocation.get(node.location);
+    const modBuilt = sccsByModule.get(node.location);
+    if (modEntry === undefined || modBuilt === undefined || modEntry.inspected === null) continue;
+    const ins = modEntry.inspected;
+    const seenFnEdge = new Set<string>();
+    const initReads = new Set<string>();
+
+    for (const m of node.members) {
+      // Same-file function dependencies.
+      for (const depName of m.localDeps) {
+        const target = modBuilt.byFnName.get(depName);
+        if (target === undefined || target === node) continue;
+        if (seenFnEdge.has(depName)) continue;
+        seenFnEdge.add(depName);
+        const targetUnit = target.members.find((u) => u.name === depName) ?? null;
+        node.functionEdges.push({
+          localName: depName,
+          remoteName: depName,
+          target,
+          sameFile: true,
+          cut: false,
+          kind: "inferred",
+          stated: targetUnit?.stated ?? null,
+        });
+        enqueueExplore(target);
+      }
+      // Same-file `:init` bindings read.
+      for (const b of m.initBindingsRead) initReads.add(b);
+      // Cross-file import dependencies.
+      for (const imp of m.imports) {
+        if (seenFnEdge.has(imp.local)) continue;
+        const targetMod = modulesByLocation.get(imp.module);
+        if (targetMod === undefined) continue;
+        const targetBuilt = buildModuleSccs(targetMod);
+        if (!targetBuilt.ok) {
+          log.push(targetBuilt.detail);
+          return targetBuilt.kind === "refusal"
+            ? { kind: "front-refusal", detail: targetBuilt.detail, log }
+            : { kind: "tool-failure", detail: targetBuilt.detail, log };
+        }
+        const targetNode = targetBuilt.built.byFnName.get(imp.name);
+        if (targetNode === undefined || targetNode === node) continue;
+        seenFnEdge.add(imp.local);
+        const targetUnit = targetNode.members.find((u) => u.name === imp.name) ?? null;
+        node.functionEdges.push({
+          localName: imp.local,
+          remoteName: imp.name,
+          target: targetNode,
+          sameFile: false,
+          cut: false,
+          kind: "inferred",
+          stated: targetUnit?.stated ?? null,
+        });
+        enqueueExplore(targetNode);
+      }
+    }
+
+    // Same-file `:init` edge (when this SCC is not `:init` itself).
+    if (!node.hasInit && initReads.size > 0 && modBuilt.initNode !== null && modBuilt.initNode !== node) {
+      const readBindings = [...initReads].sort();
+      const classSet = new Set(ins.classes);
+      const readsClass = readBindings.some((b) => classSet.has(b));
+      const bindingByName = new Map(ins.initBindings.map((b) => [b.name, b]));
+      const writtenInterfaces: [string, Canonical][] = [];
+      let allWritten = !readsClass;
+      for (const b of readBindings) {
+        const info = bindingByName.get(b);
+        if (info === undefined || !info.written || info.ownedCell || info.bindingInterface === null) {
+          allWritten = false;
+        } else {
+          writtenInterfaces.push([b, info.bindingInterface]);
+        }
+      }
+      node.initEdge = {
+        target: modBuilt.initNode,
+        readBindings,
+        readsClass,
+        allWritten,
+        writtenInterfaces,
+        kind: readsClass ? "include-init" : allWritten ? "stated" : "inferred",
+      };
+      enqueueExplore(modBuilt.initNode);
+    }
+  }
+
+  const reachableNodes = [...reachableSet].sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0));
+  if (reachableNodes.length === 0) {
+    return { kind: "verdicts", lines: [], log };
+  }
+
+  // 3. Break cross-file SCC cycles deterministically (lexicographic acyclic cut to Ordinary).
+  const nodeIndex = new Map<SccNode, number>(reachableNodes.map((n, i) => [n, i]));
+  const crossAdj: number[][] = reachableNodes.map((n) => {
+    const targets = new Set<number>();
+    for (const e of n.functionEdges) {
+      const ti = nodeIndex.get(e.target);
+      if (ti !== undefined) targets.add(ti);
+    }
+    if (n.initEdge !== null) {
+      const ti = nodeIndex.get(n.initEdge.target);
+      if (ti !== undefined) targets.add(ti);
+    }
+    return [...targets].sort((a, b) => a - b);
+  });
+  const crossSccs = tarjanScc(reachableNodes.length, crossAdj);
+  for (const comp of crossSccs) {
+    if (comp.length <= 1) continue;
+    const inComp = new Set<SccNode>(comp.map((idx) => reachableNodes[idx]).filter((n): n is SccNode => n !== undefined));
+    for (const node of inComp) {
+      for (const e of node.functionEdges) {
+        if (inComp.has(e.target) && node.sortKey < e.target.sortKey) {
+          e.cut = true;
+          e.kind = "ordinary";
+        }
+      }
+    }
+  }
+
+  // 4. Classify edges (`stated` parallel vs `inferred` wait) and wire wait counts.
+  const canParallelStated = options.force.length === 0;
+  for (const node of reachableNodes) {
+    const waitTargets = new Set<SccNode>();
+    for (const e of node.functionEdges) {
+      if (e.cut) {
+        e.kind = "ordinary";
+        continue;
+      }
+      if (canParallelStated && e.stated !== null && e.stated.parallelEligible) {
+        e.kind = "stated";
+      } else {
+        e.kind = "inferred";
+        waitTargets.add(e.target);
+      }
+    }
+    if (node.initEdge !== null && node.initEdge.kind === "inferred") {
+      waitTargets.add(node.initEdge.target);
+    }
+    node.inferredRemaining = waitTargets.size;
+    for (const dep of waitTargets) dep.dependents.push(node);
+  }
+
+  // Compute unbound imports via `--unit-worker 8` (`SourceClaimJson.unboundImports`)
+  // when the fragment carries imported program modules.
+  const unboundByModule = new Map<string, Canonical>();
+  if (rawModules.length > 0) {
+    const queryUnbound = (docWithModules: Canonical): Canonical => {
+      const reply = pool.callSync({ op: "unbound-imports", ast: docWithModules }, options.limitMs);
+      if (reply.kind !== "ok") return [];
+      const parsed = parseJson(reply.line, "unbound-imports");
+      if (decodeWorkerError(parsed) !== null) return [];
+      return asObject(parsed, "unbound-imports")["unbound"] ?? [];
+    };
+    unboundByModule.set(mainLocation, queryUnbound(fragment));
+    for (const [loc, entry] of modulesByLocation) {
+      if (entry.isMain || entry.inspected === null) continue;
+      if (entry.inspected.units.some((u) => u.imports.some((imp) => modulesByLocation.has(imp.module)))) {
+        unboundByModule.set(loc, queryUnbound({ ...entry.ast, modules: rawModules }));
+      }
+    }
+  }
+
+  // 5. Global ready queue + content-addressed `"unit"` store + persistent pool.
+  const mainTotalUnits = reachableNodes.filter((n) => n.isMain).length;
+  let mainCompletedUnits = 0;
+
+  // Whether `node` is closed-accepted: accepted itself, with every same-file
+  // dependency and every assumed cross-file dependency also closed-accepted.
+  const isClosedAccepted = (node: SccNode, visiting: Set<SccNode> = new Set()): boolean => {
+    if (visiting.has(node)) return true;
+    if (node.output === null || !node.output.verdict.accepted) return false;
+    visiting.add(node);
+    for (const e of node.functionEdges) {
+      if (e.cut) continue;
+      if (e.sameFile) {
+        if (!isClosedAccepted(e.target, visiting)) return false;
+      } else {
+        const fb = node.fallbackState.get(e.localName);
+        if (fb === "ordinary") continue;
+        if (e.kind === "stated" && fb === undefined) {
+          if (!isClosedAccepted(e.target, visiting)) return false;
+        } else {
+          const member = e.target.output?.members.get(e.remoteName);
+          if (member !== undefined && member.kind === "function" && member.certified &&
+              !isClosedAccepted(e.target, visiting)) return false;
+        }
+      }
+    }
+    if (node.initEdge !== null && !node.hasInit) {
+      if (!isClosedAccepted(node.initEdge.target, visiting)) return false;
+    }
+    return true;
+  };
+
+  const buildUnitArgs = (node: SccNode): {
+    callees: [string, Canonical][];
+    bindings: [string, Canonical][];
+    includeInit: boolean;
+  } => {
+    const callees: [string, Canonical][] = [];
+    for (const e of node.functionEdges) {
+      const fb = node.fallbackState.get(e.localName);
+      if (e.cut || fb === "ordinary") {
+        callees.push([e.localName, { kind: "ordinary" }]);
+        continue;
+      }
+      if (e.kind === "stated" && fb === undefined && e.stated !== null) {
+        callees.push([e.localName, {
+          kind: "stated",
+          effect: e.stated.effect,
+          ensures: e.stated.ensures,
+          guard: e.stated.guard,
+          unit: e.target.wireUnitId,
+        }]);
+        continue;
+      }
+      // `inferred` or `fallback === "certified"`: consume target's certified interface
+      // only when target is closed-accepted (matching `establishChecked` across modules).
+      const member = e.target.output?.members.get(e.remoteName);
+      const canCertify = member !== undefined && member.kind === "function" && member.certified &&
+        (e.sameFile || isClosedAccepted(e.target));
+      if (canCertify) {
+        callees.push([e.localName, {
+          kind: "certified",
+          effect: member.effect,
+          ensures: member.ensures,
+          guard: member.guard,
+          rowTable: member.rowTable,
+          unit: e.target.wireUnitId,
+        }]);
+      } else {
+        callees.push([e.localName, { kind: "ordinary" }]);
+      }
+    }
+    callees.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+
+    let bindings: [string, Canonical][] = [];
+    let includeInit = false;
+    if (node.initEdge !== null) {
+      if (node.initEdge.kind === "include-init") {
+        includeInit = true;
+      } else if (node.initEdge.kind === "stated") {
+        bindings = [...node.initEdge.writtenInterfaces];
+      } else {
+        const initOut = node.initEdge.target.output;
+        let allPresent = initOut !== null;
+        if (initOut !== null) {
+          for (const bName of node.initEdge.readBindings) {
+            const member = initOut.members.get(bName);
+            if (member !== undefined && member.kind === "binding") {
+              bindings.push([bName, member.raw]);
+            } else {
+              allPresent = false;
+            }
+          }
+        }
+        if (!allPresent) {
+          bindings = [];
+          includeInit = true;
+        }
+      }
+    }
+    bindings.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    return { callees, bindings, includeInit };
+  };
+
+  type PreparedUnit = {
+    node: SccNode;
+    projected: ProjectedUnit;
+    manifest: Canonical;
+    manifestText: string;
+    key: string | null;
+    ineligible: string | null;
+    attempt: string;
+    startedAt: number;
+    claimDeadline: number;
+    lastClaimCheck: number;
+    release: (() => void) | null;
+  };
+
+  const makeAttemptRecord = (
+    prep: PreparedUnit,
+    execution: Execution,
+    exitStatus: number | null,
+    elapsedMs: number,
+    cpu: Cpu,
+    replay: Replay | null,
+  ): AttemptRecord => ({
+    attempt: prep.attempt,
+    stage: "unit",
+    key: prep.key,
+    ineligible: prep.ineligible,
+    manifest: prep.manifest,
+    context: execution === "replayed" || execution === "timeout-replayed" ? null : { program, directory: "unit-worker" },
+    forced: storeForced,
+    limitMs: options.limitMs,
+    execution,
+    exitStatus,
+    elapsedMs,
+    cpu: replay ? replay.stored.cpu : cpu,
+    replay,
+  });
+
+  const verdictKindOf = (node: SccNode): UnitVerdict => {
+    if (node.execution === "timed-out" || node.execution === "timeout-replayed") return "timed-out";
+    if (node.memoryError !== null || node.toolError !== null) return "failed";
+    return node.output?.verdict.accepted === true ? "verified" : "refused";
+  };
+
+  const readyQueue: SccNode[] = reachableNodes.filter((n) => n.inferredRemaining === 0);
+  const claimWaiters: PreparedUnit[] = [];
+  let inFlightProjects = 0;
+  let inFlightChecks = 0;
+  let fatalError: string | null = null;
+
+  const finishNode = (
+    prep: PreparedUnit,
+    execution: Execution,
+    exitStatus: number | null,
+    elapsedMs: number,
+    cpu: Cpu,
+    replay: Replay | null,
+    isRecheck: boolean,
+  ): void => {
+    prep.release?.();
+    prep.release = null;
+    const node = prep.node;
+    node.execution = execution;
+    const record = makeAttemptRecord(prep, execution, exitStatus, elapsedMs, cpu, replay);
+    if (node.isMain) {
+      if (!isRecheck) mainCompletedUnits++;
+      options.recorder?.finishUnit(record, node.wireUnitId, verdictKindOf(node), mainCompletedUnits, mainTotalUnits);
+    } else {
+      options.recorder?.finish(record);
+    }
+    if (!isRecheck) {
+      for (const dep of node.dependents) {
+        dep.inferredRemaining--;
+        if (dep.inferredRemaining === 0) readyQueue.push(dep);
+      }
+    }
+  };
+
+  const tryStoreReplay = (prep: PreparedUnit, isRecheck: boolean): boolean => {
+    if (store === null || storeForced || prep.key === null) return false;
+    const found = store.finished("unit", prep.key, prep.manifestText);
+    if (found) {
+      const out = decodeUnitOutput(text(found.result.stdout).trim());
+      prep.node.output = out;
+      prep.node.lastInterfaceDigest = canonical([...out.members.values()].map((m) => m.raw));
+      finishNode(
+        prep,
+        "replayed",
+        found.result.exitStatus,
+        performance.now() - prep.startedAt,
+        found.result.measurement.cpu,
+        {
+          lookupMs: found.lookupMs,
+          validationMs: found.validationMs,
+          materializationMs: 0,
+          stored: found.result.measurement,
+        },
+        isRecheck,
+      );
+      return true;
+    }
+    if (!retryingTimeouts()) {
+      const observed = store.timeout("unit", prep.key, prep.manifestText, options.limitMs, resourcePolicy);
+      if (observed) {
+        prep.node.output = null;
+        prep.node.timeoutLimitMs = observed.observation.limitMs;
+        prep.node.timeoutAttempt = observed.observation.attempt;
+        finishNode(
+          prep,
+          "timeout-replayed",
+          null,
+          performance.now() - prep.startedAt,
+          observed.observation.cpu,
+          {
+            lookupMs: observed.lookupMs,
+            validationMs: 0,
+            materializationMs: 0,
+            stored: {
+              attempt: observed.observation.attempt,
+              elapsedMs: observed.observation.elapsedMs,
+              limitMs: observed.observation.limitMs,
+              cpu: observed.observation.cpu,
+            },
+          },
+          isRecheck,
+        );
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const dispatchCheck = (prep: PreparedUnit, isRecheck: boolean): void => {
+    inFlightChecks++;
+    if (prep.node.isMain) options.recorder?.starting("unit", prep.node.wireUnitId);
+    else options.recorder?.starting("unit");
+    pool.submit({ op: "check-unit", input: prep.projected.input }, options.limitMs, (reply) => {
+      inFlightChecks--;
+      const elapsedMs = performance.now() - prep.startedAt;
+      const codeErr = codeFailure(processCode);
+      const ineligible = prep.ineligible ?? codeErr;
+      const publishKey = ineligible === null ? prep.key : null;
+      if (reply.kind === "ok") {
+        try {
+          const out = decodeUnitOutput(reply.line);
+          prep.node.output = out;
+          prep.node.lastInterfaceDigest = canonical([...out.members.values()].map((m) => m.raw));
+          if (store !== null && publishKey !== null) {
+            store.publishFinished("unit", publishKey, {
+              input: prep.manifestText,
+              exitStatus: 0,
+              stdout: Buffer.from(reply.line + "\n", "utf8"),
+              stderr: Buffer.alloc(0),
+              outputs: [],
+              measurement: { attempt: prep.attempt, elapsedMs, limitMs: options.limitMs, cpu: reply.cpu },
+            });
+          }
+          finishNode(prep, "executed", 0, elapsedMs, reply.cpu, null, isRecheck);
+        } catch (error) {
+          prep.node.output = null;
+          prep.node.toolError = error instanceof Error ? error.message : String(error);
+          finishNode(prep, "failed", null, elapsedMs, reply.cpu, null, isRecheck);
+        }
+      } else if (reply.kind === "timed-out") {
+        prep.node.output = null;
+        prep.node.timeoutLimitMs = options.limitMs;
+        prep.node.timeoutAttempt = prep.attempt;
+        if (store !== null && publishKey !== null) {
+          store.publishTimeout("unit", publishKey, {
+            input: prep.manifestText,
+            attempt: prep.attempt,
+            elapsedMs,
+            limitMs: options.limitMs,
+            policy: resourcePolicy,
+            cpu: reply.cpu,
+          });
+        }
+        finishNode(prep, "timed-out", null, elapsedMs, reply.cpu, null, isRecheck);
+      } else if (reply.kind === "memory-limit") {
+        prep.node.output = null;
+        prep.node.memoryError = reply.message;
+        finishNode(prep, "failed", null, elapsedMs, reply.cpu, null, isRecheck);
+      } else {
+        prep.node.output = null;
+        prep.node.toolError = reply.message;
+        finishNode(prep, "failed", null, elapsedMs, reply.cpu, null, isRecheck);
+      }
+    });
+  };
+
+  const prepareAndSubmit = (node: SccNode, isRecheck: boolean): void => {
+    const modEntry = modulesByLocation.get(node.location);
+    if (modEntry === undefined) {
+      fatalError = `missing module entry for ${node.location}`;
+      return;
+    }
+    const { callees, bindings, includeInit } = buildUnitArgs(node);
+    const unbound = unboundByModule.get(node.location) ?? [];
+    const req: Record<string, Canonical> = {
+      op: "project-unit",
+      ast: modEntry.ast,
+      location: node.location,
+      members: node.memberRefs,
+      callees,
+      bindings,
+      unbound,
+      fuel: options.fuel,
+      budget,
+      force: [...options.force],
+      counting: options.counting,
+      familySelection: options.familySelection,
+    };
+    if (includeInit) req["includeInit"] = true;
+    inFlightProjects++;
+    pool.submit(req, options.limitMs, (projReply) => {
+      inFlightProjects--;
+      if (fatalError !== null) return;
+      if (projReply.kind === "timed-out") {
+        fatalError = `timeout: verifier --unit-worker project-unit (${node.wireUnitId}) did not finish within ${options.limitMs / 1000} s`;
+        return;
+      }
+      if (projReply.kind !== "ok") {
+        fatalError = `tool failure: verifier --unit-worker project-unit (${node.wireUnitId}): ${projReply.message}`;
+        return;
+      }
+      let projected: ProjectedUnit;
+      try {
+        const parsed = parseJson(projReply.line, "project-unit reply");
+        const err = decodeWorkerError(parsed);
+        if (err !== null) {
+          fatalError = `project-unit (${node.wireUnitId}): ${err}`;
+          return;
+        }
+        projected = decodeProjectedUnit(parsed);
+      } catch (error) {
+        fatalError = `project-unit (${node.wireUnitId}): ${error instanceof Error ? error.message : String(error)}`;
+        return;
+      }
+      node.projected = projected;
+      const manifest: Canonical = {
+        stage: "unit",
+        ...unitImpl.manifest,
+        inputDigest: sha256(projected.wire),
+      };
+      const manifestText = canonical(manifest);
+      const ineligible = unitImpl.ineligible ?? codeFailure(processCode);
+      const key = ineligible === null ? sha256(manifestText) : null;
+      const startedAt = performance.now();
+      const prep: PreparedUnit = {
+        node,
+        projected,
+        manifest,
+        manifestText,
+        key,
+        ineligible,
+        attempt: randomUUID(),
+        startedAt,
+        claimDeadline: startedAt + claimWaitMs(options.limitMs),
+        lastClaimCheck: 0,
+        release: null,
+      };
+      if (tryStoreReplay(prep, isRecheck)) return;
+      if (store !== null && !storeForced && prep.key !== null) {
+        const claimed = store.claim("unit", prep.key);
+        if (claimed === "held") {
+          prep.lastClaimCheck = performance.now();
+          claimWaiters.push(prep);
+          return;
+        }
+        prep.release = claimed;
+        if (tryStoreReplay(prep, isRecheck)) return;
+      }
+      dispatchCheck(prep, isRecheck);
+    });
+  };
+
+  const runQueue = (isRecheck: boolean): { ok: true } | { ok: false; detail: string } => {
+    fatalError = null;
+    try {
+      while (fatalError === null && (readyQueue.length > 0 || claimWaiters.length > 0 || inFlightProjects > 0 || inFlightChecks > 0)) {
+        let progressed = false;
+        while (readyQueue.length > 0 && fatalError === null) {
+          const node = readyQueue.shift();
+          if (node === undefined) break;
+          prepareAndSubmit(node, isRecheck);
+          progressed = true;
+        }
+        if (pool.step()) progressed = true;
+        const now = performance.now();
+        for (let i = claimWaiters.length - 1; i >= 0; i--) {
+          const prep = claimWaiters[i];
+          if (prep === undefined) continue;
+          if (now - prep.lastClaimCheck < claimPollMs) continue;
+          prep.lastClaimCheck = now;
+          if (tryStoreReplay(prep, isRecheck)) {
+            claimWaiters.splice(i, 1);
+            progressed = true;
+            continue;
+          }
+          if (now > prep.claimDeadline) {
+            claimWaiters.splice(i, 1);
+            prep.node.toolError = `stage claim deadline exceeded for unit ${prep.node.wireUnitId}`;
+            finishNode(prep, "failed", null, now - prep.startedAt, { unavailable: "waiting for an execution claim" }, null, isRecheck);
+            progressed = true;
+            continue;
+          }
+          if (store !== null && prep.key !== null) {
+            const claimed = store.claim("unit", prep.key);
+            if (claimed !== "held") {
+              claimWaiters.splice(i, 1);
+              prep.release = claimed;
+              if (!tryStoreReplay(prep, isRecheck)) dispatchCheck(prep, isRecheck);
+              progressed = true;
+            }
+          }
+        }
+        if (fatalError === null && !progressed && (claimWaiters.length > 0 || inFlightProjects > 0 || inFlightChecks > 0)) {
+          Atomics.wait(pauseArray, 0, 0, (inFlightProjects > 0 || inFlightChecks > 0) ? workerPollMs : claimPollMs);
+        }
+      }
+      return fatalError === null ? { ok: true } : { ok: false, detail: fatalError };
+    } finally {
+      for (const prep of claimWaiters) {
+        prep.release?.();
+        prep.release = null;
+      }
+      claimWaiters.length = 0;
+    }
+  };
+
+  // Run initial DAG pass.
+  const firstPass = runQueue(false);
+  if (!firstPass.ok) {
+    log.push(firstPass.detail);
+    return { kind: "tool-failure", detail: firstPass.detail, log };
+  }
+
+  // 6. Link-time check for parallel `stated` edges + single-step fallback
+  //    (`certified` when callee accepted with a tightened/different RowTable,
+  //     `ordinary` when callee refused, timed out, or was uncertified).
+  for (let round = 0; round < reachableNodes.length + 1; round++) {
+    const toRecheck = new Set<SccNode>();
+    for (const node of reachableNodes) {
+      if (node.output === null || !node.output.verdict.accepted) continue;
+      for (const e of node.functionEdges) {
+        if (e.kind !== "stated" || e.cut || node.fallbackState.has(e.localName) || e.stated === null) continue;
+        const target = e.target;
+        const iface = target.output?.verdict.accepted === true ? target.output.members.get(e.remoteName) : undefined;
+        const certifiedTarget = iface !== undefined && iface.kind === "function" && iface.certified &&
+          (e.sameFile || isClosedAccepted(target));
+        let ok = false;
+        if (certifiedTarget &&
+            canonical(iface.effect) === canonical(e.stated.effect) &&
+            canonical(iface.ensures) === canonical(e.stated.ensures) &&
+            canonical(iface.guard) === canonical(e.stated.guard)) {
+          const callerTable = node.output.assumed.get(e.localName);
+          if (callerTable === undefined) {
+            ok = true;
+          } else if (iface.name === e.localName && canonical(iface.rowTable) === canonical(callerTable)) {
+            ok = true;
+          } else {
+            const matchReply = pool.callSync({
+              op: "match-rows",
+              callee: iface.rowTable,
+              calleeName: iface.name,
+              caller: callerTable,
+              callerName: e.localName,
+            }, options.limitMs);
+            if (matchReply.kind === "ok") {
+              const parsed = parseJson(matchReply.line, "match-rows");
+              const err = decodeWorkerError(parsed);
+              if (err === null) ok = asBool(asObject(parsed, "match-rows")["ok"], "match-rows.ok");
+            }
+          }
+        }
+        if (!ok) {
+          node.fallbackState.set(e.localName, certifiedTarget ? "certified" : "ordinary");
+          toRecheck.add(node);
+        }
+      }
+    }
+    if (toRecheck.size === 0) break;
+    // Re-run invalidated callers (and cascade if any re-checked caller's published interface changed).
+    const beforeDigests = new Map<SccNode, string | null>();
+    for (const node of toRecheck) {
+      beforeDigests.set(node, node.lastInterfaceDigest);
+      node.recheckCount++;
+      readyQueue.push(node);
+    }
+    const recheckPass = runQueue(true);
+    if (!recheckPass.ok) {
+      log.push(recheckPass.detail);
+      return { kind: "tool-failure", detail: recheckPass.detail, log };
+    }
+    const cascade: SccNode[] = [];
+    for (const node of toRecheck) {
+      if (node.lastInterfaceDigest !== beforeDigests.get(node)) {
+        for (const dep of node.dependents) {
+          if (!toRecheck.has(dep) && !cascade.includes(dep)) cascade.push(dep);
+        }
+      }
+    }
+    if (cascade.length > 0) {
+      for (const dep of cascade) readyQueue.push(dep);
+      const cascadePass = runQueue(true);
+      if (!cascadePass.ok) {
+        log.push(cascadePass.detail);
+        return { kind: "tool-failure", detail: cascadePass.detail, log };
+      }
+    }
+  }
+
+  // 7. Render physical refusals (only on refused units) and assemble verdict lines.
+  const renderRefusal = (node: SccNode): RenderedRefusal => {
+    if (node.renderedRefusal !== null) return node.renderedRefusal;
+    const out = node.output;
+    if (out === null || out.verdict.accepted) throw Error("renderRefusal called on non-refused unit");
+    const modEntry = modulesByLocation.get(node.location);
+    const declMap = node.projected?.declMap ?? new Map<string, Canonical>();
+    const fallbackContracts = out.verdict.contracts
+      .map((c) => remapContractRead(c, declMap))
+      .filter((c): c is ContractRead => c !== null);
+    if (modEntry !== undefined) {
+      const { callees, bindings, includeInit } = buildUnitArgs(node);
+      const unbound = unboundByModule.get(node.location) ?? [];
+      const req: Record<string, Canonical> = {
+        op: "render-refusal",
+        ast: modEntry.ast,
+        location: node.location,
+        members: node.memberRefs,
+        callees,
+        bindings,
+        unbound,
+        fuel: options.fuel,
+        budget,
+        force: [...options.force],
+        counting: options.counting,
+        familySelection: options.familySelection,
+        verdict: out.verdict.raw,
+      };
+      if (includeInit) req["includeInit"] = true;
+      const reply = pool.callSync(req, options.limitMs);
+      if (reply.kind === "ok") {
+        const parsed = parseJson(reply.line, "render-refusal");
+        const err = decodeWorkerError(parsed);
+        if (err === null) {
+          const obj = asObject(parsed, "render-refusal");
+          const elabRaw = obj["elaboration"];
+          const rendered: RenderedRefusal = {
+            refusal: asString(obj["refusal"], "render-refusal.refusal"),
+            elaboration: elabRaw === null || elabRaw === undefined ? null : asString(elabRaw, "render-refusal.elaboration"),
+            contracts: asArray(obj["contracts"], "render-refusal.contracts").map((c) => decodeContractRead(c, "rendered contract")),
+          };
+          node.renderedRefusal = rendered;
+          return rendered;
+        }
+      }
+    }
+    const fallback: RenderedRefusal = {
+      refusal: fallbackFormatStoredFailure(out.verdict.refusal),
+      elaboration: out.verdict.elaboration,
+      contracts: fallbackContracts,
+    };
+    node.renderedRefusal = fallback;
+    return fallback;
+  };
+
+  // Map a unit's external `depends` and same-file `localDepends` (`UnitRef[]`) +
+  // its compositional graph edges to physical dependency unit IDs.
+  const resolvePhysicalDepends = (
+    node: SccNode,
+    rawDeps: readonly string[],
+    localDeps: readonly Canonical[],
+  ): string[] => {
+    const out = new Set<string>();
+    const modBuilt = sccsByModule.get(node.location);
+    const unitIdMap = node.projected?.unitIds ?? modulesByLocation.get(node.location)?.inspected?.unitIds;
+    for (const dep of rawDeps) {
+      if (dep.startsWith("module:")) {
+        out.add(dep);
+      } else if (dep === "init") {
+        const initTarget = modBuilt?.initNode;
+        if (initTarget !== undefined && initTarget !== null && initTarget !== node) out.add(initTarget.wireUnitId);
+      } else {
+        const name = dep.replace(/@.*$/, "");
+        const target = modBuilt?.byFnName.get(name);
+        if (target !== undefined && target !== node) out.add(target.wireUnitId);
+      }
+    }
+    for (const ref of localDeps) {
+      const target = modBuilt?.byRefKey.get(canonical(ref));
+      if (target !== undefined && target !== node) {
+        out.add(target.wireUnitId);
+      } else {
+        const phys = unitIdMap?.get(canonical(ref));
+        if (phys !== undefined && phys !== node.leaderUnitId) {
+          out.add(node.isMain ? phys : `module:${node.location}#${phys}`);
+        }
+      }
+    }
+    // Include compositional edges whose contract was actually assumed (`stated` or `certified`),
+    // plus `:init` whenever the unit reads a top-level binding from `:init`.
+    for (const e of node.functionEdges) {
+      const fb = node.fallbackState.get(e.localName);
+      if (e.cut || fb === "ordinary") continue;
+      if (e.kind === "stated" && fb === undefined) {
+        out.add(e.target.wireUnitId);
+      } else {
+        const member = e.target.output?.members.get(e.remoteName);
+        if (member !== undefined && member.kind === "function" && member.certified &&
+            (e.sameFile || isClosedAccepted(e.target))) {
+          out.add(e.target.wireUnitId);
+        }
+      }
+    }
+    if (node.initEdge !== null && !node.hasInit) {
+      out.add(node.initEdge.target.wireUnitId);
+    }
+    return [...out];
+  };
+
+  const lines: ScheduledUnitLine[] = [];
+  for (const node of reachableNodes) {
+    if (node.toolError !== null) {
+      log.push(`unit ${node.wireUnitId}: tool failure: ${node.toolError}`);
+      return { kind: "tool-failure", detail: `tool failure: verifier --unit-worker failed checking ${node.wireUnitId}: ${node.toolError}`, log };
+    }
+    if (node.memoryError !== null) {
+      log.push(`unit ${node.wireUnitId}: tool failure: ${node.memoryError}`);
+      continue;
+    }
+    if (node.execution === "timed-out" || node.execution === "timeout-replayed") {
+      const limitSec = (node.timeoutLimitMs ?? options.limitMs) / 1000;
+      const msg = `timeout: verifier --unit-worker did not finish within ${limitSec} s` +
+        (node.execution === "timeout-replayed" ? " (an earlier attempt; TSCERT_RETRY_TIMEOUTS=1 runs it again)" : "");
+      lines.push({
+        unit: node.wireUnitId,
+        members: [...node.memberUnitIds],
+        refusal: msg,
+        elaboration: null,
+        contracts: [],
+      });
+      log.push(`unit ${node.wireUnitId}: ${msg}`);
+      continue;
+    }
+    if (node.output === null) {
+      const msg = `tool failure: verifier --unit-worker produced no output for ${node.wireUnitId}`;
+      log.push(msg);
+      return { kind: "tool-failure", detail: msg, log };
+    }
+    const v = node.output.verdict;
+    const declMap = node.projected?.declMap ?? new Map<string, Canonical>();
+    if (v.accepted) {
+      const depends = resolvePhysicalDepends(node, v.depends, v.localDepends);
+      const contracts = node.isMain
+        ? v.contracts.map((c) => remapContractRead(c, declMap)).filter((c): c is ContractRead => c !== null)
+        : [];
+      const line: ScheduledUnitLine = {
+        unit: node.wireUnitId,
+        members: [...node.memberUnitIds],
+        accepted: true,
+        depends,
+        elaboration: null,
+        contracts,
+      };
+      lines.push(line);
+      if (node.isMain) log.push(JSON.stringify(line));
+    } else {
+      const rendered = renderRefusal(node);
+      const line: ScheduledUnitLine = {
+        unit: node.wireUnitId,
+        members: [...node.memberUnitIds],
+        refusal: rendered.refusal,
+        elaboration: node.isMain ? rendered.elaboration : null,
+        contracts: node.isMain ? [...rendered.contracts] : [],
+      };
+      lines.push(line);
+      if (node.isMain) log.push(JSON.stringify(line));
+    }
+  }
+
+  return { kind: "verdicts", lines, log };
+}
