@@ -137,12 +137,23 @@ export function prepareInterfaces(fragmentPath: string, options: InterfaceOption
       writeFileSync(path, canonical(request));
       return verifierCall(verifier, ["--subtype-rounds", String(options.rounds), "--module-interface", path]);
     });
+    const waveLabel = ready.length === 1
+      ? `interface [${done.size + 1}/${components.length}] ${ready[0]?.members.join(", ") ?? ""}`
+      : `interfaces [${done.size + 1}..${done.size + ready.length}/${components.length}] ${ready.flatMap((c) => c.members).join(", ")}`;
+    options.invocation.recorder?.note(waveLabel);
     const runs = invokeProcesses(calls, options.invocation, concurrency);
     for (let k = 0; k < ready.length; k++) {
       const c = ready[k];
       const run = runs[k];
       if (c === undefined || run === undefined) throw Error("missing component interface result");
       records.push(run);
+      const ex = run.record.execution;
+      const secs = `${(run.record.elapsedMs / 1000).toFixed(1)}s`;
+      const status = ex === "replayed" ? "(cached)"
+        : ex === "timeout-replayed" ? "(cached timeout)"
+        : ex === "executed" ? `done (${secs})`
+        : `${ex} (${secs})`;
+      options.invocation.recorder?.note(`interface [${done.size + 1}/${components.length}] ${c.members.join(", ")} ${status}`, true);
       if (run.status !== 0) throw Error(`interface stage ${run.record.execution}: ${run.stderr}`);
       const result = exact(json(run.stdout), ["modules"]);
       // An ineligible execution can be consumed in this invocation; its
@@ -172,6 +183,7 @@ export const fileWorkerProtocol: WorkerProtocol = {
     return JSON.stringify(request);
   },
   partOf: (answer: string): string => decodeVerdictLine(answer.trim()).unit,
+  verdict: (answer: string): "verified" | "refused" => "accepted" in decodeVerdictLine(answer.trim()) ? "verified" : "refused",
 };
 
 /** The interfaces a check reads: those of the modules the units `names`

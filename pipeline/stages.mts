@@ -75,6 +75,14 @@ export type AttemptRecord = {
   replay: Replay | null;
 };
 
+export type UnitVerdict = "verified" | "refused" | "timed-out" | "failed";
+export type ProgressEvent =
+  | { kind: "stage"; stage: StageName; state: "started" | Execution; elapsedMs?: number }
+  | { kind: "note"; message: string; emit?: boolean }
+  | { kind: "unit"; stage: StageName; unit: string; state: "started" }
+  | { kind: "unit"; stage: StageName; unit: string; state: "finished"; verdict: UnitVerdict | null;
+      execution: Execution; elapsedMs: number; done: number; total: number | null };
+
 /** The invocation records of one run, in the order the invocations started,
  * appended as JSON lines to `file` where one is given: a start event before
  * the stage runs and the attempt's record after it, so an attempt with a
@@ -82,8 +90,8 @@ export type AttemptRecord = {
 export class Recorder {
   readonly records: AttemptRecord[] = [];
   private readonly file: string | null;
-  private readonly progress: ((message: string, unitFinished: boolean) => void) | undefined;
-  constructor(file: string | null, progress?: (message: string, unitFinished: boolean) => void) {
+  private readonly progress: ((event: ProgressEvent) => void) | undefined;
+  constructor(file: string | null, progress?: (event: ProgressEvent) => void) {
     this.file = file;
     this.progress = progress;
   }
@@ -92,13 +100,23 @@ export class Recorder {
     if (live) this.starting(record.stage);
   }
   starting(stage: StageName, unit: string | null = null): void {
-    this.progress?.(`${stage}${unit === null ? "" : ` ${unit}`} started`, false);
+    this.progress?.(unit === null
+      ? { kind: "stage", stage, state: "started" }
+      : { kind: "unit", stage, unit, state: "started" });
   }
-  finish(record: AttemptRecord, unit: string | null = null): void {
+  note(message: string, emit: boolean = false): void {
+    this.progress?.({ kind: "note", message, emit });
+  }
+  finish(record: AttemptRecord): void {
     this.records.push(record);
     if (this.file) appendFileSync(this.file, JSON.stringify({ event: "end", record }) + "\n");
-    this.progress?.(`${record.stage}${unit === null ? "" : ` ${unit}`} ${record.execution} ` +
-      `(${(record.elapsedMs / 1000).toFixed(2)}s)`, unit !== null);
+    this.progress?.({ kind: "stage", stage: record.stage, state: record.execution, elapsedMs: record.elapsedMs });
+  }
+  finishUnit(record: AttemptRecord, unit: string, verdict: UnitVerdict | null, done: number, total: number | null): void {
+    this.records.push(record);
+    if (this.file) appendFileSync(this.file, JSON.stringify({ event: "end", record }) + "\n");
+    this.progress?.({ kind: "unit", stage: record.stage, unit, state: "finished", verdict,
+      execution: record.execution, elapsedMs: record.elapsedMs, done, total });
   }
 }
 
@@ -530,6 +548,7 @@ export type WorkerProtocol = {
   parts(prepared: string): string[];
   request(parts: readonly string[] | null): string;
   partOf(answer: string): string;
+  verdict?(answer: string): "verified" | "refused";
 };
 /** One part of a worker stage's result: the preparation (`part` null) or a
  * part it names; how it was obtained; its exit status (the preparation's
@@ -632,10 +651,21 @@ export function invokeWorker(call: ProcessCall, protocol: WorkerProtocol, option
     attempt, stage: call.stage, key: ineligible === null ? keyOf(part) : null, ineligible,
     manifest: { worker: bound.manifest, part }, context: directory === null ? null : { program: bound.program, directory },
     forced, limitMs: options.limitMs, execution, exitStatus, elapsedMs, cpu: replay ? replay.stored.cpu : cpu, replay });
-  const finishRecord = (r: AttemptRecord, work: Buffer | null): void => {
+  let finishedParts = 0;
+  const verdictFor = (execution: Execution, stdout: string | null): UnitVerdict | null => {
+    if (execution === "timed-out" || execution === "timeout-replayed") return "timed-out";
+    if (execution === "failed") return "failed";
+    return stdout !== null && protocol.verdict ? protocol.verdict(stdout) : null;
+  };
+  const finishRecord = (r: AttemptRecord, work: Buffer | null, stdout: string | null = null): void => {
     const part = r.manifest !== null && typeof r.manifest === "object" && "part" in r.manifest ? r.manifest.part : null;
     options.recorder?.start(r, Date.now() - r.elapsedMs, false);
-    options.recorder?.finish(r, typeof part === "string" ? part : null);
+    if (typeof part === "string") {
+      finishedParts++;
+      options.recorder?.finishUnit(r, part, verdictFor(r.execution, stdout), finishedParts, state.parts?.length ?? null);
+    } else {
+      options.recorder?.finish(r);
+    }
     profileAttempt(r, work === null ? [] : [[workRole, work]]);
   };
   const publish = (part: string | null, attempt: string, exitStatus: number, stdout: Buffer, stderr: Buffer,
@@ -651,11 +681,12 @@ export function invokeWorker(call: ProcessCall, protocol: WorkerProtocol, option
     const started = performance.now();
     const found = replaying.finished(call.stage, keyOf(part), input);
     if (found) {
+      const stdout = text(found.result.stdout);
       const r = record(part, randomUUID(), null, "replayed", found.result.exitStatus, performance.now() - started,
         found.result.measurement.cpu, { lookupMs: found.lookupMs, validationMs: found.validationMs,
           materializationMs: 0, stored: found.result.measurement });
-      finishRecord(r, found.result.outputs.find(([role]) => role === workRole)?.[1] ?? null);
-      return { part, execution: "replayed", status: found.result.exitStatus, stdout: text(found.result.stdout),
+      finishRecord(r, found.result.outputs.find(([role]) => role === workRole)?.[1] ?? null, part === null ? null : stdout);
+      return { part, execution: "replayed", status: found.result.exitStatus, stdout,
         stderr: text(found.result.stderr), error: undefined, record: r };
     }
     const observed = retryingTimeouts() ? null
@@ -759,7 +790,7 @@ export function invokeWorker(call: ProcessCall, protocol: WorkerProtocol, option
       // A piece whose program was not read as its line arrived (the program
       // ending at once after its last line): its record waits for the
       // runner's account at the end.
-      const held: { unread: { r: AttemptRecord; work: Buffer | null; publish: (cpu: Cpu) => void } | null } = { unread: null };
+      const held: { unread: { r: AttemptRecord; work: Buffer | null; stdout: string | null; publish: (cpu: Cpu) => void } | null } = { unread: null };
       /** The piece the worker is in: the preparation (null), a requested
        * part, or none (undefined) once every one is answered. */
       const current = (): string | null | undefined => !prepared ? null : asked !== null && index < asked.length ? asked[index] : undefined;
@@ -807,13 +838,14 @@ export function invokeWorker(call: ProcessCall, protocol: WorkerProtocol, option
         };
         if (held.unread !== null) {
           held.unread.publish(held.unread.r.cpu);
-          finishRecord(held.unread.r, held.unread.work);
+          finishRecord(held.unread.r, held.unread.work, held.unread.stdout);
         }
         held.unread = null;
-        if ("unavailable" in cpu) held.unread = { r, work, publish: publishAt };
+        const partStdout = part === null ? null : line;
+        if ("unavailable" in cpu) held.unread = { r, work, stdout: partStdout, publish: publishAt };
         else {
           publishAt(cpu);
-          finishRecord(r, work);
+          finishRecord(r, work, partStdout);
         }
         claimMs = 0;
         physicalStart = null;
@@ -971,7 +1003,7 @@ export function invokeWorker(call: ProcessCall, protocol: WorkerProtocol, option
           covers: "the worker's program over this part and its end" } : total;
         if ("userMs" in total) lastCpu = total;
         late.publish(late.r.cpu);
-        finishRecord(late.r, late.work);
+        finishRecord(late.r, late.work, late.stdout);
         held.unread = null;
       }
       const { cpu, work } = measure(now, end.cpu);

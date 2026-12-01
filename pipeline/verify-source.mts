@@ -29,9 +29,9 @@ import { hostPackage } from "../tools/compiler-api.mts";
 import { globalOrigins, globalsOverlay } from "../tools/library-globals.mts";
 import { moduleEntries } from "../tools/library-modules.mts";
 import { libraryRegExpNames } from "../tools/regexp.mts";
-import { currentStore, invokeInProcess, invokeProcess, Recorder, readInvocationLog, type AttemptRecord } from "./stages.mts";
+import { currentStore, invokeInProcess, invokeProcess, Recorder, readInvocationLog, type AttemptRecord, type Execution, type ProgressEvent, type UnitVerdict } from "./stages.mts";
 import { verifyByUnits } from "./module-interfaces.mts";
-import { decodeContractRead, decodeVerdictLine, decodeWorkerPrepared, type ContractRead } from "./stage-execution.mts";
+import { decodeContractRead, decodeVerdictLine, decodeWorkerPrepared, isStageName, type ContractRead } from "./stage-execution.mts";
 import type { WorkerPart, WorkerRun } from "./stages.mts";
 import { refusalEnd, verifier, verifierProtocol, type ProcessCall, type Protocol } from "./stage-execution.mts";
 
@@ -268,7 +268,8 @@ export function check(source: string, tsconfigPath?: string, typescriptErrors: b
   }
 }
 
-export type CheckProgress = (message: string, unitFinished: boolean) => void;
+export type CheckProgress = (event: ProgressEvent) => void;
+export type { ProgressEvent, UnitVerdict };
 /** Acceptance is deliberately private to this module. A proposal alone cannot
  * construct the public verified outcome: both Lean phases must succeed. */
 function checkUnowned(artifacts: string, source: string, tsconfigPath?: string, typescriptErrors: boolean = false,
@@ -585,9 +586,42 @@ function readRequest(value: unknown): Request {
     typescriptErrors: value.typescriptErrors, ...(subtypeRounds !== undefined ? { subtypeRounds } : {}),
     retainArtifacts: value.retainArtifacts, units, progress: field(value, "progress") === true };
 }
+const executions: readonly Execution[] = ["executed", "replayed", "timed-out", "timeout-replayed", "failed"];
+const isExecution = (x: unknown): x is Execution => executions.some((e) => e === x);
+const verdicts: readonly UnitVerdict[] = ["verified", "refused", "timed-out", "failed"];
+const isUnitVerdict = (x: unknown): x is UnitVerdict => verdicts.some((v) => v === x);
+function decodeProgressEvent(value: unknown): ProgressEvent | null {
+  const kind = field(value, "kind");
+  if (kind === "note") {
+    const message = field(value, "message"), emit = field(value, "emit");
+    if (typeof message !== "string" || (emit !== undefined && typeof emit !== "boolean")) return null;
+    return emit === undefined ? { kind: "note", message } : { kind: "note", message, emit };
+  }
+  const stage = field(value, "stage"), state = field(value, "state");
+  if (!isStageName(stage)) return null;
+  if (kind === "stage") {
+    if (state !== "started" && !isExecution(state)) return null;
+    const elapsedMs = field(value, "elapsedMs");
+    return typeof elapsedMs === "number" ? { kind: "stage", stage, state, elapsedMs } : { kind: "stage", stage, state };
+  }
+  if (kind === "unit") {
+    const unit = field(value, "unit");
+    if (typeof unit !== "string") return null;
+    if (state === "started") return { kind: "unit", stage, unit, state: "started" };
+    if (state === "finished") {
+      const verdict = field(value, "verdict"), execution = field(value, "execution"), elapsedMs = field(value, "elapsedMs"),
+        done = field(value, "done"), total = field(value, "total");
+      if ((verdict !== null && !isUnitVerdict(verdict)) || !isExecution(execution) || typeof elapsedMs !== "number" ||
+          typeof done !== "number" || (total !== null && typeof total !== "number")) return null;
+      return { kind: "unit", stage, unit, state: "finished", verdict, execution, elapsedMs, done, total };
+    }
+  }
+  return null;
+}
+
 const checkRequest = (r: Request): Outcome =>
   checkUnowned(r.artifacts, r.source, r.project ? tsconfigOf(r.project) : undefined, r.typescriptErrors, r.subtypeRounds,
-    r.units, r.progress ? (progress, unitFinished) => { process.send?.({ progress, unitFinished }, () => {}); } : undefined);
+    r.units, r.progress ? (event) => { process.send?.({ progressEvent: event }, () => {}); } : undefined);
 
 /** A whole check is killed after this long: the parser runs inside the worker,
  * so its step has no limit of its own. */
@@ -667,9 +701,9 @@ function give(worker: ChildProcess, job: Job): void {
       retiring.add(worker);
       return;
     }
-    const progress = field(message, "progress"), unitFinished = field(message, "unitFinished");
-    if (typeof progress === "string" && typeof unitFinished === "boolean") {
-      job.progress?.(progress, unitFinished);
+    const progressEvent = decodeProgressEvent(field(message, "progressEvent"));
+    if (progressEvent !== null) {
+      job.progress?.(progressEvent);
       return;
     }
     finished(message);

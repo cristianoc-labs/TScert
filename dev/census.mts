@@ -703,24 +703,68 @@ async function census(args: string[]): Promise<void> {
     const heartbeat = setInterval(() => {
       for (const [file, { message, at }] of active) {
         const seconds = Math.floor((performance.now() - at) / 1000);
-        if (seconds >= 60) process.stderr.write(`    ${file}: last progress ${seconds}s ago · ${message}\n`);
+        if (seconds >= 60) process.stderr.write(`    ${file}: still running (${seconds}s) · ${message}\n`);
       }
     }, 60_000);
-    let finished = 0;
+    let finished = 0, roundVerified = 0, roundRejected = 0;
     try {
       await Promise.all(due.map(async ([file, names]) => {
         const select = checked(file, names);
         ran.set(file, select.join(","));
         const known = omissions.get(file) ?? new Map<string, OwnResult>();
         omissions.set(file, known);
-        const onProgress: CheckProgress = (message, unitFinished) => {
-          active.set(file, { message, at: performance.now() });
-          if (unitFinished) process.stderr.write(`    ${file}: ${message}\n`);
+        const counts = { verified: 0, refused: 0, timedOut: 0, failed: 0, lastDone: 0 };
+        const onProgress: CheckProgress = (event) => {
+          if (event.kind === "note") {
+            active.set(file, { message: event.message, at: performance.now() });
+            if (event.emit) process.stderr.write(`    ${file}: ${event.message}\n`);
+            return;
+          }
+          if (event.kind === "stage") {
+            if (event.stage !== "module-interface")
+              active.set(file, { message: event.state === "started" ? event.stage : `${event.stage} done`, at: performance.now() });
+            return;
+          }
+          const name = memberName(event.unit);
+          if (event.state === "started") {
+            active.set(file, { message: `checking ${name}`, at: performance.now() });
+            return;
+          }
+          if (event.done <= counts.lastDone) {
+            counts.verified = 0;
+            counts.refused = 0;
+            counts.timedOut = 0;
+            counts.failed = 0;
+          }
+          counts.lastDone = event.done;
+          if (event.verdict === "verified") counts.verified++;
+          else if (event.verdict === "refused") counts.refused++;
+          else if (event.verdict === "timed-out") counts.timedOut++;
+          else if (event.verdict === "failed") counts.failed++;
+          const label = event.verdict === "verified" ? "verified "
+            : event.verdict === "refused" ? "REFUSED  "
+            : event.verdict === "timed-out" ? "TIMED-OUT"
+            : event.verdict === "failed" ? "FAILED   "
+            : "done     ";
+          const timing = event.execution === "replayed" ? "cached"
+            : event.execution === "timeout-replayed" ? "cached timeout"
+            : `${(event.elapsedMs / 1000).toFixed(2)}s`;
+          const step = event.total === null ? `[${event.done}]` : `[${event.done}/${event.total}]`;
+          const parts = [`${counts.verified} verified`, `${counts.refused} refused`];
+          if (counts.timedOut > 0) parts.push(`${counts.timedOut} timed-out`);
+          if (counts.failed > 0) parts.push(`${counts.failed} failed`);
+          if (event.total !== null) parts.push(`${Math.max(0, event.total - event.done)} left`);
+          active.set(file, { message: `${label.trim()} ${name}`, at: performance.now() });
+          process.stderr.write(`    ${file} ${step} ${label} ${name} (${timing}) · ${parts.join(", ")}\n`);
         };
         const run = await runFile(root, project, models, models(file), select, known, onProgress);
         active.delete(file);
         runs.set(file, run);
-        process.stderr.write(`  [${++finished}/${due.length}] ${file}: ${progress(run, known)}\n`);
+        roundVerified += run.units.filter((u) => u.status === "verified").reduce((n, u) => n + u.members.filter((m) => m !== "init").length, 0);
+        roundRejected += run.units.filter((u) => u.status !== "verified").reduce((n, u) => n + u.members.filter((m) => m !== "init").length, 0);
+        const filesLeft = due.length - ++finished;
+        const overall = due.length > 1 ? ` · total: ${roundVerified} verified, ${roundRejected} rejected, ${filesLeft} files left` : "";
+        process.stderr.write(`  [${finished}/${due.length}] ${file}: ${progress(run, known)}${overall}\n`);
       }));
     } finally {
       clearInterval(heartbeat);
