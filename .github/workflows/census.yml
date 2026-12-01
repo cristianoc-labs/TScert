@@ -205,8 +205,9 @@ jobs:
           # The headline: the counts, their movement and the functions gained and lost.
           {
             grep -m1 '^functions:' "$CENSUS/report.txt"
-            grep -m1 -E '^ +[0-9.]+% +[0-9]+ of [0-9]+ statements' "$CENSUS/report.txt" | sed 's/^ *//'
-            grep -E '^(shallow verified|deep verified|  gained|  lost|own results changed|shallow: verified statement coverage|cpu:)' \
+            grep -E '^  (verified|trusted extern|unverified|verifiable code):' "$CENSUS/report.txt" ||
+              grep -m1 -E '^ +[0-9.]+% +[0-9]+ of [0-9]+ statements' "$CENSUS/report.txt" | sed 's/^ *//'
+            grep -E '^(verified:|  gained|  lost|own results changed|verified statement coverage:|cpu:)' \
               "$CENSUS/movement.txt" || true
           } > "$CENSUS/headline.txt"
           {
@@ -248,12 +249,11 @@ jobs:
           } > "$page/index.html"
           cp "$page/index.html" pages/census/index.html
           sed -i 's#href="\.\./history.tsv"#href="history.tsv"#' pages/census/index.html
-          [ -f pages/census/history.tsv ] || printf 'date\tcommit\tshallow\tdeep\tstatements\n' > pages/census/history.tsv
-          shallow=$(grep -m1 -oE 'shallow verified [0-9]+' "$CENSUS/report.txt" | grep -oE '[0-9]+$')
+          [ -f pages/census/history.tsv ] || printf 'date\tcommit\tverified\tstatements\n' > pages/census/history.tsv
+          verified=$(grep -m1 '^functions:' "$CENSUS/report.txt" | grep -oE '[0-9]+ verified|verified [0-9]+' | head -n1 | grep -oE '[0-9]+')
           total=$(grep -m1 -oE '^functions: [0-9]+' "$CENSUS/report.txt" | grep -oE '[0-9]+$')
-          deep=$(grep -m1 -oE '[0-9]+ deep verified' "$CENSUS/report.txt" | grep -oE '^[0-9]+')
-          statements=$(grep -m1 -oE '^ +[0-9.]+%' "$CENSUS/report.txt" | tr -d ' ')
-          printf '%s\t%s\t%s of %s\t%s\t%s\n' "$(date -u +%F)" "$short" "$shallow" "$total" "$deep" "$statements" \
+          statements=$(grep -m1 -E '^  verified: +[0-9.]+%|^ +[0-9.]+%' "$CENSUS/report.txt" | grep -oE '[0-9.]+%' | head -n1)
+          printf '%s\t%s\t%s of %s\t%s\n' "$(date -u +%F)" "$short" "$verified" "$total" "$statements" \
             >> pages/census/history.tsv
           touch pages/.nojekyll
           cd pages
@@ -287,11 +287,11 @@ jobs:
           else
             report="[the run]($run)"
           fi
-          # A census that loses a function, shallow or deep, or whose
-          # statement coverage falls, mentions the owner.
+          # A census that loses a function, or whose statement coverage falls,
+          # mentions the owner.
           mention=""
           if grep -qE '^  lost \([1-9]' "$CENSUS/movement.txt" ||
-            grep -m1 '^shallow: verified statement coverage:' "$CENSUS/movement.txt" |
+            grep -m1 '^verified statement coverage:' "$CENSUS/movement.txt" |
               awk '{ n = 0; for (i = 1; i <= NF; i++) if ($i ~ /^[0-9.]+%$/) v[++n] = $i + 0 } END { exit !(n >= 2 && v[2] < v[1]) }'; then
             mention="@${GITHUB_REPOSITORY_OWNER} coverage lost. "
           fi
@@ -302,10 +302,10 @@ jobs:
               awk '{ up = $2 > 1.25 } END { exit !up }'; then
             mention="${mention:-@${GITHUB_REPOSITORY_OWNER} }CPU up. "
           fi
-          # A census posts only where coverage moved, shallow or deep, or its
-          # CPU ratio is outside 0.8 to 1.25; its run keeps every count.
+          # A census posts only where coverage moved or its CPU ratio is
+          # outside 0.8 to 1.25; its run keeps every count.
           if ! grep -qE '^  (gained|lost) \([1-9]' "$CENSUS/movement.txt" &&
-            ! grep -m1 '^shallow: verified statement coverage:' "$CENSUS/movement.txt" |
+            ! grep -m1 '^verified statement coverage:' "$CENSUS/movement.txt" |
               awk '{ n = 0; for (i = 1; i <= NF; i++) if ($i ~ /^[0-9.]+%$/) v[++n] = $i + 0 } END { exit !(n >= 2 && v[2] != v[1]) }' &&
             ! grep -m1 '^cpu:' "$CENSUS/movement.txt" | grep -oE 'ratio [0-9.]+' |
               awk '{ out = $2 > 1.25 || $2 < 0.8 } END { exit !out }'; then

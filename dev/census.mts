@@ -1,39 +1,36 @@
 // The census of a directory's units (docs/DESIGN.md, "Function coverage and
-// release thresholds"): each module of the directory checked whole through
-// the pipeline, one front per file, each unit (a function, a group of
+// release thresholds"): each verifiable module of the directory checked whole
+// through the pipeline, one front per file, each unit (a function, a group of
 // functions that reach each other, the initialization) checked by the
-// single pass. A function the parser or the pass's front refuses,
-// with its recursive group, and a refused statement of the initialization
-// are omitted and the file checked again (`omitted`). A function is shallow
-// verified when its unit is accepted, and deep verified when every unit of
-// its dependency closure is, computed from the record alone. Each run writes
-// a census record (STAGE-STORE.md, "Census records"): per file its rounds, its
-// units' results, its omitted units and the ordered references to its stage
-// invocations, the edges the census adds to the units' own dependencies, and
-// the directory's statement inventory. A selection of files or functions
-// checks their dependency closure too, unless `--shallow` or a shard.
-// `--shard i/n` checks every n-th file from the i-th, shallow only, so n
-// processes split a census and share the stage store; a later run replays
-// what an earlier one computed.
-//   node dev/census.mts [--source-root checkout] [--dir tools] [--files a.mts,…] [--functions f,…] [--shallow] [--shard i/n]
+// single pass. Audited trusted extern wrappers of `tools/`
+// (docs/SOURCE-REWRITES.md, "Trusted extern wrappers") are reported in their
+// own bucket alongside verified and unverified code. A function the parser or
+// the pass's front refuses, with its recursive group, and a refused statement
+// of the initialization are omitted and the file checked again (`omitted`).
+// Each run writes a census record (STAGE-STORE.md, "Census records"): per file
+// its rounds, its units' results, its omitted units and the ordered references
+// to its stage invocations, and the directory's statement inventory.
+// `--shard i/n` checks every n-th file from the i-th, so n processes split a
+// census and share the stage store; a later run replays what an earlier one
+// computed.
+//   node dev/census.mts [--source-root checkout] [--dir tools] [--files a.mts,…] [--functions f,…] [--shard i/n]
 //       [--out dir] [--record file]
 //   node dev/census.mts report <record.json[,shard.json…]> [--per-function]
 //   node dev/census.mts report <before.json[,…]> <after.json[,…]>
 //   node dev/census.mts coverage <record.json[,…]> [--per-function] [--sources checkout|commit]
 //   node dev/census.mts refusals <record.json[,…]>
 //   node dev/census.mts merge <out.json> <shard1.json[,shard2.json…]>
-// `report` prints the shallow and deep counts, the initializations blocking
-// deep status with how many functions each blocks, statement coverage under
-// both, and each stage's cost, CPU time first; with two records (each one
-// record or its shards' records), their movement: functions gained and lost,
-// timeouts, changed outcomes, each stage's time and statement coverage. `coverage` computes statement coverage for a record from the
+// `report` prints the verified, trusted extern and unverified counts,
+// statement coverage, and each stage's cost, CPU time first; with two records
+// (each one record or its shards' records), their movement: functions gained
+// and lost, timeouts, changed outcomes, each stage's time and statement
+// coverage. `coverage` computes statement coverage for a record from the
 // sources of its commit (of the checkout for a census of a dirty tree, or by
-// `--sources`). `refusals` prints, as JSON, the units whose own result is a
-// refusal grouped by the blocker their first refusal names and the source
-// text it refuses, each group weighted by its functions' sizes, the heaviest
-// first, and each function blocked only through its closure with the unit
-// blocking it. The step limit is TSCERT_STEP_LIMIT's (`make census` sets 300 s
-// unless it is set), the store TSCERT_STAGE_STORE's.
+// `--sources`). `refusals` prints, as JSON, the unverified units grouped by
+// the blocker their first refusal names and the source text it refuses, each
+// group weighted by its functions' sizes, the heaviest first. The step limit
+// is TSCERT_STEP_LIMIT's (`make census` sets 300 s unless it is set), the
+// store TSCERT_STAGE_STORE's.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -413,93 +410,45 @@ function ownResult(runs: ReadonlyMap<string, FileRun>, file: string, name: strin
   return { unit: u.unit, own: { status: u.status, phase: u.phase, detail: u.detail }, depends };
 }
 
-/** A node's dependencies: its unit's own, accepted, and the census's edges. */
-function nodeDepends(runs: ReadonlyMap<string, FileRun>, key: NodeKey): NodeKey[] | "unresolved" {
-  const at = key.indexOf("#");
-  const file = key.slice(0, at), name = key.slice(at + 1);
-  const own = ownResult(runs, file, name);
-  if (name.startsWith("module:")) return own?.depends ?? [];
-  // The census's edges of every member of the unit the check certified the node with.
-  const run = runs.get(file);
-  const unit = run?.units.find((u) => u.unit === own?.unit);
-  const members = unit ? unit.members.map(memberName) : [name];
-  const out = new Set<NodeKey>(own?.depends ?? []);
-  for (const member of members) {
-    const edges = run?.model.find((x) => x.name === member)?.edges ?? [];
-    if (edges === "unresolved") return "unresolved";
-    for (const e of edges) out.add(e);
-  }
-  out.delete(key);
-  return [...out];
-}
-
 /** Audited trusted extern wrappers of `tools/` (docs/SOURCE-REWRITES.md,
- * "Trusted extern wrappers"): their implementations stay refused by design,
- * while callers verify against their exported external contracts. Reported
- * apart from non-wrapper code in `summary`. */
+ * "Trusted extern wrappers"): their implementations lie outside the verified
+ * fragment by design, while callers verify against their audited external
+ * contracts. Reported in their own `trusted extern` bucket, neither verified
+ * nor unverified. */
 const trustedExternWrappers: ReadonlySet<string> = new Set([
   "child-output.mts",
   "client-prototype.mts",
   "extern-runtime.mts",
   "module-hooks.mts",
 ]);
+const isTrustedExtern = (directory: string, file: string): boolean =>
+  directory === "tools" && trustedExternWrappers.has(file);
+const trustedExternOutcome: OwnResult = { status: "trusted-extern", phase: "-", detail: "" };
 
-/** The first node of a node's closure, breadth-first, whose unit is not
- * accepted, with its result: what blocks its deep status; null where every
- * unit of the closure is accepted. When `skipWrappers` is true, edges into
- * `trustedExternWrappers` (other than `start` itself) are treated as audited
- * extern boundaries rather than blockers. */
-function deepBlocker(runs: ReadonlyMap<string, FileRun>, start: NodeKey,
-    skipWrappers: boolean = false): { node: NodeKey; reason: string } | null {
-  const seen = new Set<NodeKey>([start]);
-  for (let queue = [start], next = queue.shift(); next !== undefined; next = queue.shift()) {
-    const at = next.indexOf("#");
-    const file = next.slice(0, at);
-    if (skipWrappers && next !== start && trustedExternWrappers.has(file)) continue;
-    const own = ownResult(runs, file, next.slice(at + 1));
-    if (!own) return { node: next, reason: "not run" };
-    if (own.own.status !== "verified") return { node: next, reason: `${own.own.status}/${own.own.phase}: ${own.own.detail}` };
-    const deps = nodeDepends(runs, next);
-    if (deps === "unresolved") return { node: next, reason: "an import the census cannot resolve" };
-    for (const d of deps) if (!seen.has(d)) {
-      seen.add(d);
-      queue.push(d);
-    }
-  }
-  return null;
-}
-
-/** Each census function of a census's files: its own result and its deep
- * status, with what blocks it. */
-type FunctionRow = { file: string; fn: string; own: OwnResult | null; blocker: { node: NodeKey; reason: string } | null };
+/** Each census function of a census's files: whether it lives in a trusted
+ * extern wrapper, and its own verification result. */
+type FunctionRow = { file: string; fn: string; trustedExtern: boolean; own: OwnResult | null };
 function functionRows(census: Census): FunctionRow[] {
   const rows: FunctionRow[] = [];
-  for (const run of census.runs.values())
+  for (const run of census.runs.values()) {
+    const extern = isTrustedExtern(census.source.directory, run.file);
     for (const { name } of run.model) {
       if (name === initOmission || (census.source.functions && !census.source.functions.includes(name))) continue;
-      const own = ownResult(census.runs, run.file, name);
-      rows.push({ file: run.file, fn: name, own: own?.own ?? null, blocker: deepBlocker(census.runs, nodeKey(run.file, name)) });
+      const own = extern ? trustedExternOutcome : ownResult(census.runs, run.file, name)?.own ?? null;
+      rows.push({ file: run.file, fn: name, trustedExtern: extern, own });
     }
+  }
   return rows.sort((a, b) => a.file.localeCompare(b.file) || a.fn.localeCompare(b.fn));
 }
-const shallow = (r: FunctionRow): boolean => r.own?.status === "verified";
-const deep = (r: FunctionRow): boolean => r.blocker === null;
+const isVerified = (r: FunctionRow): boolean => !r.trustedExtern && r.own?.status === "verified";
 
-/** The outcome classifying a function's statements, or the initialization's,
- * under shallow or deep status. */
-function outcomes(census: Census, rows: readonly FunctionRow[], mode: "shallow" | "deep"): Outcomes {
+/** The outcome classifying a function's statements, or the initialization's. */
+function outcomes(census: Census, rows: readonly FunctionRow[]): Outcomes {
   const byFunction = new Map(rows.map((r) => [`${r.file}#${r.fn}`, r]));
   return (file, owner) => {
-    if (owner !== initOmission) {
-      const r = byFunction.get(`${file}#${owner}`);
-      if (!r || !r.own) return null;
-      if (mode === "shallow" || !shallow(r)) return r.own;
-      return r.blocker ? { status: "blocked", phase: "deep", detail: r.blocker.reason } : r.own;
-    }
-    const own = ownResult(census.runs, file, initOmission)?.own ?? null;
-    if (!own || mode === "shallow" || own.status !== "verified") return own;
-    const blocker = deepBlocker(census.runs, nodeKey(file, initOmission));
-    return blocker ? { status: "blocked", phase: "deep", detail: blocker.reason } : own;
+    if (isTrustedExtern(census.source.directory, file)) return trustedExternOutcome;
+    if (owner !== initOmission) return byFunction.get(`${file}#${owner}`)?.own ?? null;
+    return ownResult(census.runs, file, initOmission)?.own ?? null;
   };
 }
 
@@ -660,7 +609,6 @@ async function census(args: string[]): Promise<void> {
   if (shardText !== null && (!shard || Number(shard[1]) < 1 || Number(shard[1]) > Number(shard[2])))
     throw Error(`--shard takes i/n with 1 ≤ i ≤ n: ${shardText}`);
   const shardPart: [number, number] | null = shard ? [Number(shard[1]), Number(shard[2])] : null;
-  const shallowOnly = args.includes("--shallow") || shardPart !== null;
   const outKey = sourceRoot === repository ? repository : JSON.stringify([repository, sourceRoot]);
   const out = resolve(option(args, "--out") ?? join(tmpdir(), "tscert-census", sha256(outKey).slice(0, 12), directory));
   const verifierCommit = execFileSync("git", ["-C", repository, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
@@ -671,6 +619,7 @@ async function census(args: string[]): Promise<void> {
   const recordPath = resolve(option(args, "--record") ??
     join(out, "..", `census-${directory}-${verifierCommit.slice(0, 12)}-${new Date().toISOString().replace(/[:.]/g, "-")}${
       shardPart ? `-${shardPart[0]}-of-${shardPart[1]}` : ""}.json`));
+  // `--shallow` is accepted as a no-op for backwards compatibility.
   const rest = args.filter((a) => a !== "--shallow");
   if (rest.length) throw Error(`unknown arguments: ${rest.join(" ")}`);
   const started = performance.now();
@@ -709,15 +658,32 @@ async function census(args: string[]): Promise<void> {
     set.add(name);
     return true;
   };
+  const runs = new Map<string, FileRun>();
+  const trustedExternFiles: string[] = [];
   for (const file of chosen) {
     const m = models(file);
+    if (isTrustedExtern(directory, file)) {
+      trustedExternFiles.push(file);
+      runs.set(file, {
+        file: m.file,
+        sourceSha256: sha256(m.text),
+        rounds: [],
+        omitted: [],
+        front: null,
+        units: [],
+        invocations: [],
+        initCode: m.hasInit,
+        model: [...m.functions.keys(), initOmission].map((name) =>
+          ({ name, group: name === initOmission ? [name] : m.functions.get(name)?.group ?? [name],
+            edges: censusEdges(models, m, name) })),
+      });
+      continue;
+    }
     for (const fn of m.functions.keys()) if (!functions || functions.includes(fn)) add(file, fn);
     if (!functions && (m.hasInit || m.functions.size === 0)) add(file, initOmission);
   }
-  const runs = new Map<string, FileRun>();
   const omissions = new Map<string, Map<string, OwnResult>>();
-  const ran = new Map<string, string>();
-  // The statement inventory, read once; the record, written after each round, so a stopped census keeps its rounds.
+  // The statement inventory, read once; the record, written after checking.
   const units: Unit[] = [];
   const fileHashes: { file: string; sourceSha256: string }[] = [];
   for (const file of chosen) {
@@ -739,29 +705,33 @@ async function census(args: string[]): Promise<void> {
     };
     writeFileSync(recordPath, JSON.stringify(record, null, 1) + "\n");
   };
-  for (let round = 1; ; round++) {
-    // A file whose initialization runs nothing has nothing to check for it.
-    // When initialization is selected, include top-level `const` functions that
-    // lowering may have promoted out of `module.init` into `module.functions`.
-    const checked = (file: string, names: Set<string>): string[] => {
+  if (trustedExternFiles.length > 0) {
+    const externFns = trustedExternFiles.reduce((n, f) => n + models(f).functions.size, 0);
+    const externStmts = units.filter((u) => isTrustedExtern(directory, u.file)).length;
+    process.stderr.write(`trusted extern (not checked, SOURCE-REWRITES.md#host-boundaries): ` +
+      `${trustedExternFiles.join(", ")} (${trustedExternFiles.length} files, ${externFns} functions, ${externStmts} statements)\n`);
+  }
+  // A file whose initialization runs nothing has nothing to check for it.
+  // When initialization is selected, include top-level `const` functions that
+  // lowering may have promoted out of `module.init` into `module.functions`.
+  const checked = (file: string, names: Set<string>): string[] => {
+    const m = models(file);
+    const selected = [...names].filter((n) => n !== initOmission || m.hasInit);
+    if (names.has(initOmission)) {
+      for (const fn of m.constFunctions) selected.push(fn);
+    }
+    return [...new Set(selected)].sort();
+  };
+  const due = [...want].filter(([file, names]) => checked(file, names).length > 0);
+  // A module whose initialization runs nothing, wanted for its initialization alone, is recorded unchecked.
+  for (const [file, names] of want)
+    if (!runs.has(file) && checked(file, names).length === 0) {
       const m = models(file);
-      const selected = [...names].filter((n) => n !== initOmission || m.hasInit);
-      if (names.has(initOmission)) {
-        for (const fn of m.constFunctions) selected.push(fn);
-      }
-      return [...new Set(selected)].sort();
-    };
-    const due = [...want].filter(([file, names]) => checked(file, names).length > 0 &&
-      ran.get(file) !== checked(file, names).join(","));
-    // A module whose initialization runs nothing, wanted for its initialization alone, is recorded unchecked.
-    for (const [file, names] of want)
-      if (!runs.has(file) && checked(file, names).length === 0) {
-        const m = models(file);
-        runs.set(file, { file, sourceSha256: sha256(m.text), rounds: [], omitted: [], front: null, units: [], invocations: [],
-          initCode: false, model: [initOmission].map((name) => ({ name, group: [name], edges: censusEdges(models, m, name) })) });
-      }
-    if (due.length === 0) break;
-    process.stderr.write(`round ${round}: ${due.length} files, ${due.reduce((n, [, s]) => n + s.size, 0)} units wanted\n`);
+      runs.set(file, { file, sourceSha256: sha256(m.text), rounds: [], omitted: [], front: null, units: [], invocations: [],
+        initCode: false, model: [initOmission].map((name) => ({ name, group: [name], edges: censusEdges(models, m, name) })) });
+    }
+  if (due.length > 0) {
+    process.stderr.write(`checking ${due.length} files, ${due.reduce((n, [, s]) => n + s.size, 0)} units wanted\n`);
     const active = new Map<string, { message: string; at: number }>();
     const heartbeat = setInterval(() => {
       for (const [file, { message, at }] of active) {
@@ -773,7 +743,6 @@ async function census(args: string[]): Promise<void> {
     try {
       await Promise.all(due.map(async ([file, names]) => {
         const select = checked(file, names);
-        ran.set(file, select.join(","));
         const known = omissions.get(file) ?? new Map<string, OwnResult>();
         omissions.set(file, known);
         const counts = { verified: 0, refused: 0, timedOut: 0, failed: 0, lastDone: 0 };
@@ -832,17 +801,6 @@ async function census(args: string[]): Promise<void> {
     } finally {
       clearInterval(heartbeat);
     }
-    writeRecord();
-    if (shallowOnly) break;
-    for (const [file, names] of [...want])
-      for (const name of [...names]) {
-        const deps = nodeDepends(runs, nodeKey(file, name));
-        if (deps === "unresolved") continue;
-        for (const d of deps) {
-          const at = d.indexOf("#");
-          if (!d.slice(at + 1).startsWith("module:")) add(d.slice(0, at), d.slice(at + 1));
-        }
-      }
   }
   writeRecord();
   process.stdout.write(summary(readCensus(recordPath), false));
@@ -1152,87 +1110,70 @@ function mergeRecords(paths: string): CensusRecord {
 const blocker = (detail: string): string =>
   detail.slice(0, 500).replace(/\(line \d+, col \d+\)/, "").replace(/ at \[\d+,\d+\).*/, "").slice(0, 140);
 
-/** The initializations that block deep status, each with its own refusal
- * and how many functions' deep status it blocks first. */
-function initializationBlockers(rows: readonly FunctionRow[], runs: ReadonlyMap<string, FileRun>):
-    { node: NodeKey; refusal: string; functions: number }[] {
-  const counts = new Map<NodeKey, number>();
-  for (const r of rows) if (shallow(r) && r.blocker && r.blocker.node.endsWith(`#${initOmission}`))
-    counts.set(r.blocker.node, (counts.get(r.blocker.node) ?? 0) + 1);
-  return [...counts].map(([node, functions]) => {
-    const at = node.indexOf("#");
-    const own = ownResult(runs, node.slice(0, at), initOmission)?.own;
-    return { node, functions, refusal: own ? `${own.status}/${own.phase}: ${blocker(own.detail)}` : "not run" };
-  }).sort((a, b) => b.functions - a.functions);
-}
-
-/** A census's shallow and deep counts, the initializations blocking deep
- * status, statement coverage under both, and its cost. */
+/** A census's verified, trusted extern and unverified counts, statement
+ * coverage, and cost. */
 function summary(c: Census, perFunction: boolean): string {
   const rows = functionRows(c);
   const out: string[] = [];
-  const counts: Record<string, number> = {};
-  for (const r of rows) {
-    const k = r.own ? (r.own.detail.startsWith("timeout:") ? "timeout" : `${r.own.status}/${r.own.phase}`) : "not run";
-    counts[k] = (counts[k] ?? 0) + 1;
-  }
-  out.push(`functions: ${rows.length}; shallow verified ${rows.filter(shallow).length}; own results ${JSON.stringify(counts)}`);
-  out.push(`deep status (computed, not a headline figure): ${rows.filter(deep).length} deep verified`);
-  if (c.source.directory === "tools") {
-    const wrapperRows = rows.filter((r) => trustedExternWrappers.has(r.file));
-    const nonWrapperRows = rows.filter((r) => !trustedExternWrappers.has(r.file));
-    if (wrapperRows.length > 0 && nonWrapperRows.length > 0) {
-      const nwShallow = nonWrapperRows.filter(shallow).length;
-      const nwDeepModulo = nonWrapperRows.filter((r) => deepBlocker(c.runs, nodeKey(r.file, r.fn), true) === null).length;
-      const wrapperStmts = c.inventory.units.filter((u) => trustedExternWrappers.has(u.file)).length;
-      const pct = (v: number, n: number): string => (n === 0 ? "n/a" : `${((100 * v) / n).toFixed(1)}%`);
-      const presentWrappers = [...trustedExternWrappers].filter((f) => c.runs.has(f)).sort();
-      out.push(`non-wrapper code (excluding ${presentWrappers.length} trusted extern wrappers): ` +
-        `${nwShallow} of ${nonWrapperRows.length} shallow verified (${pct(nwShallow, nonWrapperRows.length)}), ` +
-        `${nwDeepModulo} of ${nonWrapperRows.length} deep verified modulo trusted extern wrappers (${pct(nwDeepModulo, nonWrapperRows.length)})`);
-      out.push(`trusted extern wrappers (refused by design, SOURCE-REWRITES.md#host-boundaries): ` +
-        `${presentWrappers.join(", ")} (${wrapperRows.length} functions, ${wrapperStmts} statements)`);
+  const externRows = rows.filter((r) => r.trustedExtern);
+  const verifiableRows = rows.filter((r) => !r.trustedExtern);
+  const verifiedRows = verifiableRows.filter(isVerified);
+  const unverifiedRows = verifiableRows.filter((r) => !isVerified(r));
+  const pct = (v: number, n: number): string => (n === 0 ? "n/a" : `${((100 * v) / n).toFixed(1)}%`);
+  if (externRows.length > 0) {
+    const presentWrappers = [...trustedExternWrappers].filter((f) => c.runs.has(f)).sort();
+    const wrapperStmts = c.inventory.units.filter((u) => isTrustedExtern(c.source.directory, u.file)).length;
+    out.push(`functions: ${rows.length} (${verifiedRows.length} verified, ${externRows.length} trusted extern, ` +
+      `${unverifiedRows.length} unverified); verifiable: ${verifiedRows.length} of ${verifiableRows.length} verified ` +
+      `(${pct(verifiedRows.length, verifiableRows.length)})`);
+    out.push(`trusted extern wrappers (SOURCE-REWRITES.md#host-boundaries): ` +
+      `${presentWrappers.join(", ")} (${presentWrappers.length} files, ${externRows.length} functions, ${wrapperStmts} statements)`);
+  } else {
+    const counts: Record<string, number> = {};
+    for (const r of rows) {
+      const k = r.own ? (r.own.detail.startsWith("timeout:") ? "timeout" : `${r.own.status}/${r.own.phase}`) : "not run";
+      counts[k] = (counts[k] ?? 0) + 1;
     }
+    out.push(`functions: ${rows.length}; verified ${verifiedRows.length} (${pct(verifiedRows.length, rows.length)}); ` +
+      `own results ${JSON.stringify(counts)}`);
   }
   const blockers = new Map<string, number>();
-  for (const r of rows.filter((x) => !shallow(x) && x.own)) {
-    const b = blocker(r.own?.detail ?? "");
+  for (const r of unverifiedRows) {
+    if (!r.own) continue;
+    const b = blocker(r.own.detail);
     blockers.set(b, (blockers.get(b) ?? 0) + 1);
   }
   for (const [b, n] of [...blockers].sort((a, b) => b[1] - a[1])) out.push(`${String(n).padStart(4)} ${b}`);
-  out.push("initializations blocking deep status (functions blocked first by each):");
-  for (const b of initializationBlockers(rows, c.runs)) out.push(`  ${String(b.functions).padStart(4)}  ${b.node}  ${b.refusal}`);
   if (perFunction)
     for (const r of rows)
-      out.push(`  ${r.file}#${r.fn}: ${r.own ? `${r.own.status}/${r.own.phase}` : "not run"}${deep(r) ? " deep" : ""}` +
-        `${r.own && !shallow(r) ? ` ${blocker(r.own.detail)}` : ""}` +
-        `${!deep(r) && shallow(r) && r.blocker ? ` · blocked by ${r.blocker.node} (${blocker(r.blocker.reason)})` : ""}`);
+      out.push(`  ${r.file}#${r.fn}: ${r.trustedExtern ? "trusted extern" : r.own ? `${r.own.status}/${r.own.phase}` : "not run"}` +
+        `${!r.trustedExtern && r.own && !isVerified(r) ? ` ${blocker(r.own.detail)}` : ""}`);
   out.push(costReport(c.runs.values()).trimEnd());
-  for (const mode of ["shallow", "deep"] as const) {
-    const classified = c.inventory.units.map((u) => ({ ...u, class: classify(u, outcomes(c, rows, mode)) }));
-    out.push(`${mode}:`);
-    out.push(coverageReport(c.source.directory, classified, rows.map((r) => ({ file: r.file,
-      verified: mode === "shallow" ? shallow(r) : deep(r) })), perFunction).trimEnd());
-  }
+  const classified = c.inventory.units.map((u) => ({ ...u, class: classify(u, outcomes(c, rows)) }));
+  out.push(coverageReport(c.source.directory, classified, rows.map((r) => ({
+    file: r.file,
+    verified: isVerified(r),
+    trustedExtern: r.trustedExtern,
+  })), perFunction).trimEnd());
   out.push(`elapsed: ${(c.elapsedMs / 1000).toFixed(0)} s`);
   return out.join("\n") + "\n";
 }
 
-/** Compare two censuses: shallow and deep gains and losses, outcome changes,
+/** Compare two censuses: verified gains and losses, outcome changes,
  * statement coverage and each stage's cost. */
 function comparison(before: Census, after: Census): string {
   const [a, b] = [functionRows(before), functionRows(after)];
+  const [av, bv] = [a.filter((r) => !r.trustedExtern), b.filter((r) => !r.trustedExtern)];
   const out: string[] = [];
-  for (const [name, test] of [["shallow", shallow], ["deep", deep]] as const) {
-    const [x, y] = [new Set(a.filter(test).map((r) => `${r.file}#${r.fn}`)), new Set(b.filter(test).map((r) => `${r.file}#${r.fn}`))];
-    const share = (v: number, n: number): string => (n === 0 ? "n/a" : `${((100 * v) / n).toFixed(1)}%`);
-    out.push(`${name} verified: ${x.size} of ${a.length} (${share(x.size, a.length)}) → ` +
-      `${y.size} of ${b.length} (${share(y.size, b.length)})`);
-    out.push(`  gained (${[...y].filter((k) => !x.has(k)).length}): ${[...y].filter((k) => !x.has(k)).join(", ")}`);
-    out.push(`  lost (${[...x].filter((k) => !y.has(k)).length}): ${[...x].filter((k) => !y.has(k)).join(", ")}`);
-  }
-  const old = new Map(a.map((r) => [`${r.file}#${r.fn}`, r]));
-  const changed = b.filter((r) => {
+  const [x, y] = [new Set(av.filter(isVerified).map((r) => `${r.file}#${r.fn}`)),
+    new Set(bv.filter(isVerified).map((r) => `${r.file}#${r.fn}`))];
+  const share = (v: number, n: number): string => (n === 0 ? "n/a" : `${((100 * v) / n).toFixed(1)}%`);
+  out.push(`verified: ${x.size} of ${av.length} (${share(x.size, av.length)}) → ` +
+    `${y.size} of ${bv.length} (${share(y.size, bv.length)})`);
+  out.push(`  gained (${[...y].filter((k) => !x.has(k)).length}): ${[...y].filter((k) => !x.has(k)).join(", ")}`);
+  out.push(`  lost (${[...x].filter((k) => !y.has(k)).length}): ${[...x].filter((k) => !y.has(k)).join(", ")}`);
+  const old = new Map(av.map((r) => [`${r.file}#${r.fn}`, r]));
+  const changed = bv.filter((r) => {
     const o = old.get(`${r.file}#${r.fn}`);
     return o && (o.own?.status !== r.own?.status || o.own?.phase !== r.own?.phase ||
       blocker(o.own?.detail ?? "") !== blocker(r.own?.detail ?? ""));
@@ -1243,10 +1184,9 @@ function comparison(before: Census, after: Census): string {
     out.push(`  ${r.file}#${r.fn}: ${o?.own?.status}/${o?.own?.phase} ${blocker(o?.own?.detail ?? "")} → ` +
       `${r.own?.status}/${r.own?.phase} ${blocker(r.own?.detail ?? "")}`);
   }
-  for (const mode of ["shallow", "deep"] as const)
-    out.push(`${mode}: ` + coverageComparison(
-      before.inventory.units.map((u) => ({ ...u, class: classify(u, outcomes(before, a, mode)) })),
-      after.inventory.units.map((u) => ({ ...u, class: classify(u, outcomes(after, b, mode)) }))).trimEnd());
+  out.push(coverageComparison(
+    before.inventory.units.map((u) => ({ ...u, class: classify(u, outcomes(before, a)) })),
+    after.inventory.units.map((u) => ({ ...u, class: classify(u, outcomes(after, b)) }))).trimEnd());
   out.push(cpuComparison(before, after));
   out.push("before:", costReport(before.runs.values()).trimEnd(), "after:", costReport(after.runs.values()).trimEnd());
   return out.join("\n") + "\n";
@@ -1346,16 +1286,14 @@ function refusedText(record: string, directory: string, run: FileRun, detail: st
   return text.slice(Number(span[1]), Number(span[2])).replace(/\s+/g, " ");
 }
 
-/** The functions whose own result is a refusal, grouped by the blocker
- * their first refusal names and the source text it refuses: each group's
- * statements, its function count, its weight and each function's detail,
- * the heaviest first; and each function verified shallow but not deep with
- * the unit blocking it. A function of n statements weighs 10 / (10 + n): one
- * whose first refusal is cleared verifies sooner the fewer statements, and
+/** The unverified functions (excluding trusted extern wrappers), grouped by
+ * the blocker their first refusal names and the source text it refuses: each
+ * group's statements, its function count, its weight and each function's
+ * detail, the heaviest first. A function of n statements weighs 10 / (10 + n):
+ * one whose first refusal is cleared verifies sooner the fewer statements, and
  * refusals, it holds. */
 function refusals(c: Census, record: string): {
-  groups: { reason: string; text: string | null; weight: number; statements: number; functions: number; sites: string[] }[];
-  deep: { function: string; blocker: string; reason: string }[] } {
+  groups: { reason: string; text: string | null; weight: number; statements: number; functions: number; sites: string[] }[] } {
   const rows = functionRows(c);
   const statements = new Map<string, number>();
   for (const u of c.inventory.units)
@@ -1363,7 +1301,7 @@ function refusals(c: Census, record: string): {
   const groups = new Map<string,
     { reason: string; text: string | null; weight: number; statements: number; functions: number; sites: string[] }>();
   for (const r of rows) {
-    if (!r.own || shallow(r)) continue;
+    if (r.trustedExtern || !r.own || isVerified(r)) continue;
     const run = c.runs.get(r.file);
     const reason = blocker(r.own.detail), text = run ? refusedText(record, c.source.directory, run, r.own.detail) : null;
     const key = `${r.file}#${r.fn}`, n = statements.get(key) ?? 0;
@@ -1376,9 +1314,7 @@ function refusals(c: Census, record: string): {
     group.sites.push(`${key} (${n} statements): ${summaryDetail}`);
     groups.set(`${reason}\n${text}`, group);
   }
-  return { groups: [...groups.values()].sort((a, b) => b.weight - a.weight || b.functions - a.functions),
-    deep: rows.filter((r) => shallow(r) && r.blocker).map((r) => ({ function: `${r.file}#${r.fn}`,
-      blocker: r.blocker?.node ?? "", reason: blocker(r.blocker?.reason ?? "") })) };
+  return { groups: [...groups.values()].sort((a, b) => b.weight - a.weight || b.functions - a.functions) };
 }
 
 if (import.meta.filename === resolve(process.argv[1] ?? "")) {

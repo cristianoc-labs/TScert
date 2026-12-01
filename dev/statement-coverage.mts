@@ -2,9 +2,10 @@
 // executable source statements of a directory's modules, each owned by the
 // unit whose code holds it (a top-level function's, or the module's
 // initialization's for its top-level code, its classes' members and the
-// functions its bindings hold), and each classified by that unit's outcome,
-// under shallow or deep status. Verified coverage is 100·V/N over every
-// statement, counts summed before any percentage.
+// functions its bindings hold), and each classified as verified, trusted
+// extern (an audited wrapper at a host boundary), or unverified. Verified
+// coverage is 100·V/N over every statement, counts summed before any
+// percentage.
 import { syntax as ts, childrenOf, nameOf, isTypeAlias } from "../tools/syntax.mts";
 
 /** Where a unit's owner lies: a census function, module-level code, or a
@@ -36,6 +37,7 @@ export type Unit = {
  * not verify, and `not run` for a unit no run of the record covers. */
 export type UnitClass = string;
 export const verifiedClass = "verified";
+export const trustedExternClass = "trusted extern";
 export const notRun = "not run";
 
 /** The outcome classifying a file's statements owned by a function, or by
@@ -171,6 +173,7 @@ export function classify(unit: Unit, outcomes: Outcomes): UnitClass {
     : unit.scope === "outside" ? (outcomes(unit.file, unit.fn) ?? outcomes(unit.file, ":init"))
     : outcomes(unit.file, ":init");
   if (!s) return notRun;
+  if (s.status === "trusted-extern") return trustedExternClass;
   if (s.status === "verified") return verifiedClass;
   return s.detail.startsWith("timeout:") ? "timeout" : `${s.status}/${s.phase}`;
 }
@@ -178,22 +181,25 @@ export function classify(unit: Unit, outcomes: Outcomes): UnitClass {
 // ---------------------------------------------------------------------------
 // Counts and their report
 
-type Counts = { v: number; n: number; classes: Map<UnitClass, number> };
+type Counts = { v: number; e: number; n: number; classes: Map<UnitClass, number> };
 const emptyCounts = (): Counts =>
-  ({ v: 0, n: 0, classes: new Map() });
+  ({ v: 0, e: 0, n: 0, classes: new Map() });
 
 function count(into: Counts, u: UnitRecord): void {
   into.classes.set(u.class, (into.classes.get(u.class) ?? 0) + 1);
   if (u.class === notRun) return;
   into.n++;
   if (u.class === verifiedClass) into.v++;
+  else if (u.class === trustedExternClass) into.e++;
 }
 
 /** 100·V/N to one decimal, `n/a` for N = 0. */
 const percent = (v: number, n: number): string => (n === 0 ? "n/a" : `${((100 * v) / n).toFixed(1)}%`);
 
 /** The coverage line of a set of counts, with its functions' count. */
-function line(c: Counts, functions: { verified: number; all: number }): string {
+function line(c: Counts, functions: { verified: number; trustedExtern: number; all: number }): string {
+  if (c.n > 0 && c.e === c.n)
+    return `trusted extern  ${String(c.e).padStart(5)} statements · ${functions.trustedExtern} ${functions.trustedExtern === 1 ? "function" : "functions"}`;
   return `${percent(c.v, c.n).padStart(6)}  ${String(c.v).padStart(5)} of ${String(c.n).padEnd(5)} statements · ` +
     `functions ${functions.verified} of ${functions.all} verified (${percent(functions.verified, functions.all)})`;
 }
@@ -202,7 +208,7 @@ function line(c: Counts, functions: { verified: number; all: number }): string {
  * `perFunction`, per function. `functions` gives the function counts, which
  * include functions whose body holds no unit. */
 export function coverageReport(directory: string, units: readonly UnitRecord[],
-    functions: readonly { file: string; verified: boolean }[], perFunction: boolean): string {
+    functions: readonly { file: string; verified: boolean; trustedExtern?: boolean }[], perFunction: boolean): string {
   const out: string[] = [];
   const all = emptyCounts();
   const byFile = new Map<string, Counts>();
@@ -218,15 +224,33 @@ export function coverageReport(directory: string, units: readonly UnitRecord[],
       count(g, u);
     }
   }
-  const functionsOf = (file: string | null): { verified: number; all: number } => {
+  const functionsOf = (file: string | null): { verified: number; trustedExtern: number; all: number } => {
     const run = functions.filter((f) => file === null || f.file === file);
-    return { verified: run.filter((f) => f.verified).length, all: run.length };
+    return {
+      verified: run.filter((f) => f.verified).length,
+      trustedExtern: run.filter((f) => f.trustedExtern === true).length,
+      all: run.length,
+    };
   };
-  out.push(`statement coverage of ${directory}/ (verified statements of every unit):`);
-  out.push(`  ${line(all, functionsOf(null))}`);
-  const notVerified = [...all.classes].filter(([k]) => k !== verifiedClass && k !== notRun)
+  const allFns = functionsOf(null);
+  const unverifiedStmts = all.n - all.v - all.e;
+  const unverifiedFns = allFns.all - allFns.verified - allFns.trustedExtern;
+  if (all.e > 0 || allFns.trustedExtern > 0) {
+    const verifiableStmts = all.n - all.e;
+    const verifiableFns = allFns.all - allFns.trustedExtern;
+    out.push(`statement coverage of ${directory}/ (all ${all.n} statements, ${allFns.all} functions):`);
+    out.push(`  verified:        ${percent(all.v, all.n).padStart(6)}  ${String(all.v).padStart(5)} of ${String(all.n).padEnd(5)} statements · ${allFns.verified} of ${allFns.all} functions (${percent(allFns.verified, allFns.all)})`);
+    out.push(`  trusted extern:  ${percent(all.e, all.n).padStart(6)}  ${String(all.e).padStart(5)} of ${String(all.n).padEnd(5)} statements · ${allFns.trustedExtern} of ${allFns.all} functions (${percent(allFns.trustedExtern, allFns.all)})`);
+    out.push(`  unverified:      ${percent(unverifiedStmts, all.n).padStart(6)}  ${String(unverifiedStmts).padStart(5)} of ${String(all.n).padEnd(5)} statements · ${unverifiedFns} of ${allFns.all} functions (${percent(unverifiedFns, allFns.all)})`);
+    out.push(`  verifiable code: ${percent(all.v, verifiableStmts).padStart(6)}  ${String(all.v).padStart(5)} of ${String(verifiableStmts).padEnd(5)} statements · ${allFns.verified} of ${verifiableFns} functions (${percent(allFns.verified, verifiableFns)})`);
+  } else {
+    out.push(`statement coverage of ${directory}/ (verified statements of every unit):`);
+    out.push(`  ${line(all, allFns)}`);
+  }
+  const notVerified = [...all.classes].filter(([k]) => k !== verifiedClass && k !== trustedExternClass && k !== notRun)
     .sort((a, b) => b[1] - a[1]);
-  out.push(`  not verified, by the owning unit's outcome: ${notVerified.map(([k, n]) => `${k} ${n}`).join(", ") || "none"}`);
+  if (notVerified.length > 0)
+    out.push(`  unverified, by the owning unit's outcome: ${notVerified.map(([k, n]) => `${k} ${n}`).join(", ")}`);
   const unrun = units.filter((u) => u.class === notRun);
   if (unrun.length)
     out.push(`  units no run of the record covers, not counted: ${unrun.length} statements of ` +
@@ -241,6 +265,7 @@ export function coverageReport(directory: string, units: readonly UnitRecord[],
     for (const [key, c] of [...byFunction].sort((a, b) => a[0].localeCompare(b[0]))) {
       const [cls, units] = [...c.classes][0] ?? ["", 0];
       out.push(`  ${key.padEnd(fwidth)} ` + (cls === notRun ? `${units} statements, not run`
+        : cls === trustedExternClass ? `${units} statements, trusted extern`
         : `${percent(c.v, c.n).padStart(6)}  ${String(c.v).padStart(4)} of ${String(c.n).padEnd(4)} ${cls}`));
     }
   }
@@ -261,10 +286,10 @@ function matchKeys(units: readonly UnitRecord[]): Map<string, UnitRecord> {
   return keys;
 }
 
-/** Three states of a unit for comparison: verified, counted and not
- * verified, or not counted. */
-const state = (u: UnitRecord): "V" | "not V" | "uncounted" =>
-  u.class === verifiedClass ? "V" : u.class !== notRun ? "not V" : "uncounted";
+/** Four states of a unit for comparison: verified, trusted extern, counted
+ * and unverified, or not counted. */
+const state = (u: UnitRecord): "V" | "E" | "not V" | "uncounted" =>
+  u.class === verifiedClass ? "V" : u.class === trustedExternClass ? "E" : u.class !== notRun ? "not V" : "uncounted";
 
 /** The movement of verified coverage between two classified inventories:
  * the headline before and after, transitions on matched units, and the
