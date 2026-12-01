@@ -378,7 +378,7 @@ function singlePass(recorder: Recorder, artifacts: string, ast: string, fileKey:
   const roots = select === null ? all : all.filter((n) => select.includes(n));
   const names = roots.length === all.length ? "" : roots.join(",");
   let decoded: VerdictLine[];
-  if (process.env["TSCERT_UNIT_SCHEDULER"] === "1") {
+  if (process.env["TSCERT_UNIT_SCHEDULER"] !== "0") {
     const scheduled = scheduleUnits({
       fragmentPath: ast,
       fragmentJson: readFileSync(ast, "utf8"),
@@ -545,6 +545,10 @@ function singlePass(recorder: Recorder, artifacts: string, ast: string, fileKey:
     return { status: "verified", artifacts, phase: "check", functions, initialization, units: results, contractReads };
   if (first === undefined)
     return { status: "unsupported", artifacts, phase: "proposal", detail: named(refusal ?? ""), units: results,
+      contractReads };
+  if (first.detail.includes("the declarations required by this unit cannot be interpreted:") &&
+      readDiagnostic(first.detail)?.kind !== "direct-obligation")
+    return { status: "unsupported", artifacts, phase: "proposal", detail: named(first.detail), units: results,
       contractReads };
   return { status: first.status === "verified" ? "error" : first.status, artifacts, phase: "search", detail: first.detail,
     units: results, contractReads };

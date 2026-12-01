@@ -620,7 +620,7 @@ process.exit(0);
   const stand = join(work, "slow-worker.sh");
   writeFileSync(stand, `#!/bin/sh
 for arg in "$@"; do
-  if [ "$arg" = "--file-worker" ]; then exec sleep 30; fi
+  if [ "$arg" = "--file-worker" ] || [ "$arg" = "--unit-worker" ]; then exec sleep 30; fi
 done
 exec "${verifierBuild}" "$@"
 `, { mode: 0o755 });
@@ -676,16 +676,14 @@ infraControl("module interfaces: slice replay across direct checks and importers
   writeFileSync(clientCPath,
     'import { f } from "../mod.ts";\nexport function useC(x: number): number { return f({ value: x }); }\n');
 
-  const sliceEntries = (): Map<string, { op: string; out: string }> => {
-    const dir = join(storeDir, "entries", "pass");
-    const found = new Map<string, { op: string; out: string }>();
+  const unitEntries = (): Map<string, string> => {
+    const dir = join(storeDir, "entries", "unit");
+    const found = new Map<string, string>();
     if (!existsSync(dir)) return found;
     for (const h of readdirSync(dir)) {
-      const m: unknown = JSON.parse(readFileSync(join(dir, h, "manifest.json"), "utf8"));
-      if (!isObject(m) || typeof m.input !== "string") continue;
-      const inp: unknown = JSON.parse(m.input);
-      if (!isObject(inp) || typeof inp.operation !== "string") continue;
-      found.set(h, { op: inp.operation, out: readFileSync(join(dir, h, "stdout"), "utf8") });
+      const stdoutPath = join(dir, h, "stdout");
+      if (!existsSync(stdoutPath)) continue;
+      found.set(h, readFileSync(stdoutPath, "utf8"));
     }
     return found;
   };
@@ -693,46 +691,46 @@ infraControl("module interfaces: slice replay across direct checks and importers
   const beforeStore = process.env.TSCERT_STAGE_STORE;
   process.env.TSCERT_STAGE_STORE = storeDir;
   try {
-    // 1. Direct verification of mod.ts populates shared "pass" slices (including promoted const addOne and Box).
+    // 1. Direct verification of mod.ts populates shared "unit" entries (including promoted const addOne and Box).
     const direct = checkSource(modPath, project);
     assert.equal(direct.status, "verified", `direct mod.ts verified: ${direct.status === "verified" ? "" : direct.detail}`);
-    const afterDirect = sliceEntries();
-    assert.ok(afterDirect.size > 0, "direct check publishes pass slices");
+    const afterDirect = unitEntries();
+    assert.ok(afterDirect.size > 0, "direct check publishes unit entries");
 
-    // 2. clientA imports { f, addOne } from "./mod.ts": every mod.ts group hits direct slices; only useA executes.
+    // 2. clientA imports { f, addOne } from "./mod.ts": every mod.ts unit hits direct entries; only useA executes.
     const resA = checkSource(clientAPath, project, false, undefined, true);
     assert.equal(resA.status, "verified", `clientA verified: ${resA.status === "verified" ? "" : resA.detail}`);
-    const afterA = sliceEntries();
+    const afterA = unitEntries();
     const addedA = [...afterA.entries()].filter(([h]) => !afterDirect.has(h));
-    assert.equal(addedA.length, 1, `clientA adds only its own useA slice, got: ${addedA.map(([, v]) => `${v.op}:${v.out.slice(0, 60)}`).join("; ")}`);
-    assert.ok(addedA[0]?.[1].out.includes('"useA"'), "the single new slice for clientA is useA");
+    assert.equal(addedA.length, 1, `clientA adds only its own useA unit, got: ${addedA.map(([, out]) => out.slice(0, 60)).join("; ")}`);
+    assert.ok(addedA[0]?.[1].includes('"useA"'), "the single new unit for clientA is useA");
 
-    // 3. clientB imports a different subset { g } from "./mod.ts": all mod.ts slices hit; only useB executes.
+    // 3. clientB imports a different subset { g } from "./mod.ts": all mod.ts units hit; only useB executes.
     const resB = checkSource(clientBPath, project);
     assert.equal(resB.status, "verified", `clientB verified: ${resB.status === "verified" ? "" : resB.detail}`);
-    const afterB = sliceEntries();
+    const afterB = unitEntries();
     const addedB = [...afterB.entries()].filter(([h]) => !afterA.has(h));
-    assert.equal(addedB.length, 1, `clientB adds only its own useB slice, got: ${addedB.map(([, v]) => `${v.op}:${v.out.slice(0, 60)}`).join("; ")}`);
-    assert.ok(addedB[0]?.[1].out.includes('"useB"'), "the single new slice for clientB is useB");
+    assert.equal(addedB.length, 1, `clientB adds only its own useB unit, got: ${addedB.map(([, out]) => out.slice(0, 60)).join("; ")}`);
+    assert.ok(addedB[0]?.[1].includes('"useB"'), "the single new unit for clientB is useB");
 
-    // 4. sub/clientC imports "../mod.ts" (different relative specifier): all mod.ts slices hit; only useC executes.
+    // 4. sub/clientC imports "../mod.ts" (different relative specifier): all mod.ts units hit; only useC executes.
     const resC = checkSource(clientCPath, project);
     assert.equal(resC.status, "verified", `sub/clientC verified: ${resC.status === "verified" ? "" : resC.detail}`);
-    const afterC = sliceEntries();
+    const afterC = unitEntries();
     const addedC = [...afterC.entries()].filter(([h]) => !afterB.has(h));
-    assert.equal(addedC.length, 1, `sub/clientC adds only its own useC slice, got: ${addedC.map(([, v]) => `${v.op}:${v.out.slice(0, 60)}`).join("; ")}`);
-    assert.ok(addedC[0]?.[1].out.includes('"useC"'), "the single new slice for sub/clientC is useC");
+    assert.equal(addedC.length, 1, `sub/clientC adds only its own useC unit, got: ${addedC.map(([, out]) => out.slice(0, 60)).join("; ")}`);
+    assert.ok(addedC[0]?.[1].includes('"useC"'), "the single new unit for sub/clientC is useC");
 
-    // 5. Forced imports still bypass slice replay cleanly without error.
+    // 5. Forced imports still bypass unit replay cleanly without error.
     const forced = verifyWithInterfaces(join(resA.artifacts, "fragment.json"), sourceKey(resA.artifacts), "", {
       mode: 8, fuel: 12, rounds: 4096, force: ["imports"], work: join(work, "forced-ifaces"),
       invocation: { limitMs: 60_000, force: false, recorder: null },
     });
     const miRecords = forced.interfaces.records.filter((r) => r.record.stage === "module-interface");
     assert.equal(miRecords.length, 1, "forced imports runs one module-interface component");
-    assert.equal(sliceEntries().size, afterC.size, "forced imports bypasses the pass slice store");
+    assert.equal(unitEntries().size, afterC.size, "forced imports bypasses the unit store");
     assert.equal(forced.run.status, 0, "forced imports completes cleanly");
-    say("module-interface slice replay: 0 mod.ts slice misses across direct, sibling, and nested importers");
+    say("module-interface unit replay: 0 mod.ts unit misses across direct, sibling, and nested importers");
   } finally {
     if (beforeStore === undefined) delete process.env.TSCERT_STAGE_STORE;
     else process.env.TSCERT_STAGE_STORE = beforeStore;
@@ -2840,14 +2838,14 @@ control("step failures: the pass's exit without a complete refusal is a tool fai
     mkdirSync(at);
     const stand = join(at, "verifier.sh");
     const quoted = `'${text.replaceAll("'", `'\\''`)}'`;
-    writeFileSync(stand, `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = "--file-worker" ]; then\n` +
+    writeFileSync(stand, `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = "--file-worker" ] || [ "$a" = "--unit-worker" ]; then\n` +
       `    [ -n ${quoted} ] && echo ${quoted} >&2\n    exit 1\n  fi\ndone\nexec "${real}" "$@"\n`);
     chmodSync(stand, 0o755);
     const ran = spawnSync(process.execPath, [...standInOptions(at, stand),
       join(root, "pipeline/verify-source.mts"), join(root, "pipeline/examples/optional-chain-element-receiver.ts")],
       { encoding: "utf8", timeout: 120_000 });
     const outcome = readOutcome(JSON.parse(ran.stdout.slice(ran.stdout.indexOf("{"))));
-    const failing = readInvocationLog(join(outcome.artifacts, invocationLog)).filter((r) => r.stage === "pass").at(-1);
+    const failing = readInvocationLog(join(outcome.artifacts, invocationLog)).filter((r) => r.stage === "unit" || r.stage === "pass").at(-1);
     assert.ok(failing !== undefined && ranStage(failing) && failing.key === null, "the failing stage ran, without a key");
     return outcome;
   };
@@ -2855,7 +2853,7 @@ control("step failures: the pass's exit without a complete refusal is a tool fai
     const outcome = outcomeOf(text);
     assert.equal(outcome.status, "error", `${JSON.stringify(text)}: ${JSON.stringify(outcome)}`);
     assert.equal(outcome.detail,
-      `tool failure: verifier --file-worker failed preparing the file: exited with status 1: ${text || "no output"}`);
+      `tool failure: verifier --unit-worker inspect-module failed: exited with status 1: ${text || "no output"}`);
   }
   // An operational failure of the verifier is its own exit status, 3.
   const unread = spawnSync(real, ["--verify-interface-stage", "8", join(dir, "absent.json"), join(dir, "absent.json"),
@@ -3175,7 +3173,7 @@ process.stdout.write(JSON.stringify(await checkApart(${JSON.stringify(source)}, 
   const documents = ["fragment.json", "parse.log", "pass.log", "typescript-diagnostics.json"];
   const contents = (artifacts: string): Map<string, string> => new Map(documents.flatMap((name): [string, string][] =>
     existsSync(join(artifacts, name)) ? [[name, readFileSync(join(artifacts, name), "utf8")]] : []));
-  const replayed = new Set(["parse", "interface-plan", "module-interface", "pass", "diagnostics"]);
+  const replayed = new Set(["parse", "interface-plan", "module-interface", "pass", "unit", "diagnostics"]);
   const runs: [string, string | null][] = [["certified-nested-value-import", "pipeline/imports-project"],
     ["invalid-closure-contextual-result", null]];
   for (const [name, project] of runs) {
@@ -3189,7 +3187,8 @@ process.stdout.write(JSON.stringify(await checkApart(${JSON.stringify(source)}, 
     assert.deepEqual(warmOutcome, coldOutcome, `${name}: the same outcome`);
     assert.deepEqual(contents(warmArtifacts), contents(coldArtifacts), `${name}: the same documents and logs`);
     // A replayed parse runs no stage nested in it: its imported modules' stages ran in the cold run only.
-    const outer = (records: readonly AttemptRecord[]): string[] => records.filter((r) => r.stage !== "module").map((r) => r.stage);
+    // Parallel unit scheduling may finish units in different order across runs, so compare stage counts.
+    const outer = (records: readonly AttemptRecord[]): string[] => records.filter((r) => r.stage !== "module").map((r) => r.stage).sort();
     assert.deepEqual(outer(warm.records), outer(cold.records), `${name}: the same stages`);
     assert.ok(project === null || cold.records.some((r) => r.stage === "module"), `${name}: its modules' stages ran cold`);
     for (const r of cold.records) assert.ok(ranStage(r), `${name}: cold ${r.stage} executed`);
@@ -3201,7 +3200,7 @@ process.stdout.write(JSON.stringify(await checkApart(${JSON.stringify(source)}, 
         say(`${name}: ${r.stage} executes without a key: ${r.ineligible}`);
       }
     }
-    assert.ok(project === null || warm.records.some((r) => r.stage === "module-interface"), `${name}: module interfaces replayed`);
+    assert.ok(project === null || warm.records.some((r) => r.stage === "unit"), `${name}: per-SCC units replayed`);
     // The drivers' worker processes hold their source snapshots until they stop.
     const stored = (part: string): number => existsSync(join(store, part)) ? readdirSync(join(store, part)).length : 0;
     // A platform where no stage has a key stores no entry (`ineligible`).
@@ -3222,19 +3221,27 @@ process.stdout.write(JSON.stringify(await checkApart(${JSON.stringify(source)}, 
     for (const r of evicted.records) assert.ok(ranStage(r), `${name}: ${r.stage} executed after eviction`);
   }
   const changed = join(runDirectory("tscert-replay-changed-"), "changed.ts");
-  writeFileSync(changed, readFileSync(join(root, "pipeline", "examples", "values.ts"), "utf8") + "\n// changed\n");
+  const valuesText = readFileSync(join(root, "pipeline", "examples", "values.ts"), "utf8");
+  writeFileSync(changed, valuesText.replace("const snapshot = value;", "const snapshot = !value;").replace("value = null;", "value = false;"));
   const before = runAt(join(root, "pipeline", "examples", "values.ts"), null);
   const after = runAt(changed, null);
   assert.equal(after.outcome.status, before.outcome.status);
   for (const r of after.records) assert.ok(ranStage(r), `a changed source: ${r.stage} executed`);
-  // A file with modules: its interface stages run before any of its pass
-  // stage's records, so its units are checked once, at those interfaces.
+  // A comment-only edit re-runs parse while every per-SCC unit replays (early cutoff).
+  const commented = join(runDirectory("tscert-replay-comment-"), "commented.ts");
+  writeFileSync(commented, valuesText + "\n// comment-only edit\n");
+  const afterComment = runAt(commented, null);
+  assert.equal(afterComment.outcome.status, before.outcome.status);
+  assert.ok(afterComment.records.some((r) => r.stage === "parse" && ranStage(r)), "comment-only edit re-runs parse");
+  const commentUnits = afterComment.records.filter((r) => r.stage === "unit");
+  assert.ok(commentUnits.length > 0 && commentUnits.every((r) => r.key === null || r.execution === "replayed"),
+    "comment-only edit replays every per-SCC unit");
+  // A file with modules: its per-SCC units cover both the imported modules and the importer.
   const importing = runAt(join(root, "pipeline", "examples", "value-imports.ts"), resolve(root, "pipeline/imports-project"));
-  assert.equal(importing.outcome.status, "verified", "value-imports verifies at its module interfaces");
+  assert.equal(importing.outcome.status, "verified", "value-imports verifies through per-SCC units");
   const stagesRun = importing.records.map((r) => r.stage);
-  assert.ok(stagesRun.includes("interface-plan") && stagesRun.includes("pass") &&
-    stagesRun.lastIndexOf("interface-plan") < stagesRun.indexOf("pass"),
-    `value-imports: its interface stages, then its pass stage: ${JSON.stringify(stagesRun)}`);
+  assert.ok(stagesRun.includes("unit") && stagesRun.filter((s) => s === "unit").length >= 2,
+    `value-imports: per-SCC units ran across modules and importer: ${JSON.stringify(stagesRun)}`);
   say("replay: cold and warm workers with different request histories agree on outcomes, documents and logs; the warm run " +
     "replays every stage, the parse by its observations, and executes stages with unidentified dependencies; after an eviction " +
     "every stage executes to the same outcome; a changed source executes its stages");
