@@ -4817,8 +4817,10 @@ argument before its accessor-specific members are read.
 ### Factoring `fragment-parse.mts` and `declaration-graph.mts` into module-level helpers
 
 `tools/fragment-parse.mts` separates its command-line entry point into
-`dev/fragment-parse.mts` and factors `lowerFile` into module-level request and
-answer helpers (`buildDeclaration*`, `lowerDeclarationsAndInit`).
+`dev/fragment-parse.mts`, `tools/unchecked.mts` separates its command-line
+entry point into `dev/unchecked.mts`, and `fragment-parse.mts` factors
+`lowerFile` into module-level request and answer helpers (`buildDeclaration*`,
+`lowerDeclarationsAndInit`).
 `tools/declaration-graph.mts` factors `collectDeclarationsFromServices` into
 explicit-state module-level helpers over `GraphState`, breaks the mutually
 recursive `graphValueScope` and `graphContextualTerm` groups by passing their

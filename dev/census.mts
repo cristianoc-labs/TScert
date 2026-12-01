@@ -433,14 +433,30 @@ function nodeDepends(runs: ReadonlyMap<string, FileRun>, key: NodeKey): NodeKey[
   return [...out];
 }
 
+/** Audited trusted extern wrappers of `tools/` (docs/SOURCE-REWRITES.md,
+ * "Trusted extern wrappers"): their implementations stay refused by design,
+ * while callers verify against their exported external contracts. Reported
+ * apart from non-wrapper code in `summary`. */
+const trustedExternWrappers: ReadonlySet<string> = new Set([
+  "child-output.mts",
+  "client-prototype.mts",
+  "extern-runtime.mts",
+  "module-hooks.mts",
+]);
+
 /** The first node of a node's closure, breadth-first, whose unit is not
  * accepted, with its result: what blocks its deep status; null where every
- * unit of the closure is accepted. */
-function deepBlocker(runs: ReadonlyMap<string, FileRun>, start: NodeKey): { node: NodeKey; reason: string } | null {
+ * unit of the closure is accepted. When `skipWrappers` is true, edges into
+ * `trustedExternWrappers` (other than `start` itself) are treated as audited
+ * extern boundaries rather than blockers. */
+function deepBlocker(runs: ReadonlyMap<string, FileRun>, start: NodeKey,
+    skipWrappers: boolean = false): { node: NodeKey; reason: string } | null {
   const seen = new Set<NodeKey>([start]);
   for (let queue = [start], next = queue.shift(); next !== undefined; next = queue.shift()) {
     const at = next.indexOf("#");
-    const own = ownResult(runs, next.slice(0, at), next.slice(at + 1));
+    const file = next.slice(0, at);
+    if (skipWrappers && next !== start && trustedExternWrappers.has(file)) continue;
+    const own = ownResult(runs, file, next.slice(at + 1));
     if (!own) return { node: next, reason: "not run" };
     if (own.own.status !== "verified") return { node: next, reason: `${own.own.status}/${own.own.phase}: ${own.own.detail}` };
     const deps = nodeDepends(runs, next);
@@ -1162,6 +1178,22 @@ function summary(c: Census, perFunction: boolean): string {
   }
   out.push(`functions: ${rows.length}; shallow verified ${rows.filter(shallow).length}; own results ${JSON.stringify(counts)}`);
   out.push(`deep status (computed, not a headline figure): ${rows.filter(deep).length} deep verified`);
+  if (c.source.directory === "tools") {
+    const wrapperRows = rows.filter((r) => trustedExternWrappers.has(r.file));
+    const nonWrapperRows = rows.filter((r) => !trustedExternWrappers.has(r.file));
+    if (wrapperRows.length > 0 && nonWrapperRows.length > 0) {
+      const nwShallow = nonWrapperRows.filter(shallow).length;
+      const nwDeepModulo = nonWrapperRows.filter((r) => deepBlocker(c.runs, nodeKey(r.file, r.fn), true) === null).length;
+      const wrapperStmts = c.inventory.units.filter((u) => trustedExternWrappers.has(u.file)).length;
+      const pct = (v: number, n: number): string => (n === 0 ? "n/a" : `${((100 * v) / n).toFixed(1)}%`);
+      const presentWrappers = [...trustedExternWrappers].filter((f) => c.runs.has(f)).sort();
+      out.push(`non-wrapper code (excluding ${presentWrappers.length} trusted extern wrappers): ` +
+        `${nwShallow} of ${nonWrapperRows.length} shallow verified (${pct(nwShallow, nonWrapperRows.length)}), ` +
+        `${nwDeepModulo} of ${nonWrapperRows.length} deep verified modulo trusted extern wrappers (${pct(nwDeepModulo, nonWrapperRows.length)})`);
+      out.push(`trusted extern wrappers (refused by design, SOURCE-REWRITES.md#host-boundaries): ` +
+        `${presentWrappers.join(", ")} (${wrapperRows.length} functions, ${wrapperStmts} statements)`);
+    }
+  }
   const blockers = new Map<string, number>();
   for (const r of rows.filter((x) => !shallow(x) && x.own)) {
     const b = blocker(r.own?.detail ?? "");

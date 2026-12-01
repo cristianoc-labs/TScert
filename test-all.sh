@@ -140,15 +140,15 @@ run_test 300 "Infrastructure controls" node tests/single-pass-controls.mts --inf
 else
 run_test 30 "Front-end types" typecheck
 run_test 30 "JSON field names agree (TS, Lean)" node tests/json-field-names.mts
-# tools/unchecked.mts enforces the node side's typing conventions: every unit boundary annotated, no value typed `any`,
+# tools/unchecked.mts (CLI in dev/unchecked.mts) enforces the node side's typing conventions: every unit boundary annotated, no value typed `any`,
 # and every `as` and `!` carrying its reason.
-run_test 60 "Boundaries annotated, no any, assertions with reasons" node tools/unchecked.mts
+run_test 60 "Boundaries annotated, no any, assertions with reasons" node dev/unchecked.mts
 # tests/unchecked-project/ holds the counterexamples each of unchecked.mts's reports exists for.
-run_test 30 "unchecked.mts reports its counterexamples" node tools/unchecked.mts --project tests/unchecked-project --expect
+run_test 30 "unchecked.mts reports its counterexamples" node dev/unchecked.mts --project tests/unchecked-project --expect
 # tests/unchecked-broken/ has an external declaration that does not check: the command refuses the project.
 refuses_broken_external() {
   local out
-  if out="$(node tools/unchecked.mts --project tests/unchecked-broken --expect 2>&1)"; then
+  if out="$(node dev/unchecked.mts --project tests/unchecked-broken --expect 2>&1)"; then
     echo "unchecked.mts accepted a project whose external declaration does not check"
     return 1
   fi
@@ -159,11 +159,11 @@ run_test 30 "unchecked.mts refuses a broken external declaration" refuses_broken
 # unchecked.mts --list prints every site of the counterexamples, and --contracts the external `any` inputs read at a contract.
 unchecked_reports() {
   local list sites total contracts
-  list="$(node tools/unchecked.mts --project tests/unchecked-project --list 2>&1)" && { echo "--list passed a project with errors"; return 1; }
+  list="$(node dev/unchecked.mts --project tests/unchecked-project --list 2>&1)" && { echo "--list passed a project with errors"; return 1; }
   sites=$(grep -c '^tests/unchecked-project/.*  \[' <<<"$list")
   total=$(tail -n 1 <<<"$list" | grep -oE '^[0-9]+ `[^`]*`(, [0-9]+ `[^`]*`)*' | grep -oE '[0-9]+ `' | tr -d ' `' | paste -sd+ - | bc)
   [ "$sites" -gt 0 ] && [ "$sites" -eq "$total" ] || { echo "$list"; echo "--list printed $sites sites; its summary counts ${total:-none}"; return 1; }
-  contracts="$(node tools/unchecked.mts --project tests/unchecked-project --contracts 2>&1)" || { echo "$contracts"; return 1; }
+  contracts="$(node dev/unchecked.mts --project tests/unchecked-project --contracts 2>&1)" || { echo "$contracts"; return 1; }
   grep -q 'TScertParsedJson: parse(text: string' <<<"$contracts" || { echo "$contracts"; echo "--contracts omits JSON.parse's overlay entry"; return 1; }
   if grep -v '  ([^()]*\.d\.ts)$' <<<"$contracts"; then echo "--contracts printed a line naming no declaration file"; return 1; fi
   echo "--list: $sites sites, as its summary counts; --contracts: $(wc -l <<<"$contracts" | tr -d ' ') contract inputs"

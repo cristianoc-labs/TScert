@@ -119,7 +119,7 @@ into the proved `SinglePass` verifier without unnecessary reconciliation debt:
   expectation sets, checks the code for names or shapes, and then pushes.
 - Before a push: `node tests/docs.mts`; `(cd lean && lake build
   Verification verifier paper-rules-prototype)` when Lean changed;
-  `(cd tools && npx tsc -p tsconfig.json)` and `node tools/unchecked.mts`
+  `(cd tools && npx tsc -p tsconfig.json)` and `node dev/unchecked.mts`
   when `dev/` or `tools/` changed; both expectation sets.
 - Reports to the owner are short and conceptual, with a small program as
   the example, and say what each result means for verifying Pretext.

@@ -222,7 +222,7 @@ closeParser();
 
 // unchecked.mts asks a node's type again only after a panic the compiler
 // replied, and reports the node uninspected; any other failure ends it.
-const unchecked = resolve(import.meta.dirname, "../tools/unchecked.mts");
+const unchecked = resolve(import.meta.dirname, "../dev/unchecked.mts");
 const project = join(dir, "unchecked");
 mkdirSync(project);
 writeFileSync(join(project, "tsconfig.json"), JSON.stringify({ compilerOptions: { target: "es2022", module: "preserve",

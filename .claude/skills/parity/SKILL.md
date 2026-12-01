@@ -247,7 +247,7 @@ asks.
 - **Implementers do not run the full suite**, the pretext tier or cost
   measurements. Their gates are the Lean build with the axiom check, the
   static checks (`node tests/docs.mts`, `(cd tools && npx tsc -p
-  tsconfig.json)`, `node tools/unchecked.mts`, `node
+  tsconfig.json)`, `node dev/unchecked.mts`, `node
   tests/json-field-names.mts`) and the cases their change touches (`node
   pipeline/run-cases.mts <pattern>`).
 - **Every command has a limit near its healthy duration**, about twice it:
