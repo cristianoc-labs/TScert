@@ -40,7 +40,7 @@ theorem visitStart_entered {c : Target.RunCall G I} {env : SinglePass.WalkEnv ι
   obtain ⟨-, -, hentry, himp⟩ := visitEntry_merge hP.entry
   have hctx : (env.claimed[c.start]!).context = c.inputs :=
     (hP.facts.context hP.facts.start.1).trans hP.facts.startContext
-  refine ⟨supplied, _, _, _, σ.fresh, env.startEntered, href, hv, ?_, ?_, ?_, hP.facts.startContext⟩
+  refine ⟨supplied, _, _, _, σ.fresh, env.startEntered, env.skipApart, href, hv, ?_, ?_, ?_, hP.facts.startContext⟩
   · intro _
     by_cases h0 : c.inputs.length = 0
     · omega

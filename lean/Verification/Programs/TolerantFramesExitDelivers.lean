@@ -310,8 +310,8 @@ structure HeadExitChecked (G : NormalGraph ι) (images : InstanceImageCheck G) (
         (materialize { names := normalNames entry st pushed, store := exitStore G c entry st pushed observed promote }
           (exitWidth c pushed) (((atomsOf req).flatMap Atom.names).map (PointClaims.slot t.mapping)) true).1))
       req t.mapping = true
-  entered : ((SinglePass.headEntry req false hwidth hfresh startNames argName argSlots inputSlots gimp freshSlots).1,
-    (SinglePass.headEntry req false hwidth hfresh startNames argName argSlots inputSlots gimp freshSlots).2.1) ∈ w.incoming t.label
+  entered : ∃ skipApart, ((SinglePass.headEntry req false hwidth hfresh startNames argName argSlots inputSlots gimp freshSlots skipApart).1,
+    (SinglePass.headEntry req false hwidth hfresh startNames argName argSlots inputSlots gimp freshSlots skipApart).2.1) ∈ w.incoming t.label
   written : (∀ ε ρ h, HeapKnowledge.Holds written ε ρ h → HeapKnowledge.Holds ((stated t.label).getD {}) ε ρ h) ∧
     req = HeapKnowledge.withCandidates written cf
 
@@ -453,7 +453,8 @@ theorem headExit_delivers {G : NormalGraph ι} {images : InstanceImageCheck G} {
       · rw [h3]; exact fun _ _ _ hv => hv
       · exact hsub _ _ a ha)
     (hc.inputs hvac) (hc.args hvac) hfreshEdge
-  refine ⟨⟨⟨⟨_, hc.entered, ?_⟩, htc⟩, ?_⟩, fun hg => absurd (hg.symm.trans hgiven) (by decide)⟩
+  obtain ⟨skipApart, hent⟩ := hc.entered
+  refine ⟨⟨⟨⟨_, hent, ?_⟩, htc⟩, ?_⟩, fun hg => absurd (hg.symm.trans hgiven) (by decide)⟩
   · exact (headEntry_holds hnd hlt hargs hest).1
   · obtain ⟨hw, hreq⟩ := hc.written
     subst hreq
@@ -543,8 +544,8 @@ structure HandlerExitChecked (G : NormalGraph ι) (images : InstanceImageCheck G
           (materialize { names := x :: entry.names, store := handlerStore G c TT entry st x } (c.context.length + 1)
             (((atomsOf req).flatMap Atom.names).map (PointClaims.slot t.mapping)) true).1))
         req t.mapping = true) ∧
-    (((SinglePass.headEntry req false hwidth hfresh startNames argName argSlots inputSlots gimp freshSlots).1,
-      (SinglePass.headEntry req false hwidth hfresh startNames argName argSlots inputSlots gimp freshSlots).2.1) ∈
+    (∃ skipApart, ((SinglePass.headEntry req false hwidth hfresh startNames argName argSlots inputSlots gimp freshSlots skipApart).1,
+      (SinglePass.headEntry req false hwidth hfresh startNames argName argSlots inputSlots gimp freshSlots skipApart).2.1) ∈
         w.incoming t.label) ∧
     ((∀ ε ρ h, HeapKnowledge.Holds written ε ρ h → HeapKnowledge.Holds ((stated t.label).getD {}) ε ρ h) ∧
       req = HeapKnowledge.withCandidates written cf) ∧
@@ -638,6 +639,7 @@ theorem handlerExit_delivers {G : NormalGraph ι} {images : InstanceImageCheck G
         · rw [h3]; exact fun _ _ _ hv => hv
         · exact hsub _ _ a ha)
       (hin hvac) (harg hvac) hfreshEdge
+    obtain ⟨skipApart, hent⟩ := hent
     refine ⟨⟨⟨⟨_, hent, ?_⟩, htc⟩, ?_⟩, fun hg' => absurd (hg'.symm.trans hg) (by decide)⟩
     · exact (headEntry_holds hnd hlt hargs hest).1
     · obtain ⟨hw, hreq⟩ := hwr

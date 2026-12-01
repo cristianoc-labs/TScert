@@ -194,21 +194,22 @@ theorem start_passPre {G : NormalGraph ι} {w : Walk ι} {inputs : List (Ty ι)}
     {written : Option HeapKnowledge.Knowledge} {supplied : List HeapKnowledge.Candidate}
     {givenImplies : List (PromiseCalls.Implication ι)} {givenArgs : List Nat} {givenInputs : List (Nat × Nat)}
     {entryIndices : List HeapKnowledge.IndexAtom} {entrySeparation : HeapSeparation.Separation} {fresh : Nat}
+    {skipApart : Bool}
     (hacc : SinglePass.entryRefusal G inputs claims start goal written supplied givenImplies givenArgs givenInputs
       entryIndices entrySeparation = none)
     (hv : w.visited start)
     (hentry : w.entry start = (SinglePass.headEntry (startGiven written entryIndices entrySeparation supplied) true
       inputs.length fresh (List.range inputs.length) (goal.slot.bind ((List.range inputs.length)[·]?)) givenArgs
-      givenInputs givenImplies).1)
+      givenInputs givenImplies [] skipApart).1)
     (himp : w.implies start = (SinglePass.headEntry (startGiven written entryIndices entrySeparation supplied) true
       inputs.length fresh (List.range inputs.length) (goal.slot.bind ((List.range inputs.length)[·]?)) givenArgs
-      givenInputs givenImplies).2.1)
+      givenInputs givenImplies [] skipApart).2.1)
     {ρ : Env} {m : Nat} {s : IndexedHeap} (he : EnvOk G inputs ρ s.n s.W)
     (hs : HeapSeparation.Holds entrySeparation ρ) (hi : HeapKnowledge.IndexHolds ⟨ρ, s.h⟩ entryIndices ρ s.h) :
     passPre G w (List.range inputs.length) ⟨ρ, s.h⟩ start ρ m s := by
   refine ⟨hv, ?_⟩
   rw [hentry, himp]
-  exact (entry_stateHolds hacc he hs hi fresh).1
+  exact (entry_stateHolds hacc he hs hi fresh skipApart).1
 
 end Graph
 

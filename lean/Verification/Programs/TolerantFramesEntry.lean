@@ -137,9 +137,10 @@ names `0, …, w - 1`, a slot named after the promised input is that input's
 slot and a slot named after an input's entry value is that input's. -/
 theorem headEntry_start_names {g : HeapKnowledge.Knowledge} {w fresh : Nat} {goal : ControlFlow.Goal ι}
     {argSlots : List Nat} {inputSlots : List (Nat × Nat)} {implies : List (PromiseCalls.Implication ι)}
+    {skipApart : Bool}
     (hargs : ∀ i ∈ argSlots, goal.slot = some i) (hinputs : ∀ p ∈ inputSlots, p.1 = p.2) :
     (SinglePass.headEntry g true w fresh (List.range w) (goal.slot.bind ((List.range w)[·]?)) argSlots inputSlots
-      implies).1.names = List.range w := by
+      implies [] skipApart).1.names = List.range w := by
   simp only [SinglePass.headEntry, ite_true]
   have hbase : (List.range w).headD 0 = 0 := by cases w <;> simp [List.range_succ_eq_map]
   rw [hbase]
@@ -167,14 +168,14 @@ theorem headEntry_start_names {g : HeapKnowledge.Knowledge} {w fresh : Nat} {goa
       · rfl
     · rfl
 
-theorem storeOk_empty {η : Env} {h : Heap} : StoreOk ε {} η h := by
+theorem storeOk_empty {η : Env} {h : Heap} {skipApart : Bool} : StoreOk ε { skipApart } η h := by
   intro x hx
   rcases List.mem_append.mp hx with hx | hx
   · exact absurd (mem_keysOf.mp hx) (Std.HashSet.not_mem_empty)
   · obtain ⟨n, hn⟩ := mem_valsOf.mp hx
     simp at hn
 
-theorem storeWF_empty : StoreWF {} :=
+theorem storeWF_empty {skipApart : Bool} : StoreWF { skipApart } :=
   ⟨fun _ h => absurd h Std.HashSet.not_mem_empty, fun _ _ h => by simp at h, fun _ _ h => by simp at h,
     fun _ => by simp⟩
 
@@ -182,9 +183,10 @@ theorem storeWF_empty : StoreWF {} :=
 and the renaming sends each slot to a name holding its value; it is
 well-formed. -/
 theorem headStore_ok {g : HeapKnowledge.Knowledge} {f : Nat → Option Nat} {ρ η : Env} {h : Heap}
+    {skipApart : Bool}
     (hg : HeapKnowledge.Holds g ε ρ h) (hf : ∀ i x, f i = some x → η x = ρ i) :
-    StoreOk ε ((SinglePass.atomsOf g).foldl (fun s a => match a.rename f with | some b => s.add b | none => s) {}) η h ∧
-      StoreWF ((SinglePass.atomsOf g).foldl (fun s a => match a.rename f with | some b => s.add b | none => s) {}) := by
+    StoreOk ε ((SinglePass.atomsOf g).foldl (fun s a => match a.rename f with | some b => s.add b | none => s) { skipApart }) η h ∧
+      StoreWF ((SinglePass.atomsOf g).foldl (fun s a => match a.rename f with | some b => s.add b | none => s) { skipApart }) := by
   refine foldl_inv (fun s => StoreOk ε s η h ∧ StoreWF s) _ _ _ ⟨storeOk_empty, storeWF_empty⟩ ?_
   intro a ha s ⟨hs, ws⟩
   split
@@ -243,39 +245,40 @@ theorem entry_stateHolds {G : NormalGraph ι} {inputs : List (Ty ι)} {claims : 
     (hacc : SinglePass.entryRefusal G inputs claims start goal written supplied givenImplies givenArgs givenInputs
       entryIndices entrySeparation = none)
     {ρ : Env} {m : Nat} {s : IndexedHeap} (he : EnvOk G inputs ρ s.n s.W)
-    (hs : HeapSeparation.Holds entrySeparation ρ) (hi : HeapKnowledge.IndexHolds ⟨ρ, s.h⟩ entryIndices ρ s.h) (fresh : Nat) :
+    (hs : HeapSeparation.Holds entrySeparation ρ) (hi : HeapKnowledge.IndexHolds ⟨ρ, s.h⟩ entryIndices ρ s.h) (fresh : Nat)
+    (skipApart : Bool := false) :
     StateHolds G (SinglePass.headEntry (startGiven written entryIndices entrySeparation supplied) true inputs.length
         fresh (List.range inputs.length) (goal.slot.bind ((List.range inputs.length)[·]?)) givenArgs givenInputs
-        givenImplies).1
+        givenImplies [] skipApart).1
       (SinglePass.headEntry (startGiven written entryIndices entrySeparation supplied) true inputs.length
         fresh (List.range inputs.length) (goal.slot.bind ((List.range inputs.length)[·]?)) givenArgs givenInputs
-        givenImplies).2.1
+        givenImplies [] skipApart).2.1
       (List.range inputs.length) ⟨ρ, s.h⟩ ρ m s ∧
     StoreWF (SinglePass.headEntry (startGiven written entryIndices entrySeparation supplied) true inputs.length
         fresh (List.range inputs.length) (goal.slot.bind ((List.range inputs.length)[·]?)) givenArgs givenInputs
-        givenImplies).1.store ∧
+        givenImplies [] skipApart).1.store ∧
     (SinglePass.headEntry (startGiven written entryIndices entrySeparation supplied) true inputs.length
         fresh (List.range inputs.length) (goal.slot.bind ((List.range inputs.length)[·]?)) givenArgs givenInputs
-        givenImplies).1.names = List.range inputs.length := by
+        givenImplies [] skipApart).1.names = List.range inputs.length := by
   obtain ⟨-, -, himp, hargs, hinputs, hk⟩ := entryRefusal_ok hacc
   have hnames := headEntry_start_names (g := startGiven written entryIndices entrySeparation supplied)
-    (w := inputs.length) (fresh := fresh) (implies := givenImplies) hargs hinputs
+    (w := inputs.length) (fresh := fresh) (implies := givenImplies) (skipApart := skipApart) hargs hinputs
   have hstore : (SinglePass.headEntry (startGiven written entryIndices entrySeparation supplied) true
     inputs.length fresh (List.range inputs.length) (goal.slot.bind ((List.range inputs.length)[·]?)) givenArgs
-    givenInputs givenImplies).1.store = (SinglePass.atomsOf (startGiven written entryIndices entrySeparation
+    givenInputs givenImplies [] skipApart).1.store = (SinglePass.atomsOf (startGiven written entryIndices entrySeparation
       supplied)).foldl (fun s a => match a.rename (fun i => (SinglePass.headEntry (startGiven written entryIndices entrySeparation supplied) true
     inputs.length fresh (List.range inputs.length) (goal.slot.bind ((List.range inputs.length)[·]?)) givenArgs
-    givenInputs givenImplies).1.names[i]?) with
-        | some b => s.add b | none => s) {} := rfl
+    givenInputs givenImplies [] skipApart).1.names[i]?) with
+        | some b => s.add b | none => s) { skipApart } := rfl
   have himpl : (SinglePass.headEntry (startGiven written entryIndices entrySeparation supplied) true
     inputs.length fresh (List.range inputs.length) (goal.slot.bind ((List.range inputs.length)[·]?)) givenArgs
-    givenInputs givenImplies).2.1 = [] := by subst himp; rfl
+    givenInputs givenImplies [] skipApart).2.1 = [] := by subst himp; rfl
   have hfr : (SinglePass.headEntry (startGiven written entryIndices entrySeparation supplied) true
     inputs.length fresh (List.range inputs.length) (goal.slot.bind ((List.range inputs.length)[·]?)) givenArgs
-    givenInputs givenImplies).1.fresh = [] := rfl
+    givenInputs givenImplies [] skipApart).1.fresh = [] := rfl
   generalize SinglePass.headEntry (startGiven written entryIndices entrySeparation supplied) true inputs.length
     fresh (List.range inputs.length) (goal.slot.bind ((List.range inputs.length)[·]?)) givenArgs givenInputs
-    givenImplies = E at hnames hstore himpl hfr ⊢
+    givenImplies [] skipApart = E at hnames hstore himpl hfr ⊢
   have hg := startGiven_holds hk he hs hi
   have hf : ∀ i x, (List.range inputs.length)[i]? = some x → ρ x = ρ i := by
     intro i x hx

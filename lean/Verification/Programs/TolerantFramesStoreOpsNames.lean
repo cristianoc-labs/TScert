@@ -440,7 +440,9 @@ theorem eliminateEithers_named {D : List Nat} {as : List IndexAtom} {b : IndexAt
                   simp only [Atom.names, IndexFact.slots, Option.toList_none, List.append_nil, List.mem_append,
                     List.mem_flatMap] at hx
                   rcases hx with ⟨t, ht, hxt⟩ | hxB
-                  · exact termDefined_named (hGk.2 t ht).2 x hxt
+                  · rcases (Bool.or_eq_true _ _).mp (hGk.2 t ht).2 with hFt | htd
+                    · exact namedIn_of_slots ha (by simp only [IndexFact.slots, List.mem_append, List.mem_flatMap]; left; exact ⟨t, by simpa using hFt, hxt⟩)
+                    · exact termDefined_named htd x hxt
                   · exact namedIn_of_slots ha (by simp [IndexFact.slots, hxB])
               · cases hm
             | _ => cases hm
@@ -457,7 +459,9 @@ theorem eliminateEithers_named {D : List Nat} {as : List IndexAtom} {b : IndexAt
                     List.mem_flatMap] at hx
                   rcases hx with hxA | ⟨t, ht, hxt⟩
                   · exact namedIn_of_slots ha (by simp [IndexFact.slots, hxA])
-                  · exact termDefined_named (hGk.2 t ht).2 x hxt
+                  · rcases (Bool.or_eq_true _ _).mp (hGk.2 t ht).2 with hFt | htd
+                    · exact namedIn_of_slots ha (by simp only [IndexFact.slots, List.mem_append, List.mem_flatMap]; right; exact ⟨t, by simpa using hFt, hxt⟩)
+                    · exact termDefined_named htd x hxt
               · cases hm
             | _ => cases hm
         | _ => simp at hm

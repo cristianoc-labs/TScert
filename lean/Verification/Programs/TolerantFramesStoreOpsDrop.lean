@@ -150,7 +150,7 @@ theorem drop_holds {s : Store} {D : List Nat} {η : Env} {h : Heap} (hs : StoreO
   have hatoms : ∀ a ∈ atoms, AtomHolds ε a η h := hA ▸ habout D
   clear hA habout
   generalize (CertificateProducer.keepFirst ∅ (List.filter (fun x => !dset.contains x)
-    (List.flatMap Atom.names atoms))).snd.toList = others
+    (List.flatMap Atom.names (List.filter _ atoms)))).snd.toList = others
   generalize hN : List.filter _ (CertificateProducer.keepFirst ∅ (List.flatMap s.about others)).snd.toList = near
   have hnear : ∀ a ∈ near, AtomHolds ε a η h := by
     intro a ha; rw [← hN] at ha; exact hnear others a ((List.mem_filter.mp ha).1)

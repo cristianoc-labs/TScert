@@ -112,6 +112,44 @@ def ofAtoms (as : List Atom) (d : Nat) : Knowledge :=
   let seps := k.separation.facts.filter fun f => f.slot < d && f.partners.all (·.1 < d)
   { k with separation := HeapSeparation.norm d (seps.map (flip d)) }
 
+/-- Whether a fact can contribute a path to `IndexWrites.indexPaths` (a
+non-empty field-path length term, non-empty `spineApart` path, non-empty
+`every` path, or a guarded `spineApart`). Maintained incrementally on `Store`
+so array allocations read the whole store only when such a fact is live. -/
+def Atom.isPathFact : Atom → Bool
+  | .index ⟨f, none, _⟩ =>
+    let rec hasGuardedSpine : HeapKnowledge.IndexFact → Bool
+      | .spineApart _ p _ q => p.isEmpty || q.isEmpty
+      | .guarded _ _ _ B => hasGuardedSpine B
+      | _ => false
+    match f with
+    | .linear F => F.vars.any fun t => !t.atEntry && !t.path.isEmpty && t.kind == .length
+    | .spineApart _ p _ q => !p.isEmpty || !q.isEmpty
+    | .every _ p _ _ _ => !p.isEmpty
+    | .guarded _ _ _ B => hasGuardedSpine B
+    | _ => false
+  | _ => false
+
+/-- Whether an atom is a heap-separation fact (`sep`, `apart`, `spineApart`, or
+`elemSpineApart`). When a graph has no mutating step and no separation
+obligation (`Store.skipApart`), these atoms are never queried and are omitted
+from the store. -/
+def Atom.isApart : Atom → Bool
+  | .sep _ | .index ⟨.apart .., _, _⟩ | .index ⟨.spineApart .., _, _⟩ | .index ⟨.elemSpineApart .., _, _⟩ => true
+  | _ => false
+
+/-- Whether a term can mutate an existing heap location (a write, element
+write, call, construction, frame, or goto). -/
+def mayMutateHeap : Tm → Bool
+  | .writeAt .. | .setElem .. | .invoke .. | .construct .. | .frame .. | .goto .. => true
+  | .letE a b => mayMutateHeap a || mayMutateHeap b
+  | .makeAt _ _ args | .arrLit args => args.any mayMutateHeap
+  | .readAt _ a | .test _ a | .lenOf a | .spread a | .throw a => mayMutateHeap a
+  | .arith _ a b | .elemAt a b | .indexAt a b | .merge _ a b | .makeKey a b =>
+      mayMutateHeap a || mayMutateHeap b
+  | .ite c a b => mayMutateHeap c || mayMutateHeap a || mayMutateHeap b
+  | _ => false
+
 /-- The facts a state holds, over names, and by each name the live facts
 that mention it. -/
 structure Store where
@@ -119,6 +157,10 @@ structure Store where
   /-- Each name's list holds no fact twice: a fact is listed once under
   each of its distinct names, and only while live. -/
   byName : Std.HashMap Nat (List Atom) := {}
+  /-- Count of live atoms satisfying `Atom.isPathFact`. -/
+  pathFacts : Nat := 0
+  /-- Omit separation atoms when the graph cannot query them. -/
+  skipApart : Bool := false
 
 /-- The form and condition of an unconditional or conditional linear bound
 `F ≤ d`, and `d`: one fact is kept per form and condition. -/
@@ -157,13 +199,15 @@ def Atom.contradiction : Atom → Bool
 def Store.insert (s : Store) (a : Atom) : Store :=
   if s.live.contains a then s else
   { live := s.live.insert a,
-    byName := a.names.eraseDups.foldl (fun m n => m.insert n (a :: m.getD n [])) s.byName }
+    byName := a.names.eraseDups.foldl (fun m n => m.insert n (a :: m.getD n [])) s.byName,
+    pathFacts := if a.isPathFact then s.pathFacts + 1 else s.pathFacts,
+    skipApart := s.skipApart }
 
 /-- A fact added in its canonical form: a true constant (`Atom.trivial`) is
 not added, and a false one (`Atom.contradiction`) is added as `Atom.bot`. -/
 def Store.addRaw (s : Store) (a : Atom) : Store :=
   let a := a.canon
-  if a.trivial then s else s.insert (if a.contradiction then .bot else a)
+  if a.trivial || (s.skipApart && a.isApart) then s else s.insert (if a.contradiction then .bot else a)
 
 /-- Whether the store holds `Atom.bot`: its facts hold at no environment
 (`storeOk_impossible`), so the state is one no execution reaches. -/
@@ -174,7 +218,9 @@ def Store.remove (s : Store) (a : Atom) : Store :=
   if s.live.contains a then
     { live := s.live.erase a,
       -- Off each name's list: the index holds live facts only.
-      byName := a.names.eraseDups.foldl (fun m n => m.insert n ((m.getD n []).erase a)) s.byName }
+      byName := a.names.eraseDups.foldl (fun m n => m.insert n ((m.getD n []).erase a)) s.byName,
+      pathFacts := if a.isPathFact then s.pathFacts - 1 else s.pathFacts,
+      skipApart := s.skipApart }
   else s
 
 /-- A fact added; of a linear bound, one per form and condition, the
@@ -922,8 +968,9 @@ def Store.drop (s : Store) (D : List Nat) : Store := timedKind "drop" fun _ => I
   let atoms := (keepFirst {} (D.flatMap s.about)).2.toList
   if atoms.isEmpty then return s
   -- The facts an elimination of `D` may combine: those naming `D`, and the
-  -- linear facts over the names they name.
-  let others := (keepFirst {} ((atoms.flatMap Atom.names).filter (!dset.contains ·))).2.toList
+  -- linear facts and links over the names their index/link facts name.
+  let relAtoms := atoms.filter fun a => match a with | .index _ | .link _ => true | _ => false
+  let others := (keepFirst {} ((relAtoms.flatMap Atom.names).filter (!dset.contains ·))).2.toList
   let near := (keepFirst {} (others.flatMap s.about)).2.toList.filter fun a => match a with
     | .index x => match x.fact with | .linear _ => true | _ => false
     | .link _ => true
@@ -1215,14 +1262,15 @@ def freshCallee (G : NormalGraph ι) (Γ : List (Ty ι)) (f : Nat) : Bool :=
 /-- Whether a step reads every fact in the store: constructions (whose view
 lengths may follow from facts their operands do not reach), calls to a
 fresh-array-returning callee (`PromiseCalls.freshCallSpineApart`), and array
-object allocations (whose fresh spine is separated from existing field paths
-named in the store's index facts, `IndexWrites.freshSpineApart`). -/
-def wholeStepOf (G : NormalGraph ι) (Γ : List (Ty ι)) : Tm → Bool
+object allocations when the store holds an `IndexWrites.indexPaths`-relevant
+fact (`s.pathFacts > 0`, for `IndexWrites.freshSpineApart`). -/
+def wholeStepOf (G : NormalGraph ι) (Γ : List (Ty ι)) (s : Store) : Tm → Bool
   | .construct .. => true
   | .invoke (.var f) _ _ => freshCallee G Γ f
-  | .makeAt .absent [s, p] [.var 0, .var _] => s == arraySpineKey && p == CallArguments.protoField
-  | .letE (.arrLit _) (.makeAt .absent [s, p] [.var 0, .var _]) =>
-      s == arraySpineKey && p == CallArguments.protoField
+  | .makeAt .absent [sKey, p] [.var 0, .var _] =>
+      sKey == arraySpineKey && p == CallArguments.protoField && !s.skipApart && s.pathFacts > 0
+  | .letE (.arrLit _) (.makeAt .absent [sKey, p] [.var 0, .var _]) =>
+      sKey == arraySpineKey && p == CallArguments.protoField && !s.skipApart && s.pathFacts > 0
   | _ => false
 
 /-- **A refused step's preconditions** at node `l`'s step from the state
@@ -1238,7 +1286,7 @@ refusal is printed. -/
 def stepPreconditionsAt (G : NormalGraph ι) (c : PointClaim ι) (node : Node) (entry : State) (ms : List Nat) :
     Option StepPreconditions := do
   let t := node.expression
-  let whole := wholeStepOf G c.context t
+  let whole := wholeStepOf G c.context entry.store t
   let facts := fun (_ : Unit) =>
     let (k, _, _) := materialize entry c.context.length ms whole
     KnowledgeExpand.expandLinks (KnowledgeExpand.ctxOf G c.context) k
@@ -3137,7 +3185,7 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
     result := x
   | none =>
     -- A construction, fresh-returning call, or array object allocation reads every fact (`wholeStepOf`).
-    let wholeStep := wholeStepOf G c.context node.expression
+    let wholeStep := wholeStepOf G c.context entry.store node.expression
     -- A test, a conditional or a read of a slot reads the facts over its
     -- names and their aliases; a step that may need an entailment over
     -- them also reads the linear facts they chain through.
@@ -3278,7 +3326,7 @@ pairs) or the promised input (`argSlots`) keeping that input's name; the
 implications it states, over those names; the next fresh name. -/
 def headEntry (g : Knowledge) (isStart : Bool) (width fresh : Nat) (startNames : List Nat) (argName : Option Nat)
     (argSlots : List Nat) (inputSlots : List (Nat × Nat)) (implies : List (PromiseCalls.Implication ι))
-    (freshSlots : List Nat := []) :
+    (freshSlots : List Nat := []) (skipApart : Bool := false) :
     State × List (PromiseCalls.Implication ι) × Nat :=
   let base := if isStart then startNames.headD 0 else fresh
   let next := if isStart then fresh else fresh + width
@@ -3290,7 +3338,7 @@ def headEntry (g : Knowledge) (isStart : Bool) (width fresh : Nat) (startNames :
       | none => i + base
   let f := fun (i : Nat) => names[i]?
   let store := timedKind "head state" fun _ => (atomsOf g).foldl (fun s a => match a.rename f with
-    | some b => s.add b | none => s) {}
+    | some b => s.add b | none => s) { skipApart }
   let freshNames := if isStart then [] else freshSlots.filterMap f
   ({ names, store, fresh := freshNames }, implies.filterMap (fun x => do pure ⟨← f x.test, ← f x.target, x.type⟩), next)
 
@@ -3451,6 +3499,8 @@ structure WalkEnv (ι : Type) [DecidableEq ι] [Hashable ι] (G : NormalGraph ι
   live : Array LiveSlots
   /-- The slots stated fresh at each loop head other than the start. -/
   givenFresh : Array (List Nat) := #[]
+  /-- Omit separation atoms when the graph has no mutating step or separation obligation. -/
+  skipApart : Bool := false
 
 /-- The fresh slots a head other than the start states (always empty at the start). -/
 def headFreshAt {G : NormalGraph ι} {images : InstanceImageCheck G} (env : WalkEnv ι G images) (l : Nat) : List Nat :=
@@ -3617,10 +3667,13 @@ def setupEnv (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (
     (stated «given» : Array (Option Knowledge)) (merging deadArr : Array Bool) (startNames : List Nat)
     (argName : Option Nat) (grading : Bool) (framed : List (Nat × List Confinement.FrameSpec))
     (live : Array LiveSlots) (givenFresh : Array (List Nat) := #[]) : WalkEnv ι G images :=
+  let skipApart := !nodes.any (fun node => mayMutateHeap node.expression) && ensures.isEmpty &&
+    regional.isNone && stated.all (·.isNone) &&
+    !given.any fun g => g.any fun k => !k.separation.facts.isEmpty || k.indices.any fun a => (Atom.index a).isApart
   { pool, fuel, suggestions, index, codes, aliases, passChecker, undefTy, nodes, claimed, n := nodes.size, start,
     goal, ensures, reference, debugNode, bound, givenImplies, givenArgs, givenInputs, observe, tracing,
     observeEntry, regional, isHead, reached, startEntered, stated, given, merging, deadArr, startNames, argName,
-    grading, framed, live, givenFresh }
+    grading, framed, live, givenFresh, skipApart }
 
 /-- The walk's setup over one graph: its checks (the claims' count, the
 loop heads' fuel, spine regions with an edge into the start, the entry's
@@ -3768,7 +3821,7 @@ def entryStart (G : NormalGraph ι) {images : InstanceImageCheck G} (env : WalkE
   match env.given[l]! with
   | some g =>
     let (st, imp, fr) := headEntry g (l == env.start && !env.startEntered) width σ.fresh env.startNames env.argName
-      ((env.givenArgs[l]?).getD []) ((env.givenInputs[l]?).getD []) ((env.givenImplies[l]?).getD []) (headFreshAt env l)
+      ((env.givenArgs[l]?).getD []) ((env.givenInputs[l]?).getD []) ((env.givenImplies[l]?).getD []) (headFreshAt env l) env.skipApart
     { base := st, implies := imp, fresh := fr, merge := none, merged := none }
   | none => match σ.walk.incoming[l]! with
     | [s] => { base := s, implies := (σ.walk.incomingImpl[l]!).headD [], fresh := σ.fresh, merge := none, merged := none }

@@ -82,16 +82,16 @@ def StartEntered {G : NormalGraph ι} {I : InstanceImageCheck G} (c : Target.Run
   let written := stated c.start
   ∃ (supplied : List HeapKnowledge.Candidate)
     (givenImplies : List (PromiseCalls.Implication ι)) (givenArgs : List Nat) (givenInputs : List (Nat × Nat))
-    (fresh : Nat) (reentered : Bool),
+    (fresh : Nat) (reentered skipApart : Bool),
     SinglePass.entryRefusal G c.inputs c.claims c.start c.goal written supplied givenImplies givenArgs givenInputs
       c.entryIndices c.entrySeparation = none ∧
     w.visited c.start ∧ (reentered = true → c.inputs.length ≤ fresh) ∧
     w.entry c.start = (SinglePass.headEntry (startGiven written c.entryIndices c.entrySeparation supplied) (!reentered)
       c.inputs.length fresh (List.range c.inputs.length) (c.goal.slot.bind ((List.range c.inputs.length)[·]?))
-      givenArgs givenInputs givenImplies).1 ∧
+      givenArgs givenInputs givenImplies [] skipApart).1 ∧
     w.implies c.start = (SinglePass.headEntry (startGiven written c.entryIndices c.entrySeparation supplied)
       (!reentered) c.inputs.length fresh (List.range c.inputs.length)
-      (c.goal.slot.bind ((List.range c.inputs.length)[·]?)) givenArgs givenInputs givenImplies).2.1 ∧
+      (c.goal.slot.bind ((List.range c.inputs.length)[·]?)) givenArgs givenInputs givenImplies [] skipApart).2.1 ∧
     ctx c.start = c.inputs
 
 /-- The loop heads `runWalk` marks: `loopHeads`' targets of retreating
@@ -168,7 +168,7 @@ theorem StartEntered.entered {G : NormalGraph ι} {I : InstanceImageCheck G} {c 
     ∀ ρ m (s : IndexedHeap), EnvOk (reassign G η) c.inputs ρ s.n s.W → HeapSeparation.Holds c.entrySeparation ρ →
       HeapKnowledge.IndexHolds ⟨ρ, s.h⟩ c.entryIndices ρ s.h →
       passPreA (reassign G η) w (List.range c.inputs.length) ⟨ρ, s.h⟩ ctx stated c.start ρ m s := by
-  obtain ⟨supplied, givenImplies, givenArgs, givenInputs, fresh, reentered, hacc, hv, hfr, hentry, himp,
+  obtain ⟨supplied, givenImplies, givenArgs, givenInputs, fresh, reentered, skipApart, hacc, hv, hfr, hentry, himp,
     hctx⟩ := h
   have hacc' := (entryRefusal_reassign G η c.inputs c.claims c.start c.goal (stated c.start) supplied givenImplies
     givenArgs givenInputs c.entryIndices c.entrySeparation).trans hacc

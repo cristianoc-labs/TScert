@@ -511,7 +511,7 @@ bound index, element or projection, or a step variable. -/
 inductive BodyVar where
   | bound (b : Bound)
   | step (x : StepVar)
-  deriving DecidableEq
+  deriving DecidableEq, Hashable
 
 namespace BodyVar
 

@@ -147,7 +147,8 @@ theorem drop_ok {s : Store} {D : List Nat} {η : Env} {h : Heap} (hs : StoreOk �
     obtain ⟨n, -, hn⟩ := List.mem_flatMap.mp (keepFirst_mem ha)
     exact hs a (about_storeAll hn)
   have hread : ∀ a ∈ (keepFirst ∅ (D.flatMap s.about)).2.toList ++ ((keepFirst ∅
-      ((keepFirst ∅ (((keepFirst ∅ (D.flatMap s.about)).2.toList.flatMap Atom.names).filter
+      ((keepFirst ∅ ((((keepFirst ∅ (D.flatMap s.about)).2.toList.filter fun a =>
+        match a with | .index _ | .link _ => true | _ => false).flatMap Atom.names).filter
         (!(D.foldl (·.insert ·) ({} : Std.HashSet Nat)).contains ·))).2.toList.flatMap s.about)).2.toList.filter fun a =>
           match a with
           | .index x => match x.fact with | .linear _ => true | _ => false

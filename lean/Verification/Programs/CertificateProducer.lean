@@ -1031,19 +1031,26 @@ came from a different context. No execution budget is inspected. -/
       -- A union of hosts: each label's member bound to it (`unionVar`).
       return direct.orElse fun _ => splitReceiver (.var i)
     | .letE a b =>
-      let exactTypes := suggestions.reverse.filterMap fun j =>
-        if j.context == Γ && j.term == a then some j.type else none
-      let termTypes := suggestions.reverse.filterMap fun j =>
-        if j.term == a then some j.type else none
-      let variableType := match a with | .var i => (Γ[i]?).toList | _ => []
-      let preferred := variableType ++ exactTypes ++ termTypes
       let tryLet (B : Ty ι) : SearchM G (ProgramCertificates.Evidence ι) := do
         let ea ← recur Γ a B
         let eb ← recur (B :: Γ) b A
         return ProgramCertificates.Evidence.node ⟨Γ,t,A⟩ .letE [ea,eb]
-      let (seenPref, prefArr) := keepFirst {} preferred
-      return (prefArr.toList.findSearch? tryLet).orElse fun _ =>
-        (keepFirst seenPref pool).2.toList.findSearch? tryLet
+      let spineTypes : List (Ty ι) := match a, b with
+        | .arrLit _, .makeAt .absent [sKey, _] [.var 0, _] =>
+          (expand G A).filterMap fun
+            | .refs fs _ vs _ _ _ _ => (Stored.views fs).lookup sKey <|> vs.lookup sKey
+            | _ => none
+        | _, _ => []
+      return (spineTypes.findSearch? tryLet).orElse fun _ =>
+        let exactTypes := suggestions.reverse.filterMap fun j =>
+          if j.context == Γ && j.term == a then some j.type else none
+        let termTypes := suggestions.reverse.filterMap fun j =>
+          if j.term == a then some j.type else none
+        let variableType := match a with | .var i => (Γ[i]?).toList | _ => []
+        let preferred := variableType ++ exactTypes ++ termTypes
+        let (seenPref, prefArr) := keepFirst {} preferred
+        (prefArr.toList.findSearch? tryLet).orElse fun _ =>
+          (keepFirst seenPref pool).2.toList.findSearch? tryLet
     | .invoke f recv args =>
       -- A callee read from a slot is tried first at the slot's own type, a
       -- fixed signature of it before its variadic ones (a call of a guard at

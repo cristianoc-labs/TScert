@@ -70,9 +70,9 @@ theorem visitEntry_head_pair {env : WalkEnv ι G I} {σ : WalkState ι G} {t : N
     (hg : env.given[t]! = some req) (initial : (t == env.start && !env.startEntered) = false) :
     (en.entry, en.implies) =
       ((headEntry req false (env.claimed[t]!).context.length σ.fresh env.startNames env.argName
-        ((env.givenArgs[t]?).getD []) ((env.givenInputs[t]?).getD []) ((env.givenImplies[t]?).getD []) (headFreshAt env t)).1,
+        ((env.givenArgs[t]?).getD []) ((env.givenInputs[t]?).getD []) ((env.givenImplies[t]?).getD []) (headFreshAt env t) env.skipApart).1,
        (headEntry req false (env.claimed[t]!).context.length σ.fresh env.startNames env.argName
-        ((env.givenArgs[t]?).getD []) ((env.givenInputs[t]?).getD []) ((env.givenImplies[t]?).getD []) (headFreshAt env t)).2.1) := by
+        ((env.givenArgs[t]?).getD []) ((env.givenInputs[t]?).getD []) ((env.givenImplies[t]?).getD []) (headFreshAt env t) env.skipApart).2.1) := by
   obtain ⟨_, _, he, hi⟩ := visitEntry_merge h
   rw [he, hi]
   simp [withStated, hh, entryStart, hg, initial]
@@ -252,7 +252,8 @@ theorem headEntryContract_of_checked (s : Site c r l hl) (checked : WalkChecked 
   obtain ⟨written, cf, hwritten, hcf⟩ := writtenCoherent
   refine ⟨written, cf, (q.env.claimed[e.target.label]!).context.length,
     q.σ.fresh, ?_, ⟨hwritten, hcf⟩, ?_⟩
-  · rw [henv, ← hnames, ← hpair, hrecord]
+  · refine ⟨q.env.skipApart, ?_⟩
+    rw [henv, ← hnames, ← hpair, hrecord]
     exact hin
   · rw [← hnames]
     exact q.startBelow

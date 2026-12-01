@@ -64,11 +64,11 @@ theorem headVal_fresh {startNames : List Nat} {ρ' : Env} {fresh i : Nat} (hlt :
 the edge establishes the given inputs and the promised input. -/
 theorem headEntry_slots {G : NormalGraph ι} {g : HeapKnowledge.Knowledge} {width fresh : Nat}
     {startNames : List Nat} {argName : Option Nat} {argSlots : List Nat} {inputSlots : List (Nat × Nat)}
-    {implies : List (PromiseCalls.Implication ι)} {freshSlots : List Nat} {ρ' : Env} {m : Nat} {s : IndexedHeap}
+    {implies : List (PromiseCalls.Implication ι)} {freshSlots : List Nat} {skipApart : Bool} {ρ' : Env} {m : Nat} {s : IndexedHeap}
     (hnd : startNames.Nodup) (hlt : ∀ x ∈ startNames, x < fresh)
     (harg : ∀ a, argName = some a → ∃ q : Nat, startNames[q]? = some a)
     (he : HeadEstablishes G g implies startNames argName argSlots inputSlots freshSlots ε ρ' m s) :
-    SlotsNamed (SinglePass.headEntry g false width fresh startNames argName argSlots inputSlots implies freshSlots).1.names
+    SlotsNamed (SinglePass.headEntry g false width fresh startNames argName argSlots inputSlots implies freshSlots skipApart).1.names
       ρ' (headVal startNames ε ρ' fresh) := by
   intro i x hx
   simp only [SinglePass.headEntry, Bool.false_eq_true, ite_false, List.getElem?_map] at hx
@@ -102,17 +102,17 @@ implications holds at `ρ'`, each start name holding its entry value; its store
 is well-formed. -/
 theorem headEntry_holds {G : NormalGraph ι} {g : HeapKnowledge.Knowledge} {width fresh : Nat}
     {startNames : List Nat} {argName : Option Nat} {argSlots : List Nat} {inputSlots : List (Nat × Nat)}
-    {implies : List (PromiseCalls.Implication ι)} {freshSlots : List Nat} {ρ' : Env} {m : Nat} {s : IndexedHeap}
+    {implies : List (PromiseCalls.Implication ι)} {freshSlots : List Nat} {skipApart : Bool} {ρ' : Env} {m : Nat} {s : IndexedHeap}
     (hnd : startNames.Nodup) (hlt : ∀ x ∈ startNames, x < fresh)
     (harg : ∀ a, argName = some a → ∃ q : Nat, startNames[q]? = some a)
     (he : HeadEstablishes G g implies startNames argName argSlots inputSlots freshSlots ε ρ' m s) :
-    StateHolds G (SinglePass.headEntry g false width fresh startNames argName argSlots inputSlots implies freshSlots).1
-      (SinglePass.headEntry g false width fresh startNames argName argSlots inputSlots implies freshSlots).2.1
+    StateHolds G (SinglePass.headEntry g false width fresh startNames argName argSlots inputSlots implies freshSlots skipApart).1
+      (SinglePass.headEntry g false width fresh startNames argName argSlots inputSlots implies freshSlots skipApart).2.1
       startNames ε ρ' m s ∧
-    StoreWF (SinglePass.headEntry g false width fresh startNames argName argSlots inputSlots implies freshSlots).1.store := by
-  have hsl := headEntry_slots (width := width) hnd hlt harg he
-  have hst := headStore_ok
-    (f := fun i => (SinglePass.headEntry g false width fresh startNames argName argSlots inputSlots implies freshSlots).1.names[i]?)
+    StoreWF (SinglePass.headEntry g false width fresh startNames argName argSlots inputSlots implies freshSlots skipApart).1.store := by
+  have hsl := headEntry_slots (width := width) (skipApart := skipApart) hnd hlt harg he
+  have hst := headStore_ok (skipApart := skipApart)
+    (f := fun i => (SinglePass.headEntry g false width fresh startNames argName argSlots inputSlots implies freshSlots skipApart).1.names[i]?)
     he.facts (fun i x hx => (hsl i x hx).symm)
   refine ⟨⟨headVal startNames ε ρ' fresh, hsl, hst.1, ?_, ⟨fun x hx => ?_, fun q x hq => headVal_start hnd hq⟩⟩,
     hst.2⟩

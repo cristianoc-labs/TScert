@@ -133,7 +133,7 @@ theorem drop_below {s : Store} {D : List Nat} {next : Nat} (hs : FactsBelow s ne
   have hatoms : ∀ a ∈ atoms, AtomBelow next a := hA ▸ habout D
   clear hA habout
   generalize (CertificateProducer.keepFirst ∅ (List.filter (fun x => !dset.contains x)
-    (List.flatMap Atom.names atoms))).snd.toList = others
+    (List.flatMap Atom.names (List.filter _ atoms)))).snd.toList = others
   generalize hN : List.filter _ (CertificateProducer.keepFirst ∅ (List.flatMap s.about others)).snd.toList = near
   have hnear : ∀ a ∈ near, AtomBelow next a := by
     intro a ha; rw [← hN] at ha; exact hnear others a ((List.mem_filter.mp ha).1)
@@ -697,12 +697,12 @@ promised input's name and the slots' own names `i + base` are: its store's
 facts are renamed to the slots' names. -/
 theorem headEntry_below {g : HeapKnowledge.Knowledge} {isStart : Bool} {width fresh : Nat} {startNames : List Nat}
     {argName : Option Nat} {argSlots : List Nat} {inputSlots : List (Nat × Nat)}
-    {implies : List (PromiseCalls.Implication ι)} {freshSlots : List Nat} {N : Nat}
-    (hN : N = (SinglePass.headEntry g isStart width fresh startNames argName argSlots inputSlots implies freshSlots).2.2)
+    {implies : List (PromiseCalls.Implication ι)} {freshSlots : List Nat} {skipApart : Bool} {N : Nat}
+    (hN : N = (SinglePass.headEntry g isStart width fresh startNames argName argSlots inputSlots implies freshSlots skipApart).2.2)
     (hstart : ∀ x ∈ startNames, x < N) (harg : ∀ a, argName = some a → a < N)
     (hbase : ∀ i < width, i + (if isStart then startNames.headD 0 else fresh) < N) :
-    StateBelow (SinglePass.headEntry g isStart width fresh startNames argName argSlots inputSlots implies freshSlots).1 N := by
-  have hnames : ∀ x ∈ (SinglePass.headEntry g isStart width fresh startNames argName argSlots inputSlots implies freshSlots).1.names,
+    StateBelow (SinglePass.headEntry g isStart width fresh startNames argName argSlots inputSlots implies freshSlots skipApart).1 N := by
+  have hnames : ∀ x ∈ (SinglePass.headEntry g isStart width fresh startNames argName argSlots inputSlots implies freshSlots skipApart).1.names,
       x < N := by
     intro x hx
     simp only [SinglePass.headEntry, List.mem_map, List.mem_range] at hx
