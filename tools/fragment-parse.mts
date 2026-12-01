@@ -1341,9 +1341,9 @@ export function parseFile(file: string, carriesContext: boolean = false,
  * in document order, as `parseFile` refuses it. */
 export function parseFragment(file: string, tsconfigPath: string | undefined, resolutionFile: string,
   seen: (diagnostic: SeenDiagnostic) => void, lower: (request: ModuleRequest) => LoweredModule<ModuleText>,
-  omitted: ReadonlySet<string> = new Set<string>()): string {
+  omitted: ReadonlySet<string> = new Set<string>(), selection?: ReadonlyMap<string, readonly TagValue[]>): string {
   return failingAsTool(file, () => {
-    const { ast, modules } = parseModules(file, false, tsconfigPath, resolutionFile, seen, lower, omitted);
+    const { ast, modules } = parseModules(file, false, tsconfigPath, resolutionFile, seen, lower, omitted, selection);
     const text = JSON.stringify(ast);
     if (typeof text !== "string") throw Error("tool failure: JSON.stringify produced no text");
     requireWellFormedText(text, "gate");
@@ -1581,13 +1581,21 @@ export function lowerModuleText(request: ModuleRequest): LoweredModule<ModuleTex
  * it, in the order the run reaches it; a module `lower` refuses left out. */
 function parseModules<M>(file: string, carriesContext: boolean, tsconfigPath: string | undefined,
   resolutionFile: string, seen: ((diagnostic: SeenDiagnostic) => void) | undefined,
-  lower: (request: ModuleRequest) => LoweredModule<M>, omitted: ReadonlySet<string> = new Set<string>()):
+  lower: (request: ModuleRequest) => LoweredModule<M>, omitted: ReadonlySet<string> = new Set<string>(),
+  givenSelection?: ReadonlyMap<string, readonly TagValue[]>):
   { ast: Ast; modules: M[] } {
   // One tag selection of each host family for the run (HOST-FAMILIES.md,
-  // "Residuals"): the checked file's, every imported module lowered with it.
-  let selection: ReadonlyMap<string, readonly TagValue[]> | undefined;
-  const main = lowerFile(file, carriesContext, tsconfigPath, resolutionFile, seen, null, { selected: s => { selection = s; } },
-    omitted);
+  // "Residuals"): the caller's shared selection when given, otherwise the
+  // checked file's, with every imported module lowered under the same one.
+  let selection: ReadonlyMap<string, readonly TagValue[]> | undefined = givenSelection;
+  const family: { given?: (marker: string) => readonly TagValue[] | undefined;
+    selected?: (selection: ReadonlyMap<string, readonly TagValue[]>) => void } =
+    givenSelection ? { given: (marker: string): readonly TagValue[] | undefined => {
+      const tags = givenSelection.get(marker);
+      noteInput(selectionRead(marker), JSON.stringify(tags ?? null) ?? "null");
+      return tags;
+    } } : { selected: s => { selection = s; } };
+  const main = lowerFile(file, carriesContext, tsconfigPath, resolutionFile, seen, null, family, omitted);
   // The file's parser compiler is released before any module is lowered: a
   // module's lowering uses none of its state, and a stage nested in this one
   // holds the ledger of every compiler it uses (STAGE-STORE.md, "Shared
@@ -2074,7 +2082,7 @@ function buildFileOmissions(source: SourceFile, gate: Gate, location: string | n
   const omittedSteps = new Set([...omitted].flatMap(n => n.startsWith(`${initOmission}@`)
     ? [Number(n.slice(initOmission.length + 1))] : []));
   const promotedConstFunctions = computePromotedConstFunctions(source);
-  const omittedNames = new Set(omitted);
+  const omittedNames = new Set<string>([...omitted]);
   for (const [s, fns] of promotedConstFunctions) {
     if (omittedSteps.has(s.getStart(source)))
       for (const c of fns) omittedNames.add(c.name.text);

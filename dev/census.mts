@@ -40,8 +40,11 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameS
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, relative, resolve } from "node:path";
 import { close as closeParser, initOmission, openText } from "../tools/fragment-parse.mts";
+import { scanFamilySelection } from "../tools/declaration-graph.mts";
+import { releaseDeclarationSession } from "../tools/declaration-session.mts";
 import { syntax as ts, childrenOf, isTypeAlias } from "../tools/syntax.mts";
-import { checkApart, RunFailure, invocationLog, memberName, stepTimeoutMs, type CheckProgress, type UnitResult } from "../pipeline/verify-source.mts";
+import { checkApart, RunFailure, invocationLog, memberName, stepTimeoutMs, type CheckProgress,
+  type FamilySelectionWire, type UnitResult } from "../pipeline/verify-source.mts";
 import { readInvocationLog, startEviction, storeSetting, type AttemptRecord, type Cpu }
   from "../pipeline/stages.mts";
 import { memoryLimitBytes, stageNames, type StageName } from "../pipeline/stage-execution.mts";
@@ -574,7 +577,8 @@ function reference(r: AttemptRecord): InvocationReference {
 /** A file checked by units, round by round: a refusal located in a unit
  * omits it, and the file is checked again. */
 export async function runFile(root: string, project: string, models: (file: string) => SourceModel, m: SourceModel,
-    select: string[], omitted: Map<string, OwnResult>, onProgress?: CheckProgress): Promise<FileRun> {
+    select: string[], omitted: Map<string, OwnResult>, onProgress?: CheckProgress,
+    selection?: FamilySelectionWire): Promise<FileRun> {
   const rounds: FileRun["rounds"] = [];
   const invocations: InvocationReference[] = [];
   const model = [...m.functions.keys(), initOmission].map((name) =>
@@ -588,7 +592,7 @@ export async function runFile(root: string, project: string, models: (file: stri
     let outcome: OwnResult & { units: UnitResult[] | null };
     try {
       using o = await checkApart(join(root, m.file), project, false, undefined, true,
-        { omitted: [...omitted.keys()], select }, onProgress);
+        { omitted: [...omitted.keys()], select, ...(selection ? { selection } : {}) }, onProgress);
       invocations.push(...readInvocationLog(join(o.artifacts, invocationLog)).map(reference));
       outcome = { status: o.status, phase: o.phase, detail: o.status === "verified" ? "" : o.detail.split("\n")[0] ?? "",
         units: o.units ?? null };
@@ -666,6 +670,20 @@ async function census(args: string[]): Promise<void> {
     return m;
   };
   const all = readdirSync(root).filter((f) => f.endsWith(".mts")).sort();
+  // One directory-wide host-family tag selection across all files (and shards)
+  // so every module and importer shares one residual and hits the pass slice
+  // cache (HOST-FAMILIES.md, "The run's selection").
+  let familySelection: FamilySelectionWire | undefined;
+  try {
+    const scanned = scanFamilySelection(all.map((f) => join(root, f)), join(project, "tsconfig.json"));
+    if (scanned.size > 0) {
+      const wire: Record<string, readonly (string | number)[]> = {};
+      for (const [marker, tags] of scanned) wire[marker] = tags;
+      familySelection = wire;
+    }
+  } finally {
+    releaseDeclarationSession();
+  }
   const chosen = all.filter((f, i) => (!files || files.includes(f)) && (!shardPart || i % shardPart[1] === shardPart[0] - 1));
   const want = new Map<string, Set<string>>();
   const add = (file: string, name: string): boolean => {
@@ -786,7 +804,7 @@ async function census(args: string[]): Promise<void> {
           active.set(file, { message: `${label.trim()} ${name}`, at: performance.now() });
           process.stderr.write(`    ${file} ${step} ${label} ${name} (${timing}) · ${parts.join(", ")}\n`);
         };
-        const run = await runFile(root, project, models, models(file), select, known, onProgress);
+        const run = await runFile(root, project, models, models(file), select, known, onProgress, familySelection);
         active.delete(file);
         runs.set(file, run);
         roundVerified += run.units.filter((u) => u.status === "verified").reduce((n, u) => n + u.members.filter((m) => m !== "init").length, 0);

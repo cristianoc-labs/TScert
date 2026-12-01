@@ -1670,7 +1670,7 @@ function graphGuardConstants(g: GraphState, declaration: FunctionDeclaration, en
   throw Error(`the guard ${entry.name} takes no member of the family ${familyDescription.marker}`);
 }
 
-function graphProgramClosure(g: GraphState): SourceFile[] {
+function graphProgramClosureFrom(g: GraphState, start: SourceFile): SourceFile[] {
   const files: SourceFile[] = [];
   const visit = (file: SourceFile): void => {
     if (files.includes(file) || !graphProgramFile(g, file)) return;
@@ -1693,8 +1693,12 @@ function graphProgramClosure(g: GraphState): SourceFile[] {
         }
     }
   };
-  visit(g.client);
+  visit(start);
   return files;
+}
+
+function graphProgramClosure(g: GraphState): SourceFile[] {
+  return graphProgramClosureFrom(g, g.client);
 }
 
 function graphScanSelection(g: GraphState, files: readonly SourceFile[]): Map<string, readonly TagValue[]> {
@@ -7532,6 +7536,32 @@ function selectImportMeta(checker: Checker, uses: readonly ts.MetaProperty[],
       } else context.intrinsic(spanOf(access), intrinsic);
     }
   }
+}
+
+/** The combined host-family tag selection across `files` in one configured
+ * project (HOST-FAMILIES.md, "The run's selection"), including each file's
+ * transitive value-imported program files so every run sharing this selection
+ * sees every tag its closure names. */
+export function scanFamilySelection(files: readonly string[], tsconfigPath?: string): Map<string, readonly TagValue[]> {
+  const first = files[0];
+  if (first === undefined) return new Map<string, readonly TagValue[]>();
+  const clientFile = resolve(first);
+  return withProject(clientFile, tsconfigPath, (checker, client, root, program, probeProgram, exactOptional) => {
+    const g = createGraphState(checker, client, root, program, probeProgram, exactOptional, declarationServices({}), clientFile);
+    const seen = new Set<SourceFile>();
+    const all: SourceFile[] = [];
+    for (const file of files) {
+      const sf = program.getSourceFile(resolve(file));
+      if (!sf) continue;
+      for (const reachable of graphProgramClosureFrom(g, sf)) {
+        if (!seen.has(reachable)) {
+          seen.add(reachable);
+          all.push(reachable);
+        }
+      }
+    }
+    return graphScanSelection(g, all);
+  });
 }
 
 /** The errors TypeScript reports in `file` itself, in its configured project:

@@ -6,6 +6,7 @@
 // ../tools/fragment-parse.mts is the trusted parser and syntactic gate: without it no source becomes the Fragment Lean reads.
 import { close as closeParser, lowerModuleText, parseFragment, selectionMarker, type ImportedModule, type LoweredModule,
   type ModuleRequest, type ModuleText } from "../tools/fragment-parse.mts";
+import type { TagValue } from "../tools/host-families.mts";
 import { clientErrors, type SeenDiagnostic } from "../tools/declaration-graph.mts";
 import { inDeclarationAttempt } from "../tools/declaration-session.mts";
 import { messageOf, passToolFailure } from "../tools/thrown.mts";
@@ -20,15 +21,19 @@ import { invokeNested } from "./stages.mts";
  * module is lowered by a stage of its own (`moduleCall`), nested in the
  * parse. */
 export function parseCall(bytes: Buffer, file: string, tsconfigPath: string | undefined, resolution: string,
-    omitted: readonly string[] = []): InProcessCall<Parsed> {
+    omitted: readonly string[] = [], selection?: ReadonlyMap<string, readonly TagValue[]>): InProcessCall<Parsed> {
   return {
     stage: "parse",
     inputs: [{ role: "source", bytes }, { role: "file", bytes: file }, { role: "resolution", bytes: resolution },
       { role: "project", bytes: tsconfigPath ?? "" }, { role: "families", bytes: JSON.stringify(activeFamilies()) },
-      { role: "omitted", bytes: JSON.stringify([...omitted].sort()) }],
-    run: () => inDeclarationAttempt(() => parseStage(file, tsconfigPath, resolution, omitted)),
+      { role: "omitted", bytes: JSON.stringify([...omitted].sort()) },
+      ...(selection ? [{ role: "selection", bytes: "given" }] : [])],
+    run: () => inDeclarationAttempt(() => parseStage(file, tsconfigPath, resolution, omitted, selection)),
     codec: parsedCodec,
-    observed: { compiler: compilerImplementation },
+    observed: selection ? { compiler: compilerImplementation, inputs: (name) => {
+      const marker = selectionMarker(name);
+      return marker === null ? null : JSON.stringify(selection.get(marker) ?? null) ?? null;
+    } } : { compiler: compilerImplementation },
   };
 }
 
@@ -76,12 +81,12 @@ export type Parsed = { code: number; out: string; detail: string; seen: SeenDiag
  * released after it, each imported module lowered by its stage, the
  * `omitted` functions read at their declared signatures. */
 function parseStage(file: string, tsconfigPath: string | undefined, resolution: string,
-    omitted: readonly string[]): Parsed {
+    omitted: readonly string[], selection?: ReadonlyMap<string, readonly TagValue[]>): Parsed {
   const seen: SeenDiagnostic[] = [];
   closeParser();
   try {
     return { code: 0, out: parseFragment(file, tsconfigPath, resolution, (d) => seen.push(d),
-      (request) => invokeNested(moduleCall(request)).value, new Set(omitted)), detail: "", seen };
+      (request) => invokeNested(moduleCall(request)).value, new Set(omitted), selection), detail: "", seen };
   } catch (error) {
     // A tool failure is no result: the stage fails, and nothing is stored.
     passToolFailure(error);

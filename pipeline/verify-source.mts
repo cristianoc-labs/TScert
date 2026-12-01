@@ -101,7 +101,8 @@ export type UnitContracts = { unit: string; reads: ContractRead[] };
  * caller reads, by a member's function name (`initOmission` for the
  * initialization), or all: a selection lifts the check's overall time
  * limit, each stage keeping its own. */
-export type UnitSelection = { omitted: string[]; select: string[] | null };
+export type FamilySelectionWire = Readonly<Record<string, readonly (string | number)[]>>;
+export type UnitSelection = { omitted: string[]; select: string[] | null; selection?: FamilySelectionWire };
 /** A unit member's name as a selection names it. */
 export const memberName = (member: string): string => member === "init" ? initOmission : member.replace(/@\d+$/, "");
 /** A unit's own result in a check of each unit: its identity and members as
@@ -209,7 +210,8 @@ const field = (value: unknown, key: string): unknown => fieldOf(value, key);
  * under `artifacts`: the parse, the source's bytes, the snapshot it parsed and the file its
  * imports resolve as. */
 export function parseSource(source: string, tsconfigPath: string | undefined, artifacts: string, recorder: Recorder,
-    omitted: readonly string[] = []): { parsed: Parsed; bytes: Buffer; snapshot: string; resolution: string } {
+    omitted: readonly string[] = [], selection?: FamilySelectionWire):
+    { parsed: Parsed; bytes: Buffer; snapshot: string; resolution: string } {
   // Parse a snapshot, not a path whose contents may change during verification.
   const bytes = readFileSync(resolve(source));
   const configuration = Buffer.from(JSON.stringify({
@@ -231,7 +233,9 @@ export function parseSource(source: string, tsconfigPath: string | undefined, ar
   // reached.
   const resolution = tsconfigPath ? resolve(source) : snapshot;
   // The parse stage, an observed stage.
-  const parsed = invokeInProcess(parseCall(bytes, snapshot, tsconfigPath, resolution, omitted), { force: false, recorder }).value;
+  const givenSelection = selection ? new Map<string, readonly (string | number)[]>(Object.entries(selection)) : undefined;
+  const parsed = invokeInProcess(parseCall(bytes, snapshot, tsconfigPath, resolution, omitted, givenSelection),
+    { force: false, recorder }).value;
   // The TypeScript errors the parser's gate read are kept beside its log,
   // accepted or not: they are where a refusal over one of them points.
   writeFileSync(join(artifacts, "typescript-diagnostics.json"), JSON.stringify(parsed.seen, null, 1) + "\n");
@@ -283,7 +287,8 @@ function checkUnowned(artifacts: string, source: string, tsconfigPath?: string, 
   try {
     if (subtypeRounds !== undefined && (!Number.isSafeInteger(subtypeRounds) || subtypeRounds < 0))
       throw Error("subtype rounds must be a natural number");
-    const { parsed, bytes, snapshot, resolution } = parseSource(source, tsconfigPath, artifacts, recorder, units.omitted);
+    const { parsed, bytes, snapshot, resolution } = parseSource(source, tsconfigPath, artifacts, recorder, units.omitted,
+      units.selection);
     const refusedErrors = () =>
       typescriptErrors
         ? typeScriptErrors(recorder, resolution, tsconfigPath)
@@ -581,7 +586,20 @@ function readRequest(value: unknown): Request {
     Array.isArray(x) && x.every((u): u is string => typeof u === "string") ? x : null;
   const omitted = strings(field(given, "omitted")), select = field(given, "select");
   if (!omitted || !(select === null || strings(select))) throw Error("not a request");
-  const units: UnitSelection = { omitted, select: select === null ? null : strings(select) };
+  const rawSelection = field(given, "selection");
+  let selection: FamilySelectionWire | undefined;
+  if (rawSelection !== undefined) {
+    if (!rawSelection || typeof rawSelection !== "object" || Array.isArray(rawSelection)) throw Error("not a request");
+    const decoded: Record<string, readonly (string | number)[]> = {};
+    for (const [marker, list] of Object.entries(rawSelection)) {
+      if (!Array.isArray(list) || !list.every((v): v is string | number => typeof v === "string" || typeof v === "number"))
+        throw Error("not a request");
+      decoded[marker] = list;
+    }
+    selection = decoded;
+  }
+  const units: UnitSelection = { omitted, select: select === null ? null : strings(select),
+    ...(selection !== undefined ? { selection } : {}) };
   return { artifacts: value.artifacts, source: value.source, ...(project !== undefined ? { project } : {}),
     typescriptErrors: value.typescriptErrors, ...(subtypeRounds !== undefined ? { subtypeRounds } : {}),
     retainArtifacts: value.retainArtifacts, units, progress: field(value, "progress") === true };

@@ -452,8 +452,11 @@ One selection per run makes two modules' readings of a family declaration
 the same definitions, which the structural comparison of a
 [qualified import](SOURCE-CONTRACTS.md#certified-imports) requires; with
 different selections their residuals would differ in meaning, not only in
-form. A run's own selection is a fact of the front end, so no checker
-premise states it.
+form. A multi-file check (the census) may compute one combined selection $`K`$
+over all files in its directory and supply it to every run (`scanFamilySelection`),
+so direct checks and `--module-interface` checks across importers share one
+residual and reuse cached pass slices. A run's own selection is a fact of the
+front end, so no checker premise states it.
 
 #### Agreement across runs
 

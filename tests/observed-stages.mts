@@ -204,7 +204,7 @@ if (process.argv[2] === "--run") {
 // same tags, whatever the others carry, and misses where one it consulted
 // differs or is absent; its reads are never the enclosing record's.
 if (process.argv[2] === "--selection") {
-  const { moduleCall } = await import("../pipeline/parse-stage.mts");
+  const { moduleCall, parseCall } = await import("../pipeline/parse-stage.mts");
   const { compilerApiFamily } = await import("../tools/compiler-api.mts");
   const [fixtureDir, examples] = process.argv.slice(3);
   const marker = compilerApiFamily.marker;
@@ -229,6 +229,19 @@ if (process.argv[2] === "--selection") {
   const dep = join(fixtureDir, "dep.ts"), project = join(fixtureDir, "tsconfig.json");
   assert.equal(invoke(dep, project, tags(ts.SyntaxKind.Identifier)), "executed");
   assert.equal(invoke(dep, project, tags(ts.SyntaxKind.NumericLiteral)), "replayed", "no family consulted");
+  // A parse stage with an explicit shared selection reads it by family too.
+  const invokeParse = (absolute: string, project: string, selection: Map<string, (number | string)[]>): string =>
+    invokeInProcess(parseCall(readFileSync(absolute), absolute, project, absolute, [], selection),
+      { force: false, recorder: null }).record.execution;
+  assert.equal(invokeParse(names, config, tags(ts.SyntaxKind.Identifier)), "executed");
+  assert.equal(invokeParse(names, config, tags(ts.SyntaxKind.Identifier)), "replayed", "parse with the same selection");
+  assert.equal(invokeParse(names, config, new Map([...tags(ts.SyntaxKind.Identifier), ["unconsulted", [1]]])), "replayed",
+    "parse with an unconsulted family");
+  assert.equal(invokeParse(names, config, tags(ts.SyntaxKind.Identifier, ts.SyntaxKind.NumericLiteral)), "executed",
+    "parse when the consulted family's tags differ");
+  assert.equal(invokeParse(dep, project, tags(ts.SyntaxKind.Identifier)), "executed");
+  assert.equal(invokeParse(dep, project, tags(ts.SyntaxKind.NumericLiteral)), "replayed",
+    "parse consulting no family shares one entry across selections");
   // A process cache computed from a named input is kept for none, and the
   // stage reading it through the cache publishes nothing.
   const { noteInput, remembered } = await import("../tools/files.mts");
