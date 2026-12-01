@@ -331,7 +331,7 @@ gives of the names it read. -/
           (rs.mapM fun (r : Footprints.ArgumentSpineRegion) => (regionSlot r.position).map fun q =>
             ({ r with position := q } : Footprints.ArgumentSpineRegion)).map (c, ·)
     | throw "a stated spine region names the receiver, which the function does not declare"
-  let (program, claims, source, start) := compactLowered built.program built.claims built.source entry.label
+  let (program, claims, source, start, mainPlans) := compactLowered built.program built.claims built.source entry.label built.graphPlans
   let hasRestParam := match f.params.getLast? with
     | some p => p.rest && (Fragment.arrayElement p.ty (readonly := true)).isNone
     | none => false
@@ -345,7 +345,7 @@ gives of the names it read. -/
     cuts := source.cuts
     hints := built.hints
     codeSources := built.codeSources
-    nodePlans := built.nodePlans
+    nodePlans := built.nodePlans ++ mainPlans
     footprint := fc.footprint
     onThrow := fc.onThrow
     fresh := f.stated.any (·.fresh)

@@ -466,6 +466,120 @@ theorem eliminateEithers_named {D : List Nat} {as : List IndexAtom} {b : IndexAt
             | _ => cases hm
         | _ => simp at hm
 
+private theorem dropLinearEq_named {D : List Nat} {as : List IndexAtom} {d : Nat}
+    {rest : Linear.Form Term} {b : Int} (hd : dropLinearEq D as d = some (rest, b)) :
+    ∀ p ∈ rest, ∀ x ∈ p.1.slots, NamedIn as x := by
+  simp only [dropLinearEq, List.findSome?_eq_some_iff] at hd
+  obtain ⟨l1, a, l2, has_eq, hmatch, _⟩ := hd
+  have ha_mem : a ∈ as := by rw [has_eq]; exact List.mem_append_right _ List.mem_cons_self
+  cases hcond : a.cond with
+  | some _ => simp [hcond] at hmatch
+  | none =>
+    simp only [hcond, Option.isNone_none, ↓reduceIte] at hmatch
+    cases hfact : a.fact with
+    | linear lf =>
+      simp only [hfact] at hmatch
+      cases lf with
+      | ne _ _ => simp at hmatch
+      | le F b0 =>
+        simp only at hmatch
+        split at hmatch
+        · split at hmatch
+          · split at hmatch
+            · simp only [Option.some.injEq, Prod.mk.injEq] at hmatch
+              obtain ⟨rfl, rfl⟩ := hmatch
+              intro p hp x hx
+              refine ⟨a, ha_mem, ?_⟩
+              simp only [Atom.names, hfact, IndexFact.slots, Linear.Fact.vars, List.mem_append, List.mem_flatMap,
+                List.mem_map]
+              left
+              exact ⟨p.1, ⟨p, (List.mem_filter.mp hp).1, rfl⟩, hx⟩
+            · cases hmatch
+          · cases hmatch
+        · cases hmatch
+    | _ => simp [hfact] at hmatch
+
+private theorem substShift_named {as : List IndexAtom} {eqs : List (Nat × Linear.Form Term × Int)}
+    {jIdx : IndexShift}
+    (heqs : ∀ d rest b, (d, rest, b) ∈ eqs → ∀ p ∈ rest, ∀ x ∈ p.1.slots, NamedIn as x)
+    (hj : ∀ p ∈ jIdx.terms, ∀ x ∈ p.1.slots, NamedIn as x) :
+    ∀ p ∈ (substShift eqs jIdx).terms, ∀ x ∈ p.1.slots, NamedIn as x := by
+  suffices ∀ (ts : Linear.Form Term) (acc : IndexShift),
+      (∀ p ∈ ts, ∀ x ∈ p.1.slots, NamedIn as x) →
+      (∀ p ∈ acc.terms, ∀ x ∈ p.1.slots, NamedIn as x) →
+      ∀ p ∈ (ts.foldl (fun (acc : IndexShift) (t, c) =>
+        if !t.atEntry && t.kind == .value && t.path.isEmpty then
+          match eqs.find? (·.1 == t.slot) with
+          | some (_, rest, b) => ⟨acc.terms ++ rest.scale (-c), acc.offset + c * b⟩
+          | none => ⟨acc.terms ++ [(t, c)], acc.offset⟩
+        else ⟨acc.terms ++ [(t, c)], acc.offset⟩) acc).terms, ∀ x ∈ p.1.slots, NamedIn as x from
+    this jIdx.terms ⟨[], jIdx.offset⟩ hj (fun _ hp => by cases hp)
+  intro ts
+  induction ts with
+  | nil => intro acc _ hacc; exact hacc
+  | cons p tl ih =>
+    intro acc hts hacc
+    obtain ⟨t, c⟩ := p
+    have ht : ∀ x ∈ t.slots, NamedIn as x := hts (t, c) List.mem_cons_self
+    have htl : ∀ q ∈ tl, ∀ x ∈ q.1.slots, NamedIn as x := fun q hq => hts q (List.mem_cons_of_mem _ hq)
+    simp only [List.foldl_cons]
+    split
+    · cases hfind : eqs.find? (·.1 == t.slot) with
+      | none =>
+        exact ih ⟨acc.terms ++ [(t, c)], acc.offset⟩ htl (fun q hq x hx => by
+          rcases List.mem_append.mp hq with hq | hq
+          · exact hacc q hq x hx
+          · simp only [List.mem_singleton] at hq; subst hq; exact ht x hx)
+      | some entry =>
+        obtain ⟨d, rest, b⟩ := entry
+        have hmem := List.mem_of_find?_eq_some hfind
+        exact ih ⟨acc.terms ++ rest.scale (-c), acc.offset + c * b⟩ htl (fun q hq x hx => by
+          rcases List.mem_append.mp hq with hq | hq
+          · exact hacc q hq x hx
+          · obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hq
+            exact heqs d rest b hmem r hr x hx)
+    · exact ih ⟨acc.terms ++ [(t, c)], acc.offset⟩ htl (fun q hq x hx => by
+        rcases List.mem_append.mp hq with hq | hq
+        · exact hacc q hq x hx
+        · simp only [List.mem_singleton] at hq; subst hq; exact ht x hx)
+
+private theorem restateElements_named {D : List Nat} {as : List IndexAtom} {b : IndexAtom}
+    (hb : b ∈ restateElements D as) {x : Nat} (hx : x ∈ (Atom.index b).names) : NamedIn as x := by
+  unfold restateElements at hb
+  dsimp only at hb
+  split at hb
+  · cases hb
+  · split at hb
+    · cases hb
+    · obtain ⟨a, ha, hm⟩ := List.mem_filterMap.mp hb
+      cases hac : a.cond with
+      | some _ => simp [hac] at hm
+      | none =>
+        simp only [hac, Option.isNone_none, ↓reduceIte] at hm
+        cases hfact : a.fact <;> simp only [hfact] at hm <;> try { cases hm }
+        rename_i r arr jIdx
+        split at hm
+        · split at hm
+          · simp only [Option.some.injEq] at hm
+            subst hm
+            simp only [Atom.names, IndexFact.slots, Option.toList_none, List.append_nil,
+              List.mem_cons, IndexShift.slots, List.mem_flatMap] at hx
+            rcases hx with rfl | rfl | ⟨p, hp, hxp⟩
+            · exact ⟨a, ha, by simp [Atom.names, hfact, IndexFact.slots]⟩
+            · exact ⟨a, ha, by simp [Atom.names, hfact, IndexFact.slots]⟩
+            · exact substShift_named (fun d rest bd hmem => by
+                obtain ⟨d0, _, hmap⟩ := List.mem_filterMap.mp hmem
+                obtain ⟨⟨r0, b0⟩, hdeq, hpair⟩ := Option.map_eq_some_iff.mp hmap
+                simp only [Prod.mk.injEq] at hpair
+                obtain ⟨rfl, rfl, rfl⟩ := hpair
+                exact dropLinearEq_named hdeq)
+                (fun q hq y hy => ⟨a, ha, by
+                  simp only [Atom.names, hfact, IndexFact.slots, IndexShift.slots, List.mem_append,
+                    List.mem_cons, List.mem_flatMap]
+                  left; right; right; exact ⟨q, hq, hy⟩⟩) p hp x hxp
+          · cases hm
+        · cases hm
+
 /-- **The elimination names what its input names** (`eliminateIndices`). -/
 theorem eliminateIndices_named {D : List Nat} {as : List IndexAtom} {b : IndexAtom} (hb : b ∈ eliminateIndices D as)
     {x : Nat} (hx : x ∈ (Atom.index b).names) : NamedIn as x := by
@@ -474,8 +588,10 @@ theorem eliminateIndices_named {D : List Nat} {as : List IndexAtom} {b : IndexAt
   have hbase : NamedIn (as ++ if D.any (fun d => as.any fun a => a.fact == .pastSafe d ||
       match a.fact with | .either _ (.pastSafe k) => k == d | _ => false) then releasePast as else []) x := by
     rcases List.mem_append.mp hb with hb | hb
-    · exact eliminateLinear_named hb hx
-    · exact eliminateEithers_named hb hx
+    · rcases List.mem_append.mp hb with hb | hb
+      · exact eliminateLinear_named hb hx
+      · exact eliminateEithers_named hb hx
+    · exact restateElements_named hb hx
   rcases namedIn_append.mp hbase with h | ⟨a, ha, hxa⟩
   · exact h
   · split at ha

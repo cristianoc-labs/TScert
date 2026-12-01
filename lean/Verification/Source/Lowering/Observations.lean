@@ -64,8 +64,9 @@ claim, joins the search's known evidence, so the node is not searched. -/
 @[nospecialize] def emitPlanned (pos : Span) (plan : DirectProof.Plan Tree) (k : Continuation)
     (Γ : List (Ty Tree)) (A : Ty Tree) (role : String := "node-typing")
     (scope : List (ScopeBinding Tree) := []) : Compiler Target := do
-  recordNodePlan (DirectProof.cast Γ A plan)
-  emitAt pos plan.term k Γ A role (scope := scope)
+  let target ← emitAt pos plan.term k Γ A role (scope := scope)
+  recordGraphPlan target.label (DirectProof.cast Γ A plan)
+  return target
 
 /-- The separation of a unit's module cells, the slots `cells` at depth `d`
 each with its binding's name: the field `value` of each apart from the field

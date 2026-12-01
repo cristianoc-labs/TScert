@@ -6915,13 +6915,258 @@ theorem eliminateEithers_holds {drop : List Nat} {as : List IndexAtom} {ρ h} (h
             | _ => cases hm
         | _ => simp at hm
 
+def formCoeffSum [DecidableEq V] (x : V) : Linear.Form V → Int
+  | [] => 0
+  | (y, c) :: tl => (if y == x then c else 0) + formCoeffSum x tl
+
+private theorem form_eval_split [DecidableEq V] (v : V → Int) (x : V) :
+    ∀ (f : Linear.Form V),
+      Linear.Form.eval v f = formCoeffSum x f * v x + Linear.Form.eval v (f.filter fun p => p.1 != x)
+  | [] => by simp [Linear.Form.eval, formCoeffSum]
+  | (y, c) :: tl => by
+    have ih := form_eval_split v x tl
+    simp only [Linear.Form.eval, formCoeffSum, List.filter_cons]
+    by_cases h : y = x
+    · subst h
+      simp only [beq_self_eq_true, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, ih, Int.add_mul]
+      omega
+    · have h1 : (y == x) = false := beq_false_of_ne h
+      have h2 : (y != x) = true := bne_iff_ne.mpr h
+      simp only [h1, h2, Bool.false_eq_true, ↓reduceIte, Int.zero_add, Linear.Form.eval, ih]
+      omega
+
+/-- Extract a linear equality `value d + eval rest = b` over kept terms from
+unconditional linear facts in `as`. -/
+def dropLinearEq (drop : List Nat) (as : List IndexAtom) (d : Nat) : Option (Linear.Form Term × Int) :=
+  as.findSome? fun a => if a.cond.isNone then match a.fact with
+    | .linear (.le F b) =>
+      if formCoeffSum (.value d) F == 1 then
+        let rest := F.filter fun p => p.1 != .value d
+        if rest.all fun p => !p.1.slots.any drop.contains then
+          let negF := Linear.normalize (F.scale (-1))
+          if as.any fun a2 => a2.cond.isNone && match a2.fact with
+            | .linear (.le F2 b2) => Linear.normalize F2 == negF && b2 == -b
+            | _ => false
+          then some (rest, b)
+          else none
+        else none
+      else none
+    | _ => none
+    else none
+
+private theorem dropLinearEq_sound {drop : List Nat} {as : List IndexAtom} {d : Nat}
+    {rest : Linear.Form Term} {b : Int} {ρ : Env} {h : Heap}
+    (he : IndexHolds ε as ρ h) (hd : dropLinearEq drop as d = some (rest, b)) :
+    (∀ p ∈ rest, (termValue ε ρ h p.1).isSome) ∧
+      termValuation ε ρ h (.value d) = b - Linear.Form.eval (termValuation ε ρ h) rest := by
+  simp only [dropLinearEq, List.findSome?_eq_some_iff] at hd
+  obtain ⟨l1, a, l2, has_eq, hmatch, _⟩ := hd
+  have ha_mem : a ∈ as := by rw [has_eq]; exact List.mem_append_right _ List.mem_cons_self
+  cases hcond : a.cond with
+  | some _ => simp [hcond] at hmatch
+  | none =>
+    simp only [hcond, Option.isNone_none, ↓reduceIte] at hmatch
+    have h1 := he a ha_mem (by rw [hcond]; intro _ hc; cases hc)
+    cases hfact : a.fact with
+    | linear lf =>
+      simp only [hfact] at hmatch h1
+      cases lf with
+      | ne _ _ => simp at hmatch
+      | le F b0 =>
+        simp only at hmatch
+        split at hmatch
+        · rename_i hcoeff
+          split at hmatch
+          · split at hmatch
+            · rename_i hany
+              simp only [Option.some.injEq, Prod.mk.injEq] at hmatch
+              obtain ⟨rfl, rfl⟩ := hmatch
+              obtain ⟨a2, ha2_mem, ha2⟩ := List.any_eq_true.mp hany
+              simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at ha2
+              obtain ⟨hcond2, ha2⟩ := ha2
+              have h2 := he a2 ha2_mem (by rw [hcond2]; intro _ hc; cases hc)
+              cases hfact2 : a2.fact with
+              | linear lf2 =>
+                simp only [hfact2] at ha2 h2
+                cases lf2 with
+                | ne _ _ => simp at ha2
+                | le F2 b2 =>
+                  simp only [Bool.and_eq_true, beq_iff_eq] at ha2
+                  obtain ⟨hnorm, hb2⟩ := ha2
+                  refine ⟨fun p hp => h1.1 p.1 (List.mem_map.mpr ⟨p, (List.mem_filter.mp hp).1, rfl⟩), ?_⟩
+                  have hev1 : Linear.Form.eval (termValuation ε ρ h) F ≤ b0 := h1.2
+                  have hev2 : Linear.Form.eval (termValuation ε ρ h) F2 ≤ b2 := h2.2
+                  have heq2 : Linear.Form.eval (termValuation ε ρ h) F2 = -(Linear.Form.eval (termValuation ε ρ h) F) := by
+                    rw [← Linear.eval_normalize, hnorm, Linear.eval_normalize, Linear.Form.eval_scale]
+                    omega
+                  have hsplit := form_eval_split (termValuation ε ρ h) (.value d) F
+                  have hc1 : formCoeffSum (.value d) F = 1 := beq_iff_eq.mp hcoeff
+                  rw [hc1] at hsplit
+                  omega
+              | _ => simp [hfact2] at ha2
+            · cases hmatch
+          · cases hmatch
+        · cases hmatch
+    | _ => simp [hfact] at hmatch
+
+/-- Substitute dropped-slot linear equalities into an `IndexShift`. -/
+def substShift (eqs : List (Nat × Linear.Form Term × Int)) (jIdx : IndexShift) : IndexShift :=
+  jIdx.terms.foldl (fun (acc : IndexShift) (t, c) =>
+    if !t.atEntry && t.kind == .value && t.path.isEmpty then
+      match eqs.find? (·.1 == t.slot) with
+      | some (_, rest, b) => ⟨acc.terms ++ rest.scale (-c), acc.offset + c * b⟩
+      | none => ⟨acc.terms ++ [(t, c)], acc.offset⟩
+    else ⟨acc.terms ++ [(t, c)], acc.offset⟩) ⟨[], jIdx.offset⟩
+
+private theorem substShift_eval {eqs : List (Nat × Linear.Form Term × Int)} {jIdx : IndexShift}
+    {ρ : Env} {h : Heap} {n : Nat}
+    (heqs : ∀ d rest b, (d, rest, b) ∈ eqs →
+      (∀ p ∈ rest, (termValue ε ρ h p.1).isSome) ∧
+        termValuation ε ρ h (.value d) = b - Linear.Form.eval (termValuation ε ρ h) rest)
+    (heval : jIdx.eval ε ρ h 0 = some n) :
+    (substShift eqs jIdx).eval ε ρ h 0 = some n := by
+  unfold IndexShift.eval at heval
+  split at heval
+  · rename_i hall
+    have hall' : ∀ p ∈ jIdx.terms, (termValue ε ρ h p.1).isSome := List.all_eq_true.mp hall
+    suffices ∀ (ts : Linear.Form Term) (acc : IndexShift),
+        (∀ p ∈ ts, (termValue ε ρ h p.1).isSome) →
+        (∀ p ∈ acc.terms, (termValue ε ρ h p.1).isSome) →
+        let out := ts.foldl (fun (acc : IndexShift) (t, c) =>
+          if !t.atEntry && t.kind == .value && t.path.isEmpty then
+            match eqs.find? (·.1 == t.slot) with
+            | some (_, rest, b) => ⟨acc.terms ++ rest.scale (-c), acc.offset + c * b⟩
+            | none => ⟨acc.terms ++ [(t, c)], acc.offset⟩
+          else ⟨acc.terms ++ [(t, c)], acc.offset⟩) acc
+        (∀ p ∈ out.terms, (termValue ε ρ h p.1).isSome) ∧
+          Linear.Form.eval (termValuation ε ρ h) out.terms + out.offset =
+            Linear.Form.eval (termValuation ε ρ h) acc.terms + acc.offset +
+              Linear.Form.eval (termValuation ε ρ h) ts by
+      obtain ⟨hdef, hsum⟩ := this jIdx.terms ⟨[], jIdx.offset⟩ hall' (fun _ hp => by cases hp)
+      have hall_out : (substShift eqs jIdx).terms.all (fun p => (termValue ε ρ h p.1).isSome) = true :=
+        List.all_eq_true.mpr hdef
+      unfold IndexShift.eval
+      simp only [hall_out, ↓reduceIte]
+      simp only [Linear.Form.eval, Int.zero_add] at hsum
+      have hidx : ((0 : Nat) : Int) + Linear.Form.eval (termValuation ε ρ h) (substShift eqs jIdx).terms +
+          (substShift eqs jIdx).offset =
+          ((0 : Nat) : Int) + Linear.Form.eval (termValuation ε ρ h) jIdx.terms + jIdx.offset := by
+        have hsum' : Linear.Form.eval (termValuation ε ρ h) (substShift eqs jIdx).terms +
+            (substShift eqs jIdx).offset =
+            jIdx.offset + Linear.Form.eval (termValuation ε ρ h) jIdx.terms := hsum
+        omega
+      dsimp only at heval ⊢
+      rw [hidx]
+      exact heval
+    intro ts
+    induction ts with
+    | nil =>
+      intro acc _ hacc
+      exact ⟨hacc, by simp [Linear.Form.eval]⟩
+    | cons p tl ih =>
+      intro acc hts hacc
+      obtain ⟨t, c⟩ := p
+      have ht_def : (termValue ε ρ h t).isSome := hts (t, c) List.mem_cons_self
+      have htl_def : ∀ q ∈ tl, (termValue ε ρ h q.1).isSome := fun q hq => hts q (List.mem_cons_of_mem _ hq)
+      simp only [List.foldl_cons, Linear.Form.eval]
+      split
+      · rename_i hplain
+        cases hfind : eqs.find? (·.1 == t.slot) with
+        | none =>
+          obtain ⟨hdef, hsum⟩ := ih ⟨acc.terms ++ [(t, c)], acc.offset⟩ htl_def (fun q hq => by
+            rcases List.mem_append.mp hq with hq | hq
+            · exact hacc q hq
+            · simp only [List.mem_singleton] at hq; subst hq; exact ht_def)
+          refine ⟨hdef, ?_⟩
+          rw [hsum, Linear.Form.eval_append]
+          simp only [Linear.Form.eval]; omega
+        | some entry =>
+          obtain ⟨d, rest, b⟩ := entry
+          have hmem := List.mem_of_find?_eq_some hfind
+          have hd_eq : d = t.slot := by simpa using List.find?_some hfind
+          obtain ⟨hrest_def, hval_d⟩ := heqs d rest b hmem
+          have ht_eq : t = Term.value d := by
+            obtain ⟨k0, s0, p0, a0⟩ := t
+            simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, List.isEmpty_iff] at hplain
+            obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hplain
+            simp only at hd_eq; subst hd_eq; rfl
+          obtain ⟨hdef, hsum⟩ := ih ⟨acc.terms ++ rest.scale (-c), acc.offset + c * b⟩ htl_def (fun q hq => by
+            rcases List.mem_append.mp hq with hq | hq
+            · exact hacc q hq
+            · obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hq
+              exact hrest_def r hr)
+          refine ⟨hdef, ?_⟩
+          dsimp only at hsum ⊢
+          rw [hsum, Linear.Form.eval_append, Linear.Form.eval_scale, ht_eq, hval_d]
+          have hmul : (-c) * Linear.Form.eval (termValuation ε ρ h) rest + c * b =
+              c * (b - Linear.Form.eval (termValuation ε ρ h) rest) := by
+            rw [Int.mul_sub, Int.neg_mul]; omega
+          omega
+      · obtain ⟨hdef, hsum⟩ := ih ⟨acc.terms ++ [(t, c)], acc.offset⟩ htl_def (fun q hq => by
+          rcases List.mem_append.mp hq with hq | hq
+          · exact hacc q hq
+          · simp only [List.mem_singleton] at hq; subst hq; exact ht_def)
+        refine ⟨hdef, ?_⟩
+        rw [hsum, Linear.Form.eval_append]
+        simp only [Linear.Form.eval]; omega
+  · cases heval
+
+/-- Restate unconditional `element r x jIdx` atoms whose index mentions a
+dropped slot by substituting known linear equalities for dropped slots. -/
+def restateElements (drop : List Nat) (as : List IndexAtom) : List IndexAtom :=
+  if !as.any (fun a => a.cond.isNone && match a.fact with
+    | .element r x jIdx => !drop.contains r && !drop.contains x && jIdx.slots.any drop.contains
+    | _ => false) then [] else
+  let eqs := drop.filterMap fun d => (dropLinearEq drop as d).map fun (rest, b) => (d, rest, b)
+  if eqs.isEmpty then [] else
+  as.filterMap fun a => if a.cond.isNone then match a.fact with
+    | .element r x jIdx =>
+      if !drop.contains r && !drop.contains x && jIdx.slots.any drop.contains then
+        let jIdx' := substShift eqs jIdx
+        if !jIdx'.slots.any drop.contains then some { fact := .element r x jIdx' } else none
+      else none
+    | _ => none
+    else none
+
+theorem restateElements_holds {drop : List Nat} {as : List IndexAtom} {ρ h} (he : IndexHolds ε as ρ h) :
+    IndexHolds ε (restateElements drop as) ρ h := by
+  intro a ha hc
+  unfold restateElements at ha
+  dsimp only at ha
+  split at ha
+  · cases ha
+  · split at ha
+    · cases ha
+    · obtain ⟨b, hb, hm⟩ := List.mem_filterMap.mp ha
+      cases hbc : b.cond with
+      | some _ => simp [hbc] at hm
+      | none =>
+        simp only [hbc, Option.isNone_none, ↓reduceIte] at hm
+        have hbf := he b hb (by rw [hbc]; intro _ hc'; cases hc')
+        cases hfact : b.fact <;> simp only [hfact] at hm hbf <;> try { cases hm }
+        rename_i r x jIdx
+        split at hm
+        · split at hm
+          · simp only [Option.some.injEq] at hm
+            subst hm
+            obtain ⟨sto, ls, j0, hs, hl, hj, hlt, hpres, hhole⟩ := hbf
+            refine ⟨sto, ls, j0, hs, hl, ?_, hlt, hpres, hhole⟩
+            refine substShift_eval (fun d rest bd hmem => ?_) hj
+            obtain ⟨d0, _, hmap⟩ := List.mem_filterMap.mp hmem
+            obtain ⟨⟨r0, b0⟩, hdeq, hpair⟩ := Option.map_eq_some_iff.mp hmap
+            simp only [Prod.mk.injEq] at hpair
+            obtain ⟨rfl, rfl, rfl⟩ := hpair
+            exact dropLinearEq_sound he hdeq
+          · cases hm
+        · cases hm
+
 /-- The atoms with the terms of the slots of `drop` eliminated
-(`eliminateLinear` and `eliminateEithers`), after the sum rule's disjunctions
-it decides are released (`releasePast`). -/
+(`eliminateLinear`, `eliminateEithers`, and `restateElements`), after the sum
+rule's disjunctions it decides are released (`releasePast`). -/
 def eliminateIndices (drop : List Nat) (as : List IndexAtom) : List IndexAtom :=
   let base := as ++ if drop.any (fun d => as.any fun a => a.fact == .pastSafe d ||
     match a.fact with | .either _ (.pastSafe k) => k == d | _ => false) then releasePast as else []
-  eliminateLinear drop base ++ eliminateEithers drop base
+  eliminateLinear drop base ++ eliminateEithers drop base ++ restateElements drop base
 
 theorem eliminateIndices_holds {drop : List Nat} {as : List IndexAtom} {ρ h} (he : IndexHolds ε as ρ h) :
     IndexHolds ε (eliminateIndices drop as) ρ h := by
@@ -6936,8 +7181,10 @@ theorem eliminateIndices_holds {drop : List Nat} {as : List IndexAtom} {ρ h} (h
   intro a ha hc
   unfold eliminateIndices at ha
   rcases List.mem_append.mp ha with ha | ha
-  · exact eliminateLinear_holds hbase a ha hc
-  · exact eliminateEithers_holds hbase a ha hc
+  · rcases List.mem_append.mp ha with ha | ha
+    · exact eliminateLinear_holds hbase a ha hc
+    · exact eliminateEithers_holds hbase a ha hc
+  · exact restateElements_holds hbase a ha hc
 
 /-- The linear facts, each with its terms defined, an atom's fact states: a
 linear fact itself, and a length atom `length(x, n)` as the equality of `n`'s
@@ -9202,11 +9449,10 @@ theorem atoms_noTag {G : NormalGraph ι} {A R} (h : atoms G A = some R) : R.all 
 /-- A checked read of the same array at an index a fixed offset away. -/
 def offsetSlot (as : List IndexAtom) (cls : List Nat) (k d : Nat) : Option Nat := do
   let a ← as.find? fun a => a.cond.isNone && match a.fact with
-    | .element _ x jIdx => match jIdx.asSlot? with
-      | some j => cls.contains x &&
-        entailsKnown as (.le [(.value j, 1), (.value k, -1)] d) &&
-        entailsKnown as (.le [(.value k, 1), (.value j, -1)] (-(d : Int)))
-      | none => false
+    | .element _ x jIdx =>
+      cls.contains x &&
+        entailsKnown as (.le (jIdx.terms ++ [(.value k, -1)]) ((d : Int) - jIdx.offset)) &&
+        entailsKnown as (.le (jIdx.terms.scale (-1) ++ [(.value k, 1)]) (jIdx.offset - (d : Int)))
     | _ => false
   match a.fact with
   | .element r _ _ => some r
@@ -9228,29 +9474,34 @@ theorem offsetSlot_value {as : List IndexAtom} {cls : List Nat} {k d r x sto i :
   rename_i r' x' jIdx
   simp only [Option.some.injEq] at hm
   subst hm
-  cases hjs : jIdx.asSlot? with
-  | none => simp [hjs] at hc
-  | some j =>
-    simp only [hjs, Bool.and_eq_true, List.contains_iff_mem] at hc
-    obtain ⟨⟨hs, hlo⟩, hhi⟩ := hc
-    obtain ⟨sto', ls', j0, hs', hl', hj, hlt, hpres, hhole⟩ := he
-    rw [hcls x' hs, hsto] at hs'
-    cases hs'
-    rw [hls] at hl'
-    cases hl'
-    have hji' : intValue (ρ j) = some (j0 : Int) := (IndexShift.eval_asSlot? hjs).mp hj
-    have lo := entailsKnown_sound ha hlo
-    have hi := entailsKnown_sound ha hhi
-    simp only [Linear.Fact.Holds, Linear.Form.eval, termValuation, termValue_value, hki, hji', Option.getD_some] at lo hi
-    have heq : j0 = i + d := by omega
-    subst heq
-    simp only [termValue_value, elementInt]
-    cases hli : ls[i + d]? with
-    | none => simp at hli; omega
-    | some o =>
-      cases o with
-      | none => rw [hhole hli]; rfl
-      | some l => simp only [hpres l hli, Option.bind_some]
+  simp only [Bool.and_eq_true, List.contains_iff_mem] at hc
+  obtain ⟨⟨hs, hlo⟩, hhi⟩ := hc
+  obtain ⟨sto', ls', j0, hs', hl', hj, hlt, hpres, hhole⟩ := he
+  rw [hcls x' hs, hsto] at hs'
+  cases hs'
+  rw [hls] at hl'
+  cases hl'
+  unfold IndexShift.eval at hj
+  split at hj
+  · dsimp only at hj
+    split at hj
+    · rename_i hnn
+      simp only [Option.some.injEq] at hj
+      have lo := entailsKnown_sound ha hlo
+      have hi := entailsKnown_sound ha hhi
+      simp only [Linear.Fact.Holds, Linear.Form.eval_append, Linear.Form.eval_scale,
+        Linear.Form.eval, termValuation, termValue_value, hki, Option.getD_some] at lo hi
+      have heq : j0 = i + d := by omega
+      subst heq
+      simp only [termValue_value, elementInt]
+      cases hli : ls[i + d]? with
+      | none => simp at hli; omega
+      | some o =>
+        cases o with
+        | none => rw [hhole hli]; rfl
+        | some l => simp only [hpres l hli, Option.bind_some]
+    · cases hj
+  · cases hj
 
 /-- Whether the links `ls` read path `p` from slot `s` into slot `x`. -/
 def readsPath (ls : HeapLinks.Links) : Nat → List String → Nat → Bool

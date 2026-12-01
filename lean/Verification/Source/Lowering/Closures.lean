@@ -150,7 +150,8 @@ state resume afterwards. -/
       emitAt pos .nul (.effect first) frameInputs [Labels.nul] "closure-entry" (scope := frameScope)
     | _, none => pure first
   let graph ← graphResult
-  let (program, claims, source, start) := compactLowered graph.program graph.claims graph.source entry.label
+  let (program, claims, source, start, plans) := compactLowered graph.program graph.claims graph.source entry.label graph.graphPlans
+  recordNodePlans plans
   return (program, start, claims, source)
 
 /-- **A lambda's graph code**, checked at each signature `lambdaSetup` finds:

@@ -906,6 +906,19 @@ compilation, so later effects cannot retain a stale witness type. -/
     if b.witness.isSome then some (b.source.name, A) else none
   withExecutionBindings { previous with types := witnesses ++ previous.types } action
 
+/-- Whether an execution plan's result is produced by a member/field read whose
+read link references an intermediate temporary allocated while evaluating the
+plan (so dropping that temporary before the result is consumed would sever the
+read-link chain before `Store.drop` / `restateReads` can restate facts on it). -/
+private def planEndsInRead : SourceExecution.Plan → Bool
+  | .observe _ e => planEndsInRead e
+  | .sequence _ _ _ next => planEndsInRead next
+  | .choose _ _ _ _ _ yes no => planEndsInRead yes || planEndsInRead no
+  | .atom _ op => match op with
+    | .evaluate (.read ..) _ _ | .evaluate _ (.read ..) _
+    | .referenceRead _ (.field ..) | .methodRead .. => true
+    | _ => false
+
 /-- A terminal continuation sees the result first and all evaluated operands.
 Only the plan traverses source execution; the continuation can inspect the
 prepared predicate without replaying an effectful source operand. A
@@ -1040,24 +1053,25 @@ the one the graph checker computes for the dispatch. -/
         let offset := Δ.length - Γ.length
         return ⟨after.label,some ((after.mapping.getD (List.range (Γ.length+1))).map
           (fun i => if i == 0 then 0 else offset+i-1))⟩
-    executePlanTail recursive fc scope Γ evaluate fun scope' Δ origin => do
+    executePlanTail recursive fc scope Γ evaluate fun scope' Δ rawOrigin => do
       let some A := Δ.head? | throw "internal execution plan: no sequence result"
       let previous ← executionBindings
       let G := SourceTypes.graph (← table)
-      let origin := match origin with
-        | .read .. => if (pathWitness scope' origin).isSome then origin
-            else executionPredicate G Δ scope' previous.origins origin
-        | _ => executionPredicate G Δ scope' previous.origins origin
+      let origin := match rawOrigin with
+        | .read .. => if (pathWitness scope' rawOrigin).isSome then rawOrigin
+            else executionPredicate G Δ scope' previous.origins rawOrigin
+        | _ => executionPredicate G Δ scope' previous.origins rawOrigin
       let offset := Δ.length - Γ.length
       if offset > 1 && Δ.length == scope'.length then
         -- Internal temporaries allocated while evaluating `evaluate` are out
         -- of scope in `next`; drop them now rather than carrying them across
         -- every subsequent sibling expression, unless a live guard/predicate
-        -- origin or path witness still references one of them.
+        -- origin, field-read chain, or path witness still references one of them.
         let droppedSet : Std.HashSet String :=
           (scope'.tail.take (offset - 1)).foldl (fun m b => m.insert b.source.name) {}
         let witnesses ← executionWitnesses
-        let usedByOrigins := origin.freeNames.any droppedSet.contains ||
+        let usedByOrigins := planEndsInRead evaluate ||
+          origin.freeNames.any droppedSet.contains ||
           previous.origins.any (fun (n, o) => !droppedSet.contains n && o.freeNames.any droppedSet.contains) ||
           witnesses.any (fun (n, w) => droppedSet.contains n || droppedSet.contains w)
         if !usedByOrigins then

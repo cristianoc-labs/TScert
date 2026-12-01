@@ -207,6 +207,8 @@ private structure GraphFrame where
   candidates : Array (Nat × List HeapKnowledge.Candidate) := #[]
   /-- Statement entries; absent assertions mean empty knowledge. -/
   cuts : List Nat := []
+  /-- Plans recorded for nodes of this graph before compaction, paired with their node label. -/
+  graphPlans : Array (Nat × DirectProof.Plan Tree) := #[]
   /-- While a `try` body or handler is compiled: where a throw out of a node
   goes, as a target over the handler's scope (the thrown value's slot, then
   the scope of the `try`), and the length of the `try`'s scope. Every node
@@ -684,8 +686,11 @@ def recordCut (target : Target) : Compiler Unit :=
 def recordObligation (required : ExpressionClaims.Required Tree) : Compiler Unit :=
   updateBuilt fun s => { s with obligations := s.obligations.push required }
 
-def recordNodePlan (plan : DirectProof.Plan Tree) : Compiler Unit :=
-  updateBuilt fun s => { s with nodePlans := s.nodePlans.push plan }
+def recordGraphPlan (label : Nat) (plan : DirectProof.Plan Tree) : Compiler Unit :=
+  updateBuilt fun s => { s with graphPlans := s.graphPlans.push (label, plan) }
+
+def recordNodePlans (plans : List (DirectProof.Plan Tree)) : Compiler Unit :=
+  updateBuilt fun s => { s with nodePlans := plans.foldl Array.push s.nodePlans }
 
 def recordHints (labels : List Tree) : Compiler Unit :=
   updateBuilt fun s => { s with hints := labels ++ s.hints }
@@ -730,9 +735,10 @@ structure LoweredGraph where
   program : Program
   claims : List (PointClaim Tree)
   source : CodeSource
+  graphPlans : List (Nat × DirectProof.Plan Tree)
 
 private def graphOutput (s : Built) : LoweredGraph :=
-  ⟨s.program.toList,s.claims.toList,⟨s.sourceMap.toList,s.assertions.toList,s.candidates.toList,s.cuts⟩⟩
+  ⟨s.program.toList,s.claims.toList,⟨s.sourceMap.toList,s.assertions.toList,s.candidates.toList,s.cuts⟩,s.graphPlans.toList⟩
 
 def graphResult : Compiler LoweredGraph := readBuilt graphOutput
 
