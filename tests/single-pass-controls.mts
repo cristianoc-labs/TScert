@@ -2620,22 +2620,22 @@ control("forged effect: a rest closure's statement past its scope or through a p
     return document;
   };
   const honestRun = pass(forged(artifacts, "rest-body-restated", restate([])));
-  const units = [...honestRun.verdicts].filter(([, v]) => v.closed).map(([u]) => u);
-  assert.ok(units.length > 0 && [...honestRun.verdicts.values()].every((v) => v.closed), `restated: ${words(honestRun).slice(0, 1500)}`);
+  assert.ok(honestRun.verdicts.size > 0 && [...honestRun.verdicts.values()].every((v) => v.closed), `restated: ${words(honestRun).slice(0, 1500)}`);
+  const unit = must([...honestRun.verdicts.keys()].find((u) => u.startsWith("localRest@")), "localRest unit");
   // Regions at the receiver, in scope at every arity: its own spine, read
   // at a location, is accepted; the spine of its field `f`, read through
   // the path, is refused at the code's obligations, where the two differ
   // only in reading the heap at a location (`framesAtLocation`).
   const own = pass(forged(artifacts, "rest-body-own-region", restate([{ position: 0, path: [], key: "[]", change: "any" }])));
-  accepted(own, "init", "a region read at a location");
+  accepted(own, unit, "a region read at a location");
   // A region at a position past the closure's arity, read at a location:
   // the code's scope (`Effect.belowRow`) refuses it.
-  refused(pass(forged(artifacts, "rest-body-far-region", restate([{ position: 5, path: [], key: "[]", change: "any" }]))), "init",
+  refused(pass(forged(artifacts, "rest-body-far-region", restate([{ position: 5, path: [], key: "[]", change: "any" }]))), unit,
     "a region past the arity", /single pass: refused: code 0: its signature/);
   const p = pass(forged(artifacts, "rest-body-path-region", restate([{ position: 0, path: ["f"], key: "[]", change: "any" }])));
-  refused(p, "init", "a rest body stated with a spine region", /single pass: refused: code 0: its signature/);
+  refused(p, unit, "a rest body stated with a spine region", /single pass: refused: code 0: its signature/);
 
-  say(`forged effect: a rest closure's statement re-stated accepted (${units.join(", ")}), with a region at a location accepted, with one past its arity or through a path refused at its code`);
+  say("forged effect: a rest closure's statement re-stated accepted, with a region at a location accepted, with one past its arity or through a path refused at its code");
 });
 
 /** The documents of a fragment: its own and each module's it carries. */

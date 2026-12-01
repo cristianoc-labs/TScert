@@ -7,3 +7,8 @@ export function counts(xs: number[]): number[] {
   const r: number[] = xs.map((x) => sum(x, x));
   return r;
 }
+
+export function localRest(): number {
+  const f = (...ns: number[]): Modifies<{}, number> => ns.length;
+  return f(1, 2);
+}
