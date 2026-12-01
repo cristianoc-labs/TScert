@@ -3,6 +3,7 @@ interfaces its imports read. -/
 module
 
 public import Verification.Source.RequestCli
+public import Verification.Source.UnitCheck
 public import Verification.Source.RuleExport
 
 @[expose] public section
@@ -13,16 +14,21 @@ open Verification Lean
 usage error 2, and an operational failure (a file it cannot read or write,
 any exception) 3, with a first line `error: `. -/
 def command (start : Nat) (args : List String) : IO UInt32 := do
-  let (budget, args) ← match args with
+  let (budgetOverride, args) ← match args with
     | "--subtype-rounds" :: rounds :: rest => do
       match rounds.toNat? with
-      | some n => pure (({ rounds := n } : Verification.PositiveCertificates.SearchBudget), rest)
+      | some n => pure (some ({ rounds := n } : Verification.PositiveCertificates.SearchBudget), rest)
       | none => IO.eprintln "usage: subtype rounds must be a natural number"; return 2
-    | _ => pure ({}, args)
+    | _ => pure (none, args)
+  let budget := budgetOverride.getD {}
   let (force, args) := match args with
     | "--force-proposals" :: controls :: rest => (controls.splitOn "," |>.filter (!·.isEmpty), rest)
     | _ => ([], args)
   match args with
+  | ["--check-unit", "8", unitPath] =>
+      Verification.UnitCheck.checkUnitFile unitPath budgetOverride force
+  | ["--unit-worker", "8"] =>
+      Verification.UnitCheck.unitWorker
   | ["--module-interface-plan", astPath, selection] =>
       Verification.RequestCli.interfacePlanFile astPath selection
   | ["--module-interface", request] =>
@@ -49,6 +55,8 @@ where
   usage : IO UInt32 := do
     IO.eprintln "usage: verifier --verify-interface-stage 8 <ast.json> <interfaces.json> <file-key> <depth> <names>"
     IO.eprintln "       verifier --file-worker 8 <ast.json> <interfaces.json> <file-key> <depth> <names>   (requests on standard input)"
+    IO.eprintln "       verifier --check-unit 8 <unit-input.json>"
+    IO.eprintln "       verifier --unit-worker 8   (JSON-line requests on standard input)"
     IO.eprintln "       verifier --module-interface-plan <ast.json> <selection.json>"
     IO.eprintln "       verifier --module-interface <request.json>"
     IO.eprintln "       verifier --lower-control-flow <ast.json>"

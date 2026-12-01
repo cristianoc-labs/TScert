@@ -341,6 +341,7 @@ import all Verification.Source.SourceResolution
 import all Verification.Source.SourceTypes
 import all Verification.Source.Synthesis
 import all Verification.Source.Synthesis.ExitProposals
+import all Verification.Source.UnitCheck
 import all Verification.Source.WorkerWire
 import all Verification.Tests.BaseWorldControls
 import all Verification.Tests.ConfinementControls

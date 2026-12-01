@@ -1,0 +1,1008 @@
+module
+
+public import Verification.Source.RequestCli
+public import Verification.Source.SliceWire
+public import Verification.Source.Claims.PassUnitInterfaces
+import all Verification.Source.Claims.FragmentFront
+import all Verification.Source.Claims.MemberSettle
+import all Verification.Source.Claims.PassUnitPlans
+
+public section
+
+/-! # Per-SCC unit verification, interfaces, and persistent unit worker
+
+Implements the additive per-SCC verification unit (`UnitInput`, `UnitInterface`,
+`MemberInterface`, `FunctionInterface`, `BindingInterface`, `CalleeAssumption`,
+`UnitOutput`), the pure unit checker (`checkUnit`, `unitResult`), module
+inspection and relative unit projection (`inspectModule`, `projectUnit`), and
+the CLI entry points (`--check-unit 8` and `--unit-worker 8`). -/
+
+namespace Verification.UnitCheck
+open Lean SourceClaimJson GroupProjection
+
+/-! ## Data model -/
+
+/-- A function member's published interface: self-contained, independent of the
+function's body, file byte offsets, or sibling declarations. -/
+structure FunctionInterface where
+  name : String
+  certified : Bool
+  effect : QualifiedEffect
+  ensures : List HeapKnowledge.IndexFact := []
+  guard : Option CallEffects.TypePromise := none
+  rowTable : RowTable := RowTable.empty
+  unit : String := ""
+
+/-- The ordinary (uncertified) fallback interface for a function member. -/
+def FunctionInterface.ordinary (name : String) (unit : String := "") : FunctionInterface :=
+  { name, certified := false, effect := QualifiedEffect.ofClosed .top false .top,
+    ensures := [], guard := none, rowTable := RowTable.empty, unit }
+
+/-- A top-level binding's published interface produced by `:init`, carrying its
+`BindingKind`, whether the module owns it as a mutable cell, and its
+self-contained `BindingEnvironment`. -/
+structure BindingInterface where
+  name : String
+  kind : BindingKind
+  ownedCell : Bool
+  bindingEnv : BindingEnvironment
+
+/-- One member entry of a `UnitInterface`: either a function or a top-level binding. -/
+inductive MemberInterface where
+  | function (iface : FunctionInterface)
+  | binding (iface : BindingInterface)
+
+/-- Canonical interface published by checking one SCC unit (sorted by member name). -/
+structure UnitInterface where
+  members : List (String × MemberInterface) := []
+
+/-- How a caller SCC assumes a direct callee (same-file or cross-file uniformly):
+- `ordinary`: declared TS signature at `.top`; no `RowTable` needed.
+- `stated`: explicit stated annotation assumed optimistically; caller emits an
+  `assumed` `RowTable` for link-time `rowTablesAgree`.
+- `certified`: verified interface from the callee SCC; `RowTable` checked inside
+  this unit via `importerRowsMap`. -/
+inductive CalleeAssumption where
+  | ordinary
+  | stated (effect : QualifiedEffect)
+      (post : List HeapKnowledge.IndexFact)
+      (promise : Option CallEffects.TypePromise)
+      (unit : String)
+  | certified (effect : QualifiedEffect)
+      (post : List HeapKnowledge.IndexFact)
+      (promise : Option CallEffects.TypePromise)
+      (rowTable : RowTable)
+      (unit : String)
+
+/-- Complete self-contained input for checking one SCC unit. -/
+structure UnitInput where
+  members : List UnitRef
+  ast : Json
+  initOrder : Option String := none
+  ownedCells : List String := []
+  callees : List (String × CalleeAssumption) := []
+  bindings : List (String × BindingInterface) := []
+  unbound : List (String × List (String × String)) := []
+  missing : MissingReads := default
+  mode : Nat := 8
+  fuel : Nat := 64
+  budget : PositiveCertificates.SearchBudget := {}
+  force : List String := []
+  counting : Bool := false
+  familySelection : String := ""
+
+/-- Verdict produced by checking one SCC unit. -/
+inductive UnitVerdict where
+  | accepted (unit : UnitRef) (members : List UnitRef)
+      (depends : List String) (contracts : List Json)
+  | refused (unit : UnitRef) (members : List UnitRef)
+      (storedFailure : StoredFailure) (elaboration : Option String)
+      (contracts : List Json)
+
+/-- Complete output of `checkUnit`: verdict, canonical interface for all SCC
+members (ordinary fallback if refused), and caller-side `RowTable`s for every
+captured `Stated` callee to be link-checked with `rowTablesAgree`. -/
+structure UnitOutput where
+  verdict : UnitVerdict
+  interface : UnitInterface
+  assumed : List (String × RowTable) := []
+
+end Verification.UnitCheck
+
+/-! ## Canonical replay wire for `UnitInput` -/
+
+namespace Verification.ReplayKey
+open Lean
+
+replay_codec BindingInterface for UnitCheck.BindingInterface
+replay_codec CalleeAssumption for UnitCheck.CalleeAssumption
+replay_codec UnitInput for UnitCheck.UnitInput
+
+end Verification.ReplayKey
+
+namespace Verification.UnitCheck
+open Lean SourceClaimJson GroupProjection
+
+/-- Canonical, newline-free wire string for content-addressed `"unit"` keying. -/
+def UnitInput.wire (u : UnitInput) : String :=
+  ReplayText.encode (ReplayKey.put u)
+
+/-- Exact decoder for `UnitInput.wire`. -/
+def UnitInput.decodeWire (s : String) : Except String UnitInput := do
+  let j ← ReplayText.decode s
+  match ReplayKey.get j with
+  | some u => .ok u
+  | none => .error "invalid unit input wire"
+
+theorem UnitInput.decodeWire_wire (u : UnitInput) : UnitInput.decodeWire u.wire = .ok u := by
+  simp [UnitInput.wire, UnitInput.decodeWire, EffectCodec.ok_bind]
+
+/-- Equal canonical wire strings denote equal `UnitInput` values (proved). -/
+theorem UnitInput.wire_injective {u v : UnitInput} (h : u.wire = v.wire) : u = v :=
+  Except.ok.inj (u.decodeWire_wire.symm.trans ((congrArg UnitInput.decodeWire h).trans v.decodeWire_wire))
+
+/-! ## JSON codecs for `--check-unit 8` and `--unit-worker 8` -/
+
+def encodeQualifiedEffect (q : QualifiedEffect) : Json :=
+  Json.mkObj [
+    ("exits", toJson q.1.exits),
+    ("resultExits", toJson (EffectJson.classExits q.2 false))
+  ]
+
+def decodeQualifiedEffect (j : Json) : Except String QualifiedEffect := do
+  fieldsExactly j ["exits", "resultExits"]
+  let s ← EffectJson.StatedEffect.ofExits (← fromJson? (← jField j "exits"))
+  let (ret, rt, ra) ← EffectJson.classOfExits (← fromJson? (← jField j "resultExits"))
+  if rt || ra.isSome then throw "a returned function's exits bound no throw"
+  return (s, ret)
+
+def decodeBindingKind (j : Json) : Except String BindingKind := do
+  match ← j.getStr? with
+  | "written" => pure .written
+  | "claimed" => pure .claimed
+  | "cell" => pure .cell
+  | other => throw s!"unknown binding kind '{other}'"
+
+def encodeBindingEnv (env : BindingEnvironment) : Json :=
+  ReplayKey.put env
+
+def decodeBindingEnv (j : Json) : Except String BindingEnvironment :=
+  match ReplayKey.get j with
+  | some env => .ok env
+  | none => .error "invalid binding environment"
+
+def encodeFunctionInterface (fi : FunctionInterface) : Json :=
+  Json.mkObj [
+    ("kind", toJson "function"),
+    ("name", toJson fi.name),
+    ("certified", toJson fi.certified),
+    ("effect", encodeQualifiedEffect fi.effect),
+    ("ensures", toJson fi.ensures),
+    ("guard", toJson fi.guard),
+    ("rowTable", fi.rowTable.toWire),
+    ("unit", toJson fi.unit)
+  ]
+
+def decodeFunctionInterface (j : Json) : Except String FunctionInterface := do
+  fieldsExactly j ["kind", "name", "certified", "effect", "ensures", "guard", "rowTable", "unit"]
+  unless (← j.getObjValAs? String "kind") == "function" do throw "expected function interface"
+  let name ← j.getObjValAs? String "name"
+  let certified ← j.getObjValAs? Bool "certified"
+  let effect ← decodeQualifiedEffect (← jField j "effect")
+  let ensures : List HeapKnowledge.IndexFact ← fromJson? (← jField j "ensures")
+  let guard : Option CallEffects.TypePromise ← fromJson? (← jField j "guard")
+  let rowTable ← decodeFullRowTable (← jField j "rowTable")
+  let unit ← j.getObjValAs? String "unit"
+  return { name, certified, effect, ensures, guard, rowTable, unit }
+
+def encodeBindingInterface (bi : BindingInterface) : Json :=
+  Json.mkObj [
+    ("kind", toJson "binding"),
+    ("name", toJson bi.name),
+    ("bindingKind", toJson bi.kind),
+    ("ownedCell", toJson bi.ownedCell),
+    ("bindingEnv", encodeBindingEnv bi.bindingEnv)
+  ]
+
+def decodeBindingInterface (j : Json) : Except String BindingInterface := do
+  fieldsExactly j ["kind", "name", "bindingKind", "ownedCell", "bindingEnv"]
+  unless (← j.getObjValAs? String "kind") == "binding" do throw "expected binding interface"
+  let name ← j.getObjValAs? String "name"
+  let kind ← decodeBindingKind (← jField j "bindingKind")
+  let ownedCell ← j.getObjValAs? Bool "ownedCell"
+  let bindingEnv ← decodeBindingEnv (← jField j "bindingEnv")
+  return { name, kind, ownedCell, bindingEnv }
+
+def encodeMemberInterface : MemberInterface → Json
+  | .function fi => encodeFunctionInterface fi
+  | .binding bi => encodeBindingInterface bi
+
+def decodeMemberInterface (j : Json) : Except String MemberInterface := do
+  match ← j.getObjValAs? String "kind" with
+  | "function" => .function <$> decodeFunctionInterface j
+  | "binding" => .binding <$> decodeBindingInterface j
+  | other => throw s!"unknown member interface kind '{other}'"
+
+def encodeUnitInterface (ui : UnitInterface) : Json :=
+  Json.mkObj [("members", Json.arr (ui.members.map fun (n, m) => toJson (n, encodeMemberInterface m)).toArray)]
+
+def decodeUnitInterface (j : Json) : Except String UnitInterface := do
+  fieldsExactly j ["members"]
+  let rows : List (String × Json) ← fromJson? (← jField j "members")
+  let members ← rows.mapM fun (n, mj) => return (n, ← decodeMemberInterface mj)
+  return { members }
+
+def encodeCalleeAssumption : CalleeAssumption → Json
+  | .ordinary => Json.mkObj [("kind", toJson "ordinary")]
+  | .stated effect ensures guard unit => Json.mkObj [
+      ("kind", toJson "stated"),
+      ("effect", encodeQualifiedEffect effect),
+      ("ensures", toJson ensures),
+      ("guard", toJson guard),
+      ("unit", toJson unit)
+    ]
+  | .certified effect ensures guard rowTable unit => Json.mkObj [
+      ("kind", toJson "certified"),
+      ("effect", encodeQualifiedEffect effect),
+      ("ensures", toJson ensures),
+      ("guard", toJson guard),
+      ("rowTable", rowTable.toWire),
+      ("unit", toJson unit)
+    ]
+
+def decodeCalleeAssumption (j : Json) : Except String CalleeAssumption := do
+  match ← j.getObjValAs? String "kind" with
+  | "ordinary" =>
+    fieldsExactly j ["kind"]
+    return .ordinary
+  | "stated" =>
+    fieldsExactly j ["kind", "effect", "ensures", "guard", "unit"]
+    let effect ← decodeQualifiedEffect (← jField j "effect")
+    let ensures : List HeapKnowledge.IndexFact ← fromJson? (← jField j "ensures")
+    let guard : Option CallEffects.TypePromise ← fromJson? (← jField j "guard")
+    let unit ← j.getObjValAs? String "unit"
+    return .stated effect ensures guard unit
+  | "certified" =>
+    fieldsExactly j ["kind", "effect", "ensures", "guard", "rowTable", "unit"]
+    let effect ← decodeQualifiedEffect (← jField j "effect")
+    let ensures : List HeapKnowledge.IndexFact ← fromJson? (← jField j "ensures")
+    let guard : Option CallEffects.TypePromise ← fromJson? (← jField j "guard")
+    let rowTable ← decodeFullRowTable (← jField j "rowTable")
+    let unit ← j.getObjValAs? String "unit"
+    return .certified effect ensures guard rowTable unit
+  | other => throw s!"unknown callee assumption kind '{other}'"
+
+def encodeBudget (b : PositiveCertificates.SearchBudget) : Json :=
+  Json.mkObj [
+    ("rounds", toJson b.rounds),
+    ("select", toJson b.select),
+    ("rerun", toJson b.rerun)
+  ]
+
+def decodeBudget (j : Json) : Except String PositiveCertificates.SearchBudget := do
+  fieldsExactly j ["rounds", "select", "rerun"]
+  return {
+    rounds := ← j.getObjValAs? Nat "rounds"
+    select := ← j.getObjValAs? Bool "select"
+    rerun := ← j.getObjValAs? Bool "rerun"
+  }
+
+def decodeImplicitDependency (j : Json) : Except String EquationLowering.ImplicitDependency := do
+  match ← j.getStr? with
+  | "arrayProto" => pure .arrayProto
+  | "stable" => pure .stable
+  | "promise" => pure .promise
+  | other => throw s!"unknown implicit dependency '{other}'"
+
+def decodeMissingReads (j : Json) : Except String MissingReads := do
+  fieldsExactly j ["definitions", "roots", "values", "resolution"]
+  let definitions : List Json ← fromJson? (← jField j "definitions")
+  let roots : List String ← fromJson? (← jField j "roots")
+  let values : List String ← fromJson? (← jField j "values")
+  let resArr ← jArr j "resolution"
+  let resolution ← resArr.mapM decodeImplicitDependency
+  return { definitions, roots, values, resolution }
+
+def encodeUnitInput (u : UnitInput) : Json :=
+  Json.mkObj [
+    ("members", toJson u.members),
+    ("ast", u.ast),
+    ("initOrder", toJson u.initOrder),
+    ("ownedCells", toJson u.ownedCells),
+    ("callees", Json.arr (u.callees.map fun (n, c) => toJson (n, encodeCalleeAssumption c)).toArray),
+    ("bindings", Json.arr (u.bindings.map fun (n, b) => toJson (n, encodeBindingInterface b)).toArray),
+    ("unbound", toJson u.unbound),
+    ("missing", toJson u.missing),
+    ("mode", toJson u.mode),
+    ("fuel", toJson u.fuel),
+    ("budget", encodeBudget u.budget),
+    ("force", toJson u.force),
+    ("counting", toJson u.counting),
+    ("familySelection", toJson u.familySelection)
+  ]
+
+def decodeUnitInput (j : Json) : Except String UnitInput := do
+  fieldsExactly j [
+    "members", "ast", "initOrder", "ownedCells", "callees", "bindings",
+    "unbound", "missing", "mode", "fuel", "budget", "force", "counting", "familySelection"
+  ]
+  let members : List UnitRef ← fromJson? (← jField j "members")
+  let ast ← jField j "ast"
+  let initOrder : Option String ← fromJson? (← jField j "initOrder")
+  let ownedCells : List String ← fromJson? (← jField j "ownedCells")
+  let rawCallees : List (String × Json) ← fromJson? (← jField j "callees")
+  let callees ← rawCallees.mapM fun (n, cj) => return (n, ← decodeCalleeAssumption cj)
+  let rawBindings : List (String × Json) ← fromJson? (← jField j "bindings")
+  let bindings ← rawBindings.mapM fun (n, bj) => return (n, ← decodeBindingInterface bj)
+  let unbound : List (String × List (String × String)) ← fromJson? (← jField j "unbound")
+  let missing ← decodeMissingReads (← jField j "missing")
+  let mode ← j.getObjValAs? Nat "mode"
+  let fuel ← j.getObjValAs? Nat "fuel"
+  let budget ← decodeBudget (← jField j "budget")
+  let force : List String ← fromJson? (← jField j "force")
+  let counting ← j.getObjValAs? Bool "counting"
+  let familySelection ← j.getObjValAs? String "familySelection"
+  return {
+    members, ast, initOrder, ownedCells, callees, bindings,
+    unbound, missing, mode, fuel, budget, force, counting, familySelection
+  }
+
+def encodeUnitVerdict : UnitVerdict → Json
+  | .accepted unit members depends contracts =>
+    Json.mkObj [
+      ("accepted", toJson true),
+      ("unit", toJson unit),
+      ("members", toJson members),
+      ("depends", toJson depends),
+      ("contracts", Json.arr (contracts.eraseDups.toArray.qsort (·.compress < ·.compress)))
+    ]
+  | .refused unit members failure elaboration contracts =>
+    Json.mkObj [
+      ("accepted", toJson false),
+      ("unit", toJson unit),
+      ("members", toJson members),
+      ("refusal", toJson failure),
+      ("elaboration", toJson elaboration),
+      ("contracts", Json.arr (contracts.eraseDups.toArray.qsort (·.compress < ·.compress)))
+    ]
+
+def encodeUnitOutput (o : UnitOutput) : Json :=
+  Json.mkObj [
+    ("verdict", encodeUnitVerdict o.verdict),
+    ("interface", encodeUnitInterface o.interface),
+    ("assumed", Json.arr (o.assumed.map fun (n, t) => toJson (n, t.toWire)).toArray)
+  ]
+
+/-- Whether serialized `UnitOutput` JSON bytes record an accepted verdict. -/
+def unitOutputAccepted (bytes : String) : Bool :=
+  (do
+    let j ← Json.parse bytes
+    let v ← j.getObjVal? "verdict"
+    v.getObjValAs? Bool "accepted").toOption == some true
+
+/-! ## Core per-SCC unit checker -/
+
+private def stripFunctionContract (fn : Json) : Json :=
+  match fn with
+  | .obj kvs =>
+    let filtered := kvs.toList.filter fun (k, _) => k != "stated" && k != "ensures" && k != "guard"
+    Json.mkObj filtered
+  | other => other
+
+/-- The AST consumed by `checkUnit`: `modules` cleared, and any non-member
+function stub explicitly marked `.ordinary` in `u.callees` stripped of stated
+effects, postconditions, and guards so a caller sees strictly the ordinary
+signature. -/
+def unitAst (u : UnitInput) : Json := Id.run do
+  let ast := u.ast.setObjVal! "modules" (.arr #[])
+  let ordinaryNames : Std.HashSet String := u.callees.foldl (init := {}) fun s (n, a) =>
+    match a with
+    | .ordinary => s.insert n
+    | _ => s
+  if ordinaryNames.isEmpty then return ast
+  let memberFnNames : Std.HashSet String := u.members.foldl (init := {}) fun s r =>
+    match r with
+    | .declaration n _ => s.insert n
+    | .initialization => s
+  let fns := (ast.getObjValAs? (Array Json) "functions").toOption.getD #[]
+  let fns' := fns.map fun fn =>
+    let name := (fn.getObjValAs? String "name").toOption.getD ""
+    if ordinaryNames.contains name && !memberFnNames.contains name then stripFunctionContract fn else fn
+  return ast.setObjVal! "functions" (.arr fns')
+
+/-- Build the unit's lowered `Front`, installing any incoming `BindingInterface`
+environments via `BindingEnvironment.merge` and `BindingEnvironment.install`. -/
+def unitFront (u : UnitInput) : Except String (Json × Front) := do
+  let ast := unitAst u
+  let key ← ast.getObjValAs? String "file"
+  let claims ← SinglePass.work "unit: claims" key fun _ => fragmentClaims ast key {} u.force
+  let source ← SinglePass.work "unit: lower equations" key fun _ => lowerEquationFront ast claims u.budget ∅
+  let raw ← SinglePass.work "unit: build front" key fun _ =>
+    fileFrontFrom ast (Thunk.mk fun _ => prepareEquationFront ast key source) [] (lenient := true)
+  let raw ← if u.bindings.isEmpty then pure raw
+    else (BindingEnvironment.merge (u.bindings.map (·.2.bindingEnv))).install raw
+  return (claims, raw)
+
+/-- Plan one SCC unit over its lowered front: installs `GroupImports` with
+`interfaceSlots := true`, checks cross-file `RowTable`s via `refuseRows`,
+checks unbound reads via `refuseUnbound`, and checks same-file certified callee
+`RowTable`s via `refuseCalleeRows`. -/
+def unitPlan (u : UnitInput) (imports : GroupImports) (est : Established)
+    (tables : List (String × RowTable)) (sameFileChecks : List (String × String × RowTable))
+    (names : Option (List String)) (front : PlanningFront u.force)
+    (known : List (String × Option StandIn)) : Except String (FilePlans × Option (PlanningFront u.force)) := do
+  let key ← (unitAst u).getObjValAs? String "file"
+  let (f, updated) ← imports.plan (unitAst u) key u.budget names {} u.force est tables (some front) known
+    (interfaceSlots := true)
+  return (f.refuseCalleeRows sameFileChecks, updated)
+
+/-- Every plan produced by `unitPlan` is over its frozen store (proved). -/
+theorem unitPlan_overStore {u : UnitInput} {imports : GroupImports} {est : Established}
+    {tables : List (String × RowTable)} {sameFileChecks : List (String × String × RowTable)}
+    {names : Option (List String)} {front : PlanningFront u.force}
+    {known : List (String × Option StandIn)} {f₀ : FilePlans} {updated : Option (PlanningFront u.force)}
+    (hp : unitPlan u imports est tables sameFileChecks names front known = .ok (f₀, updated)) :
+    PassUnit.OverStore f₀ := by
+  unfold unitPlan at hp
+  obtain ⟨_, _, hp⟩ := PassUnit.except_bind_ok hp
+  obtain ⟨⟨f₁, _⟩, h1, h2⟩ := PassUnit.except_bind_ok hp
+  cases h2
+  exact PassUnit.refuseCalleeRows_overStore (PassUnit.groupImportsPlan_overStore h1)
+
+/-- The exact soundness premise established when `checkUnit` accepts `u`:
+the unit was planned by `unitPlan`, its leader is selected, and `passGroupMode8`
+accepted its group over `preparedMode8`. -/
+@[expose] def UnitPremise (u : UnitInput) : Prop :=
+  ∃ (imports : GroupImports) (est : Established) (tables : List (String × RowTable))
+    (sameFileChecks : List (String × String × RowTable)) (names : Option (List String))
+    (front : PlanningFront u.force) (updated : Option (PlanningFront u.force))
+    (known : List (String × Option StandIn)) (f₀ : FilePlans) (i : Nat) (deps : List String),
+    unitPlan u imports est tables sameFileChecks names front known = .ok (f₀, updated) ∧
+    i ∈ (PassUnit.preparedMode8 u.force {} true f₀).fr.selected names ∧
+    (let f := PassUnit.preparedMode8 u.force {} true f₀
+     (f.passGroupMode8 true u.force (f.givenAt {}) u.fuel (f.fr.group i)
+       (counting := u.counting) (located := true)).2.1) = .ok deps
+
+private abbrev UnitAcceptance (u : UnitInput) := { ok : Bool // ok = true → UnitPremise u }
+
+private def noUnitAcceptance (u : UnitInput) : UnitAcceptance u :=
+  ⟨false, fun h => by contradiction⟩
+
+private def success {ε α : Type} (x : Except ε α) : Except ε { a // x = .ok a } :=
+  match x with
+  | .ok a => .ok ⟨a, rfl⟩
+  | .error e => .error e
+
+private def encodeUnitFailure (failure : PassDiagnostic) : String :=
+  (toJson (StoredFailure.ofFailure failure)).compress
+
+private def standInOfEffect (name : String) (eff : QualifiedEffect) : Option StandIn :=
+  if eff.1.regions.isEmpty then
+    some (StandIn.ofFormat name eff.1.closed eff.1.onThrow eff.2 eff.1.retAlias)
+  else none
+
+/-- Partition `u.callees` into cross-file `GroupImports` + `Established` +
+`RowTable`s, same-file certified `RowTable` checks, same-file `known` stand-ins,
+and the list of `Stated` callee local names requiring caller-side `assumed`
+row tables. -/
+private def unitImports (u : UnitInput) (fr : Front) (memberIndices : List Nat) :
+    GroupImports × Established × List (String × RowTable) × List (String × String × RowTable) ×
+      List (String × Option StandIn) × List String := Id.run do
+  let importedNames : Std.HashSet String := fr.imported.foldl (fun s (n, _, _) => s.insert n) {}
+  let memberNames : Std.HashSet String := memberIndices.foldl (init := {}) fun s j =>
+    match fr.units[j]? with
+    | some (fn, _, none) => s.insert fn.name
+    | _ => s
+  let mut reads : List FragmentRead := []
+  let mut qualified : List (String × QualifiedEffect) := []
+  let mut depends : List (String × List String) := []
+  let mut est : Established := []
+  let mut tables : List (String × RowTable) := []
+  let mut sameFileChecks : List (String × String × RowTable) := []
+  let mut known : List (String × Option StandIn) := []
+  let mut statedNames : List String := []
+  for (localName, assumption) in u.callees do
+    if importedNames.contains localName then
+      match assumption with
+      | .ordinary => pure ()
+      | .stated eff _ _ uid =>
+        qualified := qualified ++ [(localName, eff)]
+        if !uid.isEmpty then depends := depends ++ [(localName, [uid])]
+        statedNames := statedNames ++ [localName]
+      | .certified eff _ _ tbl uid =>
+        let remoteName := (tbl.interfaces.head?.map Prod.fst).getD localName
+        let loc := s!"callee:{localName}"
+        let depId := if uid.isEmpty then s!"callee:{localName}#{remoteName}" else uid
+        reads := reads ++ [⟨localName, loc, remoteName⟩]
+        qualified := qualified ++ [(localName, eff)]
+        depends := depends ++ [(localName, [depId])]
+        est := est ++ [((loc, remoteName), eff, depId)]
+        tables := tables ++ [(loc, tbl)]
+    else
+      match assumption with
+      | .ordinary =>
+        known := known ++ [(localName, none)]
+      | .stated eff _ _ _ =>
+        known := known ++ [(localName, standInOfEffect localName eff)]
+        statedNames := statedNames ++ [localName]
+      | .certified eff _ _ tbl _ =>
+        let remoteName := (tbl.interfaces.head?.map Prod.fst).getD localName
+        known := known ++ [(localName, standInOfEffect localName eff)]
+        sameFileChecks := sameFileChecks ++ [(localName, remoteName, tbl)]
+  -- Every non-member function stub in `ast.functions` not named in `u.callees`
+  -- receives an explicit `none` so `PassProposals` never proposes on empty bodies.
+  for (fn, _, initClaims) in fr.units do
+    if initClaims.isNone && !memberNames.contains fn.name && !known.any (·.1 == fn.name) then
+      known := known ++ [(fn.name, none)]
+  return (⟨reads, qualified, depends, u.unbound⟩, est, tables, sameFileChecks, known, statedNames.eraseDups)
+
+/-- The ordinary fallback `UnitInterface` emitted whenever a unit is refused. -/
+private def ordinaryFallbackInterface (members : List UnitRef) : UnitInterface :=
+  let names := (members.filterMap fun
+    | .declaration n _ => some n
+    | .initialization => none).eraseDups.mergeSort (· ≤ ·)
+  { members := names.map fun n => (n, .function (FunctionInterface.ordinary n)) }
+
+private def guardPromise (g : Fragment.Guard) : CallEffects.TypePromise :=
+  if g.asserts then .asserts g.param else .guards g.param
+
+/-- Build the canonical `UnitInterface` for an accepted SCC unit `f` at leader `i`. -/
+private def publishUnitInterface (f : FilePlans) (i : Nat) : UnitInterface := Id.run do
+  let (laid, _) := f.laidOut
+  let captured := fun (j : Nat) => match f.plans[j]? with
+    | some (.ok (.graph _ _ r)) =>
+      let names := f.fr.captureNames j
+      if names.length > r.inputs.length then none
+      else some (names.zip (r.inputs.drop (r.inputs.length - names.length)))
+    | _ => none
+  let readers := (List.range f.fr.units.length).filterMap captured
+  let ifaceOf := fun (n : String) =>
+    (readers.flatMap fun cs => cs.filter (·.1 == n)).map (·.2) |>.eraseDups
+  let mut out : List (String × MemberInterface) := []
+  let mut seenFn : Std.HashSet String := {}
+  let unitWire := f.fr.unitId i
+  for j in f.fr.group i do
+    match f.fr.units[j]? with
+    | some (fn, tps, none) =>
+      if seenFn.contains fn.name then continue
+      seenFn := seenFn.insert fn.name
+      let published :=
+        match f.fr.d.functions.find? (fun c => c.name == fn.name && c.namePos == fn.namePos) with
+        | some c =>
+          let eff := publishedEffect fn c
+          let ifaceOpt := match ifaceOf fn.name, f.slots.lookup fn.name with
+            | [A], _ => some A
+            | [], some A => some A
+            | _, _ => none
+          match tps.isEmpty && laid.contains fn.name, ifaceOpt with
+          | true, some I =>
+            let (rows, ifs, pos) := encodeRowTableWithMap f.F.store [(fn.name, I)]
+            match decodeRowTable rows ifs with
+            | .ok t =>
+              let ok := (checkModuleTable f.F.store t pos && checkModuleEntry t pos fn.name I) ||
+                moduleRowsAgree f.F.store t fn.name I
+              if ok then
+                ({ name := fn.name, certified := true, effect := eff, ensures := fn.ensures,
+                   guard := fn.guard.map guardPromise, rowTable := t, unit := unitWire } : FunctionInterface)
+              else FunctionInterface.ordinary fn.name unitWire
+            | .error _ => FunctionInterface.ordinary fn.name unitWire
+          | _, _ => FunctionInterface.ordinary fn.name unitWire
+        | none => FunctionInterface.ordinary fn.name unitWire
+      out := out ++ [(fn.name, .function published)]
+    | some (_, _, some _) =>
+      for (name, _, slot) in f.fr.moduleConstants do
+        if let some env := bindingEnvironment f.fr [name] then
+          let kindOpt : Option BindingKind := match slot with
+            | .ok (.written _) => some .written
+            | .ok (.claimed (.ok _) _) => some .claimed
+            | .ok (.cell (.ok _)) => some .cell
+            | _ => none
+          if let some kind := kindOpt then
+            let ownedCell := f.fr.moduleOwned.contains name
+            out := out ++ [(name, .binding { name, kind, ownedCell, bindingEnv := env })]
+    | none => pure ()
+  return { members := out.mergeSort (fun a b => a.1 ≤ b.1) }
+
+/-- Encode and verify caller-side `RowTable`s for every `Stated` callee captured
+by any member of `f.fr.group i`. Fails if any captured type cannot be verified
+against its encoded `RowTable`. -/
+private def buildAssumedTables (f : FilePlans) (i : Nat) (statedNames : List String) :
+    Except String (List (String × RowTable)) := do
+  if statedNames.isEmpty then return []
+  let caps := (f.fr.group i).flatMap f.captures
+  let mut out : List (String × RowTable) := []
+  for localName in statedNames do
+    let matching := (caps.filter (·.1 == localName)).map (·.2) |>.eraseDups
+    match matching with
+    | [] => continue
+    | A :: rest =>
+      let (rows, ifs, pos) := encodeRowTableWithMap f.F.store [(localName, A)]
+      let t ← decodeRowTable rows ifs
+      let ok0 := (checkModuleTable f.F.store t pos && checkModuleEntry t pos localName A) ||
+        moduleRowsAgree f.F.store t localName A
+      let okRest := rest.all fun A' => moduleRowsAgree f.F.store t localName A'
+      unless ok0 && okRest do
+        throw s!"assumed callee '{localName}': caller interface rows refused by the store-map check"
+      out := out ++ [(localName, t)]
+  return out
+
+/-- Pure per-SCC unit check carrying an acceptance proof token (`UnitPremise u`). -/
+private def computeUnit (u : UnitInput) : UnitOutput × UnitAcceptance u :=
+  let leader := u.members.headD .initialization
+  let fallback := ordinaryFallbackInterface u.members
+  let run : Except String (UnitOutput × UnitAcceptance u) := do
+    unless u.mode == 8 do throw "unit mode must be 8"
+    let (claims, raw) ← unitFront u
+    let hasInit := u.members.contains .initialization
+    let owned := (u.ownedCells ++ (u.bindings.filter (·.2.ownedCell)).map (·.1)).eraseDups
+    let initOrd := if hasInit then u.initOrder <|> raw.initOrder else u.initOrder
+    let fr := { raw with moduleOwned := owned, initOrder := initOrd }
+    let refs := (UnitNames.ofFront fr).references
+    let some ⟨leaderRef, _⟩ := u.members.head?.attach | throw "empty unit member list"
+    let some ⟨idx, _⟩ := (refs.finIdxOf? leaderRef).attach | throw "missing unit leader"
+    let i := idx.val
+    let indices := Std.HashMap.ofList refs.toList.zipIdx
+    let indexOf := fun (id : UnitRef) => match indices.get? id with
+      | some j => Except.ok j
+      | none => .error s!"missing unit member {repr id}"
+    let membersIdx ← u.members.mapM indexOf
+    unless (fr.group i).mergeSort (· ≤ ·) == membersIdx.mergeSort (· ≤ ·) do
+      throw "unit input changes group membership"
+    let groups := membersIdx.foldl (fun gs j => gs.setIfInBounds j membersIdx) fr.groupTable
+    let fr := { fr with groupTable := groups }
+    let (imports, est, tables, sameFileChecks, known, statedNames) := unitImports u fr membersIdx
+    let order := (PassProposals.calleesFirst fr membersIdx).filter (!fr.isInitialization ·)
+    let front : PlanningFront u.force := {
+      claims, raw := fr, qualified := imports.qualified,
+      proposalInputs := some ⟨order, [], known, false⟩
+    }
+    let names := some [memberName (fr.unitId i)]
+    let ⟨(f₀, updated), hp⟩ ← success (unitPlan u imports est tables sameFileChecks names front known)
+    let f := PassUnit.preparedMode8 u.force {} true f₀
+    let contracts := f.contractReads (f.fr.group i)
+    if hsel : i ∈ f.fr.selected names then
+      let printed := (f.passGroupMode8 true u.force (f.givenAt {}) u.fuel (f.fr.group i)
+        (counting := u.counting) (located := true) (print := encodeUnitFailure)).2.1
+      match hprint : printed with
+      | .ok deps =>
+        let assumed ← buildAssumedTables f i statedNames
+        let iface := publishUnitInterface f i
+        have hacc : (f.passGroupMode8 true u.force (f.givenAt {}) u.fuel (f.fr.group i)
+            (counting := u.counting) (located := true)).2.1 = .ok deps := by
+          have same := f.passGroupMode8_print u.force (f.givenAt {}) u.fuel (f.fr.group i)
+            none u.counting encodeUnitFailure
+          change printed.toOption = _ at same
+          rw [hprint] at same
+          cases hreal : (f.passGroupMode8 true u.force (f.givenAt {}) u.fuel (f.fr.group i)
+              (counting := u.counting) (located := true)).2.1 with
+          | error _ => simp [hreal, Except.toOption] at same
+          | ok ds =>
+            simp only [hreal, Except.toOption, Option.some.injEq] at same
+            rw [same]
+        let permit : UnitAcceptance u := ⟨true, fun _ =>
+          ⟨imports, est, tables, sameFileChecks, names, front, updated, known, f₀, i, deps, hp, hsel, hacc⟩⟩
+        return (⟨.accepted leader u.members deps contracts, iface, assumed⟩, permit)
+      | .error rawFail =>
+        let failure : StoredFailure := match Json.parse rawFail >>= fromJson? with
+          | .ok sf => sf
+          | .error _ => .text rawFail
+        let elaboration := f.elaborationRefusal (some [memberName (f.fr.unitId i)])
+        return (⟨.refused leader u.members failure elaboration contracts, fallback, []⟩, noUnitAcceptance u)
+    else
+      throw "unit leader is not selected"
+  match run with
+  | .ok res => res
+  | .error reason =>
+    (⟨.refused leader u.members (.planning reason) (some reason) [], fallback, []⟩, noUnitAcceptance u)
+
+/-- Check one SCC unit, returning its `UnitOutput`. -/
+def checkUnit (u : UnitInput) : UnitOutput :=
+  (computeUnit u).1
+
+/-- Publish a unit's serialized output bytes, certifying that any accepted
+output carries `UnitPremise u`. -/
+def unitResult (u : UnitInput) : Except String (UnitOutput × String) :=
+  let (out, permit) := computeUnit u
+  let bytes := (encodeUnitOutput out).compress
+  if permit.val || !unitOutputAccepted bytes then .ok (out, bytes)
+  else .error "refused unit encoded an accepted verdict"
+
+/-- Equal canonical wire strings yield equal `unitResult` outputs (proved). -/
+theorem unitResult_of_wire {u v : UnitInput} (h : u.wire = v.wire) :
+    unitResult u = unitResult v := by
+  rw [UnitInput.wire_injective h]
+
+/-- An accepted replayed unit output whose canonical input wire matches `u`
+establishes `UnitPremise u` (proved). -/
+theorem replayedUnitAccepted_premise {u v : UnitInput} (h : u.wire = v.wire)
+    {out : UnitOutput} {bytes : String} (hpub : unitResult v = .ok (out, bytes))
+    (hacc : unitOutputAccepted bytes = true) : UnitPremise u := by
+  obtain rfl := UnitInput.wire_injective h
+  unfold unitResult at hpub
+  dsimp only at hpub
+  split at hpub
+  · rename_i hguard
+    cases hpub
+    have hp : (computeUnit u).2.val = true := by
+      simp [hacc] at hguard
+      exact hguard
+    exact (computeUnit u).2.property hp
+  · cases hpub
+
+/-! ## Module inspection and per-SCC unit projection (for Stage 2 `UnitScheduler`) -/
+
+private partial def hasCallableType : Json → Bool
+  | .arr xs => xs.any hasCallableType
+  | .obj kvs =>
+    let j := Json.obj kvs
+    j.getObjValD "a" == .str "function" || j.getObjValD "k" == .str "scheme" ||
+      kvs.toList.any fun (_, v) => hasCallableType v
+  | _ => false
+
+/-- Extract a module's declaration graph metadata so the TS `UnitScheduler`
+computes Tarjan SCCs and classifies `stated` vs `inferred` edges without
+duplicating Lean AST/effect decoding. -/
+def inspectModule (rawAst : Json) (location : String) : Except String Json := do
+  Fragment.symbolNumbersApart [rawAst]
+  let ast ← Fragment.canonicalSymbols rawAst
+  let bare := ast.setObjVal! "modules" (.arr #[]) |>.setObjVal! "declarations" (Json.mkObj [
+    ("roots", .arr #[]), ("definitions", .arr #[]), ("values", .arr #[]),
+    ("symbols", .arr #[]), ("applications", .arr #[])
+  ])
+  let all ← Fragment.decodeAstWithParams bare
+  let init ← Fragment.decodeInit ast
+  let omitted ← Fragment.decodeOmittedMentions ast
+  let ownedCells := SourceElaboration.ownedModuleCells init (all.map (·.1.body)) omitted
+  let code := init ++ all.flatMap (·.1.body)
+  let fnNames := (all.map (·.1.name)).eraseDups
+  let stableFunctions := fnNames.filter fun n => !code.any (SourceElaboration.assignsStmt n)
+  let classes := SourceElaboration.sourceClasses init
+  let genericClasses := SourceClaimJson.genericClassNames (ast.getObjValD "init")
+  let initBindings : List Json := init.flatMap fun
+    | .constants _ bs => (bs.filter fun b => !genericClasses.contains b.name).map fun b =>
+      Json.mkObj [("name", toJson b.name), ("written", toJson b.annot.isSome), ("ownedCell", toJson false)]
+    | .mutables _ bs => (bs.filter (·.early)).map fun b =>
+      Json.mkObj [("name", toJson b.name), ("written", toJson false), ("ownedCell", toJson (ownedCells.contains b.name))]
+    | _ => []
+  let initBoundNames := init.flatMap Fragment.Stmt.bound
+  let valueImports : Std.HashMap String Json := Id.run do
+    let mut m : Std.HashMap String Json := {}
+    let vals := ((ast.getObjValD "declarations").getObjValAs? (Array Json) "values").toOption.getD #[]
+    for v in vals do
+      if let .ok localName := (v.getObjValD "binding").getObjValAs? String "local" then
+        if let .ok decl := v.getObjVal? "declaration" then
+          if let (.ok mod, .ok name, .ok span) :=
+              (decl.getObjValAs? String "module", decl.getObjValAs? String "name",
+               (fromJson? (decl.getObjValD "span") : Except String Span)) then
+            m := m.insert localName (Json.mkObj [
+              ("local", toJson localName), ("module", toJson mod),
+              ("name", toJson name), ("span", toJson span)
+            ])
+    return m
+  let mut fnCounts : Std.HashMap String Nat := {}
+  let mut units : List Json := []
+  for (fn, tps) in all do
+    let idx := fnCounts.getD fn.name 0
+    fnCounts := fnCounts.insert fn.name (idx + 1)
+    let ref : UnitRef := .declaration fn.name idx
+    let unitId := s!"{fn.name}@{fn.namePos.1}"
+    let free := (SourceElaboration.moduleReadNames fn.body).eraseDups
+    let localDeps := free.filter fun n => fnNames.contains n
+    let initReads := free.filter fun n => initBoundNames.contains n
+    let impReads := free.filterMap valueImports.get?
+    let hasStated := fn.stated.isSome || fn.guard.isSome || !fn.ensures.isEmpty
+    let statedJson : Json := if !hasStated then Json.null else
+      let eff : QualifiedEffect := match fn.stated with
+        | some s => (s, .top)
+        | none => QualifiedEffect.ofClosed .top false .top
+      let parallelEligible := tps.isEmpty && !fn.async && !hasCallableType fn.ret
+      Json.mkObj [
+        ("effect", encodeQualifiedEffect eff),
+        ("ensures", toJson fn.ensures),
+        ("guard", toJson (fn.guard.map guardPromise)),
+        ("parallelEligible", toJson parallelEligible)
+      ]
+    units := units ++ [Json.mkObj [
+      ("ref", toJson ref),
+      ("unitId", toJson unitId),
+      ("name", toJson fn.name),
+      ("localDeps", toJson localDeps),
+      ("initBindingsRead", toJson initReads),
+      ("imports", Json.arr impReads.toArray),
+      ("stated", statedJson),
+      ("async", toJson fn.async),
+      ("generic", toJson (!tps.isEmpty))
+    ]]
+  if !init.isEmpty then
+    let free := (SourceElaboration.moduleReadNames init).eraseDups
+    let localDeps := free.filter fun n => fnNames.contains n
+    let impReads := free.filterMap valueImports.get?
+    units := units ++ [Json.mkObj [
+      ("ref", toJson UnitRef.initialization),
+      ("unitId", toJson "init"),
+      ("name", toJson ":init"),
+      ("localDeps", toJson localDeps),
+      ("initBindingsRead", Json.arr #[]),
+      ("imports", Json.arr impReads.toArray),
+      ("stated", Json.null),
+      ("async", toJson false),
+      ("generic", toJson false)
+    ]]
+  return Json.mkObj [
+    ("location", toJson location),
+    ("units", Json.arr units.toArray),
+    ("initBindings", Json.arr initBindings.toArray),
+    ("ownedCells", toJson ownedCells),
+    ("stableFunctions", toJson stableFunctions),
+    ("classes", toJson classes)
+  ]
+
+/-- Build a canonical, self-relative `UnitInput` (and its `wire` key) for one
+SCC of a parsed module AST, reusing `DeclarationIndex.slice`,
+`DeclarationSites.of`, `sliceProgram`, `ownedIn`, and `normalizeUnitAst`. -/
+def projectUnit (req : Json) : Except String Json := do
+  fieldsExactly req [
+    "ast", "location", "members", "callees", "bindings",
+    "unbound", "fuel", "budget", "force", "counting", "familySelection"
+  ]
+  let rawAst ← jField req "ast"
+  let _ ← req.getObjValAs? String "location"
+  let members : List UnitRef ← fromJson? (← jField req "members")
+  let rawCallees : List (String × Json) ← fromJson? (← jField req "callees")
+  let callees ← rawCallees.mapM fun (n, cj) => return (n, ← decodeCalleeAssumption cj)
+  let rawBindings : List (String × Json) ← fromJson? (← jField req "bindings")
+  let bindings ← rawBindings.mapM fun (n, bj) => return (n, ← decodeBindingInterface bj)
+  let unbound : List (String × List (String × String)) ← fromJson? (← jField req "unbound")
+  let fuel ← req.getObjValAs? Nat "fuel"
+  let budget ← decodeBudget (← jField req "budget")
+  let force : List String ← fromJson? (← jField req "force")
+  let counting ← req.getObjValAs? Bool "counting"
+  let familySelection ← req.getObjValAs? String "familySelection"
+  Fragment.symbolNumbersApart [rawAst]
+  let ast ← Fragment.canonicalSymbols rawAst
+  let declIndex ← DeclarationIndex.of (ast.getObjValD "declarations")
+  let declSites := DeclarationSites.of ast "self.ts"
+  let bare := ast.setObjVal! "modules" (.arr #[]) |>.setObjVal! "declarations" (Json.mkObj [
+    ("roots", .arr #[]), ("definitions", .arr #[]), ("values", .arr #[]),
+    ("symbols", .arr #[]), ("applications", .arr #[])
+  ])
+  let all ← Fragment.decodeAstWithParams bare
+  let initStmts ← Fragment.decodeInit ast
+  let omitted ← Fragment.decodeOmittedMentions ast
+  let moduleOwned := SourceElaboration.ownedModuleCells initStmts (all.map (·.1.body)) omitted
+  -- Assign each function its UnitRef in document order.
+  let mut fnCounts : Std.HashMap String Nat := {}
+  let mut fnRefs : List (Nat × UnitRef × Fragment.Fn) := []
+  for ((fn, _), idx) in all.zipIdx do
+    let k := fnCounts.getD fn.name 0
+    fnCounts := fnCounts.insert fn.name (k + 1)
+    fnRefs := fnRefs ++ [(idx, .declaration fn.name k, fn)]
+  let bodyEntries := fnRefs.filter fun (_, ref, _) => members.contains ref
+  let bodyIndices := bodyEntries.map (·.1)
+  let hasInit := members.contains .initialization
+  let bodyReads := (bodyEntries.flatMap fun (_, _, fn) => SourceElaboration.moduleReadNames fn.body) ++
+    (if hasInit then SourceElaboration.moduleReadNames initStmts else [])
+  let calleeNames := callees.map Prod.fst
+  let sigEntries := fnRefs.filter fun (idx, _, fn) =>
+    !bodyIndices.contains idx && (bodyReads.contains fn.name || calleeNames.contains fn.name)
+  let sigIndices := sigEntries.map (·.1)
+  let initArr : Array Json := (← jArr ast "init").toArray
+  let sliced ← if hasInit then
+      sliceProgram ast bodyIndices sigIndices (List.range initArr.size)
+    else
+      let base ← sliceProgram ast bodyIndices sigIndices []
+      if bindings.isEmpty then pure base
+      else do
+        let slotNames := bindings.map Prod.fst
+        let mut stubInit : Array Json := #[]
+        for statement in initArr do
+          let bs := (statement.getObjValAs? (Array Json) "bindings").toOption.getD #[]
+          for binding in bs do
+            let name := (binding.getObjValAs? String "name").toOption.getD ""
+            if slotNames.contains name then
+              let pos := binding.getObjValD "namePos"
+              let value := Json.mkObj [("k", "lit"), ("pos", pos), ("lit", Json.mkObj [("a", "undefined")])]
+              let binder := binding.setObjVal! "init" value
+              stubInit := stubInit.push (statement.setObjVal! "pos" pos |>.setObjVal! "bindings" (.arr #[binder]))
+        pure (base.setObjVal! "init" (.arr stubInit))
+  let physicalOrigins : List Json := bindings.flatMap fun (_, bi) =>
+    bi.bindingEnv.origins.toList.filterMap (·.map fun id => declSites.physicalIds.getD id id)
+  let code := Json.arr #[sliced.getObjValD "functions", sliced.getObjValD "init", toJson physicalOrigins]
+  let names := (bodyReads ++ bodyEntries.map (·.2.2.name) ++ sigEntries.map (·.2.2.name) ++
+    calleeNames ++ bindings.map Prod.fst).eraseDups
+  let readBuiltins := callees.any fun (_, a) => match a with
+    | .certified _ _ _ tbl _ => tbl.builtins.isSome
+    | _ => false
+  let (declarations, missing) := declIndex.slice code names readBuiltins
+  let sliced := sliced.setObjVal! "declarations" declarations
+  let owned := ownedIn moduleOwned names code
+  let (normAst, _, normForce, normMissing) :=
+    normalizeUnitAst sliced declSites force (!bindings.isEmpty && !hasInit) missing "self.ts"
+  let unitInput : UnitInput := {
+    members, ast := normAst, initOrder := none, ownedCells := owned,
+    callees, bindings, unbound, missing := normMissing,
+    mode := 8, fuel, budget, force := normForce, counting, familySelection
+  }
+  return Json.mkObj [
+    ("input", encodeUnitInput unitInput),
+    ("wire", toJson unitInput.wire)
+  ]
+
+/-! ## CLI entry points: `--check-unit 8` and `--unit-worker 8` -/
+
+/-- One-shot CLI command `--check-unit 8 <unit-input.json>`: reads a `UnitInput`
+JSON document, runs `unitResult`, prints the `UnitOutput` JSON line to stdout,
+and exits 0 on an accepted verdict or 1 on a refusal. -/
+def checkUnitFile (path : String) (budgetOverride : Option PositiveCertificates.SearchBudget := none)
+    (forceOverride : List String := []) : IO UInt32 := do
+  let raw ← RequestCli.readJson path
+  match raw >>= decodeUnitInput with
+  | .error e => RequestCli.refuse e
+  | .ok u =>
+    let u := match budgetOverride with | some b => { u with budget := b } | none => u
+    let u := if forceOverride.isEmpty then u else { u with force := forceOverride }
+    match unitResult u with
+    | .error e => RequestCli.refuse e
+    | .ok (out, bytes) =>
+      RequestCli.printFlushed bytes
+      match out.verdict with
+      | .accepted .. => return 0
+      | .refused .. => return 1
+
+/-- Handle one JSON-line request of `--unit-worker 8`:
+- `{"op": "check-unit", "input": <UnitInput>}`
+- `{"op": "match-rows", "callee": <RowTable>, "calleeName": <String>, "caller": <RowTable>, "callerName": <String>}`
+- `{"op": "inspect-module", "ast": <Fragment>, "location": <String>}`
+- `{"op": "project-unit", ...}` -/
+def handleWorkerRequest (line : String) : Except String String := do
+  let j ← Json.parse line
+  match ← j.getObjValAs? String "op" with
+  | "check-unit" =>
+    fieldsExactly j ["op", "input"]
+    let u ← decodeUnitInput (← jField j "input")
+    let (_, bytes) ← unitResult u
+    return bytes
+  | "match-rows" =>
+    fieldsExactly j ["op", "callee", "calleeName", "caller", "callerName"]
+    let callee ← decodeFullRowTable (← jField j "callee")
+    let calleeName ← j.getObjValAs? String "calleeName"
+    let caller ← decodeFullRowTable (← jField j "caller")
+    let callerName ← j.getObjValAs? String "callerName"
+    let ok := rowTablesAgree callee calleeName caller callerName
+    return (Json.mkObj [("ok", toJson ok)]).compress
+  | "inspect-module" =>
+    fieldsExactly j ["op", "ast", "location"]
+    let ast ← jField j "ast"
+    let loc ← j.getObjValAs? String "location"
+    let res ← inspectModule ast loc
+    return res.compress
+  | "project-unit" =>
+    fieldsExactly j [
+      "op", "ast", "location", "members", "callees", "bindings",
+      "unbound", "fuel", "budget", "force", "counting", "familySelection"
+    ]
+    let payload := match j with
+      | .obj kvs => Json.mkObj (kvs.toList.filter (·.1 != "op"))
+      | other => other
+    let res ← projectUnit payload
+    return res.compress
+  | other => throw s!"unknown unit-worker op '{other}'"
+
+/-- Persistent stdin/stdout JSON-line worker (`--unit-worker 8`). Each input
+line yields one flushed JSON line on stdout (`{"error": ...}` on malformed
+requests) until stdin closes. -/
+def unitWorker : IO UInt32 := do
+  let stdin ← IO.getStdin
+  repeat
+    let line ← stdin.getLine
+    if line.isEmpty then break
+    let trimmed := line.trimAscii.toString
+    if trimmed.isEmpty then continue
+    let reply ← IO.lazyPure fun _ =>
+      match handleWorkerRequest trimmed with
+      | .ok out => out
+      | .error msg => (Json.mkObj [("error", toJson msg)]).compress
+    RequestCli.printFlushed reply
+  return 0
+
+end Verification.UnitCheck

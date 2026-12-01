@@ -351,8 +351,9 @@ store frozen by that plan. This also applies when the front is a slice. -/
 theorem groupImportsPlan_overStore {imports : GroupImports} {ast : Json} {fileKey : String}
     {budget : PositiveCertificates.SearchBudget} {names : Option (List String)} {standIns : StandIns}
     {force : List String} {est : Established} {tables : List (String × RowTable)}
-    {front updated : Option (PlanningFront force)} {known : List (String × Option StandIn)} {f : FilePlans}
-    (hp : imports.plan ast fileKey budget names standIns force est tables front known = .ok (f, updated)) :
+    {front updated : Option (PlanningFront force)} {known : List (String × Option StandIn)}
+    {interfaceSlots : Bool} {f : FilePlans}
+    (hp : imports.plan ast fileKey budget names standIns force est tables front known interfaceSlots = .ok (f, updated)) :
     OverStore f := by
   unfold GroupImports.plan at hp
   obtain ⟨⟨_, _⟩, hplan, hp⟩ := except_bind_ok hp

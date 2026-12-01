@@ -967,6 +967,28 @@ def FilePlans.refuseRows (f : FilePlans) (reads : List FragmentRead) (establishe
     | some (n, _) => .error s!"signature rows differ: the import '{n}', its module's interface rows refused by the store-map check"
     | none => .ok plan }
 
+/-- Check every capture of a certified callee against its self-contained
+`RowTable` via `importerRowsMap`, refusing any unit whose capture disagrees.
+Applies uniformly to same-file and cross-file certified callees. -/
+def FilePlans.refuseCalleeRows (f : FilePlans) (checks : List (String × String × RowTable)) : FilePlans :=
+  if checks.isEmpty then f else
+  let checked : Std.HashMap (String × List (EquationStore.CheckedLabel f.F.equations f.F.primitive)) Bool := Id.run do
+    let mut results : Std.HashMap (String × List (EquationStore.CheckedLabel f.F.equations f.F.primitive)) Bool := {}
+    for (p, j) in f.plans.zipIdx do
+      if p.isOk then
+        for (n, A) in f.captures j do
+          if let some (_, remoteName, t) := checks.find? (·.1 == n) then
+            let key := (n, A)
+            if !results.contains key then
+              let ok := (SinglePass.work "rows: callee check" (f.fr.nameItem n) fun _ =>
+                importerRowsMap f.F.store t remoteName A).isSome
+              results := results.insert key ok
+    return results
+  { f with plans := f.plans.zipIdx.map fun (p, j) => p.bind fun plan =>
+    match (f.captures j).find? fun (n, A) => checks.any (·.1 == n) && !(checked.getD (n, A) false) with
+    | some (n, _) => .error s!"signature rows differ: the callee '{n}', its interface rows refused by the store-map check"
+    | none => .ok plan }
+
 /-- The groups of a module's prepared plans its step checks: every group the
 selected functions whose claims propose more than the ordinary effect reach,
 by leader. -/
@@ -1503,9 +1525,10 @@ def groupImports (imports : Except String PlanImports) (ast : Json) (names : Opt
 def GroupImports.plan (imports : GroupImports) (ast : Json) (fileKey : String) (budget : PositiveCertificates.SearchBudget)
     (names : Option (List String)) (standIns : StandIns) (force : List String) (established : Established)
     (tables : List (String × RowTable)) (front : Option (PlanningFront force))
-    (known : List (String × Option StandIn)) : Except String (FilePlans × Option (PlanningFront force)) := do
+    (known : List (String × Option StandIn)) (interfaceSlots : Bool := false) :
+    Except String (FilePlans × Option (PlanningFront force)) := do
   let (f, updated) ← fragmentPlansAndFront ast fileKey budget names standIns force imports.qualified imports.depends
-    (front := front) (known := known)
+    (front := front) (interfaceSlots := interfaceSlots) (known := known)
   return ((f.refuseRows imports.reads established tables).refuseUnbound imports.unbound, updated)
 
 /-- The importer planned with the scope and unbound reads of this fragment. -/

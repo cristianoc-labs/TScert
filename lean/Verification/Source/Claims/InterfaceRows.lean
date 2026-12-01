@@ -111,9 +111,17 @@ def RowTable.restrict (t : RowTable) (names : List String) : RowTable := Id.run 
   let builtins := t.builtins.map fun b => {b with proto := b.proto.map index, unknown := b.unknown.map index}
   return ⟨rows, builtins, interfaces.map fun (n,A) => (n,A.map index)⟩
 
+/-- An empty row table (used for ordinary/uncertified interfaces). -/
+def RowTable.empty : RowTable := ⟨#[], none, []⟩
+
 /-- A table's rows on the wire. -/
 def RowTable.rowsWire (t : RowTable) : Json :=
   Json.mkObj [("types", toJson t.rows.toList), ("builtins", builtinsWire t.builtins)]
+
+/-- A complete self-contained row table on the wire, including its interface roots. -/
+def RowTable.toWire (t : RowTable) : Json :=
+  Json.mkObj [("types", toJson t.rows.toList), ("builtins", builtinsWire t.builtins),
+    ("interfaces", toJson t.interfaces)]
 
 /-- Decode a module's interface rows, requiring their shape field by field
 and every position in the table, with its functions' interface types. -/
@@ -137,6 +145,12 @@ def decodeRowTable (j : Json) (interfaces : List (String × List Nat)) : Except 
       pure (some { proto, unknown, keys })
   unless interfaces.all (fun (_, A) => inTable A) do throw "an interface type outside its table"
   return ⟨rows.toArray, builtins, interfaces⟩
+
+/-- Decode a self-contained row table (`RowTable.toWire`). -/
+def decodeFullRowTable (j : Json) : Except String RowTable := do
+  fieldsExactly j ["types", "builtins", "interfaces"]
+  let interfaces : List (String × List Nat) ← fromJson? (← jField j "interfaces")
+  decodeRowTable (Json.mkObj [("types", ← jField j "types"), ("builtins", ← jField j "builtins")]) interfaces
 
 /-- The fuel of a store-map check from roots over a table of `n` rows. -/
 def matchFuel (n : Nat) : Nat := 8 * n + 64
@@ -201,6 +215,21 @@ def importerRowsAgree {σ ι : Type} [Labels ι] [StoreView σ ι] (T : σ) (t :
       (matchFuel t.rows.size) I A).isSome ||
       (StoreMaps.matchStores (StoreView.graph T) t.graph id (matchFuel t.rows.size) A I).isSome
   | none => false
+
+/-- **Link-time agreement between two row tables**: the callee's published row
+table `tCallee` at `calleeName` and the caller's assumed row table `tCaller` at
+`callerName` present semantically equal interface types — either identical
+rows, built-ins and root positions, or related by a checked store map in either
+direction. Used to link parallel `Stated` edges between SCC units. -/
+def rowTablesAgree (tCallee : RowTable) (calleeName : String) (tCaller : RowTable) (callerName : String) : Bool :=
+  match tCallee.interfaces.lookup calleeName, tCaller.interfaces.lookup callerName with
+  | some I₁, some I₂ =>
+    let canon := fun (S : List Nat) => (S.mergeSort (· ≤ ·)).eraseDups
+    let fuel := matchFuel (max tCallee.rows.size tCaller.rows.size)
+    decide (tCallee.rows = tCaller.rows ∧ tCallee.builtins = tCaller.builtins ∧ I₁ = I₂) ||
+      (StoreMaps.matchStores tCallee.graph tCaller.graph canon fuel I₁ I₂).isSome ||
+      (StoreMaps.matchStores tCaller.graph tCallee.graph canon fuel I₂ I₁).isSome
+  | _, _ => false
 
 /-- The module values unit `j`'s request captures, in its frame's order
 after its parameters: the values its elaboration reaches

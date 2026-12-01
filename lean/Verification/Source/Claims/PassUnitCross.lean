@@ -219,4 +219,91 @@ theorem crossModule_safe
   exact passPlans_safe hover hsafe layout
     (outsideContracts_of_kinds (established_met hest) hdecl hstand hhost hcell)
 
+/-! ## Uniform SCC-DAG composition (`UnitScc`, `sccDag_safe`) -/
+
+/-- A strongly connected component of declarations across modules: its owning
+module location and its member declaration references. -/
+structure UnitScc where
+  location : String
+  members : List UnitRef
+  deriving BEq, Repr, Inhabited
+
+/-- **An SCC's established slots backed by row-table checks**: each slot of kind
+`established e` holds the callee SCC's function value, agrees on its signature
+via `EdgeRowCheck` (either a `Certified` callee's `RowTable` checked inside the
+caller or a link-time `rowTablesAgree` check on a parallel `Stated` edge), and
+has `W₀` above the callee's base world. -/
+def SccSlots {f : FilePlans} {selection : Option (List String)} {S : List String}
+    (m : ModuleLayout f selection S) (kinds : String → Nat → OutsideKind)
+    (Chosen : (e : Entry) → EntryRealized e → Prop) {N : Nat} (W₀ : WorldT N) : Prop :=
+  ∀ u ∈ m.D, ∀ (k : Nat) v A e, (m.code u).slots[k]? = some (Slot.outside v) → (m.code u).captures[k]? = some A →
+    kinds u k = .established e → ∀ src : EntryRealized e, Chosen e src →
+      HoldsModuleValue src v ∧ EdgeRowCheck src f A ∧ Above src.base W₀
+
+/-- Row-table-checked SCC slots satisfy `ChosenSlots` (proved). -/
+theorem chosenSlots_of_sccSlots {f : FilePlans} {selection : Option (List String)} {S : List String}
+    {m : ModuleLayout f selection S} {kinds : String → Nat → OutsideKind}
+    {Chosen : (e : Entry) → EntryRealized e → Prop} {N : Nat} {W₀ : WorldT N}
+    (h : SccSlots m kinds Chosen W₀) : ChosenSlots m kinds Chosen W₀ := by
+  intro u hu k v A e hs hA hk src hsrc
+  obtain ⟨hv, hrow, hbase⟩ := h u hu k v A e hs hA hk src hsrc
+  exact ⟨hv, hrow.signatureAgrees, hbase⟩
+
+/-- **The per-SCC DAG theorem** (proved, instantiating `crossModule_safe` at
+`M := UnitScc`): over any topological order `order : List UnitScc` of the
+compositional dependency DAG (`ReadsEarlier`), with every inter-SCC edge
+discharged by `SccSlots` (handling both `Certified` edges checked inside the
+caller and parallel `Stated` edges linked by `rowTablesAgree`), every laid-out
+function meets its interface at every budget and its captures meet their types
+in every world above `W₀`. -/
+theorem sccDag_safe
+    (hrun : ∀ (ι : Type) [Labels ι], RunSound ι) (hkeep : ∀ (ι : Type) [Labels ι], RunKeepsSummaries ι)
+    {budget : PositiveCertificates.SearchBudget}
+    {force : List String} {fuel : Nat}
+    {given : Std.HashMap String Json} {Chosen : (e : Entry) → EntryRealized e → Prop}
+    (order : List UnitScc) (est reads : UnitScc → List Entry) (hord : ReadsEarlier order est reads)
+    (hstep : ∀ scc ∈ order, (∀ e ∈ reads scc, ∃ src : EntryRealized e, Chosen e src) → ∀ e ∈ est scc,
+      (∃ needs incoming, EstablishedStep budget force (mode8Prepare given) (mode8Check fuel force given) needs incoming e) ∧
+      StepLayouts budget force fuel given Chosen e)
+    {f : FilePlans} {selection : Option (List String)} {S : List String} (hover : OverStore f)
+    (hsafe : ∀ u ∈ S, ∃ i ∈ f.fr.selected selection, f.fr.unitId i = u ∧ PassUnitSafe f i)
+    (layout : ModuleLayout f selection S) (kinds : String → Nat → OutsideKind) {N : Nat} (W₀ : WorldT N)
+    (hread : ∀ u ∈ layout.D, ∀ k e, kinds u k = .established e → ∃ scc ∈ order, e ∈ est scc)
+    (hslots : SccSlots layout kinds Chosen W₀) (hdecl : KindMet layout kinds (· = .declared) W₀)
+    (hstand : KindMet layout kinds (· = .standIn) W₀) (hhost : KindMet layout kinds (· = .host) W₀)
+    (hcell : KindMet layout kinds (· = .moduleCell) W₀) :
+    (∀ u ∈ layout.D, ∀ n, ∀ m ≤ n, ∀ W : WorldT m, Above W₀ W →
+      meaning (graphOf f) (layout.iface u) m W (approx layout.code n u)) ∧
+    (∀ u ∈ layout.D, ∀ n (W : WorldT n), Above W₀ W → EnvOk (graphOf f) (layout.code u).captures
+      (envOf ((layout.code u).captured (approx layout.code n) n) .nul) n W) :=
+  crossModule_safe (M := UnitScc) hrun hkeep order est reads hord hstep hover hsafe layout kinds W₀
+    hread (chosenSlots_of_sccSlots hslots) hdecl hstand hhost hcell
+
+/-- **Direct per-SCC DAG composition** (proved): composes per-SCC unit
+realizations over any topological order `order : List UnitScc` directly via
+`linkModules` and `EdgeRowCheck.signatureAgrees`, without going through
+`EstablishedStep`. Ready for Stage 4 when legacy module steps are retired. -/
+theorem sccDag_units_safe
+    {Chosen : (e : Entry) → EntryRealized e → Prop}
+    (order : List UnitScc) (est reads : UnitScc → List Entry) (hord : ReadsEarlier order est reads)
+    (hunit : ∀ scc ∈ order, (∀ e ∈ reads scc, ∃ src : EntryRealized e, Chosen e src) →
+      ∀ e ∈ est scc, ∃ src : EntryRealized e, Chosen e src)
+    {f : FilePlans} {selection : Option (List String)} {S : List String} (hover : OverStore f)
+    (hsafe : ∀ u ∈ S, ∃ i ∈ f.fr.selected selection, f.fr.unitId i = u ∧ PassUnitSafe f i)
+    (layout : ModuleLayout f selection S) (kinds : String → Nat → OutsideKind) {N : Nat} (W₀ : WorldT N)
+    (hread : ∀ u ∈ layout.D, ∀ k e, kinds u k = .established e → ∃ scc ∈ order, e ∈ est scc)
+    (hslots : SccSlots layout kinds Chosen W₀) (hdecl : KindMet layout kinds (· = .declared) W₀)
+    (hstand : KindMet layout kinds (· = .standIn) W₀) (hhost : KindMet layout kinds (· = .host) W₀)
+    (hcell : KindMet layout kinds (· = .moduleCell) W₀) :
+    (∀ u ∈ layout.D, ∀ n, ∀ m ≤ n, ∀ W : WorldT m, Above W₀ W →
+      meaning (graphOf f) (layout.iface u) m W (approx layout.code n u)) ∧
+    (∀ u ∈ layout.D, ∀ n (W : WorldT n), Above W₀ W → EnvOk (graphOf f) (layout.code u).captures
+      (envOf ((layout.code u).captured (approx layout.code n) n) .nul) n W) := by
+  have hreal := linkModules order est reads (fun e => ∃ src : EntryRealized e, Chosen e src) hord hunit
+  have hest : EstablishedSlots layout kinds W₀ := establishedSlots_of_chosen (fun u hu k e hk => by
+    obtain ⟨scc, hscc, he⟩ := hread u hu k e hk
+    exact hreal scc hscc e he) (chosenSlots_of_sccSlots hslots)
+  exact passPlans_safe hover hsafe layout
+    (outsideContracts_of_kinds (established_met hest) hdecl hstand hhost hcell)
+
 end Verification.SourceClaimJson.PassUnit
