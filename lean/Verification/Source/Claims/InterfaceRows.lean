@@ -42,25 +42,60 @@ binders. -/
     | none => []
 
 /-- The region of a graph the roots reach, with the built-ins' types, in
-the order first reached. -/
-@[nospecialize] def rowRegion {ι : Type} [BEq ι] [Hashable ι] (G : NormalGraph ι) (roots : List ι) : Array ι := Id.run do
+the order first reached. Stops expanding at schemes with non-empty resolution
+(`StoreMapsCheck.schemeOkB` refuses them), schemes nested past `maxSchemeDepth`
+(preventing exponential `Tree` blowup on non-regular recursive schemes such as
+`Promise<T>.then`), and caps the region size at `maxRows`. -/
+@[nospecialize] def rowRegion {ι : Type} [BEq ι] [Hashable ι] (G : NormalGraph ι) (roots : List ι)
+    (maxRows : Nat := 16384) (maxSchemeDepth : Nat := 6) : Array ι := Id.run do
   let start := roots ++ match G.builtins with
     | some b => b.proto ++ b.unknown
     | none => []
   let mut seen : Std.HashSet ι := {}
   let mut out : Array ι := #[]
-  let mut stack := start.reverse
-  -- (each label is pushed once per row naming it: the rows' total size bounds the loop)
-  while true do
+  let mut stack : List (ι × Nat) := start.reverse.map (·, 0)
+  while out.size < maxRows do
     match stack with
     | [] => break
-    | i :: rest =>
+    | (i, depth) :: rest =>
       stack := rest
       if seen.contains i then continue
       seen := seen.insert i
       out := out.push i
-      stack := (rowNeighbours G i).reverse ++ stack
+      let (stop, nextDepth) := match G.schemes i with
+        | some s => (!s.resolution.isEmpty || depth >= maxSchemeDepth, depth + 1)
+        | none => (false, depth)
+      if !stop then
+        stack := ((rowNeighbours G i).reverse.map (·, nextDepth)) ++ stack
   return out
+
+/-- Bounded region traversal for single-unit row tables: aborts immediately
+with `none` on any uncertifiable scheme (`s.resolution ≠ []`), nested scheme
+past `maxSchemeDepth`, or region exceeding `maxRows`. -/
+@[nospecialize] def rowRegionBounded {ι : Type} [BEq ι] [Hashable ι] (G : NormalGraph ι)
+    (roots : List ι) (maxRows : Nat := 16384) (maxSchemeDepth : Nat := 6) : Option (Array ι) := Id.run do
+  let start := roots ++ match G.builtins with
+    | some b => b.proto ++ b.unknown
+    | none => []
+  let mut seen : Std.HashSet ι := {}
+  let mut out : Array ι := #[]
+  let mut stack : List (ι × Nat) := start.reverse.map (·, 0)
+  while true do
+    match stack with
+    | [] => return some out
+    | (i, depth) :: rest =>
+      stack := rest
+      if seen.contains i then continue
+      if out.size >= maxRows then return none
+      seen := seen.insert i
+      out := out.push i
+      let nextDepth ← match G.schemes i with
+        | some s =>
+          if !s.resolution.isEmpty || depth >= maxSchemeDepth then return none
+          else pure (depth + 1)
+        | none => pure depth
+      stack := ((rowNeighbours G i).reverse.map (·, nextDepth)) ++ stack
+  return none
 
 /-- The built-ins on the wire. -/
 def builtinsWire (b : Option (ArrayBuiltins Nat)) : Json :=
@@ -82,6 +117,18 @@ def encodeRowTableWithMap {σ ι : Type} [Labels ι] [StoreView σ ι] (T : σ) 
   let builtins := G.builtins.map fun b => ({ proto := b.proto.map at_, unknown := b.unknown.map at_, keys := b.keys } :
     ArrayBuiltins Nat)
   (Json.mkObj [("types", toJson rows), ("builtins", builtinsWire builtins)], ifaces.map fun (n, A) => (n, A.map at_), pos)
+
+def encodeBoundedRowTableWithMap {σ ι : Type} [Labels ι] [StoreView σ ι] (T : σ)
+    (ifaces : List (String × List ι)) : Option (Json × List (String × List Nat) × Std.HashMap ι Nat) := do
+  let G := StoreView.graph T
+  let region ← rowRegionBounded G (ifaces.flatMap (·.2))
+  let pos : Std.HashMap ι Nat := region.zipIdx.foldl (fun m (l, n) => m.insert l n) {}
+  let at_ := fun (l : ι) => pos.getD l 0
+  let rows := region.toList.map fun l => (StoreView.row T l).map at_ (·.map at_)
+  let builtins := G.builtins.map fun b => ({ proto := b.proto.map at_, unknown := b.unknown.map at_, keys := b.keys } :
+    ArrayBuiltins Nat)
+  return (Json.mkObj [("types", toJson rows), ("builtins", builtinsWire builtins)],
+    ifaces.map fun (n, A) => (n, A.map at_), pos)
 
 def encodeRowTable {σ ι : Type} [Labels ι] [StoreView σ ι] (T : σ) (ifaces : List (String × List ι)) :
     Json × List (String × List Nat) :=

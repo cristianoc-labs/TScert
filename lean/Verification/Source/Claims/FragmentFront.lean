@@ -1086,11 +1086,16 @@ naming only captures that are no function of the file, the module cells
 (`ModuleLayout.apart`), and the code's entry facts (renamed past the
 receiver, each fact of the request one of `mapIndices pastReceiver`), and
 the row conditions hold (`rowConditions`). -/
-def FilePlans.layoutOwn (f : FilePlans) (i : Nat) : LayoutOwn := Id.run do
+def FilePlans.layoutOwnIn (f : FilePlans) (scope : Option (List Nat)) (i : Nat) : LayoutOwn := Id.run do
   let G := StoreView.graph f.F.store
   let fr := f.fr
-  let own : List String := (fr.units.filterMap fun (fn, tps, c) =>
+  let allFns : List String := (fr.units.filterMap fun (fn, tps, c) =>
     if tps.isEmpty && c.isNone then some fn.name else none).eraseDups
+  let own : List String := match scope with
+    | none => allFns
+    | some idxs => (idxs.filterMap fun j => match fr.units[j]? with
+        | some (fn, tps, none) => if tps.isEmpty then some fn.name else none
+        | _ => none).eraseDups
   let captured := fun (j : Nat) => match f.plans[j]? with
     | some (.ok (.graph _ _ r)) =>
       let names := fr.captureNames j
@@ -1161,7 +1166,7 @@ def FilePlans.layoutOwn (f : FilePlans) (i : Nat) : LayoutOwn := Id.run do
     -- that is no function of the file (`ModuleLayout.apart`).
     let cellLevel := fun (l : Nat) => l < captures.length &&
       match caps[captures.length - 1 - l]? with
-      | some (n, _) => !own.contains n
+      | some (n, _) => !allFns.contains n
       | none => false
     let sepOk := fun (q : SourceRequest _ _) => q.entrySeparation.facts.isEmpty ||
       q.entrySeparation.depth == q.inputs.length &&
@@ -1190,13 +1195,16 @@ def FilePlans.layoutOwn (f : FilePlans) (i : Nat) : LayoutOwn := Id.run do
       return .outside "no member realizes a signature row (its frame, entry facts or effect)"
   return .ok callees
 
-/-- **The laid-out set** `D` (`ModuleLayout.D`): the greatest set of the
-file's functions meeting their own conditions (`layoutOwn`) whose every
-captured file function is in it, by unit; and each function outside it
-with why. It refuses nothing: the units' verdicts do not depend on it. -/
-def FilePlans.laidOut (f : FilePlans) : List String × List (String × String) :=
-  let own := (List.range f.fr.units.length).filterMap fun i => match f.fr.units[i]? with
-    | some (fn, _, none) => some (fn.name, f.layoutOwn i)
+def FilePlans.layoutOwn (f : FilePlans) (i : Nat) : LayoutOwn :=
+  f.layoutOwnIn none i
+
+/-- **The laid-out set** `D` (`ModuleLayout.D`) within `scope` (`none` = whole
+file, `some group` = one SCC where non-member same-file callees are outside
+slots discharged by `EdgeRowCheck`). -/
+def FilePlans.laidOutIn (f : FilePlans) (scope : Option (List Nat)) : List String × List (String × String) :=
+  let idxs := scope.getD (List.range f.fr.units.length)
+  let own := idxs.filterMap fun i => match f.fr.units[i]? with
+    | some (fn, _, none) => some (fn.name, f.layoutOwnIn scope i)
     | _ => none
   let start := own.filterMap fun (n, o) => match o with | .ok cs => some (n, cs) | .outside .. => none
   let rec shrink : Nat → List (String × List String) → List (String × List String)
@@ -1209,6 +1217,9 @@ def FilePlans.laidOut (f : FilePlans) : List String × List (String × String) :
     | .outside w => some (n, w)
     | .ok _ => if D.contains n then none else some (n, "a callee outside the laid-out set")
   (D.eraseDups, outside)
+
+def FilePlans.laidOut (f : FilePlans) : List String × List (String × String) :=
+  f.laidOutIn none
 
 /-- **One module's step of the interface computation**: the module planned
 over its document at its names, reading the entries `established` before it
