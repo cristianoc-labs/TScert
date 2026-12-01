@@ -199,6 +199,19 @@ component DAG. An own-file publication supplies the parser's canonical
 module document (`ownModule`), with the imported path's location and
 declaration identities.
 
+When slice replay is active (`TSCERT_SLICE_DRIVER=1`, suppressed under
+`TSCERT_FORCE=imports`, `TSCERT_GROUP_REPLAY=0` and diagnostic modes), each
+`--module-interface` process shares the `"pass"` stage's relative-slice
+store with `--file-worker 8` over the same `slice-lookup` / `slice-reply`
+channel (`createSliceChannel`, `pipeline/stages.mts`). Self-module
+declarations and binders are normalized to `"group.ts"` and JSON object keys
+are canonicalized in `Slice.relative` (`lean/Verification/Source/GroupProjection.lean`),
+so a group verified directly or under one importer replays across importers
+requesting different subsets or relative paths. The stage's `limitMs`
+applies to each slice miss and to idle periods rather than the whole
+component process, and the closed interface JSON is emitted on
+`interface-result <json>` and published under the `module-interface` entry.
+
 `module-interface` has a success-only exit protocol. Completed semantic
 refusals give ordinary entries; malformed requests, timeouts and operational
 failures give no interface. A caller consumes only the output returned by

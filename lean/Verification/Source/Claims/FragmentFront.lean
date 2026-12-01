@@ -1293,7 +1293,7 @@ def establishModules (needs : List ModuleNeed) (budget : PositiveCertificates.Se
 transitively reachable from at least one requested root in `rootLeaders`.
 Any group outside this set can never contribute to publishing an entry for
 `m.names` in `establishStep`. -/
-private def pruneLiveGroups (live : List Nat) (uidOf : Nat → String) (depsOf : Nat → List String)
+def pruneLiveGroups (live : List Nat) (uidOf : Nat → String) (depsOf : Nat → List String)
     (satisfied : Std.HashSet String) (rootLeaders : List Nat) : List Nat := Id.run do
   let mut cur := live
   for _ in List.range (cur.length + 1) do
@@ -1315,116 +1315,34 @@ private def pruneLiveGroups (live : List Nat) (uidOf : Nat → String) (depsOf :
           stack := dl :: stack
   return cur.filter seen.contains
 
-private def groupWorkSize (fm : FilePlans) (l : Nat) : Nat :=
-  (fm.fr.group l).foldl (init := 0) fun acc j =>
-    acc + match fm.plans[j]? with
-      | some (.ok (.graph _ _ r)) => r.program.length + r.codes.length * 4
-      | _ => 0
-
-/-- Fast bottom-up DAG-pruned execution of `establishStep` for
-`RequestCli.interfaceFile` (which consumes only the published entries and row
-tables). Every published entry is checked by the exact same `fragmentPlansCore`,
-`prepare`, `refuseRows`, `check`, `laidOut`, and row-agreement checks as
-`establishStep`; groups whose dependencies already failed or cannot reach any
-requested export in `m.names` are pruned immediately, checking the smallest
-ready group first so failing leaves prune upstream work early. -/
-def establishStepFast (budget : PositiveCertificates.SearchBudget) (force : List String)
-    (prepare : String → FilePlans → FilePlans)
-    (check : FilePlans → List Nat → List String × Except String (List String))
-    (established : Established) (tables : List (String × RowTable)) (m : ModuleNeed) :
+/-- Publish the established entries and row table for module `location` given
+its planned `fm`, laid-out set `laid`, accepted wire unit IDs `ok`, and
+requested export names `names`. -/
+def publishEstablishedEntries (location : String) (fm : FilePlans)
+    (laid : List String) (ok : List String) (names : List String) :
     Established × List (String × RowTable) :=
-  let location := m.module.location
-  let foreign := m.reads.filter (·.location != location)
-  let rs := readsOf foreign established
-  let forced : StandIns := if force.contains "imports" then
-      { functions := m.names.map fun n => StandIn.ofFormat n ⟨.keep, .keep, .keep⟩ true } else {}
-  let planned := SinglePass.timedKind "lower: modules' plans" fun _ =>
-    fragmentPlansCore m.module.document location budget (some m.names) forced force (rs.map (·.1)) (rs.map (·.2))
-      (closure := true) (proposed := true) (interfaceSlots := true)
-  match planned with
-  | .error _ => ([], [])
-  | .ok fm =>
-    let fm := (prepare location fm).refuseRows foreign established tables
-    let (laid, _) := fm.laidOut
-    if m.names.all (!laid.contains ·) then ([], []) else
-    let toCheck := establishChecked m fm
-    let wire := fun (d : String) => if d.startsWith "module:" then d else moduleUnitId location d
-    let uidOf := fun (l : Nat) => moduleUnitId location (fm.fr.unitId l)
-    let depsMap : Std.HashMap Nat (List String) := toCheck.foldl (init := {}) fun acc l =>
-      acc.insert l ((fm.dependencies (fm.fr.group l)).map wire)
-    let depsOf := fun (l : Nat) => depsMap.getD l []
-    let sizeMap : Std.HashMap Nat Nat := toCheck.foldl (init := {}) fun acc l =>
-      acc.insert l (groupWorkSize fm l)
-    let sizeOf := fun (l : Nat) => sizeMap.getD l 0
-    let rootLeaders : List Nat := (m.names.filterMap fun n => do
-      let i ← (List.range fm.fr.units.length).find? fun i => match fm.fr.units[i]? with
-        | some (f, _, none) => f.name == n
-        | _ => false
-      let l ← (fm.fr.group i).head?
-      let f ← fm.fr.units[i]?
-      let c ← fm.fr.d.functions.find? fun c => c.name == n && c.namePos == f.1.namePos
-      let p := publishedEffect f.1 c
-      if p == QualifiedEffect.ofClosed .top false .top && !fm.fr.statesMore n then none
-      else some l).eraseDups
-    let initialLive := toCheck.filter fun l =>
-      (fm.fr.group l).all fun j => (fm.plans[j]?.any (·.isOk))
-    let ok : List String := Id.run do
-      let mut satisfied : Std.HashSet String := established.foldl (fun s e => s.insert e.2.2) {}
-      let mut okList : List String := []
-      let mut pending := pruneLiveGroups initialLive uidOf depsOf satisfied rootLeaders
-      for _ in List.range (toCheck.length + 1) do
-        let ready := pending.filter fun l => (depsOf l).all satisfied.contains
-        let some first := ready.head? | break
-        let best := ready.tail.foldl (init := first) fun acc l =>
-          if sizeOf l < sizeOf acc then l else acc
-        let (_, v) := SinglePass.timedKind "modules: pass" fun _ => check fm (fm.fr.group best)
-        let mut accepted := false
-        match v with
-        | .ok deps =>
-          if (deps.map wire).all satisfied.contains then
-            let u := uidOf best
-            satisfied := satisfied.insert u
-            okList := okList ++ [u]
-            accepted := true
-        | .error _ => pure ()
-        pending := pending.filter (· != best)
-        if !accepted && !pending.isEmpty then
-          let remainingRoots := rootLeaders.filter fun r => !satisfied.contains (uidOf r)
-          pending := pruneLiveGroups pending uidOf depsOf satisfied remainingRoots
-      return okList
-    let entries := m.names.map (establishEntry location fm ok)
-    let candidates := entries.filterMap (·.toOption)
-    let ifaces := candidates.filterMap fun e => (fm.slots.lookup e.1.2).map (e.1.2, ·)
-    let (rows, ifs, pos) := encodeRowTableWithMap fm.F.store ifaces
-    let table := decodeRowTable rows ifs
-    let tableOk := match table with
-      | .ok t => SinglePass.work "rows: publication check" (fileItem fm.fr.ast) fun _ =>
-          checkModuleTable fm.F.store t pos
-      | .error _ => false
-    let checked := candidates.map fun e => if !laid.contains e.1.2 then
-        Except.error ""
-      else match fm.slots.lookup e.1.2, table with
-      | some I, .ok t =>
-        if (tableOk && checkModuleEntry t pos e.1.2 I) ||
-            (SinglePass.work "rows: publication check" (fm.fr.nameItem e.1.2) fun _ =>
-              moduleRowsAgree fm.F.store t e.1.2 I) then Except.ok e
-        else .error ""
-      | _, _ => .error ""
-    let published := checked.filterMap (·.toOption)
-    (published, match table with
-      | .ok t => if published.isEmpty then [] else [(location, t)]
-      | .error _ => [])
-
-/-- Component interface computation using `establishStepFast`. -/
-def establishModulesFast (needs : List ModuleNeed) (budget : PositiveCertificates.SearchBudget)
-    (force : List String) (incoming : Established)
-    (prepare : String → FilePlans → FilePlans)
-    (check : FilePlans → List Nat → List String × Except String (List String))
-    (incomingTables : List (String × RowTable) := []) :
-    Except String (Established × List (String × RowTable)) :=
-  .ok (needs.foldl (fun (est, ts) m =>
-    let (es, ts') := establishStepFast budget force prepare check est (incomingTables ++ ts) m
-    (est ++ es, ts ++ ts')) (incoming, []))
+  let entries := names.map (establishEntry location fm ok)
+  let candidates := entries.filterMap (·.toOption)
+  let ifaces := candidates.filterMap fun e => (fm.slots.lookup e.1.2).map (e.1.2, ·)
+  let (rows, ifs, pos) := encodeRowTableWithMap fm.F.store ifaces
+  let table := decodeRowTable rows ifs
+  let tableOk := match table with
+    | .ok t => SinglePass.work "rows: publication check" (fileItem fm.fr.ast) fun _ =>
+        checkModuleTable fm.F.store t pos
+    | .error _ => false
+  let checked := candidates.map fun e => if !laid.contains e.1.2 then
+      Except.error ""
+    else match fm.slots.lookup e.1.2, table with
+    | some I, .ok t =>
+      if (tableOk && checkModuleEntry t pos e.1.2 I) ||
+          (SinglePass.work "rows: publication check" (fm.fr.nameItem e.1.2) fun _ =>
+            moduleRowsAgree fm.F.store t e.1.2 I) then Except.ok e
+      else .error ""
+    | _, _ => .error ""
+  let published := checked.filterMap (·.toOption)
+  (published, match table with
+    | .ok t => if published.isEmpty then [] else [(location, t)]
+    | .error _ => [])
 
 /-- A document's values by their local names, each with the module and name
 of its declaration: its imports and the globals it reads. -/

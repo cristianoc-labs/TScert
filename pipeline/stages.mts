@@ -216,6 +216,11 @@ const pause = new Int32Array(new SharedArrayBuffer(4));
 export function invokeProcess(call: ProcessCall, options: InvokeOptions): Invoked {
   if (!Number.isSafeInteger(options.limitMs) || options.limitMs <= 0)
     throw Error("a process stage limit must be a positive integer number of milliseconds");
+  if (call.environment?.TSCERT_SLICE_DRIVER === "1") {
+    const first = invokeProcesses([call], options, 1)[0];
+    if (!first) throw Error(`stage ${call.stage}: completed without a result`);
+    return first;
+  }
   const attempt = randomUUID();
   const started = performance.now();
   const startedAt = Date.now();
@@ -310,6 +315,109 @@ export function invokeProcess(call: ProcessCall, options: InvokeOptions): Invoke
   }
 }
 
+type SliceChannel = {
+  handleLine: (line: string) => boolean;
+  activeElapsedMs: (now: number) => number;
+  release: () => void;
+};
+
+/** Per-process slice-protocol channel for `TSCERT_SLICE_DRIVER=1` stages
+ * (`--module-interface`), sharing the `"pass"` slice store with file workers. */
+function createSliceChannel(store: Store | null, forced: boolean, ineligible: string | null,
+    sliceImplementation: Canonical, directory: string, limitMs: number): SliceChannel {
+  const sliceStage: StageName = "pass";
+  const replaying = store !== null && replayedStages.has(sliceStage) ? store : null;
+  let slice: { input: string; key: string; hit: boolean; proposal: boolean; probe: boolean; started: number } | null = null;
+  const claim: { release: (() => void) | null } = { release: null };
+  let claimMs = 0;
+  return {
+    handleLine(line: string): boolean {
+      if (["slice-lookup check-slice", "slice-lookup propose-slice", "slice-lookup probe-check-slice"].includes(line)) {
+        if (slice !== null) throw Error("overlapping slice operations");
+        const probe = line === "slice-lookup probe-check-slice";
+        const proposal = line !== "slice-lookup check-slice";
+        const digests = sliceDigests(join(directory, "slice-input"));
+        const describe = (operation: string, resume?: string): string =>
+          canonical({ operation, implementation: sliceImplementation, ...digests,
+            ...(resume === undefined ? {} : { resume: sha256(resume) }) });
+        const checkInput = describe("check-slice");
+        const proposalInput = describe("propose-slice");
+        let input = proposal && !probe ? proposalInput : checkInput;
+        let key = sha256(input);
+        const started = performance.now();
+        const active = ineligible === null ? replaying : null;
+        let found = forced ? null : active?.finished(sliceStage, key, input);
+        if (active && !forced && !found && !probe) {
+          const claimKey = sha256(checkInput);
+          for (;;) {
+            const owner = active.claim(sliceStage, claimKey);
+            if (owner !== "held") claim.release = owner;
+            found = active.finished(sliceStage, key, input);
+            if (found || claim.release) break;
+            if (claimMs >= claimWaitMs(limitMs)) throw Error("slice claim deadline exceeded");
+            const waiting = performance.now();
+            Atomics.wait(pause, 0, 0, claimPollMs);
+            claimMs += performance.now() - waiting;
+          }
+        }
+        let reply = "null";
+        let checked = false;
+        if (!found && active && !forced) {
+          const wantsCheck = !proposal || probe;
+          const otherInput = wantsCheck ? proposalInput : checkInput;
+          const other = active.finished(sliceStage, sha256(otherInput), otherInput);
+          if (other?.result.exitStatus) throw Error("invalid stored slice exit status");
+          if (other && wantsCheck) {
+            const resume = `{"resume":${text(other.result.stdout)}}`;
+            input = describe("check-slice", resume);
+            key = sha256(input);
+            found = active.finished(sliceStage, key, input);
+            if (!probe) reply = resume;
+          } else if (other) {
+            checked = true;
+            reply = `{"checked":${text(other.result.stdout)}}`;
+          }
+        }
+        if (found?.result.exitStatus) throw Error("invalid stored slice exit status");
+        slice = { input, key, hit: !!found || checked, probe, proposal, started };
+        const tmp = join(directory, "slice-reply.tmp");
+        writeFileSync(tmp, found ? found.result.stdout : reply);
+        renameSync(tmp, join(directory, "slice-reply"));
+        return true;
+      }
+      if (slice?.probe && !slice.hit) {
+        if (line !== "slice-skip") throw Error("a probe miss must end before proposal planning");
+        slice = null;
+        return true;
+      }
+      if (slice === null) return false;
+      const freshPhysical = line.startsWith("slice-result-physical ");
+      const physical = freshPhysical || line === "slice-physical";
+      if (physical ? slice.proposal || (freshPhysical && slice.hit)
+          : slice.hit ? line !== "slice-hit" : !line.startsWith("slice-result "))
+        throw Error("unexpected slice response");
+      if (!slice.hit && (!physical || freshPhysical) && replaying && ineligible === null) {
+        replaying.publishFinished(sliceStage, slice.key, { input: slice.input, exitStatus: 0,
+          stdout: Buffer.from(line.slice(line.indexOf(" ") + 1)), stderr: Buffer.alloc(0), outputs: [],
+          measurement: { attempt: randomUUID(), elapsedMs: performance.now() - slice.started,
+            limitMs, cpu: { unavailable: "included in the interface stage" } } });
+      }
+      claim.release?.();
+      claim.release = null;
+      slice = null;
+      return true;
+    },
+    activeElapsedMs(now: number): number {
+      return slice !== null ? now - slice.started : 0;
+    },
+    release(): void {
+      claim.release?.();
+      claim.release = null;
+      slice = null;
+    },
+  };
+}
+
 /** Run a batch of independent process stages concurrently (bounded by
  * `maxConcurrency`), preserving each stage's store replay, claim locking,
  * publication, timeout observation, and deterministic result order. */
@@ -317,7 +425,8 @@ export function invokeProcesses(calls: readonly ProcessCall[], options: InvokeOp
     maxConcurrency: number): Invoked[] {
   if (!Number.isSafeInteger(options.limitMs) || options.limitMs <= 0)
     throw Error("a process stage limit must be a positive integer number of milliseconds");
-  if (calls.length <= 1 || maxConcurrency <= 1) return calls.map((call) => invokeProcess(call, options));
+  const hasSliceDriver = calls.some((c) => c.environment?.TSCERT_SLICE_DRIVER === "1");
+  if (!hasSliceDriver && (calls.length <= 1 || maxConcurrency <= 1)) return calls.map((call) => invokeProcess(call, options));
   const store = currentStore();
   const forced = options.force || store === null;
   type Slot = {
@@ -336,6 +445,13 @@ export function invokeProcesses(calls: readonly ProcessCall[], options: InvokeOp
     running: Started | null;
     runStarted: number;
     stdoutChunks: Buffer[];
+    sliceDriver: boolean;
+    sliceChannel: SliceChannel | null;
+    lineDecoder: StringDecoder | null;
+    lineBuffer: string;
+    lastLineAt: number;
+    interfaceResult: string | null;
+    protocolError: Error | null;
     state: "waiting" | "ready" | "running" | "done";
     result: Invoked | null;
     produced: readonly (readonly [string, Buffer])[];
@@ -398,7 +514,11 @@ export function invokeProcesses(calls: readonly ProcessCall[], options: InvokeOp
       const slot: Slot = {
         call, attempt: randomUUID(), started, startedAt, bound, input, ineligible, key, replaying,
         deadline: started + claimWaitMs(options.limitMs), directory: null, release: null, running: null,
-        runStarted: 0, stdoutChunks: [], state: "waiting", result: null, produced: [], lastClaimCheck: 0,
+        runStarted: 0, stdoutChunks: [],
+        sliceDriver: bound.environment.TSCERT_SLICE_DRIVER === "1",
+        sliceChannel: null, lineDecoder: null, lineBuffer: "", lastLineAt: 0,
+        interfaceResult: null, protocolError: null,
+        state: "waiting", result: null, produced: [], lastClaimCheck: 0,
       };
       slots.push(slot);
       if (tryReplay(slot)) continue;
@@ -414,13 +534,46 @@ export function invokeProcesses(calls: readonly ProcessCall[], options: InvokeOp
       slot.state = "ready";
     }
     let active = 0;
+    const drainSliceOutput = (slot: Slot, chunk: Buffer, final: boolean): void => {
+      if (!slot.sliceDriver || slot.protocolError !== null || slot.lineDecoder === null) return;
+      if (chunk.length > 0) slot.lineBuffer += slot.lineDecoder.write(chunk);
+      if (final) slot.lineBuffer += slot.lineDecoder.end();
+      try {
+        for (;;) {
+          const nl = slot.lineBuffer.indexOf("\n");
+          if (nl === -1) break;
+          const line = slot.lineBuffer.slice(0, nl).replace(/\r$/, "");
+          slot.lineBuffer = slot.lineBuffer.slice(nl + 1);
+          slot.lastLineAt = performance.now();
+          if (line.startsWith("interface-result ")) {
+            slot.interfaceResult = line.slice("interface-result ".length);
+          } else if (slot.sliceChannel?.handleLine(line)) {
+            continue;
+          } else if (line.length > 0) {
+            throw Error(`unexpected line from slice-driven stage: ${line.slice(0, 120)}`);
+          }
+        }
+      } catch (error) {
+        slot.protocolError = error instanceof Error ? error : new Error(String(error));
+      }
+    };
     const launchReady = (): void => {
       for (const slot of slots) {
         if (active >= maxConcurrency) break;
         if (slot.state !== "ready") continue;
         slot.directory = executionDirectory(slot.call.stage);
         slot.runStarted = performance.now();
-        slot.running = startProcess(slot.bound, slot.directory, options.limitMs, Buffer.alloc(0));
+        if (slot.sliceDriver) {
+          const driverBackstop = Math.min((options.limitMs + claimWaitMs(options.limitMs)) * 200, 2 ** 31 - 1);
+          slot.running = startProcess(slot.bound, slot.directory, driverBackstop, Buffer.alloc(0));
+          slot.sliceChannel = createSliceChannel(store, forced, slot.ineligible,
+            slot.bound.sliceImplementation, slot.directory, options.limitMs);
+          slot.lineDecoder = new StringDecoder("utf8");
+          slot.lineBuffer = "";
+          slot.lastLineAt = slot.runStarted;
+        } else {
+          slot.running = startProcess(slot.bound, slot.directory, options.limitMs, Buffer.alloc(0));
+        }
         slot.state = "running";
         active++;
       }
@@ -429,16 +582,25 @@ export function invokeProcesses(calls: readonly ProcessCall[], options: InvokeOp
       const proc = slot.running;
       if (proc === null) return;
       const tail = proc.readOutput();
-      if (tail.length > 0) slot.stdoutChunks.push(tail);
+      if (slot.sliceDriver) {
+        drainSliceOutput(slot, tail, true);
+        slot.sliceChannel?.release();
+        slot.sliceChannel = null;
+      } else if (tail.length > 0) {
+        slot.stdoutChunks.push(tail);
+      }
       const ended = proc.finish();
       slot.running = null;
       active--;
-      const stdoutBytes = Buffer.concat(slot.stdoutChunks);
+      const stdoutBytes = slot.sliceDriver
+        ? (slot.interfaceResult !== null ? Buffer.from(slot.interfaceResult + "\n") : Buffer.alloc(0))
+        : Buffer.concat(slot.stdoutChunks);
       const stdout = text(stdoutBytes);
       const stderr = text(ended.stderrBytes);
       const elapsedMs = performance.now() - slot.started;
       const timedOut = ended.expired || timedOutBackstop;
-      const finished = !ended.error && !ended.signal && ended.status !== null && !timedOut &&
+      const error = slot.protocolError ?? ended.error;
+      const finished = !error && !ended.signal && ended.status !== null && !timedOut &&
         finishedExit(slot.bound.protocol, ended.status, stdout, stderr);
       const ran: Execution = timedOut ? "timed-out" : finished ? "executed" : "failed";
       slot.ineligible ??= codeFailure(processCode);
@@ -464,7 +626,7 @@ export function invokeProcesses(calls: readonly ProcessCall[], options: InvokeOp
         slot.directory = null;
       }
       slot.produced = ended.produced;
-      slot.result = { status: ended.status, signal: ended.signal, error: ended.error, stdoutBytes,
+      slot.result = { status: ended.status, signal: ended.signal, error, stdoutBytes,
         stderrBytes: ended.stderrBytes, stdout, stderr, record: done };
       slot.state = "done";
     };
@@ -475,15 +637,37 @@ export function invokeProcesses(calls: readonly ProcessCall[], options: InvokeOp
       for (const slot of slots) {
         if (slot.state === "running" && slot.running !== null) {
           const chunk = slot.running.readOutput();
-          if (chunk.length > 0) slot.stdoutChunks.push(chunk);
-          if (slot.running.ended()) {
-            settleRunning(slot, false);
-            progressed = true;
-          } else if (now - slot.runStarted > backstopMs) {
-            slot.running.signal("SIGKILL");
-            Atomics.wait(pause, 0, 0, 50);
-            settleRunning(slot, true);
-            progressed = true;
+          if (slot.sliceDriver) {
+            if (chunk.length > 0) {
+              drainSliceOutput(slot, chunk, false);
+              progressed = true;
+            }
+            if (slot.protocolError !== null) {
+              slot.running.signal("SIGKILL");
+              Atomics.wait(pause, 0, 0, 50);
+              settleRunning(slot, false);
+              progressed = true;
+            } else if (slot.running.ended()) {
+              settleRunning(slot, false);
+              progressed = true;
+            } else if ((slot.sliceChannel?.activeElapsedMs(now) ?? 0) > options.limitMs ||
+                now - slot.lastLineAt > options.limitMs) {
+              slot.running.signal("SIGKILL");
+              Atomics.wait(pause, 0, 0, 50);
+              settleRunning(slot, true);
+              progressed = true;
+            }
+          } else {
+            if (chunk.length > 0) slot.stdoutChunks.push(chunk);
+            if (slot.running.ended()) {
+              settleRunning(slot, false);
+              progressed = true;
+            } else if (now - slot.runStarted > backstopMs) {
+              slot.running.signal("SIGKILL");
+              Atomics.wait(pause, 0, 0, 50);
+              settleRunning(slot, true);
+              progressed = true;
+            }
           }
         } else if (slot.state === "waiting" && now - slot.lastClaimCheck >= claimPollMs) {
           slot.lastClaimCheck = now;
@@ -522,6 +706,8 @@ export function invokeProcesses(calls: readonly ProcessCall[], options: InvokeOp
     return results;
   } finally {
     for (const slot of slots) {
+      slot.sliceChannel?.release();
+      slot.sliceChannel = null;
       if (slot.running !== null) {
         slot.running.signal("SIGKILL");
         slot.running.finish();

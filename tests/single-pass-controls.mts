@@ -648,6 +648,97 @@ infraControl("module interfaces: the store boundary", async (): Promise<void> =>
   interfaceControls(fragmentOf(artifacts), join(artifacts, "interface-controls"), say, counted);
 });
 
+infraControl("module interfaces: slice replay across direct checks and importers", async (): Promise<void> => {
+  const work = runDirectory("mi-slice-replay-");
+  const storeDir = join(work, "store");
+  const subDir = join(work, "sub");
+  mkdirSync(subDir, { recursive: true });
+  writeFileSync(join(work, "tsconfig.json"), JSON.stringify({
+    compilerOptions: { strict: true, target: "es2022", module: "nodenext", moduleResolution: "nodenext",
+      allowImportingTsExtensions: true, noEmit: true },
+  }));
+  const modPath = join(work, "mod.ts");
+  const clientAPath = join(work, "clientA.ts");
+  const clientBPath = join(work, "clientB.ts");
+  const clientCPath = join(subDir, "clientC.ts");
+  writeFileSync(modPath, [
+    "export interface Box { value: number; }",
+    "function helper(b: Box): number { return b.value + 1; }",
+    "export const addOne = (x: number): number => x + 1;",
+    "export function f(b: Box): number { return helper(b) + addOne(b.value); }",
+    "export function g(b: Box): number { return helper(b) + 2; }",
+    "export function useBoth(b: Box): number { return f(b) + g(b); }",
+  ].join("\n") + "\n");
+  writeFileSync(clientAPath,
+    'import { f, addOne } from "./mod.ts";\nexport function useA(x: number): number { return f({ value: x }) + addOne(x); }\n');
+  writeFileSync(clientBPath,
+    'import { g } from "./mod.ts";\nexport function useB(x: number): number { return g({ value: x }); }\n');
+  writeFileSync(clientCPath,
+    'import { f } from "../mod.ts";\nexport function useC(x: number): number { return f({ value: x }); }\n');
+
+  const sliceEntries = (): Map<string, { op: string; out: string }> => {
+    const dir = join(storeDir, "entries", "pass");
+    const found = new Map<string, { op: string; out: string }>();
+    if (!existsSync(dir)) return found;
+    for (const h of readdirSync(dir)) {
+      const m: unknown = JSON.parse(readFileSync(join(dir, h, "manifest.json"), "utf8"));
+      if (!isObject(m) || typeof m.input !== "string") continue;
+      const inp: unknown = JSON.parse(m.input);
+      if (!isObject(inp) || typeof inp.operation !== "string") continue;
+      found.set(h, { op: inp.operation, out: readFileSync(join(dir, h, "stdout"), "utf8") });
+    }
+    return found;
+  };
+  const project = tsconfigOf(join(work, "tsconfig.json"));
+  const beforeStore = process.env.TSCERT_STAGE_STORE;
+  process.env.TSCERT_STAGE_STORE = storeDir;
+  try {
+    // 1. Direct verification of mod.ts populates shared "pass" slices (including promoted const addOne and Box).
+    const direct = checkSource(modPath, project);
+    assert.equal(direct.status, "verified", `direct mod.ts verified: ${direct.status === "verified" ? "" : direct.detail}`);
+    const afterDirect = sliceEntries();
+    assert.ok(afterDirect.size > 0, "direct check publishes pass slices");
+
+    // 2. clientA imports { f, addOne } from "./mod.ts": every mod.ts group hits direct slices; only useA executes.
+    const resA = checkSource(clientAPath, project, false, undefined, true);
+    assert.equal(resA.status, "verified", `clientA verified: ${resA.status === "verified" ? "" : resA.detail}`);
+    const afterA = sliceEntries();
+    const addedA = [...afterA.entries()].filter(([h]) => !afterDirect.has(h));
+    assert.equal(addedA.length, 1, `clientA adds only its own useA slice, got: ${addedA.map(([, v]) => `${v.op}:${v.out.slice(0, 60)}`).join("; ")}`);
+    assert.ok(addedA[0]?.[1].out.includes('"useA"'), "the single new slice for clientA is useA");
+
+    // 3. clientB imports a different subset { g } from "./mod.ts": all mod.ts slices hit; only useB executes.
+    const resB = checkSource(clientBPath, project);
+    assert.equal(resB.status, "verified", `clientB verified: ${resB.status === "verified" ? "" : resB.detail}`);
+    const afterB = sliceEntries();
+    const addedB = [...afterB.entries()].filter(([h]) => !afterA.has(h));
+    assert.equal(addedB.length, 1, `clientB adds only its own useB slice, got: ${addedB.map(([, v]) => `${v.op}:${v.out.slice(0, 60)}`).join("; ")}`);
+    assert.ok(addedB[0]?.[1].out.includes('"useB"'), "the single new slice for clientB is useB");
+
+    // 4. sub/clientC imports "../mod.ts" (different relative specifier): all mod.ts slices hit; only useC executes.
+    const resC = checkSource(clientCPath, project);
+    assert.equal(resC.status, "verified", `sub/clientC verified: ${resC.status === "verified" ? "" : resC.detail}`);
+    const afterC = sliceEntries();
+    const addedC = [...afterC.entries()].filter(([h]) => !afterB.has(h));
+    assert.equal(addedC.length, 1, `sub/clientC adds only its own useC slice, got: ${addedC.map(([, v]) => `${v.op}:${v.out.slice(0, 60)}`).join("; ")}`);
+    assert.ok(addedC[0]?.[1].out.includes('"useC"'), "the single new slice for sub/clientC is useC");
+
+    // 5. Forced imports still bypass slice replay cleanly without error.
+    const forced = verifyWithInterfaces(join(resA.artifacts, "fragment.json"), sourceKey(resA.artifacts), "", {
+      mode: 8, fuel: 12, rounds: 4096, force: ["imports"], work: join(work, "forced-ifaces"),
+      invocation: { limitMs: 60_000, force: false, recorder: null },
+    });
+    const miRecords = forced.interfaces.records.filter((r) => r.record.stage === "module-interface");
+    assert.equal(miRecords.length, 1, "forced imports runs one module-interface component");
+    assert.equal(sliceEntries().size, afterC.size, "forced imports bypasses the pass slice store");
+    assert.equal(forced.run.status, 0, "forced imports completes cleanly");
+    say("module-interface slice replay: 0 mod.ts slice misses across direct, sibling, and nested importers");
+  } finally {
+    if (beforeStore === undefined) delete process.env.TSCERT_STAGE_STORE;
+    else process.env.TSCERT_STAGE_STORE = beforeStore;
+  }
+});
+
 control("module interfaces: a forged row's entry term", async (): Promise<void> => {
   const artifacts = run("two-state-ensures-value-import");
   entryRowControl(fragmentOf(artifacts), join(artifacts, "entry-row-control"), say, counted);

@@ -73,6 +73,19 @@ function interfaceConcurrency(): number {
   return Math.min(4, Math.max(1, availableParallelism()));
 }
 
+/** The environment enabling slice-level replay against the shared `"pass"`
+ * store (`TSCERT_SLICE_DRIVER=1`), suppressed under shadow/diagnostic modes or
+ * when `TSCERT_GROUP_REPLAY=0`. */
+function sliceDriverEnvironment(includeRawRefusals: boolean, forcedImports: boolean = false): Record<string, string> {
+  const environment: Record<string, string> = {};
+  if (includeRawRefusals && process.env.TSCERT_PASS_REFUSALS === "raw") environment.TSCERT_PASS_REFUSALS = "raw";
+  const diagnosticEnv = process.env.TSCERT_COMPARE || process.env.TSCERT_NODE || process.env.TSCERT_REPEAT ||
+    process.env.TSCERT_OBSERVE || process.env.TSCERT_TRACE_PROPOSALS;
+  if (!forcedImports && !process.env.TSCERT_GROUP_SHADOW && !environment.TSCERT_PASS_REFUSALS && !diagnosticEnv &&
+      process.env.TSCERT_GROUP_REPLAY !== "0") environment.TSCERT_SLICE_DRIVER = "1";
+  return environment;
+}
+
 /** Resolve the DAG before any parent's claim. Failures propagate, so no
  * fallback result can be published under the successful component key. */
 export function prepareInterfaces(fragmentPath: string, options: InterfaceOptions): PreparedInterfaces {
@@ -135,7 +148,8 @@ export function prepareInterfaces(fragmentPath: string, options: InterfaceOption
         force: options.force, fuel: options.fuel, mode: options.mode };
       const path = join(options.work, `component-${c.index}.json`);
       writeFileSync(path, canonical(request));
-      return verifierCall(verifier, ["--subtype-rounds", String(options.rounds), "--module-interface", path]);
+      const interfaceEnv = sliceDriverEnvironment(false, options.force.includes("imports"));
+      return verifierCall(verifier, ["--subtype-rounds", String(options.rounds), "--module-interface", path], interfaceEnv);
     });
     const waveLabel = ready.length === 1
       ? `interface [${done.size + 1}/${components.length}] ${ready[0]?.members.join(", ") ?? ""}`
@@ -215,12 +229,7 @@ const fragmentHasModules = (fragment: string): boolean =>
 export function verifyByUnits(fragment: string, key: string, names: string, options: InterfaceOptions,
     hasModules: boolean = fragmentHasModules(fragment)): WorkerRun {
   mkdirSync(options.work, { recursive: true });
-  const environment: Record<string, string> = {};
-  if (process.env.TSCERT_PASS_REFUSALS === "raw") environment.TSCERT_PASS_REFUSALS = "raw";
-  const diagnosticEnv = process.env.TSCERT_COMPARE || process.env.TSCERT_NODE || process.env.TSCERT_REPEAT ||
-    process.env.TSCERT_OBSERVE || process.env.TSCERT_TRACE_PROPOSALS;
-  if (!process.env.TSCERT_GROUP_SHADOW && !environment.TSCERT_PASS_REFUSALS && !diagnosticEnv &&
-      process.env.TSCERT_GROUP_REPLAY !== "0") environment.TSCERT_SLICE_DRIVER = "1";
+  const environment = sliceDriverEnvironment(true);
   let interfaces: PreparedInterfaces;
   try {
     interfaces = interfacesFor(fragment, names, options, hasModules);

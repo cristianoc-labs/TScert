@@ -306,89 +306,6 @@ def interfacePlanFile (path selection : String) : IO UInt32 := do
     | .ok j => IO.println j.compress; return 0
     | .error e => refuse e
 
-/-- A complete canonical component check. All semantic inputs are in its
-request; no environment-supplied stand-ins or evidence enter this check. -/
-def interfaceFile (path : String) (budget : PositiveCertificates.SearchBudget) : IO UInt32 := do
-  let request ← readJson path
-  let parsed : Except String Json := do
-    let j ← request
-    fieldsExactly j ["modules", "names", "dependencies", "force", "fuel", "mode"]
-    -- Every symbol key at its canonical number (`Fragment.canonicalSymbols`):
-    -- the members' documents, and the dependencies', which their own
-    -- components' checks wrote so.
-    let members ← jArr j "modules"
-    let ds ← jArr j "dependencies"
-    Fragment.symbolNumbersApart (members ++ ds.flatMap fun d =>
-      (((d.getObjValD "interface").getObjValAs? (Array Json) "modules").toOption.getD #[]).toList.map
-        (·.getObjValD "module"))
-    let modules ← members.mapM fun m => do Fragment.decodeModule (← Fragment.canonicalSymbols m)
-    let mut imported : List Fragment.ModuleAst := []
-    for d in ds do
-      fieldsExactly d ["key", "interface"]
-      let _ ← d.getObjValAs? String "key"
-      let i ← jField d "interface"
-      fieldsExactly i ["modules"]
-      for row in ← jArr i "modules" do
-        let m ← Fragment.decodeModule (← Fragment.canonicalSymbols (← jField row "module"))
-        if modules.any (·.location == m.location) || imported.any (·.location == m.location) then
-          throw "component dependency overlaps"
-        imported := imported ++ [m]
-    let sc : SourceClaimJson.ImportScope := ⟨modules ++ imported, SourceClaimJson.ModuleCode.of (modules ++ imported)⟩
-    let item := (modules.head?.map fun m => SourceClaimJson.fileItem m.document).getD ""
-    let decoded ← ds.mapM fun (d : Json) => SinglePass.work "rows: decode interfaces" item fun _ =>
-      SourceClaimJson.decodeInterfaces sc (d.getObjValD "interface")
-    let incoming := decoded.flatMap (·.1)
-    let incomingTables := decoded.flatMap (·.2)
-    let rawNames ← jArr j "names"
-    let mut requested : List (String × List String) := []
-    for entry in rawNames do
-      fieldsExactly entry ["location", "names"]
-      let loc ← entry.getObjValAs? String "location"
-      let ns : List String ← fromJson? (← jField entry "names")
-      if requested.any (·.1 == loc) then throw s!"duplicate requested module {loc}"
-      if !modules.any (·.location == loc) then throw s!"requested names for unknown module {loc}"
-      requested := requested ++ [(loc, ns.eraseDups.mergeSort (· ≤ ·))]
-    let own ← modules.mapM fun m => do
-      let some ns := requested.lookup m.location | throw s!"missing requested names for {m.location}"
-      let declared ← (← jArr m.document "functions").mapM fun f => f.getObjValAs? String "name"
-      if ns.any (fun n => !declared.contains n) then throw s!"requested unknown function in {m.location}"
-      let reads ← SourceClaimJson.moduleReads sc m ns
-      return ({ module := m, names := ns, reads } : SourceClaimJson.ModuleNeed)
-    -- No module unit is given a line: every loop head's proposal is
-    -- inferred (`HeadInference`).
-    let given : Std.HashMap String Json := {}
-    let force : List String ← fromJson? (← jField j "force")
-    let fuel ← j.getObjValAs? Nat "fuel"
-    let mode ← j.getObjValAs? Nat "mode"
-    if mode != 8 then throw "interface mode must be 8"
-    let infer := true
-    let prepare := fun location (f : SourceClaimJson.FilePlans) =>
-      SinglePass.work "prepare: head facts" (SourceClaimJson.fileItem f.fr.ast) fun _ =>
-      f.withHeadFacts (forModule location given) false (inferred := infer)
-    let memberSize := fun (f : SourceClaimJson.FilePlans) (j : Nat) =>
-      match f.plans[j]? with
-      | some (.ok (.graph _ _ r)) => r.program.length + r.codes.length * 4
-      | _ => 0
-    let check := fun (f : SourceClaimJson.FilePlans) group =>
-      SinglePass.work "check: group" (f.fr.workItem (group.headD 0)) fun _ =>
-      -- The given lines inference computes and the region separations, as
-      -- for the file's own units; multi-member SCCs check smaller members
-      -- first so a failing member aborts the SCC early.
-      let checkOrder := if group.length > 1 then
-          group.mergeSort fun a b => memberSize f a ≤ memberSize f b
-        else group
-      let r := f.passGroupMode8ShortOrdered infer force (fun _ => []) fuel group checkOrder
-        (given := some (moduleGiven f.fr.ast given))
-      (r.1, r.2.1)
-    let (est, tables) ← SourceClaimJson.establishModulesFast
-      (own.mergeSort (fun a b => a.module.location ≤ b.module.location)) budget force incoming prepare check incomingTables
-    SourceClaimJson.encodeInterfaces modules est tables
-  match parsed with
-  | .error e => refuse e
-  | .ok j => match EffectCodec.document j with
-    | .ok j => IO.println j.compress; return 0
-    | .error e => refuse e
-
 abbrev GroupAnswers := List (String × Option SourceClaimJson.StandIn)
 
 structure GroupVerdict where
@@ -1594,6 +1511,240 @@ private def checkWithStore (p : PreparedFile) (i : Nat)
     if let some line := line then lines.modify (·.insert g line)
   let some line := (← lines.get).get? i | throw (IO.userError "missing requested slice verdict")
   return line
+
+/-- Prepare a module's `PreparedFile` for slice-level replay against the shared
+`"pass"` slice store inside `--module-interface` when `TSCERT_SLICE_DRIVER=1`. -/
+private def prepareModuleSliceFile (sc : SourceClaimJson.ImportScope)
+    (budget : PositiveCertificates.SearchBudget) (force : List String) (fuel : Nat)
+    (est : SourceClaimJson.Established) (tables : List (String × SourceClaimJson.RowTable))
+    (m : SourceClaimJson.ModuleNeed) : IO (Except String PreparedFile) := do
+  let location := m.module.location
+  let a' := m.module.document
+  let foreignMods := sc.modules.filter (·.location != location)
+  let foreignSc : SourceClaimJson.ImportScope := ⟨foreignMods, SourceClaimJson.ModuleCode.of foreignMods⟩
+  let foreignEst := est.filter (·.1.1 != location)
+  let foreignTables := tables.filter (·.1 != location)
+  let slimImports : Except String SourceClaimJson.PlanImports :=
+    .ok (SourceClaimJson.planImportsSlim a' foreignSc)
+  let prepared : Except String (Json × SourceClaimJson.Front) ← IO.lazyPure fun _ => do
+    let item := SourceClaimJson.fileItem a'
+    let claims ← SinglePass.work "prepare: claims" item fun _ =>
+      SourceClaimJson.fragmentClaims a' location {} force
+    let definitions := EquationLowering.DefinitionCache.ofDocument (a'.getObjValD "declarations")
+    let fr ← SinglePass.work "prepare: file lowering" item fun _ => do
+      let source ← SourceClaimJson.lowerEquationFront a' claims budget definitions
+      SourceClaimJson.fileFrontFrom a'
+        (Thunk.mk fun _ => SourceClaimJson.prepareEquationFront a' location source) [] (lenient := true)
+    return (claims, fr)
+  let fileAnswers ← IO.mkRef {}
+  let returned ← IO.mkRef {}
+  let proposals ← IO.mkRef {}
+  let plans ← IO.mkRef {}
+  let fronts ← IO.mkRef []
+  let t0 ← IO.monoNanosNow
+  return prepared.map fun front =>
+    let index := SliceIndex.ofFront front.2
+    let roots := front.2.selected (some m.names)
+    let demand := roots.foldl (·.insert ·) (demandedInterfaces front.2 roots)
+    { ast := a', index,
+      layouts := (List.range index.units.size).toArray.map (fun i => Thunk.mk fun _ => index.layout front.2 i),
+      reportGroups := false, replayDetails := false, fileAnswers, counting := false,
+      declarations := Thunk.mk fun _ => GroupProjection.DeclarationIndex.of (a'.getObjValD "declarations"),
+      declarationSites := Thunk.mk fun _ => GroupProjection.DeclarationSites.of a',
+      imports := Thunk.pure slimImports, fileKey := location, budget,
+      est := foreignEst, tables := foreignTables, front, fronts,
+      modules := (foreignEst.map (·.2.2)).eraseDups, selected := some m.names,
+      interfaceDemand := demand, force, givenLines := {}, fuel, quiet := true,
+      t0, returned, proposals, plans }
+
+/-- Establish one module's interface via the shared `"pass"` slice store:
+Phase 1 resolves proposals bottom-up across reachable groups (pruning `.top`
+exports); Phase 2 checks surviving groups smallest-first with DAG pruning via
+`resolveSlice`; Phase 3 publishes the row table and runs `laidOut` and
+`checkModuleTable` / `moduleRowsAgree` using the resolved proposals. -/
+private def establishStepSlice (sc : SourceClaimJson.ImportScope)
+    (budget : PositiveCertificates.SearchBudget) (force : List String) (fuel : Nat)
+    (est : SourceClaimJson.Established) (tables : List (String × SourceClaimJson.RowTable))
+    (m : SourceClaimJson.ModuleNeed) : IO (SourceClaimJson.Established × List (String × SourceClaimJson.RowTable)) := do
+  let location := m.module.location
+  let .ok p ← prepareModuleSliceFile sc budget force fuel est tables m
+    | return ([], [])
+  let rootLeaders := p.fr.selected (some m.names)
+  if rootLeaders.isEmpty then return ([], [])
+  let allReachable := orderedGroups p.fr rootLeaders {}
+  for g in allReachable do
+    if (← p.proposals.get).contains g then continue
+    let (_, answers) ← resolveSlice p g (← p.lowerAnswers (p.layout g).answerGroups) false
+    p.recordAnswers g answers
+  let allProposals ← p.proposals.get
+  let allAnswers : GroupAnswers := allReachable.flatMap fun g => allProposals.getD g []
+  let lookupAnswer := fun (name : String) => (allAnswers.lookup name).join
+  let liveRootLeaders : List Nat := (m.names.filterMap fun n => do
+    let i ← (List.range p.fr.units.length).find? fun i => match p.fr.units[i]? with
+      | some (f, _, none) => f.name == n
+      | _ => false
+    let l ← (p.fr.group i).head?
+    let (f, _, _) ← p.fr.units[i]?
+    let hasProposal := match lookupAnswer n with
+      | some s => s.footprint != .top || s.resultFootprint != .top || s.onThrow || s.returnAlias.isSome
+      | none => false
+    if !hasProposal && f.stated.isNone && !p.fr.statesMore n then none else some l).eraseDups
+  if liveRootLeaders.isEmpty then return ([], [])
+  let wire := fun (d : String) => if d.startsWith "module:" then d else SourceClaimJson.moduleUnitId location d
+  let uidOf := fun (l : Nat) => SourceClaimJson.moduleUnitId location (p.fr.unitId l)
+  let depsMap : Std.HashMap Nat (List String) := allReachable.foldl (init := {}) fun acc l =>
+    acc.insert l ((p.fr.dependencies (p.fr.group l)).map fun d => wire (p.fr.unitId d))
+  let depsOf := fun (l : Nat) => depsMap.getD l []
+  let sizeOf := fun (l : Nat) => (p.fr.group l).foldl (init := 0) fun acc j =>
+    acc + match p.fr.units[j]? with
+      | some (f, _, _) => f.body.length + 1
+      | none => 1
+  let mut satisfied : Std.HashSet String := est.foldl (fun s e => s.insert e.2.2) {}
+  let mut okList : List String := []
+  let mut pending := SourceClaimJson.pruneLiveGroups allReachable uidOf depsOf satisfied liveRootLeaders
+  for _ in List.range (allReachable.length + 1) do
+    let ready := pending.filter fun l => (depsOf l).all satisfied.contains
+    let some first := ready.head? | break
+    let best := ready.tail.foldl (init := first) fun acc l =>
+      if sizeOf l < sizeOf acc then l else acc
+    let (line?, _) ← resolveSlice p best (← p.lowerAnswers (p.layout best).answerGroups) true
+    let mut accepted := false
+    if let some line := line? then
+      if let .ok j := Json.parse line then
+        if (j.getObjValAs? Bool "accepted").toOption == some true then
+          let deps := (j.getObjValAs? (List String) "depends").toOption.getD []
+          if (deps.map wire).all satisfied.contains then
+            let u := uidOf best
+            satisfied := satisfied.insert u
+            okList := okList ++ [u]
+            accepted := true
+    pending := pending.filter (· != best)
+    if !accepted && !pending.isEmpty then
+      let remainingRoots := liveRootLeaders.filter fun r => !satisfied.contains (uidOf r)
+      pending := SourceClaimJson.pruneLiveGroups pending uidOf depsOf satisfied remainingRoots
+  let acceptedNames := m.names.filter fun n =>
+    match (List.range p.fr.units.length).find? fun i => match p.fr.units[i]? with
+      | some (f, _, none) => f.name == n
+      | _ => false with
+    | some i => match (p.fr.group i).head? with
+      | some l => satisfied.contains (uidOf l)
+      | none => false
+    | none => false
+  if acceptedNames.isEmpty then return ([], [])
+  let foreign := m.reads.filter (·.location != location)
+  let rs := SourceClaimJson.readsOf foreign est
+  let selectedUnits := (p.fr.selected (some acceptedNames)).flatMap p.fr.group
+  let closureUnits := (selectedUnits ++ selectedUnits.flatMap p.fr.reach).eraseDups.flatMap p.fr.group |>.eraseDups
+  let preparedFront : SourceClaimJson.PlanningFront force :=
+    { raw := p.fr, claims := p.front.1, qualified := rs.map (·.1),
+      proposalInputs := some {
+        order := SourceClaimJson.PassProposals.calleesFirst p.fr closureUnits,
+        below := allAnswers,
+        inheritedReturn := false,
+        consumers := [] } }
+  let planned := SourceClaimJson.fragmentPlansCore m.module.document location budget (some acceptedNames) {} force
+    (rs.map (·.1)) (rs.map (·.2)) (closure := true) (proposed := true) (front := some preparedFront)
+    (interfaceSlots := true) (known := allAnswers)
+  match planned with
+  | .error _ => return ([], [])
+  | .ok fm =>
+    let fm := fm.refuseRows foreign est tables
+    let (laid, _) := fm.laidOut
+    if acceptedNames.all (!laid.contains ·) then return ([], [])
+    return SourceClaimJson.publishEstablishedEntries location fm laid okList acceptedNames
+
+/-- **One module component's interface** (`--module-interface`): the request's
+modules verified against their decoded dependencies' interfaces alone, with no
+importer document and no other modules in scope, emitting the component's
+`encodeInterfaces` document. When `TSCERT_SLICE_DRIVER=1` (and no `imports`
+force is set), each module's groups are proposed and checked through the shared
+`"pass"` slice store (`establishStepSlice`) and emitted as
+`interface-result <json>`. -/
+def interfaceFile (path : String) (budget : PositiveCertificates.SearchBudget) : IO UInt32 := do
+  let sliceDriver := (← IO.getEnv "TSCERT_SLICE_DRIVER") == some "1"
+  let request ← readJson path
+  let parsed : Except String (List Fragment.ModuleAst × SourceClaimJson.ImportScope ×
+      SourceClaimJson.Established × List (String × SourceClaimJson.RowTable) ×
+      List SourceClaimJson.ModuleNeed × List String × Nat) := do
+    let j ← request
+    fieldsExactly j ["modules", "names", "dependencies", "force", "fuel", "mode"]
+    let members ← jArr j "modules"
+    let ds ← jArr j "dependencies"
+    Fragment.symbolNumbersApart (members ++ ds.flatMap fun d =>
+      (((d.getObjValD "interface").getObjValAs? (Array Json) "modules").toOption.getD #[]).toList.map
+        (·.getObjValD "module"))
+    let modules ← members.mapM fun m => do Fragment.decodeModule (← Fragment.canonicalSymbols m)
+    let mut imported : List Fragment.ModuleAst := []
+    for d in ds do
+      fieldsExactly d ["key", "interface"]
+      let _ ← d.getObjValAs? String "key"
+      let i ← jField d "interface"
+      fieldsExactly i ["modules"]
+      for row in ← jArr i "modules" do
+        let m ← Fragment.decodeModule (← Fragment.canonicalSymbols (← jField row "module"))
+        if modules.any (·.location == m.location) || imported.any (·.location == m.location) then
+          throw "component dependency overlaps"
+        imported := imported ++ [m]
+    let sc : SourceClaimJson.ImportScope := ⟨modules ++ imported, SourceClaimJson.ModuleCode.of (modules ++ imported)⟩
+    let item := (modules.head?.map fun m => SourceClaimJson.fileItem m.document).getD ""
+    let decoded ← ds.mapM fun (d : Json) => SinglePass.work "rows: decode interfaces" item fun _ =>
+      SourceClaimJson.decodeInterfaces sc (d.getObjValD "interface")
+    let incoming := decoded.flatMap (·.1)
+    let incomingTables := decoded.flatMap (·.2)
+    let rawNames ← jArr j "names"
+    let mut requested : List (String × List String) := []
+    for entry in rawNames do
+      fieldsExactly entry ["location", "names"]
+      let loc ← entry.getObjValAs? String "location"
+      let ns : List String ← fromJson? (← jField entry "names")
+      if requested.any (·.1 == loc) then throw s!"duplicate requested module {loc}"
+      if !modules.any (·.location == loc) then throw s!"requested names for unknown module {loc}"
+      requested := requested ++ [(loc, ns.eraseDups.mergeSort (· ≤ ·))]
+    let own ← modules.mapM fun m => do
+      let some ns := requested.lookup m.location | throw s!"missing requested names for {m.location}"
+      let declared ← (← jArr m.document "functions").mapM fun f => f.getObjValAs? String "name"
+      if ns.any (fun n => !declared.contains n) then throw s!"requested unknown function in {m.location}"
+      let reads ← SourceClaimJson.moduleReads sc m ns
+      return ({ module := m, names := ns, reads } : SourceClaimJson.ModuleNeed)
+    let force : List String ← fromJson? (← jField j "force")
+    let fuel ← j.getObjValAs? Nat "fuel"
+    let mode ← j.getObjValAs? Nat "mode"
+    if mode != 8 then throw "interface mode must be 8"
+    return (modules, sc, incoming, incomingTables, own.mergeSort (fun a b => a.module.location ≤ b.module.location), force, fuel)
+  match parsed with
+  | .error e => refuse e
+  | .ok (modules, sc, incoming, incomingTables, orderedOwn, force, fuel) =>
+    let result : Except String Json ←
+      if sliceDriver && !force.contains "imports" then do
+        let mut est := incoming
+        let mut tables := incomingTables
+        for m in orderedOwn do
+          let (es, ts') ← establishStepSlice sc budget force fuel est tables m
+          est := est ++ es
+          tables := tables ++ ts'
+        pure (SourceClaimJson.encodeInterfaces modules est tables)
+      else do
+        let given : Std.HashMap String Json := {}
+        let infer := true
+        let prepare := fun location (f : SourceClaimJson.FilePlans) =>
+          SinglePass.work "prepare: head facts" (SourceClaimJson.fileItem f.fr.ast) fun _ =>
+          f.withHeadFacts (forModule location given) false (inferred := infer)
+        let check := fun (f : SourceClaimJson.FilePlans) group =>
+          SinglePass.work "check: group" (f.fr.workItem (group.headD 0)) fun _ =>
+          let r := f.passGroupMode8Short infer force (fun _ => []) fuel group
+            (given := some (moduleGiven f.fr.ast given))
+          (r.1, r.2.1)
+        pure <| do
+          let (est, _, _, tables) ← SourceClaimJson.establishModules orderedOwn budget force incoming prepare check incomingTables
+          SourceClaimJson.encodeInterfaces modules est tables
+    match result with
+    | .error e => refuse e
+    | .ok j => match EffectCodec.document j with
+      | .ok j =>
+        if sliceDriver then printFlushed ("interface-result " ++ j.compress)
+        else IO.println j.compress
+        return 0
+      | .error e => refuse e
 
 /-- Mode 8, the single pass, over a file's fragment and the module
 interfaces its imports read (`--verify-interface-stage 8`): the file prepared

@@ -1142,33 +1142,6 @@ theorem FilePlans.passGroupMode8Short_verdict_eq (f : FilePlans) (infer : Bool) 
   · exact FilePlans.passGroupInferredShort_verdict_eq ..
   · rfl
 
-/-- Short-circuiting variant of `passGroupMode8` for module-interface checks
-that check members of a multi-member SCC in a caller-chosen order (`checkOrder`,
-a permutation of `group`, e.g. smallest-first) so a failing small member aborts
-the SCC immediately. Returns `dependencies group` on success. -/
-def FilePlans.passGroupMode8ShortOrdered (f : FilePlans) (infer : Bool) (force : List String)
-    (keep : Nat → List (Nat × List HeapKnowledge.Candidate)) (fuel : Nat) (group checkOrder : List Nat)
-    (compare : Bool := false) (debugNode : Nat := 1000000000) (repeats : Nat := 1)
-    («given» : Option (Std.HashMap String Json) := none) (observe : Option String := none)
-    (counting : Bool := false) (located : Bool := false) (layer : Option SinglePass.PassLayer := none)
-    (print : PassDiagnostic → String := PassDiagnostic.render) :
-    List String × Except String (List String) × Nat × Nat :=
-  if infer then
-    let usePreSettled := !force.any (·.startsWith "head-") && layer.isNone
-    let gv0 := f.computedGiven (given.getD {}) (force.contains "head-inputs")
-      (force.contains "head-implications") (force.find? (·.startsWith "head-region-")) group
-    let given := some (if usePreSettled then f.withoutProposalImplications gv0 group else gv0)
-    let f₁ := f.withFreshApart (force.contains "head-apart") group
-    let f₂ := if usePreSettled then f₁.applyProposalDropped keep group else f₁
-    let acc := inferredFoldShort fuel keep (force.any (·.startsWith "head-")) compare debugNode repeats observe
-      counting located layer checkOrder ⟨f₂, given, [], none, 0, 0⟩
-    (acc.lines, (match acc.failed with
-      | some reason => .error (print reason)
-      | none => .ok (acc.plans.dependencies group)), acc.dropped, acc.runs)
-  else
-    let r := f.passGroup fuel group compare debugNode repeats given observe counting located
-    (r.1, r.2, 0, 0)
-
 /-- The contracts the checks of a group's members read
 (`SourceRequest.contractReads`), on the wire: reported with the group's
 verdict. -/

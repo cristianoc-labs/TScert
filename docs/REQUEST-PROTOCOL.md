@@ -182,6 +182,14 @@ in the worker's private execution directory.
 The operation key and publication rules are those of
 [worker stages](STAGE-STORE.md#worker-stages).
 
+When `--module-interface` runs with `TSCERT_SLICE_DRIVER=1` (and without
+`force` containing `"imports"`), it uses the same `slice-input` /
+`slice-lookup` / `slice-reply` / `slice-result` / `slice-hit` / `slice-skip`
+exchange per reachable group against the shared `"pass"` slice store, then
+prints the closed interface document on one line prefixed with
+`interface-result <json>`. The driver strips the protocol lines and delivers
+only `<json>\n` as the stage's output.
+
 A line of another shape, or a unit the selection does not check, is an
 operational failure (exit 3). A unit's verdict line is a function of the
 command's arguments, its input files and environment, and the unit: the
