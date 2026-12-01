@@ -1,14 +1,14 @@
 module
 
-public import Verification.Semantics.StringPostconditions
+public import Verification.Semantics.Footprints.StringPostconditions
 
 public import Verification.Programs.HeapExpressionRules
-public import Verification.Semantics.ApartSupport
+public import Verification.Semantics.Framing.ApartSupport
 public import Verification.Programs.ExpressionEffects
-public import Verification.Semantics.IndexNumbers
-public import Verification.Semantics.ArithmeticRules
-public import Verification.Semantics.StepRelations
-public import Verification.Semantics.SurvivalSeparation
+public import Verification.Semantics.Calculus.IndexNumbers
+public import Verification.Semantics.Footprints.ArithmeticRules
+public import Verification.Semantics.Footprints.StepRelations
+public import Verification.Semantics.Framing.SurvivalSeparation
 
 @[expose] public section
 

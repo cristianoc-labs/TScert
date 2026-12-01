@@ -53,7 +53,7 @@ bag under the key `[[code]]`, which no source key spells and a copy does not
 take: a function has no properties of its own. Plain allocation and function
 creation are abbreviations of `makeAt`, with one congruence rule, one
 allocation step and the shared proofs `make_fields_rule` and `makeFn_rule`
-([Rules.lean](../lean/Verification/Semantics/Rules.lean)). `isFun` recognizes
+([Rules.lean](../lean/Verification/Semantics/Safety/Rules.lean)). `isFun` recognizes
 function objects and `isRef` plain objects, both independently of the heap.
 
 Every function receives this representation at creation. A plain function
@@ -61,7 +61,7 @@ type, a callable type with properties and a property-only type are views of
 the same value, and subsumption never allocates, wraps or replaces it. Object
 equality compares identities, and each identity has one code descriptor, so
 shape tests are heap-independent while behaviour may read the heap.
-[ObjectCoherence.lean](../lean/Verification/Semantics/ObjectCoherence.lean)
+[ObjectCoherence.lean](../lean/Verification/Semantics/Calculus/ObjectCoherence.lean)
 checks that graph syntax embeds no runtime identity (`sourceTerm`).
 
 [CallableObjects.lean](../lean/Verification/Programs/CallableObjects.lean)
@@ -98,7 +98,7 @@ The rules of [Program typing](PROGRAM-TYPING.md#expressions) cover:
 - `.bind`: `bindE` allocates the forwarding descriptor
   $`\mathsf{bound}(f,r,\vec p)`$, whose invocation ignores the receiver it is
   given (`callsT_bound` in
-  [CallEffects.lean](../lean/Verification/Semantics/CallEffects.lean));
+  [CallEffects.lean](../lean/Verification/Semantics/Exits/CallEffects.lean));
 - construction: `ctorGraph` and `construct`, with variadic construct
   signatures;
 - unions of callables: `unionVar` splits a union-typed receiver or callee, and
@@ -158,7 +158,7 @@ obligations on one value:
 ```
 
 proved for `callsT` as `callsT_append`
-([CallEffects.lean](../lean/Verification/Semantics/CallEffects.lean)). The
+([CallEffects.lean](../lean/Verification/Semantics/Exits/CallEffects.lean)). The
 creation rules check the same code against every advertised signature before
 allocating one function object; a call selects an applicable member, and
 forgetting members is subsumption. No writable cell is retyped.

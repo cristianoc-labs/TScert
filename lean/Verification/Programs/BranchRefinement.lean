@@ -1,11 +1,11 @@
 module
 
 public import Verification.Programs.PointClaims
-public import Verification.Semantics.HeapFacts
+public import Verification.Semantics.Facts.HeapFacts
 -- Std.Data.HashMap.Lemmas reads a map built by insertion; without it the keyed restriction index has no proof.
 public import Std.Data.HashMap.Lemmas
 -- PointerEquality.lean gives the pointer-equality fast path at a type variable; without it the generic fast equality does not compile.
-public import Verification.Semantics.PointerEquality
+public import Verification.Semantics.Calculus.PointerEquality
 
 @[expose] public section
 

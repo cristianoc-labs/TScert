@@ -1,7 +1,7 @@
 module
 
 public import Verification.Programs.TypingBasics
-public import Verification.Semantics.ExceptionalPosts
+public import Verification.Semantics.Safety.ExceptionalPosts
 
 @[expose] public section
 

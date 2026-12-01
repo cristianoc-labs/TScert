@@ -12,7 +12,7 @@ scope) or **conjectured**.
 
 **The footprint.** The regional footprint of
 [footprints](../FOOTPRINTS.md#changes-and-footprints) owns what a step may
-change (`Semantics/Footprints.lean`, `FootprintStability.lean`; proved
+change (`Semantics/Footprints/Footprints.lean`, `FootprintStability.lean`; proved
 there):
 
 - a `Footprint` is a list of a `Region` and a `Change`; `Post Φ ρ h h'`

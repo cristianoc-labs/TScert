@@ -1,7 +1,7 @@
 module
 
-public import Verification.Semantics.Worlds
-public import Verification.Semantics.StorageRoles
+public import Verification.Semantics.Worlds.Worlds
+public import Verification.Semantics.Worlds.StorageRoles
 
 @[expose] public section
 

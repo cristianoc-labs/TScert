@@ -179,7 +179,7 @@ means what the clause with `safeInteger(i)` means.
   field as a type invariant, a fact frames preserve; the type is the
   contract every heap meets.
 - **Typed arrays**: an element of a `uint8`, `uint16` or `int32` view is a
-  safe integer by its format (`Semantics/ViewFormats.lean`); its read
+  safe integer by its format (`Semantics/Calculus/ViewFormats.lean`); its read
   gives $`\mathrm{int}`$, or its element type is `int`, so `const k: SafeInt
   = bytes[i]` holds. A `float64` view's element is a `number`.
 - **Native results**: their reviewed contracts keep their declared result

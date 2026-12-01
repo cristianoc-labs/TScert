@@ -1,8 +1,8 @@
 module
 
 public import Verification.Programs.GraphCode
-public import Verification.Semantics.ArgumentSpineRegions
-public import Verification.Semantics.FootprintRebase
+public import Verification.Semantics.Framing.ArgumentSpineRegions
+public import Verification.Semantics.Footprints.FootprintRebase
 
 @[expose] public section
 

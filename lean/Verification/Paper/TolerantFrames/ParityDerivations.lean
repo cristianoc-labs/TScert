@@ -1,9 +1,9 @@
 module
 
 public import Verification.Paper.TolerantFrames.ParityEvidence
-public import Verification.Semantics.StepRelations
-public import Verification.Semantics.HeapKnowledge
-public import Verification.Semantics.ArithmeticRules
+public import Verification.Semantics.Footprints.StepRelations
+public import Verification.Semantics.Facts.HeapKnowledge
+public import Verification.Semantics.Footprints.ArithmeticRules
 
 @[expose] public section
 

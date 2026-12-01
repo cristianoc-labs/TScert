@@ -1,7 +1,7 @@
 module
 
 public import Verification.Programs.TolerantFramesComposeYields
-public import Verification.Semantics.AdmissibleCells
+public import Verification.Semantics.Framing.AdmissibleCells
 
 @[expose] public section
 

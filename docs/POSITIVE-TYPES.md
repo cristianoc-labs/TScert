@@ -527,7 +527,7 @@ A record, an array, a function or a class is covered by `object` by the
 existing rules: a record by width, an array's `refs` shape by width, a
 callable by an empty `arrs`, a class by an empty `ctors`.
 
-Lean: `callsT`, `restsT` (`Semantics/Safety.lean`), `objectsT`, `propsT`
+Lean: `callsT`, `restsT` (`Semantics/Safety/Safety.lean`), `objectsT`, `propsT`
 (`Types/CallableConjunctions.lean`), `ctorsT`, `ctorRestsT`, `ConstructsTo`.
 
 ### Argument packs

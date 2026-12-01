@@ -1,7 +1,7 @@
 module
 
-public import Verification.Semantics.Rules
-public import Verification.Semantics.Tower
+public import Verification.Semantics.Safety.Rules
+public import Verification.Semantics.Safety.Tower
 
 @[expose] public section
 

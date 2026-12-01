@@ -82,7 +82,7 @@ Seq-Eff, Call, Fun) are not in it; the mode uses their existing theorems.
 **2. The idealised model.**
 `Verification/Paper/EffectLanguage/Model.lean` gives the paper's effects a
 meaning over the heaps, regions and changes of
-`Verification.Semantics.Footprints`, the ones the verifier's `Post` reads. A
+`Verification.Semantics.Footprints.Footprints`, the ones the verifier's `Post` reads. A
 state is a heap; an effect is a list of atoms, their meet; an atom is an
 effect of the paper with its `else` and the environment its regions are read
 in, so an instance is read in its caller's environment, or `{old: any}` at a
@@ -247,7 +247,7 @@ zero `paperAssume`s.
 Not measured. The files the steps change:
 
 - step 1: one new module;
-- step 2: one new module, over `Verification.Semantics.Footprints`;
+- step 2: one new module, over `Verification.Semantics.Footprints.Footprints`;
 - step 3: `tools/type-term.mts` (`statedResult`), `tools/fragment.mts` and
   `tools/declaration-types.mts` with Lean's decoder (the wire),
   `EffectSignatures.Effect`, `PromiseCalls` (the frame at a call and

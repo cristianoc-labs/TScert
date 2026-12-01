@@ -246,7 +246,7 @@ $`m`$ at $`v,h'`$, with $`K_q`$, a world $`W'`$ extending $`W`$ and
 $`\mathrm{HeapOk}`$ there; premise 2 at that budget makes $`q`$'s run of
 $`m`$ steps end in `true`. So no run of $`q`$ from $`h'`$ returns `false`.
 A check of $`q`$ at one finite residual budget alone would state nothing
-past it ([`SafePost`](../../lean/Verification/Semantics/HeapObservations.lean)
+past it ([`SafePost`](../../lean/Verification/Semantics/Safety/HeapObservations.lean)
 states nothing at budget zero); choosing the budget from the run is what
 gives the unbounded statement.
 
@@ -267,7 +267,7 @@ take (cited).
 
 Today's value facts are, per kind, finite or cofinite sets of number bit
 patterns, strings and bigints (proved definition: `ValueSet` in
-[ValueSets.lean](../../lean/Verification/Semantics/ValueSets.lean)).
+[ValueSets.lean](../../lean/Verification/Semantics/Facts/ValueSets.lean)).
 Contracts need four more atoms:
 
 - **Order** $`x\lhd y`$, $`\lhd\in\{<,\le\}`$, between slots or a slot and a

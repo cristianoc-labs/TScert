@@ -1,10 +1,10 @@
 module
 
 public import Verification.Programs.ControlFlow
-public import Verification.Semantics.HeapKnowledge
-public import Verification.Semantics.HeapFacts
-public import Verification.Semantics.HeapLinks
-public import Verification.Semantics.HeapSeparation
+public import Verification.Semantics.Facts.HeapKnowledge
+public import Verification.Semantics.Facts.HeapFacts
+public import Verification.Semantics.Facts.HeapLinks
+public import Verification.Semantics.Facts.HeapSeparation
 
 @[expose] public section
 

@@ -1,6 +1,6 @@
 module
 
-public import Verification.Semantics.FootprintJoin
+public import Verification.Semantics.Exits.FootprintJoin
 public import Verification.Programs.FrameChecks
 
 @[expose] public section

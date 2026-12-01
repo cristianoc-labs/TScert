@@ -2,7 +2,7 @@ module
 
 public import Verification.Source.SourceClaims
 public import Verification.Source.SourceFacts
-public import Verification.Semantics.SafeIntegers
+public import Verification.Semantics.Calculus.SafeIntegers
 
 public section
 

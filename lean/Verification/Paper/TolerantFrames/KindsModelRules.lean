@@ -1,10 +1,10 @@
 module
 
 public import Verification.Paper.TolerantFrames.ModelRules
-public import Verification.Semantics.KindsNatives
-public import Verification.Semantics.AdmissibleCells
-public import Verification.Semantics.KindsCapabilities
-public import Verification.Semantics.ViewSpines
+public import Verification.Semantics.Framing.KindsNatives
+public import Verification.Semantics.Framing.AdmissibleCells
+public import Verification.Semantics.Worlds.KindsCapabilities
+public import Verification.Semantics.Worlds.ViewSpines
 
 @[expose] public section
 

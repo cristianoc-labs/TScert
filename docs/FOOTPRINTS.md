@@ -310,7 +310,7 @@ sound.
 ### Separation queries
 
 Two regions are disjoint by one check (`SepEvidence.query`,
-`Semantics/SeparationEvidence.lean`) of a state's **separation evidence**:
+`Semantics/Framing/SeparationEvidence.lean`) of a state's **separation evidence**:
 class evidence of fields, provenance stamps against marks, links, and
 separation facts. It is proved sound wherever the evidence holds at a heap
 meeting its world, `HeapOk`, with valid roots, `RootsOk`
@@ -1357,7 +1357,7 @@ to itself (proved: `rebase_erases_spine_only`).
 
 A location an entry of $`\Phi`$ at `any` covers needs no rebasing
 (`rebase_sound`'s second disjunct). The rule is `Post.compose_at`
-([FootprintRebase.lean](../lean/Verification/Semantics/FootprintRebase.lean));
+([FootprintRebase.lean](../lean/Verification/Semantics/Footprints/FootprintRebase.lean));
 since $`\Phi`$ is the accumulated bound, it is an invariant through loops.
 On a throw the step's raised frame takes $`\Psi`$'s place where the node may
 throw: to a handler, or out of an invocation stating `onThrow`.
@@ -1388,7 +1388,7 @@ cannot meet the separation premise. Framing on a throw additionally requires
 a footprint guarantee on that throw.
 
 **Proof scope.**
-[`ArgumentSpineRegions.lean`](../lean/Verification/Semantics/ArgumentSpineRegions.lean)
+[`ArgumentSpineRegions.lean`](../lean/Verification/Semantics/Framing/ArgumentSpineRegions.lean)
 defines `ArgumentSpineRegionsWithin`, `SpineApart` and `StablePath`.
 Proved: `ArgumentSpineRegionsWithin.trans` composes at unchanged selected
 spines; `.nested` composes with a nested call's selected entry or fresh

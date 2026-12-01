@@ -1,6 +1,6 @@
 module
 
-public import Verification.Semantics.Confinement
+public import Verification.Semantics.Reach.Confinement
 public import Verification.Programs.LocalConfinement
 public import Verification.Programs.SinglePass
 

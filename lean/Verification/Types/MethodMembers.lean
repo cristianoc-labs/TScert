@@ -2,7 +2,7 @@ module
 
 public import Verification.Types.ListEquality
 public import Verification.Types.ReferenceConjunctions
-public import Verification.Semantics.CallEffects
+public import Verification.Semantics.Exits.CallEffects
 
 @[expose] public section
 

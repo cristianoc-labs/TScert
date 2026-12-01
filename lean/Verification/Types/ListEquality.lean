@@ -1,7 +1,7 @@
 module
 
 public import Init
-public import Verification.Semantics.PointerEquality
+public import Verification.Semantics.Calculus.PointerEquality
 
 @[expose] public section
 

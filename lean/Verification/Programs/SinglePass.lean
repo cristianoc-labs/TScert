@@ -6,9 +6,9 @@ public import Verification.Programs.CertificateProducer
 public import Verification.Programs.GraphCode
 public import Verification.Programs.SinglePassStats
 public import Verification.Programs.ArgumentRegionCertificates
-public import Verification.Semantics.ExitSummaries
+public import Verification.Semantics.Exits.ExitSummaries
 -- PointerEquality.lean gives the pointer-equality fast path at a type variable; without it the generic fast equality does not compile.
-public import Verification.Semantics.PointerEquality
+public import Verification.Semantics.Calculus.PointerEquality
 public import Verification.Programs.LocalConfinement
 
 @[expose] public section

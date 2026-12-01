@@ -1,7 +1,7 @@
 module
 
 public import Verification.Semantics.Reach.Scoped
-public import Verification.Semantics.SafeUnder
+public import Verification.Semantics.Safety.SafeUnder
 
 @[expose] public section
 

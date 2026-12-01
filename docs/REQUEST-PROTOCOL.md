@@ -14,7 +14,7 @@ document, [certified imports](SOURCE-CONTRACTS.md#certified-imports) and
 interfaces, and [diagnostics](OBLIGATION-DIAGNOSTICS.md) the failure
 metadata. The codecs are [RequestJson.lean](../lean/Verification/Source/RequestJson.lean),
 over the constructors of
-[Calculus.lean](../lean/Verification/Semantics/Calculus.lean); the tables
+[Calculus.lean](../lean/Verification/Semantics/Calculus/Calculus.lean); the tables
 below list every constructor they spell.
 
 ## Run the verifier
@@ -461,7 +461,7 @@ object the constructor of that name, `exit` naming `x'`, a region's
 `fields` its path, `cell`'s `name` its binder. The formulas are exactly the
 constructors of `FormulaF WitnessSeq TransportSchema` that reference no
 assertion-arena node: a contract states no assertion
-([self-contained formulas](../lean/Verification/Semantics/ExitSchemas.lean)).
+([self-contained formulas](../lean/Verification/Semantics/Exits/ExitSchemas.lean)).
 A literal is one of the eight primitive constants of the calculus, a
 number by its double's bits and a symbol by its identity: no object
 identity, spine or executable term is a literal. An integer is a JSON
@@ -874,7 +874,7 @@ accepted certificate shape.
 - `cells` and `values` are lists of `{slot, contents, field}` facts: for a
   cell, about the named field of the object in the slot; for a value, about
   the slot itself. `contents` is a value set
-  ([ValueSets.lean](../lean/Verification/Semantics/ValueSets.lean)), one
+  ([ValueSets.lean](../lean/Verification/Semantics/Facts/ValueSets.lean)), one
   component per kind of value: `nul`, `undef`, `tru`, `fls`, `sym` and `arr`
   are Booleans; `num`, `str` and `big` are `{"these": {"xs": […]}}` or
   `{"allBut": {"xs": […]}}`, the literals admitted or excluded (a number as

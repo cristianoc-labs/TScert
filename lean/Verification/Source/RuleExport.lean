@@ -1,10 +1,10 @@
 module
 
 public meta import Lean.Elab.Term
-public import Verification.Semantics.ArithmeticRules
-meta import Verification.Semantics.ArithmeticRules
-public import Verification.Semantics.StringPostconditions
-meta import Verification.Semantics.StringPostconditions
+public import Verification.Semantics.Footprints.ArithmeticRules
+meta import Verification.Semantics.Footprints.ArithmeticRules
+public import Verification.Semantics.Footprints.StringPostconditions
+meta import Verification.Semantics.Footprints.StringPostconditions
 
 @[expose] public section
 

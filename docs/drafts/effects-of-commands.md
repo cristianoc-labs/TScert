@@ -268,7 +268,7 @@ There are four integration steps. The first three preserve the interpretation of
 
 ### 1. Establish the common semantics behind the existing wire
 
-**Files:** `Semantics/ClosedFootprints.lean`, `Footprints.lean`, `FootprintRebase.lean`, foundational `Parity*.lean`, `CallEffects.lean`, `ElementWrites.lean`; their proof dependents.
+**Files:** `Semantics/Footprints/ClosedFootprints.lean`, `Footprints.lean`, `FootprintRebase.lean`, foundational `Parity*.lean`, `CallEffects.lean`, `ElementWrites.lean`; their proof dependents.
 
 Introduce three-component `Closed`, the internal exit summaries, postcondition elaboration and the dependency split. The decoder continues accepting only the current JSON shape and elaborates it immediately.
 

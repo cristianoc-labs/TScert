@@ -7,7 +7,7 @@ the implementation's documentation.
 
 ## The existing mechanism this extends
 
-The arithmetic rules' datum (`Semantics/ArithmeticRules.lean`,
+The arithmetic rules' datum (`Semantics/Footprints/ArithmeticRules.lean`,
 [ARITHMETIC.md](../ARITHMETIC.md#linear-facts), "Arithmetic rules") and the
 [generated sections](../GENERATED-SECTIONS.md). A rule there is an operator
 of the calculus's `binop`, operands with a sort and a role, linear premises
@@ -29,7 +29,7 @@ This design extends that datum and its export; it adds no second mechanism.
 | Concat | `{true} y = s + s' {|y| = |s| + |s'|}` | `concatAtoms`, where both operands are string slots | `Derivation.stringConcat`: premises `0 ≤ |s|` and `0 ≤ |s'|` give `concatFacts` |
 | View-Length | `{true} y = b.length {y = |b|} : ∅` | the native contract of `length` on a typed array | none |
 | View-Read | `{0 ≤ i < |b|} y = b[i] {b[i] ≐ y} : ∅` | the native contract of the element read | none |
-| View-Write | `{0 ≤ i < |b|} b[i] = v {b[i] ≐ conv_t(v) ∧ Q_{≠i}} : {values: grow}` | `ViewWrite` (`Semantics/ElementWrites.lean`), `ExactWrite` for a format storing the value unchanged | none |
+| View-Write | `{0 ≤ i < |b|} b[i] = v {b[i] ≐ conv_t(v) ∧ Q_{≠i}} : {values: grow}` | `ViewWrite` (`Semantics/Footprints/ElementWrites.lean`), `ExactWrite` for a format storing the value unchanged | none |
 | View-Write-Any | `{true} b[i] = v {true} : {values: grow}` | `ViewWrite` | none |
 
 Differences between Lean and the paper's rows, left as they are:

@@ -2,7 +2,7 @@ module
 
 public import Verification.Programs.TolerantFramesInvocation
 public import Verification.Programs.GraphCode
-public import Verification.Semantics.SafeRet
+public import Verification.Semantics.Safety.SafeRet
 
 @[expose] public section
 

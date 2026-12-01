@@ -1,16 +1,16 @@
 module
 
 public import Verification.Paper.EffectLanguage.Rules
-public import Verification.Semantics.ClosedFootprints
-public import Verification.Semantics.Confinement
-public import Verification.Semantics.SurvivalSeparation
+public import Verification.Semantics.Footprints.ClosedFootprints
+public import Verification.Semantics.Reach.Confinement
+public import Verification.Semantics.Framing.SurvivalSeparation
 
 @[expose] public section
 
 /-! # An idealised model of the paper's effects
 
 The effects of "An effect language for TScert" over the heaps, regions and
-changes of `Verification.Semantics.Footprints`, extended with confined module
+changes of `Verification.Semantics.Footprints.Footprints`, extended with confined module
 state regions `M.@state` (`ModuleRegion`) grounded in `Confinement.ClosedOut`,
 and the proof that the model meets all five rules of `Rules.lean`
 (`model_rules`).

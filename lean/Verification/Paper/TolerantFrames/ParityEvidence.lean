@@ -1,8 +1,8 @@
 module
 
 public import Verification.Paper.TolerantFrames.ParityAssertions
-public import Verification.Semantics.Survival
-public import Verification.Semantics.RegionBounds
+public import Verification.Semantics.Framing.Survival
+public import Verification.Semantics.Footprints.RegionBounds
 
 @[expose] public section
 

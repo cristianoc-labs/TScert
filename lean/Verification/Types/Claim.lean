@@ -1,6 +1,6 @@
 module
 
-public import Verification.Semantics.Calculus
+public import Verification.Semantics.Calculus.Calculus
 public import Verification.Types.Decode
 
 @[expose] public section

@@ -4,8 +4,8 @@ public import Lean.Data.Json
 import all Lean.Data.Json.Basic
 meta import Lean.Data.Json
 public import Std.Data.TreeMap.Raw.Lemmas
-public import Verification.Semantics.CallEffects
-meta import Verification.Semantics.CallEffects
+public import Verification.Semantics.Exits.CallEffects
+meta import Verification.Semantics.Exits.CallEffects
 
 @[expose] public section
 

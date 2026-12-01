@@ -1,6 +1,6 @@
 module
 
-public import Verification.Semantics.Rules
+public import Verification.Semantics.Safety.Rules
 
 @[expose] public section
 

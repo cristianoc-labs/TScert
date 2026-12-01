@@ -9,7 +9,7 @@ distinguishes the supported source fragment from model-only features.
 
 ## Operational language
 
-[Calculus.lean](../lean/Verification/Semantics/Calculus.lean) defines an untyped call-by-value language with a mutable heap.
+[Calculus.lean](../lean/Verification/Semantics/Calculus/Calculus.lean) defines an untyped call-by-value language with a mutable heap.
 The following is its one-field kernel, not an exhaustive constructor
 inventory (`Tm` in `Calculus.lean` is the whole syntax):
 
@@ -266,7 +266,7 @@ forms](PROGRAM-TYPING.md#judgments-and-constructor-views)): $`-x=x*(-1)`$, $`+x=
 and $`\sim x=x\mathbin{\hat{}}(-1)`$, exact on doubles (a sign flip, the identity,
 `ToInt32` complemented) and on integers alike. Lean: `binop`, `arithBits`, `remBits`, `intAnd`, `intOr`, `toUint32`,
 `bigintArith`, `doubleIntOrder`, `utf16Units`, `primString`, `numberToString`
-(`Semantics/Calculus.lean`); their agreement with node's values rests on
+(`Semantics/Calculus/Calculus.lean`); their agreement with node's values rests on
 review.
 
 **Indices and lengths from the bits.** The array index a number denotes,
@@ -357,7 +357,7 @@ case, creating a function object; creating code uses it with the code's
 contracts (`HasTyUsing.sound`).
 
 The graph consumer checks
-[`sourceTerm`](../lean/Verification/Semantics/ObjectCoherence.lean) on every
+[`sourceTerm`](../lean/Verification/Semantics/Calculus/ObjectCoherence.lean) on every
 node, so program syntax embeds no already allocated identity, even inside
 unselected branches and empty-overload bodies.
 
@@ -689,7 +689,7 @@ created, from its graph's check at each signature (`GraphCodeSpec`):
 
 ### Effect-qualified call contracts
 
-[CallEffects.lean](../lean/Verification/Semantics/CallEffects.lean) extends exactly the callable equation above;
+[CallEffects.lean](../lean/Verification/Semantics/Exits/CallEffects.lean) extends exactly the callable equation above;
 graph code, expression effects and equation lowering read its contracts.
 For a signature effect $`\epsilon`$, replace
 its conclusion `Safe` with
@@ -804,7 +804,7 @@ actuals. `call f args` abbreviates `invoke f undefined args`, and `app f a` the
 singleton call; neither is a second form of call. Substitution, scope checking,
 capture instantiation and object-name traversal visit the receiver, the entire
 list and every code descriptor, including a `bound` descriptor's saved values.
-[CallArguments.lean](../lean/Verification/Semantics/CallArguments.lean) defines call preparation: its `Frame` keeps the callee, the receiver and
+[CallArguments.lean](../lean/Verification/Semantics/Calculus/CallArguments.lean) defines call preparation: its `Frame` keeps the callee, the receiver and
 ordered arguments separate from invocation.
 
 `Prepare` evaluates the callee, then the receiver, then processes arguments from
@@ -847,7 +847,7 @@ index in order with the ordinary spine operations, then invokes the target with
 those elements. It never iterates the list, so it shares the prepared actual
 list with ordinary calls but not the spread's operation.
 
-[ArgumentContracts.lean](../lean/Verification/Semantics/ArgumentContracts.lean) states same-level contracts on argument lists and proves dispatch under them safe;
+[ArgumentContracts.lean](../lean/Verification/Semantics/Safety/ArgumentContracts.lean) states same-level contracts on argument lists and proves dispatch under them safe;
 its `call_safe` obtains safe dispatch from a behavioral promise.
 `ProgramTyping.call_safe_short` first evaluates the callee and composes effectful
 arguments using `bind_list` and `FutureSafe`. `ArgsT_transfer` preserves saved
@@ -879,10 +879,10 @@ none is thrown ([SOURCE-MODEL](SOURCE-MODEL.md#throws)). The model is step-index
 ([Appel and McAllester 2001](REFERENCES.md#appel-and-mcallester-2001)) with worlds for mutable state ([Ahmed 2004](REFERENCES.md#ahmed-2004)); the
 safety shape is that of [Wright and Felleisen 1994](REFERENCES.md#wright-and-felleisen-1994).
 
-[Worlds.lean](../lean/Verification/Semantics/Worlds.lean) defines stratified worlds, the contract each location is for, and proves world extension a preorder preserved by truncation (`WExt_trans`, `WExt_trunc`). A world is admissible (`WorldAdm`) when each contract survives the world growing and admits only values, so a heap meeting an admissible world above level zero holds values at every location (`heap_values`, in [HeapExpressionRules.lean](../lean/Verification/Programs/HeapExpressionRules.lean)).
-[Heaps.lean](../lean/Verification/Semantics/Heaps.lean) defines the heap invariant `HeapOk`, every location holding a value meeting its contract, and proves writes and allocation sound for it (`write_sound`, `heap_alloc`); the typed read's soundness is `read_sound` in [HeapExpressionRules.lean](../lean/Verification/Programs/HeapExpressionRules.lean).
+[Worlds.lean](../lean/Verification/Semantics/Worlds/Worlds.lean) defines stratified worlds, the contract each location is for, and proves world extension a preorder preserved by truncation (`WExt_trans`, `WExt_trunc`). A world is admissible (`WorldAdm`) when each contract survives the world growing and admits only values, so a heap meeting an admissible world above level zero holds values at every location (`heap_values`, in [HeapExpressionRules.lean](../lean/Verification/Programs/HeapExpressionRules.lean)).
+[Heaps.lean](../lean/Verification/Semantics/Worlds/Heaps.lean) defines the heap invariant `HeapOk`, every location holding a value meeting its contract, and proves writes and allocation sound for it (`write_sound`, `heap_alloc`); the typed read's soundness is `read_sound` in [HeapExpressionRules.lean](../lean/Verification/Programs/HeapExpressionRules.lean).
 [Types.lean](../lean/Verification/Types/Types.lean) defines semantic types: budget-indexed families judged against a world.
-[Safety.lean](../lean/Verification/Semantics/Safety.lean) defines the safety predicate `Safe` and function types, and proves `Safe` monotone in its result type (`Safe_mono`) and the function types admissible (`callsT_adm`, `restsT_adm`).
+[Safety.lean](../lean/Verification/Semantics/Safety/Safety.lean) defines the safety predicate `Safe` and function types, and proves `Safe` monotone in its result type (`Safe_mono`) and the function types admissible (`callsT_adm`, `restsT_adm`).
 
 **Throws.** `throw a` (`Tm.throw`) evaluates `a` (`throwC`), then throws its
 value. A term *throws* $`v`$ (`Raises t v`) when `throw v`, $`v`$ a JavaScript value, is in
@@ -930,7 +930,7 @@ throw rule (`bind`, `bind_list` with `ArgRaises`, `ctx_bind`,
 $`\Xi`$ safe at every type. `SafePost` adds a postcondition on the heap a
 value is produced in, and none on a throw; `SafePostExc` adds one on the heap
 a throw is raised in too
-([ExceptionalPosts.lean](../lean/Verification/Semantics/ExceptionalPosts.lean)).
+([ExceptionalPosts.lean](../lean/Verification/Semantics/Safety/ExceptionalPosts.lean)).
 
 `SafeGraph` is the same predicate one level up, for the machine that runs a
 control-flow graph rather than a single term. Its states are
@@ -966,7 +966,7 @@ all these call obligations.
 
 A guarded operator consults recursive operands only below the current budget.
 Its approximation tower stabilizes at every finite observation level, and the
-diagonal is a fixed point. [Tower.lean](../lean/Verification/Semantics/Tower.lean) supplies that construction for graph
+diagonal is a fixed point. [Tower.lean](../lean/Verification/Semantics/Safety/Tower.lean) supplies that construction for graph
 interpretations. It does not require monotonicity of the recursive operand, so
 negative occurrences in function domains are permitted when guarded. This is
 not a greatest-fixed-point construction on unindexed sets of values; it is
@@ -1179,7 +1179,7 @@ checked `allocated` rule applies to both plain and callable objects through
 kinds of bag and retain their actual descriptor in the read links. Closure
 bodies may mutate when called; allocating their code does not execute them.
 
-`ValueHolds` and the alias branch of the links in [HeapLinks.lean](../lean/Verification/Semantics/HeapLinks.lean) interpret $`\Pi`$;
+`ValueHolds` and the alias branch of the links in [HeapLinks.lean](../lean/Verification/Semantics/Facts/HeapLinks.lean) interpret $`\Pi`$;
 `HeapFacts.Holds` and the read branch interpret $`\Sigma`$. The implementation stores
 them as three lists — cell facts, value facts, and links carrying an `alias`
 flag — so the links list straddles the division: the flag is what says which side
@@ -1193,7 +1193,7 @@ value it additionally requires `Q h e`; its step case uses exactly the same
 operational step, truncated-world extension, admissibility and heap satisfaction.
 At budget zero it states the running term's reference validity alone, as
 `Safe` does. Divergence is permitted.
-[HeapObservations.lean](../lean/Verification/Semantics/HeapObservations.lean)
+[HeapObservations.lean](../lean/Verification/Semantics/Safety/HeapObservations.lean)
 defines it: `erase` yields ordinary safety.
 
 Current contents depend on the heap, so they are not a value type, and an
@@ -1210,17 +1210,17 @@ the operation and composition rules using this predicate;
 
 The modules of `lean/Verification/Semantics/` not introduced above:
 
-- [Rules.lean](../lean/Verification/Semantics/Rules.lean) proves the semantic
+- [Rules.lean](../lean/Verification/Semantics/Safety/Rules.lean) proves the semantic
   typing rules for calls, heap operations, shape tests and branching, which
   program safety proofs are assembled from.
-- [AllocationWorlds.lean](../lean/Verification/Semantics/AllocationWorlds.lean)
+- [AllocationWorlds.lean](../lean/Verification/Semantics/Safety/AllocationWorlds.lean)
   proves allocation safe at the successor world its field contracts determine
   (`allocation_safe`), over a fixed choice of world annotations for an
   execution (`OperationWorlds.Policy`, `SafeWith`, erased to `Safe` by
   `OperationWorlds.erase`) and the configurations of
-  [OperationResults.lean](../lean/Verification/Semantics/OperationResults.lean).
-- [Purity.lean](../lean/Verification/Semantics/Purity.lean) and
-  [HeapKnowledge.lean](../lean/Verification/Semantics/HeapKnowledge.lean):
+  [OperationResults.lean](../lean/Verification/Semantics/Safety/OperationResults.lean).
+- [Purity.lean](../lean/Verification/Semantics/Calculus/Purity.lean) and
+  [HeapKnowledge.lean](../lean/Verification/Semantics/Facts/HeapKnowledge.lean):
   executable purity checks and primitive heap facts for expression
   postconditions ([the checked callback contract](FOOTPRINTS.md#the-checked-callback-contract)).
 - `Footprints.lean`, `ClosedFootprints.lean`, `FootprintProvenance.lean`,
@@ -1228,13 +1228,13 @@ The modules of `lean/Verification/Semantics/` not introduced above:
   [FOOTPRINTS](FOOTPRINTS.md).
 - The representation of heap knowledge, specified in
   [program typing](PROGRAM-TYPING.md#stored-knowledge-and-how-it-is-read):
-  [ValueSets.lean](../lean/Verification/Semantics/ValueSets.lean), what a heap fact states of a value, one component per
-  kind of value, into which [HeapAtoms.lean](../lean/Verification/Semantics/HeapAtoms.lean) translates the finite atoms of
-  heap facts; [Partitions.lean](../lean/Verification/Semantics/Partitions.lean) and [LinkClasses.lean](../lean/Verification/Semantics/LinkClasses.lean), the alias classes
-  of links; [KnowledgeNormal.lean](../lean/Verification/Semantics/KnowledgeNormal.lean), the normal form of heap facts, and
-  [KnowledgeExpand.lean](../lean/Verification/Semantics/KnowledgeExpand.lean), its expansion for readers looking a fact up by its
-  slot; [HeapSeparation.lean](../lean/Verification/Semantics/HeapSeparation.lean), separation facts addressed by level, and
-  [SeparationNormal.lean](../lean/Verification/Semantics/SeparationNormal.lean), their stored form; and [CanonicalLists.lean](../lean/Verification/Semantics/CanonicalLists.lean),
+  [ValueSets.lean](../lean/Verification/Semantics/Facts/ValueSets.lean), what a heap fact states of a value, one component per
+  kind of value, into which [HeapAtoms.lean](../lean/Verification/Semantics/Facts/HeapAtoms.lean) translates the finite atoms of
+  heap facts; [Partitions.lean](../lean/Verification/Semantics/Facts/Partitions.lean) and [LinkClasses.lean](../lean/Verification/Semantics/Facts/LinkClasses.lean), the alias classes
+  of links; [KnowledgeNormal.lean](../lean/Verification/Semantics/Facts/KnowledgeNormal.lean), the normal form of heap facts, and
+  [KnowledgeExpand.lean](../lean/Verification/Semantics/Facts/KnowledgeExpand.lean), its expansion for readers looking a fact up by its
+  slot; [HeapSeparation.lean](../lean/Verification/Semantics/Facts/HeapSeparation.lean), separation facts addressed by level, and
+  [SeparationNormal.lean](../lean/Verification/Semantics/Facts/SeparationNormal.lean), their stored form; and [CanonicalLists.lean](../lean/Verification/Semantics/Facts/CanonicalLists.lean),
   the one representation of a set as a strictly increasing list.
 
 The program layer (syntactic typing, certificates, control-flow graphs) is

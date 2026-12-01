@@ -3963,7 +3963,7 @@ rule's footprint must lie within the bound, and its operands must already be val
 The proof consumes `CallEffects.call_safe`, including padded missing arguments;
 a result-subtyping derivation retains the same postcondition. It never inspects
 the callee's implementation. Pure immutable lets also compose: $`\mathsf{Pure}(a) \land \mathsf{Pure}(b)`$ implies $`\mathsf{Pure}(\mathsf{let}\ x=a\ \mathsf{in}\ b)`$.
-[Purity.lean](../lean/Verification/Semantics/Purity.lean) checks purity; its `pure_subst` proves preservation under the value substitution at the
+[Purity.lean](../lean/Verification/Semantics/Calculus/Purity.lean) checks purity; its `pure_subst` proves preservation under the value substitution at the
 binding step; instantiation respects bound variables at every binder depth.
 This covers the nested lets introduced by pure coalescing and logical operands.
 Other call forms and nested heap operations remain conservative.

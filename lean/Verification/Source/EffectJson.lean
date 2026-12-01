@@ -1,7 +1,7 @@
 module
 
 public import Lean.Data.Json
-public import Verification.Semantics.CallEffects
+public import Verification.Semantics.Exits.CallEffects
 public import Verification.Source.EffectCodec
 
 @[expose] public section

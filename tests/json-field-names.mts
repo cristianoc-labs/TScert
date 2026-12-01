@@ -174,7 +174,7 @@ const equationReaders = [
 {
   const graph = read("tools/type-graph.mts");
   const tsRoles = new Set([...(graph.match(/type StorageRole = ([^;]*);/)?.[1] ?? "").matchAll(/"(\w+)"/g)].flatMap(captured));
-  const leanRoles = new Set([...(read("lean/Verification/Semantics/StorageRoles.lean")
+  const leanRoles = new Set([...(read("lean/Verification/Semantics/Worlds/StorageRoles.lean")
     .match(/inductive StorageRole where\n\s*\|([^\n]*)/)?.[1] ?? "").matchAll(/(\w+)/g)].flatMap(captured));
   assert.ok(tsRoles.size > 0 && leanRoles.size > 0, "both sides' storage roles are found");
   expectSubset("Storage roles Lean writes", leanRoles, tsRoles, {});
