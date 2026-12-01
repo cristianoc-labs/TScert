@@ -26,8 +26,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { cpus, homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { check, sourceKey, stepTimeoutMs } from "../pipeline/verify-source.mts";
-import { canonical, verifier, verifierCall, type Canonical } from "../pipeline/stage-execution.mts";
-import { invokeProcess } from "../pipeline/stages.mts";
+import { canonical, type Canonical } from "../pipeline/stage-execution.mts";
 import { tsconfigOf } from "../tools/declaration-graph.mts";
 import { annotations } from "./paper-annotations.mts";
 
@@ -213,12 +212,18 @@ async function resolvePaperInterfaces(
   const selectionPath = join(work, "selection.json");
   writeFileSync(selectionPath, canonical({ names: null, imports: [], functions: [], own: [] }));
   const trace = (msg: string): void => { if (process.env.PAPER_TRACE) process.stderr.write(`resolvePaperInterfaces: ${msg}\n`); };
-  const planRun = invokeProcess(
-    verifierCall(verifier, ["--subtype-rounds", "100", "--module-interface-plan", join(artifacts, "fragment.json"), selectionPath]),
-    { limitMs: stepTimeoutMs, force: false, recorder: null },
-  );
-  if (planRun.status !== 0) { trace(`plan failed status=${planRun.status} stderr=${planRun.stderr.slice(0, 200)}`); return null; }
-  const planJson = parseCanonical(planRun.stdout);
+  let planStdout: string;
+  try {
+    planStdout = await execFileAsync(
+      prototype,
+      ["--module-interface-plan", join(artifacts, "fragment.json"), selectionPath],
+      { cwd: artifacts, maxBuffer: 64 * 1024 * 1024, timeout: stepTimeoutMs },
+    );
+  } catch (e) {
+    trace(`plan failed: ${e instanceof Error ? e.message.slice(0, 200) : String(e)}`);
+    return null;
+  }
+  const planJson = parseCanonical(planStdout);
   if (!isCanonicalObject(planJson) || !isCanonicalArray(planJson.components) || planJson.components.length === 0) { trace(`empty/bad plan`); return null; }
 
   interface ParsedComponent {
@@ -308,14 +313,22 @@ async function resolvePaperInterfaces(
         Object.values(side.functions).some((f) =>
           (f.denseWrites?.length ?? 0) > 0 || (f.callbackPreChecks?.length ?? 0) > 0 || (f.importedCallbackPreTargets?.length ?? 0) > 0)),
     );
-    const ordRun = needsPaperCheck ? null : invokeProcess(
-      verifierCall(verifier, ["--subtype-rounds", "100", "--module-interface", reqPath]),
-      { limitMs: stepTimeoutMs, force: false, recorder: null },
-    );
-    const ordParsed = ordRun !== null && ordRun.status === 0 ? parseCanonical(ordRun.stdout) : null;
-    if (ordRun !== null && ordParsed !== null && !hasUnestablished(ordParsed, comp.names)) {
-      stdout = ordRun.stdout;
-      depKey = ordRun.record.key ?? "executed-without-replay";
+    let ordStdout: string | null = null;
+    if (!needsPaperCheck) {
+      try {
+        ordStdout = await execFileAsync(
+          prototype,
+          ["--module-interface", reqPath],
+          { cwd: artifacts, maxBuffer: 64 * 1024 * 1024, timeout: stepTimeoutMs },
+        );
+      } catch {
+        ordStdout = null;
+      }
+    }
+    const ordParsed = ordStdout !== null ? parseCanonical(ordStdout) : null;
+    if (ordStdout !== null && ordParsed !== null && !hasUnestablished(ordParsed, comp.names)) {
+      stdout = ordStdout;
+      depKey = "paper-ordinary-interface";
     } else {
       const memberFiles = new Set(comp.members.map((loc) => resolve(baseDir, loc)));
       const sideMap: Record<string, unknown> = {};
@@ -386,9 +399,9 @@ async function resolvePaperInterfaces(
           }
         } catch (e) {
           trace(`prototype --module-interface failed on ${comp.members.join(",")}: ${e instanceof Error ? e.message.slice(0, 200) : String(e)}`);
-          if (ordRun !== null && ordRun.status === 0 && !needsPaperCheck) {
-            stdout = ordRun.stdout;
-            depKey = ordRun.record.key ?? "executed-without-replay";
+          if (ordStdout !== null && !needsPaperCheck) {
+            stdout = ordStdout;
+            depKey = "paper-ordinary-interface";
           } else {
             return false;
           }

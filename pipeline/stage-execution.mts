@@ -927,18 +927,6 @@ export function deliver(bound: BoundProcess, produced: readonly (readonly [strin
 // ---------------------------------------------------------------------------
 // Worker stages
 
-/** A request the file worker reads, one line on its standard input
- * (docs/REQUEST-PROTOCOL.md, "The file worker"; `WorkerWire.decodeRequest`):
- * the units to check by identity, or null for every unit its selection
- * checks, in order. */
-export type WorkerRequest = { units: readonly string[] | null };
-/** A unit the file worker's selection checks: its identity and its group's
- * members. */
-export type WorkerUnit = { unit: string; members: readonly string[] };
-/** The file worker's first line (`WorkerWire.preparedLine`): the units its
- * selection checks, in the order their checks run, and the module units the
- * interfaces establish. */
-export type WorkerPrepared = { selected: readonly WorkerUnit[]; established: readonly string[] };
 /** A contract a unit's check read (`WorkerWire.memberRead`,
  * `WorkerWire.valueRead`), recorded where the check reads it: a member `key`
  * of the declaration whose row states it, by the identity the Fragment's

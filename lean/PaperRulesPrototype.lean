@@ -1477,6 +1477,10 @@ def main (args : List String) : IO UInt32 := do
   let prof := (← IO.getEnv "PAPER_PROFILE").isSome || (← IO.getEnv "TSCERT_PROFILE").isSome
   SinglePass.profiling.set prof
   let code ← match args with
+    | ["--module-interface-plan", astPath, selection] =>
+      Verification.RequestCli.interfacePlanFile astPath selection
+    | ["--module-interface", requestPath] =>
+      interfaceFile {} requestPath {} (parallel := !prof)
     | ["--module-interface", sideMapPath, requestPath] =>
       let text ← IO.FS.readFile sideMapPath
       match Json.parse text >>= parseSideMap with

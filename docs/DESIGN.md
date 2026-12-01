@@ -149,22 +149,18 @@ The headline soundness theorem is `SourceClaimJson.PassUnit.mode8Accepted_sound`
 Mode8Accepted f i  ⟹  PassUnitSafe f i
 ```
 
-Its premise `Mode8Accepted` is an inductive predicate matching every mode-8
-in-process acceptance print site:
+Its premise `Mode8Accepted` is an inductive predicate with one constructor
+matching mode 8's single per-SCC acceptance print site (`UnitCheck.unitResult`,
+used by `--check-unit 8` and `--unit-worker 8`):
 
-1. `Mode8Accepted.main` — full-file planning via `fragmentPlansFromInterfaces`
-   or `fragmentPlansWithModules` and `passGroupMode8` acceptance
-   (`passUnitVerdict_sound`);
-2. `Mode8Accepted.slice` — group-local slice planning via `GroupImports.plan`
-   and `passGroupMode8` acceptance, used by `--file-worker 8` and
-   `--verify-interface-stage 8` (`sliceVerdict_sound`);
-3. `Mode8Accepted.freshModule` — fresh-module planning via `fragmentPlansCore`
-   and `establishStep`, used by `--module-interface`
-   (`freshModuleVerdict_sound`).
+- `Mode8Accepted.unit` — per-SCC planning via `UnitCheck.unitPlan` and
+  `passGroupMode8` acceptance (`unitVerdict_sound`).
 
-For stage-store slice hits, `replayedSliceVerdict_sound` (`PassUnitRun.lean`)
-proves `PassUnitSafe` under SHA-256 collision resistance and store integrity
-from the published slice bytes and line digests (`sliceInputLines`).
+For stage-store unit hits, `replayedUnit_sound` (`PassUnitRun.lean`) proves
+`Mode8Accepted` and `PassUnitSafe` under SHA-256 collision resistance and store
+integrity from the canonical `UnitInput.wire` and published `UnitOutput` bytes.
+Cross-SCC DAG composition across certified and link-checked `Stated` edges is
+proved by `sccDag_safe` and `sccDag_units_safe` (`PassUnitCross.lean`).
 
 `PassUnitSafe` establishes safety (`ControlFlow.SafeGraph` and `Safe` in
 [SEMANTICS.md](SEMANTICS.md#computations-and-recursive-types)) for every

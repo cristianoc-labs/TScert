@@ -482,7 +482,12 @@ def unitPlan (u : UnitInput) (imports : GroupImports) (est : Established)
     (names : Option (List String)) (front : PlanningFront u.force)
     (known : List (String × Option StandIn)) : Except String (FilePlans × Option (PlanningFront u.force)) := do
   let key ← (unitAst u).getObjValAs? String "file"
-  let (f, updated) ← imports.plan (unitAst u) key u.budget names {} u.force est tables (some front) known
+  let memberNames : List String := (u.members.filterMap fun
+    | .declaration n _ => some n
+    | .initialization => none).eraseDups
+  let forced : StandIns := if u.force.contains "imports" then
+      { functions := memberNames.map fun n => StandIn.ofFormat n ⟨.keep, .keep, .keep⟩ true } else {}
+  let (f, updated) ← imports.plan (unitAst u) key u.budget names forced u.force est tables (some front) known
     (interfaceSlots := true)
   return (f.refuseCalleeRows sameFileChecks, updated)
 
