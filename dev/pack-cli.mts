@@ -45,6 +45,7 @@ try {
   copyFileSync(join(repo, "tools/resolvable.d.ts"), join(artifact, "tools/resolvable.d.ts"));
   copyFileSync(join(repo, "LICENSE"), join(artifact, "LICENSE"));
   copyFileSync(join(repo, "README.md"), join(artifact, "README.md"));
+  copyFileSync(join(repo, "docs/AGENT-GUIDE.md"), join(artifact, "AGENT-GUIDE.md"));
 
   writeFileSync(join(artifact, "package.json"), JSON.stringify({
     name: "@cristianoc/tscert",
@@ -56,7 +57,10 @@ try {
     cpu: [process.arch],
     engines: { node: manifestField("package.json", "engines", "node") },
     dependencies: { typescript: manifestField("tools/package.json", "dependencies", "typescript") },
-    exports: { "./effects": { types: "./tools/resolvable.d.ts" } },
+    exports: {
+      "./effects": { types: "./tools/resolvable.d.ts" },
+      "./agent-guide": "./AGENT-GUIDE.md",
+    },
   }, null, 2) + "\n");
 
   const name = execFileSync("npm", ["pack", "--pack-destination", work, "--cache", join(work, "cache"), "--loglevel=error"], {

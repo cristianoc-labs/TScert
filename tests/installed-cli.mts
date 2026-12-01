@@ -25,6 +25,9 @@ try {
   if (help.error) throw help.error;
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /Research preview/);
+  assert.match(help.stdout, /AGENT-GUIDE\.md/);
+  const guide = readFileSync(join(cwd, "node_modules", "@cristianoc", "tscert", "AGENT-GUIDE.md"), "utf8");
+  assert.match(guide, /^# TScert Agent Guide/m);
 
   writeFileSync(join(cwd, "tsconfig.json"), JSON.stringify({
     compilerOptions: {

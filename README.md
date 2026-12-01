@@ -316,6 +316,9 @@ make help     # every target
   it walks a unit, the facts it proposes at loop heads, and its theorems.
 - [ARITHMETIC](docs/ARITHMETIC.md): the integer facts over values, lengths
   and bounds, and the clauses that state them.
+- [AGENT-GUIDE](docs/AGENT-GUIDE.md): using the `tscert` CLI and refactoring
+  TypeScript code to verify without weakening soundness (shipped in the npm
+  package).
 - [ANNOTATIONS](docs/ANNOTATIONS.md): every annotation TScert reads, with an
   example each.
 - [SOURCE-MODEL](docs/SOURCE-MODEL.md),

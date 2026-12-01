@@ -1543,7 +1543,8 @@ if (isEntryPoint && process.argv[2] === "--serve") {
     process.stdout.write(`Usage: ${usage}\n\n` +
       "Use --batch for one JSON line per input file. Options apply to every file.\n\n" +
       "Research preview. A verified result applies to the checked units under the contracts used for that run.\n" +
-      "Use --contracts to inspect those contracts. The supported TypeScript fragment, CLI, and output format may change.\n");
+      "Use --contracts to inspect those contracts. The supported TypeScript fragment, CLI, and output format may change.\n" +
+      "See AGENT-GUIDE.md in this package for CLI workflows and refactoring patterns.\n");
   } else if (sources.length === 0 || (!batch && sources.length !== 1) ||
       (projectAt !== -1 && projectAt !== args.length - 2)) {
     process.stderr.write(`Usage: ${usage}\n`);
