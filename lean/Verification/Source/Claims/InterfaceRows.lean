@@ -103,6 +103,10 @@ def builtinsWire (b : Option (ArrayBuiltins Nat)) : Json :=
   | some b => Json.mkObj [("proto", toJson b.proto), ("unknown", toJson b.unknown), ("keys", toJson b.keys)]
   | none => Json.null
 
+/-- Canonical sorted deduplicated operand list for `RowTable` positions. -/
+def canonNatList (S : List Nat) : List Nat :=
+  (S.mergeSort (· ≤ ·)).eraseDups
+
 /-- **A module's interface rows**: the rows of the store `T` on the region
 the interface types `ifaces` reach, each label at its position in the
 region, as a wire table (`types`, `builtins`), and each interface type as
@@ -113,7 +117,7 @@ def encodeRowTableWithMap {σ ι : Type} [Labels ι] [StoreView σ ι] (T : σ) 
   let region := rowRegion G (ifaces.flatMap (·.2))
   let pos : Std.HashMap ι Nat := region.zipIdx.foldl (fun m (l, n) => m.insert l n) {}
   let at_ := fun (l : ι) => pos.getD l 0
-  let rows := region.toList.map fun l => (StoreView.row T l).map at_ (·.map at_)
+  let rows := region.toList.map fun l => (StoreView.row T l).map at_ (fun S => canonNatList (S.map at_))
   let builtins := G.builtins.map fun b => ({ proto := b.proto.map at_, unknown := b.unknown.map at_, keys := b.keys } :
     ArrayBuiltins Nat)
   (Json.mkObj [("types", toJson rows), ("builtins", builtinsWire builtins)], ifaces.map fun (n, A) => (n, A.map at_), pos)
@@ -124,7 +128,7 @@ def encodeBoundedRowTableWithMap {σ ι : Type} [Labels ι] [StoreView σ ι] (T
   let region ← rowRegionBounded G (ifaces.flatMap (·.2))
   let pos : Std.HashMap ι Nat := region.zipIdx.foldl (fun m (l, n) => m.insert l n) {}
   let at_ := fun (l : ι) => pos.getD l 0
-  let rows := region.toList.map fun l => (StoreView.row T l).map at_ (·.map at_)
+  let rows := region.toList.map fun l => (StoreView.row T l).map at_ (fun S => canonNatList (S.map at_))
   let builtins := G.builtins.map fun b => ({ proto := b.proto.map at_, unknown := b.unknown.map at_, keys := b.keys } :
     ArrayBuiltins Nat)
   return (Json.mkObj [("types", toJson rows), ("builtins", builtinsWire builtins)],
@@ -154,7 +158,7 @@ def RowTable.restrict (t : RowTable) (names : List String) : RowTable := Id.run 
       | _ => row.operands.flatten
     pending := children ++ pending
   let index := fun i => positions[i]!
-  let rows := order.map fun i => t.rows[i]!.map index (·.map index)
+  let rows := order.map fun i => t.rows[i]!.map index (fun S => canonNatList (S.map index))
   let builtins := t.builtins.map fun b => {b with proto := b.proto.map index, unknown := b.unknown.map index}
   return ⟨rows, builtins, interfaces.map fun (n,A) => (n,A.map index)⟩
 
@@ -204,17 +208,17 @@ def matchFuel (n : Nat) : Nat := 8 * n + 64
 
 /-- **The module's check of an entry's rows**: the store-map check from the
 module's interface type `I` in its store to the table's type for the
-function, each table operand the module's renamed as the table lists it. -/
+function, each table operand the module's renamed in canonical position order. -/
 def moduleRowsAgree {σ ι : Type} [Labels ι] [StoreView σ ι] (T : σ) (t : RowTable) (name : String) (I : List ι) :
     Bool :=
   match t.interfaces.lookup name with
-  | some A => (StoreMaps.matchStores (StoreView.graph T) t.graph id (matchFuel t.rows.size) I A).isSome
+  | some A => (StoreMaps.matchStores (StoreView.graph T) t.graph canonNatList (matchFuel t.rows.size) I A).isSome
   | none => false
 
 /-- Check the root-independent body of the store map `pos` from `T` to the
 decoded table `t` once for the entire module. -/
 def checkModuleTable {σ ι : Type} [Labels ι] [StoreView σ ι] (T : σ) (t : RowTable) (pos : Std.HashMap ι Nat) : Bool :=
-  StoreMaps.checkMapBody (StoreView.graph T) t.graph id pos
+  StoreMaps.checkMapBody (StoreView.graph T) t.graph canonNatList pos
 
 /-- Check one entry's roots against an already-checked module map `pos`. -/
 def checkModuleEntry {ι : Type} [Labels ι] (t : RowTable) (pos : Std.HashMap ι Nat) (name : String) (I : List ι) : Bool :=
@@ -244,7 +248,7 @@ def importerRowsMap {σ ι : Type} [Labels ι] [StoreView σ ι] (T : σ) (t : R
     match StoreMaps.matchStores t.graph (StoreView.graph T) (fun S => (S.mergeSort Labels.le).eraseDups)
         (matchFuel t.rows.size) I A with
     | some mp => some (.inl mp)
-    | none => (StoreMaps.matchStores (StoreView.graph T) t.graph id (matchFuel t.rows.size) A I).map .inr
+    | none => (StoreMaps.matchStores (StoreView.graph T) t.graph canonNatList (matchFuel t.rows.size) A I).map .inr
   | none => none
 
 /-- **The importer's check of a read**: the store-map check from the
@@ -260,7 +264,7 @@ def importerRowsAgree {σ ι : Type} [Labels ι] [StoreView σ ι] (T : σ) (t :
   match t.interfaces.lookup name with
   | some I => (StoreMaps.matchStores t.graph (StoreView.graph T) (fun S => (S.mergeSort Labels.le).eraseDups)
       (matchFuel t.rows.size) I A).isSome ||
-      (StoreMaps.matchStores (StoreView.graph T) t.graph id (matchFuel t.rows.size) A I).isSome
+      (StoreMaps.matchStores (StoreView.graph T) t.graph canonNatList (matchFuel t.rows.size) A I).isSome
   | none => false
 
 /-- **Link-time agreement between two row tables**: the callee's published row
@@ -271,11 +275,10 @@ direction. Used to link parallel `Stated` edges between SCC units. -/
 def rowTablesAgree (tCallee : RowTable) (calleeName : String) (tCaller : RowTable) (callerName : String) : Bool :=
   match tCallee.interfaces.lookup calleeName, tCaller.interfaces.lookup callerName with
   | some I₁, some I₂ =>
-    let canon := fun (S : List Nat) => (S.mergeSort (· ≤ ·)).eraseDups
     let fuel := matchFuel (max tCallee.rows.size tCaller.rows.size)
     decide (tCallee.rows = tCaller.rows ∧ tCallee.builtins = tCaller.builtins ∧ I₁ = I₂) ||
-      (StoreMaps.matchStores tCallee.graph tCaller.graph canon fuel I₁ I₂).isSome ||
-      (StoreMaps.matchStores tCaller.graph tCallee.graph canon fuel I₂ I₁).isSome
+      (StoreMaps.matchStores tCallee.graph tCaller.graph canonNatList fuel I₁ I₂).isSome ||
+      (StoreMaps.matchStores tCaller.graph tCallee.graph canonNatList fuel I₂ I₁).isSome
   | _, _ => false
 
 /-- The module values unit `j`'s request captures, in its frame's order

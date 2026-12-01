@@ -363,7 +363,9 @@ control("probe settings leave the production verdict intact", async (): Promise<
     familySelection: "",
   }]);
   const unitPath = join(artifacts, "probe-unit.json");
-  writeFileSync(unitPath, JSON.stringify(proj.input));
+  const encodedUnit = JSON.stringify(proj.input);
+  if (typeof encodedUnit !== "string") throw Error("probe unit input did not serialize");
+  writeFileSync(unitPath, encodedUnit);
   const args = ["--check-unit", "8", unitPath];
   const plain = spawnSync(verifierBuild, args, { encoding: "utf8", env: {} });
   assert.equal(plain.status, 0, plain.stderr);
@@ -453,6 +455,7 @@ infraControl("module interfaces: slice replay across direct checks and importers
     "export function f(b: Box): number { return helper(b) + addOne(b.value); }",
     "export function g(b: Box): number { return helper(b) + 2; }",
     "export function useBoth(b: Box): number { return f(b) + g(b); }",
+    "export function count(xs: readonly number[]): number { return xs.length; }",
   ].join("\n") + "\n");
   writeFileSync(clientAPath,
     'import { f, addOne } from "./mod.ts";\nexport function useA(x: number): number { return f({ value: x }) + addOne(x); }\n');
