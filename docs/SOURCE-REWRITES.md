@@ -4857,6 +4857,14 @@ hooks explicitly, and splits `collectGlobalValues` from
 - **Behaviour:** `openDocuments` returns the same fresh `string[]` of open document keys in insertion order, or `[]` when absent. `openFrontEndCompiler` constructs an options object with the same own properties in the same order and the same callback functions; `compilerFileSystem`'s returned record is unaliased and discarded after copying its five own fields.
 - **Scope:** `compiler-channel.mts` verifies 22 of 24 functions and its initialization (98 of 135 statements); only `openCompiler` and `releaseCompiler` remain omitted at the compiler-API construction and method-wrapping boundary.
 
+### String-valued error code reads through `stringFieldOf`
+
+`tools/files.mts#absence` and `tools/files.mts#kindOf` previously read an error's own `code` field via `tools/thrown.mts#fieldOf` (`Object.getOwnPropertyDescriptor(thrown, key)?.value` returning `unknown`), which is refused on arbitrary objects because a host object's own fields are internal (R8, `object-descriptor-object-refused`). Both callers compare `code` only with string literals (`"ENOENT"`, `"ENOTDIR"`, `"EISDIR"`).
+
+- **Rewrite:** `tools/thrown.mts#stringFieldOf` reads the own property through the existing string-only descriptor intrinsic `%OwnString%` ([`Object` and `Reflect`](SOURCE-CONTRACTS.md#object-and-reflect)) and returns `string | undefined`; `tools/files.mts` calls `stringFieldOf(error, "code")`.
+- **Behaviour:** returns the same own string `code` without invoking getters, and `undefined` for non-objects or non-string values; every comparison with `"ENOENT"`, `"ENOTDIR"`, and `"EISDIR"` produces the same Boolean.
+- **Scope:** `tools/thrown.mts#stringFieldOf` verifies and disconnects `tools/files.mts` from `thrown.mts#fieldOf`.
+
 ## Host boundaries
 
 Operations of TScert's code on an external service that no rule models,

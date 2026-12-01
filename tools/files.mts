@@ -22,7 +22,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Json, JsonObject } from "./calculus.mts";
-import { fieldOf, ioFailure, ioFailureOf } from "./thrown.mts";
+import { ioFailure, ioFailureOf, stringFieldOf } from "./thrown.mts";
 import { loadObserved, resolutionConditions, resolveWithNode } from "./module-hooks.mts";
 import { pathToFileHref, resolveHref } from "./url-strings.mts";
 
@@ -38,7 +38,7 @@ function io<T>(operation: string, path: string, run: () => T): T {
 const sha256 = (bytes: string | Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 /** Whether `error` is the absence of what a path names. */
 const absence = (error: unknown): boolean => {
-  const code = fieldOf(error, "code");
+  const code = stringFieldOf(error, "code");
   return code === "ENOENT" || code === "ENOTDIR";
 };
 /** An absence, thrown as the file system throws one. */
@@ -411,7 +411,7 @@ function readAnswer(path: string, node: boolean): { bytes: Buffer | null; answer
     note("read", path, answer, node);
     return { bytes, answer };
   } catch (error) {
-    if (fieldOf(error, "code") === "EISDIR") {
+    if (stringFieldOf(error, "code") === "EISDIR") {
       note("read", path, "directory", node);
       return { bytes: null, answer: "directory" };
     }

@@ -20,6 +20,15 @@ export function messageOf(thrown: unknown): string {
   return thrown instanceof Error && !Object.hasOwn(thrown, "message") ? "" : unreadableMessage;
 }
 
+/** One string field of what was thrown, read as an own data property without
+ * running a getter; `undefined` where the value is no object or holds no own
+ * string there. */
+export function stringFieldOf(thrown: unknown, key: string): string | undefined {
+  if (thrown === null || (typeof thrown !== "object" && typeof thrown !== "function")) return undefined;
+  const value: unknown = Object.getOwnPropertyDescriptor(thrown, key)?.value;
+  return typeof value === "string" ? value : undefined;
+}
+
 /** One field of what was thrown, where a caller looks for one a child process
  * attaches — `stderr`, `code`, `killed`. A thrown value is `unknown` until
  * something reads it, and this is that reading. */
