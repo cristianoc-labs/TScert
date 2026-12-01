@@ -769,8 +769,7 @@ async function census(args: string[]): Promise<void> {
             return;
           }
           if (event.kind === "stage") {
-            if (event.stage !== "module-interface")
-              active.set(file, { message: event.state === "started" ? event.stage : `${event.stage} done`, at: performance.now() });
+            active.set(file, { message: event.state === "started" ? event.stage : `${event.stage} done`, at: performance.now() });
             return;
           }
           const name = memberName(event.unit);

@@ -965,16 +965,14 @@ module's own signature with that effect. Its code is then known to discard
 further actuals, so it may be passed where a signature binding more
 parameters is expected.
 
-**The run.** The pipeline computes the interfaces of the components the
-selected units' reads reach, each a process stage of
-[the stage store](STAGE-STORE.md#replay-and-trust)
-(`--module-interface-plan`, `--module-interface`), then checks the
-importer once over them (`--file-worker 8`; `verifyByUnits`,
-`pipeline/module-interfaces.mts`). An entry not established leaves its
-import at the ordinary signature. Where an interface stage fails (over its
-limit, refused or failed), the importer is not checked: none of its units
-has a verdict, and the file's outcome is an error naming that failure. Dense `map` needs a callback
-footprint that keeps dense prefixes
+**The run.** The pipeline discovers every reachable SCC across the checked file
+and its imported modules and schedules them through one uniform `unit` stage
+([the stage store](STAGE-STORE.md#single-pass-module-interfaces);
+`scheduleUnits`, `pipeline/unit-scheduler.mts`, driving `--unit-worker 8`).
+An entry not established leaves its import at the ordinary signature; parallel
+`stated` edges are link-checked via `match-rows` with deterministic fallback
+and topological downstream re-checking on mismatch or callee refusal. Dense
+`map` needs a callback footprint that keeps dense prefixes
 ([FOOTPRINTS](FOOTPRINTS.md#the-stable-set-for-density)).
 
 **What the theorems state.** `SourceClaimJson.PassUnit.mode8Accepted_sound`

@@ -117,10 +117,11 @@ owned by [OBLIGATION-DIAGNOSTICS.md](OBLIGATION-DIAGNOSTICS.md).
 
 ### The pipeline entry point
 
-`pipeline/verify-source.mts` orchestrates parsing, imported module-interface
-stages, and unit checking (`--file-worker 8`) under a strict `--project`
-`tsconfig.json`, with per-subprocess logs and time limits. Each unit receives
-its own verdict; the file outcome is the first non-accepted unit verdict:
+`pipeline/verify-source.mts` orchestrates parsing and per-SCC unit verification
+(`pipeline/unit-scheduler.mts` driving a bounded persistent `--unit-worker 8`
+pool) under a strict `--project` `tsconfig.json`, with per-unit logs, memory
+isolation, and time limits. Each unit receives its own verdict; the file outcome
+is the first non-accepted unit verdict:
 
 - **verified**: every unit accepted by the pass;
 - **unsupported**: source parsing or front elaboration refused a construct;
@@ -248,7 +249,7 @@ contracts, and (6) stage-store replay integrity.
 | The calculus operational model agrees with JavaScript on supported operations (IEEE-754 floats, `jsPow`, bitwise/remainder ops, string/prototype rules). | `Semantics/Calculus/Calculus.lean`, [ExecutionModelTests.lean](../lean/Verification/Tests/ExecutionModelTests.lean), `tests/node-runs.mts` |
 | Lean 4's kernel, compiler (`@[csimp]` replacements proved equal), and verifier binary (custom runtime init) are sound. | `lean/lakefile.toml`, [runtime_init.c](../lean/c/runtime_init.c) |
 | Unit dependency mention scans and census import-edge resolution accurately report deep-status dependency closures (affecting census reporting only, never unit acceptance). | `Front.dependencies` (`Claims/Elaboration.lean`), `censusEdges` (`dev/census.mts`) |
-| Census aggregation maps verifier `--file-worker` unit verdicts and omitted-unit refusals accurately to shallow and deep counts (reporting only). | `unitRound` (`pipeline/verify-source.mts`), `dev/census.mts` |
+| Census aggregation maps per-SCC `--unit-worker 8` unit verdicts and omitted-unit refusals accurately to shallow and deep counts (reporting only). | `unitRound` (`pipeline/verify-source.mts`), `dev/census.mts` |
 | Replayed verifier checks match fresh execution for the exact inputs bound by their content key (documents, arguments, binary, keyed pipeline code, runtime, clean `DYLD_`/`LD_` environment). | [STAGE-STORE.md](STAGE-STORE.md), `pipeline/stage-{execution,store}.mts`, `pipeline/stages.mts`, `RequestCli.lean` |
 | Replayed control operations match fresh execution under the same content-key validation (including `TSCERT_TEST_MUTATIONS` for mutation tests). | [STAGE-STORE.md](STAGE-STORE.md#controls), `pipeline/stages.mts` (`tested`), `tests/single-pass-mutations.mts` |
 | Replayed parses and module stages match fresh execution: front-end reads go solely through `tools/files.mts`, compiler reads are sandboxed, Node resolution/loader observations are validated, and isolated module lowering agrees with in-importer lowering (conjectured). | [STAGE-STORE.md](STAGE-STORE.md#observed-stages), `tools/{files,compiler-channel}.mts`, `pipeline/{in-process-execution,stages}.mts`, `tests/observed-stages.mts` |

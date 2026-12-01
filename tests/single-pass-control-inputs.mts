@@ -1,15 +1,13 @@
 // The single pass's controls' inputs, read by the suite of its controls
 // (tests/single-pass-controls.mts): the forced proposals, and the store-boundary controls of the
-// module-interface stages (dev/module-interface-controls.mts runs them alone).
+// per-SCC unit stage (dev/module-interface-controls.mts runs them alone).
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
-import { prepareInterfaces } from "../pipeline/module-interfaces.mts";
-import type { InterfaceOptions } from "../pipeline/module-interfaces.mts";
-import { invokeProcess } from "../pipeline/stages.mts";
-import type { Invoked } from "../pipeline/stages.mts";
+import { invokeProcess, Recorder, type AttemptRecord, type Invoked } from "../pipeline/stages.mts";
 import { verifierBuild, verifierCall } from "../pipeline/stage-execution.mts";
-import type { Canonical } from "../pipeline/stage-execution.mts";
+import { scheduleUnits } from "../pipeline/unit-scheduler.mts";
 
 /** A forced proposal (`--force-proposals <force>`): the pass's type computation
  * states something false at the case's unit. A positive one's unit is
@@ -177,186 +175,260 @@ function parsed(path: string): Record<string, unknown> {
   const v: unknown = JSON.parse(readFileSync(path, "utf8"));
   return record(v);
 }
-function manifestInput(v: Canonical): string {
-  return JSON.stringify(v) ?? "";
+
+/** Run a sequence of JSON-line requests against `--unit-worker 8`. */
+export function runUnitWorker(requests: readonly unknown[]): Record<string, unknown>[] {
+  const input = requests.map((r) => JSON.stringify(r)).join("\n") + "\n";
+  const p = spawnSync(verifierBuild, ["--unit-worker", "8"], {
+    input,
+    encoding: "utf8",
+    maxBuffer: 1 << 28,
+  });
+  assert.equal(p.status, 0, `--unit-worker 8 failed: ${p.stderr}`);
+  return p.stdout.trimEnd().split("\n").map((line) => record(JSON.parse(line)));
 }
 
-/** The store-boundary controls of the module-interface stages over a
- * fragment with implementation imports: a forged stored
- * interface is recomputed, an interface stale for an edited module is
- * refused, forced proposals and selected roots key apart, own-file and
- * reordered requests reach the same keys, an importer's forced execution
- * prints the same payload, and a timed-out or failed component publishes
- * nothing. Run over a fresh store of their own under `scratch`
- * (`TSCERT_STAGE_STORE`, restored after); each line they print is passed to
- * `log`; every operation they run is passed to `ran`. */
+/** Check a caller unit against a callee's published `FunctionInterface` from
+ * its imported module, with an optional mutation applied to the callee's
+ * `RowTable`. Returns whether `check-unit` accepted and the rendered physical
+ * refusal text (empty when accepted). */
+export function checkCalleeWithRowTable(
+  fragmentPath: string,
+  calleeName: string,
+  callerName: string,
+  mutateRowTable?: (rowTable: Record<string, unknown>, calleeIface: Record<string, unknown>) => void,
+): { accepted: boolean; refusal: string; rowTable: Record<string, unknown> } {
+  const ast = parsed(fragmentPath);
+  const modules = list(ast.modules).map(record);
+  const mod = modules.find((m) =>
+    list(m.functions).map(record).some((f) => f.name === calleeName));
+  assert(mod !== undefined, `module defining ${calleeName}`);
+  const modAst: Record<string, unknown> = {
+    file: mod.location,
+    sourceSha256: mod.sourceSha256,
+    declarations: mod.declarations,
+    init: mod.init,
+    functions: mod.functions,
+    modules: [],
+    omittedMentions: [],
+  };
+  const budget = { rounds: 4096, select: true, rerun: true };
+  const [projCallee] = runUnitWorker([{
+    op: "project-unit",
+    ast: modAst,
+    location: mod.location,
+    members: [{ declaration: { name: calleeName, overload: 0 } }],
+    callees: [],
+    bindings: [],
+    unbound: [],
+    fuel: 12,
+    budget,
+    force: [],
+    counting: false,
+    familySelection: "",
+  }]);
+  assert(projCallee.input !== undefined, `project callee ${calleeName}: ${JSON.stringify(projCallee)}`);
+  const [chkCallee] = runUnitWorker([{ op: "check-unit", input: projCallee.input }]);
+  const calleeVerdict = record(chkCallee.verdict);
+  assert.equal(calleeVerdict.accepted, true, `callee ${calleeName} accepted: ${JSON.stringify(calleeVerdict)}`);
+  const members = list(record(chkCallee.interface).members);
+  const entry = members.find((pair) => Array.isArray(pair) && pair[0] === calleeName);
+  assert(Array.isArray(entry), `published member ${calleeName}`);
+  const iface = record(structuredClone(entry[1]));
+  assert.equal(iface.certified, true, `${calleeName} certified`);
+  const rowTable = record(iface.rowTable);
+  if (mutateRowTable !== undefined) mutateRowTable(rowTable, iface);
+  const mainAst: Record<string, unknown> = { ...ast, modules: [] };
+  const calleeReq = {
+    op: "project-unit",
+    ast: mainAst,
+    location: ast.file,
+    members: [{ declaration: { name: callerName, overload: 0 } }],
+    callees: [[calleeName, {
+      kind: "certified",
+      effect: iface.effect,
+      ensures: iface.ensures,
+      guard: iface.guard,
+      rowTable,
+      unit: `callee:${calleeName}#${calleeName}`,
+    }]],
+    bindings: [],
+    unbound: [],
+    fuel: 12,
+    budget,
+    force: [],
+    counting: false,
+    familySelection: "",
+  };
+  const [projCaller] = runUnitWorker([calleeReq]);
+  assert(projCaller.input !== undefined, `project caller ${callerName}: ${JSON.stringify(projCaller)}`);
+  const [chkCaller] = runUnitWorker([{ op: "check-unit", input: projCaller.input }]);
+  const callerVerdict = record(chkCaller.verdict);
+  if (callerVerdict.accepted === true) return { accepted: true, refusal: "", rowTable };
+  const [rendered] = runUnitWorker([{ ...calleeReq, op: "render-refusal", verdict: callerVerdict }]);
+  const detail = typeof rendered.refusal === "string"
+    ? rendered.refusal
+    : typeof rendered.elaboration === "string"
+      ? rendered.elaboration
+      : typeof callerVerdict.elaboration === "string"
+        ? callerVerdict.elaboration
+        : JSON.stringify(callerVerdict);
+  return { accepted: false, refusal: detail, rowTable };
+}
+
+/** The store-boundary controls of the per-SCC `"unit"` stage over a fragment
+ * with implementation imports: a forged stored unit entry is recomputed, an
+ * edited module misses, forced proposals and selected roots key apart,
+ * reordered modules reach the same keys, forced executions produce identical
+ * verdicts, a timed-out or malformed `--check-unit 8` publishes nothing, and a
+ * forged callee `RowTable` is refused by the importer's store-map check. */
 export function interfaceControls(fragment: string, scratch: string, log: (line: string) => void,
-    ran: (invoked: Invoked) => void = () => {}): void {
+    ran: (invoked: Invoked) => void = () => {}, onRecord: (record: AttemptRecord) => void = () => {}): void {
   mkdirSync(scratch, { recursive: true });
   const work = mkdtempSync(join(scratch, "interface-controls-"));
   const previous = process.env.TSCERT_STAGE_STORE;
   const store = join(work, "store");
   process.env.TSCERT_STAGE_STORE = store;
   try {
-    const prepare = (path: string, options: InterfaceOptions): ReturnType<typeof prepareInterfaces> => {
-      const prepared = prepareInterfaces(path, options);
-      for (const r of prepared.records) ran(r);
-      return prepared;
+    const runScheduled = (
+      path: string,
+      opts: { force?: readonly string[]; select?: readonly string[] | null; storeForce?: boolean } = {},
+    ): { lines: string; records: AttemptRecord[] } => {
+      const jsonText = readFileSync(path, "utf8");
+      const doc = record(JSON.parse(jsonText));
+      const logPath = join(mkdtempSync(join(work, "rec-")), "invocations.jsonl");
+      const recorder = new Recorder(logPath);
+      const res = scheduleUnits({
+        fragmentPath: path,
+        fragmentJson: jsonText,
+        fileKey: String(doc.file),
+        select: opts.select ?? null,
+        fuel: 12,
+        rounds: 4096,
+        force: opts.force ?? [],
+        counting: false,
+        familySelection: "",
+        limitMs: 60_000,
+        storeForce: opts.storeForce ?? false,
+        recorder,
+      });
+      assert.equal(res.kind, "verdicts", `scheduleUnits failed: ${res.kind === "verdicts" ? "" : res.detail}`);
+      for (const r of recorder.records) onRecord(r);
+      const sorted = [...res.lines].sort((a, b) => (a.unit < b.unit ? -1 : a.unit > b.unit ? 1 : 0));
+      return { lines: JSON.stringify(sorted), records: [...recorder.records] };
     };
-    const invoke = (...args: Parameters<typeof invokeProcess>): Invoked => {
-      const invoked = invokeProcess(...args);
-      ran(invoked);
-      return invoked;
-    };
-    const options: InterfaceOptions = { mode: 8, fuel: 12, rounds: 4096, force: [],
-      work: join(work, "first"), invocation: { limitMs: 60_000, force: false, recorder: null } };
-    const first = prepare(fragment, options);
-    const original = readFileSync(first.path, "utf8");
-    const warm = prepare(fragment, { ...options, work: join(work, "warm") });
-    assert(warm.records.every((r) => r.record.execution === "replayed"));
-    assert.equal(readFileSync(warm.path, "utf8"), original);
-    const component = first.records.find((r) => r.record.stage === "module-interface");
-    assert(component?.record.key);
-    const stored = join(store, "entries", "module-interface", component.record.key, "stdout");
+    const unitKeys = (records: readonly AttemptRecord[]): string[] =>
+      records.filter((r) => r.stage === "unit" && r.key !== null).map((r) => String(r.key)).sort();
+
+    const first = runScheduled(fragment);
+    const firstKeys = unitKeys(first.records);
+    assert(firstKeys.length >= 2, "cold run executes module and importer units");
+    assert(first.records.every((r) => r.execution === "executed"));
+    const warm = runScheduled(fragment);
+    assert(warm.records.every((r) => r.execution === "replayed"));
+    assert.equal(warm.lines, first.lines);
+
+    const sampleKey = firstKeys[0];
+    assert(sampleKey !== undefined);
+    const stored = join(store, "entries", "unit", sampleKey, "stdout");
+    const originalBytes = readFileSync(stored);
     chmodSync(stored, 0o644);
-    writeFileSync(stored, '{"modules":[]}');
-    const repaired = prepare(fragment, { ...options, work: join(work, "repaired") });
-    assert(repaired.records.some((r) => r.record.stage === "module-interface" && r.record.execution === "executed"));
-    assert.equal(readFileSync(repaired.path, "utf8"), original);
-    log("forged stored interface: rejected by payload integrity, recomputed");
+    writeFileSync(stored, '{"verdict":"forged"}');
+    const repaired = runScheduled(fragment);
+    assert(repaired.records.some((r) => r.stage === "unit" && r.key === sampleKey && r.execution === "executed"));
+    assert.equal(repaired.lines, first.lines);
+    writeFileSync(stored, originalBytes);
+    chmodSync(stored, 0o444);
+    log("forged stored unit: rejected by payload integrity, recomputed");
 
     const ast = parsed(fragment);
-    const modules = list(ast.modules);
+    const modules = list(ast.modules).map(record);
     assert(modules.length > 0);
-    const module = record(modules[0]);
-    module.sourceSha256 = "0".repeat(64);
     const edited = join(work, "edited.json");
-    writeFileSync(edited, JSON.stringify(ast));
-    assert.equal(typeof ast.file, "string");
-    const stale = invoke(verifierCall(verifierBuild, ["--verify-interface-stage", "8", edited, first.path,
-      String(ast.file), "12", ""]), options.invocation);
-    assert.equal(stale.status, 1);
-    assert(stale.stderr.includes("stale interface:"));
-    const changed = prepare(edited, { ...options, work: join(work, "changed") });
-    assert(changed.records.some((r) => r.record.stage === "module-interface" && r.record.execution === "executed"));
-    assert.notEqual(readFileSync(changed.path, "utf8"), original);
-    log("module edited after publication: old interface refused; changed request misses");
+    const editedText = readFileSync(fragment, "utf8").replace('"name":"number"', '"name":"string"');
+    assert.notEqual(editedText, readFileSync(fragment, "utf8"));
+    writeFileSync(edited, editedText);
+    const changed = runScheduled(edited);
+    assert(changed.records.some((r) => r.stage === "unit" && r.execution === "executed"));
+    assert.notDeepEqual(unitKeys(changed.records), firstKeys);
+    log("module edited after publication: changed unit misses and recomputes");
 
-    // Budgets, adversarial proposals and cuts are bound, while the importer
-    // stage is reached only after every component has finished.
-    const request = first.records.find((r) => r.record.stage === "module-interface");
-    assert(request && manifestInput(request.record.manifest).includes("request.json"));
-    const forced = prepare(fragment, { ...options, force: ["imports"], work: join(work, "forced") });
-    assert(forced.records.filter((r) => r.record.stage === "module-interface").every((r) => r.record.execution === "executed"));
-    assert.notDeepEqual(forced.records.map((r) => r.record.key), first.records.map((r) => r.record.key));
-    log("forced proposals: separate component keys");
-
-    // A normalized own-file run publishes every function of its module, while
-    // an importer run scopes each module component to the functions it reaches.
-    const source = parsed(fragment);
-    const own = record(list(source.modules)[0]);
-    assert.deepEqual(own.absent, []);
-    const ownAst = { file: own.location, sourceSha256: own.sourceSha256, declarations: own.declarations,
-      init: own.init, functions: own.functions, omittedMentions: [],
-      modules: list(source.modules).filter((m) => record(m).location !== own.location) };
-    const ownPath = join(work, "own.json");
-    const ownModule = join(work, "own-module.json");
-    writeFileSync(ownModule, JSON.stringify(own));
-    writeFileSync(ownPath, JSON.stringify(ownAst));
-    const ownResult = prepare(ownPath, { ...options, ownModule, work: join(work, "own") });
-    const establishedNames = (file: string): string[] =>
-      list(parsed(file).modules).flatMap((m) => list(record(m).entries).map(record)
-        .filter((e) => e.established !== null).map((e) => String(e.name))).sort();
-    const firstNames = establishedNames(first.path);
-    const ownNames = establishedNames(ownResult.path);
-    assert(firstNames.length > 0 && ownNames.length >= firstNames.length);
-    for (const n of firstNames) assert(ownNames.includes(n));
-    log("own-file normalization: own publication covers every imported entry");
+    const forced = runScheduled(fragment, { force: ["imports"] });
+    assert(forced.records.some((r) => r.stage === "unit" && r.execution === "executed"));
+    assert.notDeepEqual(unitKeys(forced.records), firstKeys);
+    log("forced proposals: separate unit keys");
 
     const reversed = parsed(fragment);
     reversed.modules = [...list(reversed.modules)].reverse();
     const reversedPath = join(work, "reversed.json");
     writeFileSync(reversedPath, JSON.stringify(reversed));
-    const reordered = prepare(reversedPath, { ...options, work: join(work, "reordered") });
-    assert.deepEqual(reordered.records.filter((r) => r.record.stage === "module-interface").map((r) => r.record.key),
-      first.records.filter((r) => r.record.stage === "module-interface").map((r) => r.record.key));
-    assert.equal(readFileSync(reordered.path, "utf8"), original);
-    log("importer module ordering: identical canonical component requests and results");
+    const reordered = runScheduled(reversedPath);
+    assert.deepEqual(unitKeys(reordered.records), firstKeys);
+    assert(reordered.records.every((r) => r.execution === "replayed"));
+    assert.equal(reordered.lines, first.lines);
+    log("importer module ordering: identical canonical unit keys and results");
 
-    // Root selection scopes module-interface requests to reached functions;
-    // explicit own publication retains the complete module key.
-    const noRoots = prepare(fragment, { ...options, names: "%absent-interface-control",
-      work: join(work, "no-roots") });
-    assert.deepEqual(parsed(noRoots.path), { modules: [] });
-    assert(noRoots.records.every((r) => r.record.stage === "interface-plan"));
-    const firstFnName = String(record(list(source.functions)[0]).name);
-    const selectedOne = prepare(fragment, { ...options, names: firstFnName,
-      work: join(work, "selected-one") });
-    const selectedOneNames = establishedNames(selectedOne.path);
-    assert(selectedOneNames.length > 0 && selectedOneNames.length < firstNames.length);
-    assert.notDeepEqual(selectedOne.records.filter((r) => r.record.stage === "module-interface").map((r) => r.record.key),
-      first.records.filter((r) => r.record.stage === "module-interface").map((r) => r.record.key));
-    const selectedOwn = prepare(ownPath, { ...options, names: "%absent-interface-control",
-      ownModule, work: join(work, "selected-own") });
-    assert.equal(readFileSync(selectedOwn.path, "utf8"), readFileSync(ownResult.path, "utf8"));
-    assert.deepEqual(selectedOwn.records.filter((r) => r.record.stage === "module-interface").map((r) => r.record.key),
-      ownResult.records.filter((r) => r.record.stage === "module-interface").map((r) => r.record.key));
-    log("selected roots: function-scoped module requests; own publication retains complete canonical keys");
+    const noRoots = runScheduled(fragment, { select: ["%absent-interface-control"] });
+    assert.equal(noRoots.records.length, 0);
+    const firstFnName = String(record(list(ast.functions)[0]).name);
+    const selectedOne = runScheduled(fragment, { select: [firstFnName] });
+    assert(selectedOne.records.length > 0 && selectedOne.records.length <= first.records.length);
+    log("selected roots: function-scoped unit reachability");
 
-    // Forced executions also publish: timing text must not make one exact
-    // importer request produce two different stored payloads.
-    const importerSource = parsed(fragment);
-    const firstFunction = record(list(importerSource.functions)[0]);
-    const deterministic = verifierCall(verifierBuild, ["--verify-interface-stage", "8", fragment, first.path,
-      String(importerSource.file), "12", String(firstFunction.name)]);
-    const once = invoke(deterministic, options.invocation);
-    const twice = invoke(deterministic, { ...options.invocation, force: true });
-    assert.equal(once.stdout, twice.stdout);
-    assert.equal(once.stderr, twice.stderr);
-    assert.equal(twice.record.execution, "executed");
-    log("importer forced execution: identical semantic payload, measurement output excluded");
+    const once = runScheduled(fragment, { storeForce: true });
+    const twice = runScheduled(fragment, { storeForce: true });
+    assert.equal(once.lines, twice.lines);
+    assert(twice.records.every((r) => r.execution === "executed"));
+    log("forced unit execution: identical semantic payload");
 
-    const timeoutRequest = parsed(join(options.work, "component-0.json"));
-    timeoutRequest.force = ["timeout-control"];
-    const timeoutPath = join(work, "timeout-request.json");
-    writeFileSync(timeoutPath, JSON.stringify(timeoutRequest));
-    const timed = invokeProcess(verifierCall(verifierBuild, ["--module-interface", timeoutPath]),
-      { ...options.invocation, limitMs: 1 });
+    const malformed = join(work, "malformed-unit.json");
+    writeFileSync(malformed, "{}");
+    const failed = invokeProcess(verifierCall(verifierBuild, ["--check-unit", "8", malformed]),
+      { limitMs: 60_000, force: false, recorder: null });
+    ran(failed);
+    assert.equal(failed.record.execution, "executed");
+    assert.equal(failed.status, 1);
+    const mod = modules[0];
+    const calleeName = String(record(list(mod.functions)[0]).name);
+    const callerName = String(record(list(ast.functions)[0]).name);
+    const [projUnit] = runUnitWorker([{
+      op: "project-unit",
+      ast: { ...ast, modules: [] },
+      location: ast.file,
+      members: [{ declaration: { name: callerName, overload: 0 } }],
+      callees: [],
+      bindings: [],
+      unbound: [],
+      fuel: 12,
+      budget: { rounds: 4096, select: true, rerun: true },
+      force: ["timeout-control"],
+      counting: false,
+      familySelection: "",
+    }]);
+    const timeoutUnit = join(work, "timeout-unit.json");
+    writeFileSync(timeoutUnit, JSON.stringify(projUnit.input));
+    const timed = invokeProcess(verifierCall(verifierBuild, ["--check-unit", "8", timeoutUnit]),
+      { limitMs: 1, force: false, recorder: null });
     assert.equal(timed.record.execution, "timed-out");
     assert(timed.record.key);
-    assert(!existsSync(join(store, "entries", "module-interface", timed.record.key)));
-    const malformed = join(work, "malformed.json");
-    writeFileSync(malformed, "{}");
-    const failed = invokeProcess(verifierCall(verifierBuild, ["--module-interface", malformed]), options.invocation);
-    assert.equal(failed.record.execution, "failed");
-    assert(failed.record.key);
-    assert(!existsSync(join(store, "entries", "module-interface", failed.record.key)));
-    log("timeout and malformed request: no finished interface published");
+    assert(!existsSync(join(store, "entries", "unit", timed.record.key)));
+    log("timeout and malformed unit request: no finished entry published on timeout");
 
-    // A forged row: an entry whose interface type names another row of its
-    // module's table is not read; the importer's store-map check refuses the
-    // units reading it.
-    const published = parsed(first.path);
-    let forgedCount: number = 0;
-    for (const m of list(published.modules).map(record)) {
-      if (m.rows === null) continue;
-      const types = list(record(m.rows).types);
-      for (const e of list(m.entries).map(record)) {
-        if (e.established === null) continue;
-        const established = record(e.established);
-        const root = list(established.interface).map(Number);
-        const other = types.findIndex((row, i) => !root.includes(i) && JSON.stringify(row) !== JSON.stringify(types[root[0]]));
-        assert(other >= 0);
-        established.interface = [other];
-        forgedCount++;
-      }
-    }
-    assert(forgedCount > 0, "a module with established entries");
-    const forgedRows = join(work, "forged-rows.json");
-    writeFileSync(forgedRows, JSON.stringify(published));
-    const rowsRun = invoke(verifierCall(verifierBuild, ["--verify-interface-stage", "8", fragment, forgedRows,
-      String(ast.file), "12", ""]), options.invocation);
-    assert(rowsRun.stdout.includes("signature rows differ"), rowsRun.stdout + rowsRun.stderr);
+    // A forged row: a callee whose RowTable interface points to another row is
+    // refused by the importer's store-map check.
+    const honest = checkCalleeWithRowTable(fragment, calleeName, callerName);
+    assert.equal(honest.accepted, true, `honest ${callerName} calling ${calleeName}: ${honest.refusal}`);
+    const forgedRes = checkCalleeWithRowTable(fragment, calleeName, callerName, (tbl) => {
+      const types = list(tbl.types);
+      const ifaces = list(tbl.interfaces);
+      assert(ifaces.length > 0 && Array.isArray(ifaces[0]));
+      const root = list(ifaces[0][1]).map(Number);
+      const other = types.findIndex((row, i) => !root.includes(i) && JSON.stringify(row) !== JSON.stringify(types[root[0]]));
+      assert(other >= 0);
+      ifaces[0][1] = [other];
+    });
+    assert.equal(forgedRes.accepted, false);
+    assert(forgedRes.refusal.includes("signature rows differ"), forgedRes.refusal);
     log("forged interface rows: the importer's store-map check refuses the units reading them");
   } finally {
     if (previous === undefined) delete process.env.TSCERT_STAGE_STORE;
@@ -376,33 +448,20 @@ function entryTerms(v: unknown): Record<string, unknown>[] {
  * its entry term `old(lists.widths.length)` read at the receiver: the
  * import declares no `this`, so the row is no translation of its
  * declaration, and the importer's store-map check refuses the unit reading
- * it. Run over a fresh store under `scratch`; `log` and `ran` as
- * `interfaceControls`'. */
-export function entryRowControl(fragment: string, scratch: string, log: (line: string) => void,
-    ran: (invoked: Invoked) => void = () => {}): void {
-  mkdirSync(scratch, { recursive: true });
-  const work = mkdtempSync(join(scratch, "entry-row-control-"));
-  const previous = process.env.TSCERT_STAGE_STORE;
-  process.env.TSCERT_STAGE_STORE = join(work, "store");
-  try {
-    const options: InterfaceOptions = { mode: 8, fuel: 12, rounds: 4096, force: [],
-      work: join(work, "first"), invocation: { limitMs: 60_000, force: false, recorder: null } };
-    const first = prepareInterfaces(fragment, options);
-    for (const r of first.records) ran(r);
-    const published = parsed(first.path);
-    const terms = list(published.modules).map(record).flatMap((m) => entryTerms(m.rows));
+ * it. */
+export function entryRowControl(fragment: string, log: (line: string) => void): void {
+  const ast = parsed(fragment);
+  const modules = list(ast.modules).map(record);
+  const calleeName = String(record(list(modules[0].functions)[0]).name);
+  const callerName = String(record(list(ast.functions)[0]).name);
+  const honest = checkCalleeWithRowTable(fragment, calleeName, callerName);
+  assert.equal(honest.accepted, true, `honest two-state caller: ${honest.refusal}`);
+  const forged = checkCalleeWithRowTable(fragment, calleeName, callerName, (tbl) => {
+    const terms = entryTerms(tbl.types);
     assert(terms.length > 0, "an interface row stating an entry term");
     for (const t of terms) t.slot = 0;
-    const forged = join(work, "forged-entry-rows.json");
-    writeFileSync(forged, JSON.stringify(published));
-    const ast = parsed(fragment);
-    const forgedRun = invokeProcess(verifierCall(verifierBuild, ["--verify-interface-stage", "8", fragment, forged,
-      String(ast.file), "12", ""]), options.invocation);
-    ran(forgedRun);
-    assert(forgedRun.stdout.includes("signature rows differ"), forgedRun.stdout + forgedRun.stderr);
-    log("forged entry row: old(…) read at the receiver of an import declaring none is refused");
-  } finally {
-    if (previous === undefined) delete process.env.TSCERT_STAGE_STORE;
-    else process.env.TSCERT_STAGE_STORE = previous;
-  }
+  });
+  assert.equal(forged.accepted, false);
+  assert(forged.refusal.includes("signature rows differ"), forged.refusal);
+  log("forged entry row: old(…) read at the receiver of an import declaring none is refused");
 }

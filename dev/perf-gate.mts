@@ -1,9 +1,8 @@
 // The single pass's performance gate (docs/SINGLE-PASS.md, "The
 // performance gate"): a fixed set of units, each captured through the
-// single-pass route (its fragment kept), then the pass (`verifier
-// --verify-interface-stage 8`, over the fragment alone, nothing supplied)
-// run over it with its counts (`TSCERT_COUNTS`), compared with
-// dev/perf-baseline.json.
+// single-pass route (its fragment kept), then checked through the per-SCC
+// scheduler (`scheduleUnits` over `--unit-worker 8`) with counts enabled,
+// compared with dev/perf-baseline.json.
 //   node dev/perf-gate.mts <pretext checkout at ba09794f> [--update | --add]
 // `--add` writes the baseline of the units it lacks, keeping the others'.
 // A regression is a verdict other than the baseline's, a counter above its
@@ -19,10 +18,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { cases } from "../pipeline/cases.mts";
 import { checkApart, sourceKey } from "../pipeline/verify-source.mts";
-import { verifyWithInterfaces } from "../pipeline/module-interfaces.mts";
+import { Recorder } from "../pipeline/stages.mts";
+import { scheduleUnits, type ScheduledUnitLine } from "../pipeline/unit-scheduler.mts";
 
 const root = resolve(import.meta.dirname, "..");
-const verifier = join(root, "lean/.lake/build/bin/verifier");
 const baselinePath = join(root, "dev/perf-baseline.json");
 
 /** A unit of the gate: a function of a pretext file or of a pipeline case. */
@@ -105,56 +104,52 @@ async function capture(u: GateUnit, pretextRoot: string, work: string): Promise<
   return { dir, key: sourceKey(outcome.artifacts) };
 }
 
-/** The verifier run over a captured unit, its CPU time read by the shell
- * (`times`: the children's user and system time, its last line). */
-function verify(dir: string, key: string, unit: string, env: NodeJS.ProcessEnv):
-    { stdout: string; stderr: string; cpuMs: number; wallMs: number } {
-  // Warm importer measurements exclude component preparation; the stage
-  // records retain cold component CPU and wall time separately.
-  const interfaces = verifyWithInterfaces(join(dir, "fragment.json"), key, unit, {
-    mode: 8, fuel: 12, rounds: 4096, force: [], work: join(dir, "interfaces"), invocation: { limitMs: 60_000, force: false, recorder: null },
-  }).interfaces;
+/** The verifier run over a captured unit via `scheduleUnits`, summing CPU time
+ * across its executed `"unit"` attempts. */
+function verify(dir: string, key: string, unit: string):
+    { lines: readonly ScheduledUnitLine[]; cpuMs: number; wallMs: number } {
+  const fragmentPath = join(dir, "fragment.json");
+  const fragmentJson = readFileSync(fragmentPath, "utf8");
+  const recorder = new Recorder(join(dir, "invocations.jsonl"));
   const started = performance.now();
-  const args = ["--verify-interface-stage", "8", join(dir, "fragment.json"), interfaces.path, key, "12", unit];
-  const run = spawnSync("/bin/sh", ["-c", '"$@"; status=$?; times >&2; exit $status', "sh", verifier, ...args],
-    { encoding: "utf8", maxBuffer: 1 << 28, env });
+  const scheduled = scheduleUnits({
+    fragmentPath,
+    fragmentJson,
+    fileKey: key,
+    select: [unit],
+    fuel: 12,
+    rounds: 4096,
+    force: [],
+    counting: true,
+    familySelection: "",
+    limitMs: 60_000,
+    storeForce: true,
+    recorder,
+    concurrency: 1,
+  });
   const wallMs = performance.now() - started;
-  const last = run.stderr.trimEnd().split("\n").at(-1) ?? "";
-  const seconds = [...last.matchAll(/(\d+)m([\d.]+)s/g)].map((m) => Number(m[1]) * 60 + Number(m[2]));
-  if (seconds.length !== 2) throw Error(`no CPU time read from ${JSON.stringify(last)}`);
-  return { stdout: run.stdout, stderr: run.stderr, cpuMs: (seconds[0] + seconds[1]) * 1000, wallMs };
+  if (scheduled.kind !== "verdicts") throw Error(`perf-gate ${unit}: ${scheduled.detail}`);
+  let cpuMs = 0;
+  for (const r of recorder.records) {
+    if (r.stage === "unit" && "userMs" in r.cpu) cpuMs += r.cpu.userMs + r.cpu.systemMs;
+  }
+  return { lines: scheduled.lines, cpuMs, wallMs };
 }
 
 /** The pass over a captured unit, three times: its verdict, counters and best CPU time. */
 function measure(u: GateUnit, dir: string, key: string): Measured {
-  const env = { ...process.env, TSCERT_COUNTS: "1" };
-  const runs = [0, 1, 2].map(() => verify(dir, key, u.unit, env));
+  const runs = [0, 1, 2].map(() => verify(dir, key, u.unit));
   const first = runs[0];
   let verdict = "missing", refusal = "";
-  for (const line of first.stdout.split("\n").filter((l) => l.startsWith("{"))) {
-    const v: unknown = JSON.parse(line);
-    if (typeof v !== "object" || v === null) continue;
-    // The unit's own line, not a module unit's (`module:<location>#<unit>`).
-    if (!("unit" in v) || typeof v.unit !== "string" || !v.unit.startsWith(`${u.unit}@`)) continue;
-    if ("accepted" in v && v.accepted === true) verdict = "verified";
-    else if ("refusal" in v && typeof v.refusal === "string") {
+  for (const v of first.lines) {
+    if (!v.unit.startsWith(`${u.unit}@`)) continue;
+    if ("accepted" in v && v.accepted) verdict = "verified";
+    else if ("refusal" in v) {
       refusal = v.refusal.replace(/\s+/g, " ").slice(0, 160);
       verdict = /not handled/.test(v.refusal) ? "not handled" : "refused";
     }
   }
   const counters = Object.fromEntries(gated.map((k) => [k, 0])) as Counters; // asserted: one entry per gated counter
-  for (const line of first.stderr.split("\n")) {
-    const counts = /^counts: \S+ (\{.*\})$/.exec(line);
-    if (counts) {
-      const v: unknown = JSON.parse(counts[1]);
-      for (const k of gated) counters[k] += numberField(v, k);
-    }
-    const read = /^counts-read: (\{.*\})$/.exec(line);
-    if (read) {
-      const v: unknown = JSON.parse(read[1]);
-      counters.bytesRead = numberField(v, "fragmentBytes") + numberField(v, "interfaceBytes");
-    }
-  }
   const best = runs.reduce((a, b) => (b.cpuMs < a.cpuMs ? b : a));
   return { verdict, refusal, cpuMs: Math.round(best.cpuMs), wallMs: Math.round(best.wallMs), counters };
 }

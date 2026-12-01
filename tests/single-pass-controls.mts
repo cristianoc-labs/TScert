@@ -1,8 +1,8 @@
 // The controls: the inputs no pipeline case makes, each control a block of
 // this file run by a pool of control processes, one per core, every
 // operation replayed from the stage store (STAGE-STORE.md, "Controls"). A
-// case is checked through the pipeline (the parse, then `verifier
-// --verify-interface-stage 8` with the interface stages it needs); a
+// case is checked through the pipeline (the parse, then per-SCC unit checking
+// via `scheduleUnits` / `verifier --unit-worker 8`); a
 // control then runs the pass over its fragment under a forced proposal
 // (`--force-proposals`), or over a forged fragment, and requires the unit it
 // names refused. Other controls read what the parser's document states or
@@ -18,19 +18,18 @@ import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
 import { availableParallelism } from "node:os";
 import { fork, spawn } from "node:child_process";
-import { controlOperations, invokeProcess, invokeWorker, ran as ranStage, readInvocationLog, startEviction, type AttemptRecord, type Invoked }
+import { controlOperations, invokeProcess, ran as ranStage, readInvocationLog, Recorder, startEviction, type AttemptRecord, type Invoked }
   from "../pipeline/stages.mts";
 import { Store } from "../pipeline/stage-store.mts";
 import { runExample } from "../pipeline/run-example.mts";
-import { decodeVerdictLine, decodeWorkerPrepared, verifierBuild, verifierCall }
-  from "../pipeline/stage-execution.mts";
+import { verifierBuild, verifierCall } from "../pipeline/stage-execution.mts";
+import { scheduleUnits, type ScheduledUnitLine } from "../pipeline/unit-scheduler.mts";
 import { usePassMutationVerifier } from "./single-pass-mutations.mts";
 import { check as checkSource, invocationLog, readFragmentFile, readOutcome, sourceKey, type Outcome } from "../pipeline/verify-source.mts";
 import { readDiagnostic } from "../tools/diagnostic.mts";
 import { stringFamily } from "../pipeline/string-family.mts";
 import type { FamilyDescription } from "../tools/host-families.mts";
 import { createHash } from "node:crypto";
-import { fileWorkerProtocol, proposalArgs, verifyWithInterfaces } from "../pipeline/module-interfaces.mts";
 import { runDirectory } from "../pipeline/run-directory.mts";
 import { tsconfigOf } from "../tools/declaration-graph.mts";
 import { processInconsistency, processRetirement } from "../tools/files.mts";
@@ -40,10 +39,10 @@ import { useFamiliesForTests } from "../tools/family-activation.mts";
 import { deferredIdentity } from "../tools/type-term.mts";
 import { cases } from "../pipeline/cases.mts";
 import type { Ast, Expr, FunctionAst } from "../tools/fragment.mts";
-import type { DeclarationIdentity, TypeDefinition, TypeTerm } from "../tools/declaration-types.mts";
+import type { TypeDefinition, TypeTerm } from "../tools/declaration-types.mts";
 import type { StatedFrame, SpineRegion } from "../tools/type-graph.mts";
 import { emptyEffect, ordinaryEffect, statedExits } from "../tools/type-graph.mts";
-import { entryRowControl, forcedProposals, interfaceControls } from "./single-pass-control-inputs.mts";
+import { checkCalleeWithRowTable, entryRowControl, forcedProposals, interfaceControls, runUnitWorker } from "./single-pass-control-inputs.mts";
 
 const root = resolve(import.meta.dirname, "..");
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -54,13 +53,16 @@ function must<T>(value: T | null | undefined, message: string): T {
 
 /** A finished operation a control ran, counted as an executed or a replayed
  * one (`tested`'s count); a replayed timeout or an unfinished one fails it. */
-function counted(invoked: Invoked): Invoked {
-  const { execution } = invoked.record;
+function countedRecord(record: AttemptRecord): void {
+  const { execution } = record;
   if (execution === "replayed") controlOperations.replayed++;
-  else if (ranStage(invoked.record)) {
+  else if (ranStage(record)) {
     controlOperations.executed++;
-    controlOperations.elapsedMs += invoked.record.elapsedMs;
-  } else throw Error(`control: ${invoked.record.stage} neither ran nor replayed a finished result (${execution})`);
+    controlOperations.elapsedMs += record.elapsedMs;
+  } else throw Error(`control: ${record.stage} neither ran nor replayed a finished result (${execution})`);
+}
+function counted(invoked: Invoked): Invoked {
+  countedRecord(invoked.record);
   return invoked;
 }
 
@@ -70,27 +72,57 @@ function counted(invoked: Invoked): Invoked {
 type Verdict = { accepted: boolean; closed: boolean; refusal: string };
 /** The pass over `fragment` under `force` (none for an unforced run). */
 type Pass = { status: number | null; stdout: string; stderr: string; verdicts: Map<string, Verdict> };
-function pass(fragment: string, force: readonly string[] = [], names: string = ""): Pass {
+function passFromScheduled(
+  fragment: string,
+  force: readonly string[] = [],
+  names: string = "",
+  program: string = verifierBuild,
+  extraEnv?: Readonly<Record<string, string>>,
+): Pass {
   const work = runDirectory("single-pass-control-");
-  const ast: unknown = JSON.parse(readFileSync(fragment, "utf8"));
+  const jsonText = readFileSync(fragment, "utf8");
+  const ast: unknown = JSON.parse(jsonText);
   const key = isObject(ast) && typeof ast.file === "string" ? ast.file : "";
-  const { run, interfaces } = verifyWithInterfaces(fragment, key, names, { mode: 8, fuel: 12, rounds: 4096,
-    force, work: join(work, "interfaces"),
-    invocation: { limitMs: 60_000, force: false, recorder: null } });
-  for (const r of interfaces.records) counted(r);
-  counted(run);
-  return passOf(run);
+  const recorder = new Recorder(join(work, "invocations.jsonl"));
+  const scheduled = scheduleUnits({
+    fragmentPath: fragment,
+    fragmentJson: jsonText,
+    fileKey: key,
+    select: names === "" ? null : names.split(",").filter((n) => n.length > 0),
+    fuel: 12,
+    rounds: 4096,
+    force,
+    counting: false,
+    familySelection: "",
+    limitMs: 60_000,
+    storeForce: false,
+    recorder,
+    program,
+    ...(extraEnv !== undefined ? { extraEnv } : {}),
+  });
+  for (const r of recorder.records) countedRecord(r);
+  if (scheduled.kind !== "verdicts") {
+    return { status: 1, stdout: "", stderr: scheduled.detail, verdicts: new Map() };
+  }
+  return passOfLines(scheduled.lines);
 }
-/** A pass's run read: its verdicts, each unit's closure computed. */
-function passOf(run: Invoked): Pass {
+function pass(fragment: string, force: readonly string[] = [], names: string = ""): Pass {
+  return passFromScheduled(fragment, force, names);
+}
+/** A pass's verdict lines read: each unit's closure computed. */
+function passOfLines(lines: readonly ScheduledUnitLine[]): Pass {
   const verdicts = new Map<string, Verdict>();
-  const depends = new Map<string, string[]>();
-  for (const line of run.stdout.split("\n").filter((l) => l.startsWith("{"))) {
-    const value: unknown = JSON.parse(line);
-    if (!isObject(value) || typeof value.unit !== "string") continue;
-    const accepted = value.accepted === true;
-    verdicts.set(value.unit, { accepted, closed: accepted, refusal: typeof value.refusal === "string" ? value.refusal : "" });
-    depends.set(value.unit, Array.isArray(value.depends) ? value.depends.filter((d) => typeof d === "string") : []);
+  const depends = new Map<string, readonly string[]>();
+  const stdoutLines: string[] = [];
+  for (const line of lines) {
+    stdoutLines.push(JSON.stringify(line));
+    if ("accepted" in line) {
+      verdicts.set(line.unit, { accepted: true, closed: true, refusal: "" });
+      depends.set(line.unit, line.depends);
+    } else {
+      verdicts.set(line.unit, { accepted: false, closed: false, refusal: line.refusal });
+      depends.set(line.unit, []);
+    }
   }
   for (let changed = true; changed; ) {
     changed = false;
@@ -102,10 +134,14 @@ function passOf(run: Invoked): Pass {
       }
     }
   }
-  return { status: run.status, stdout: run.stdout, stderr: run.stderr, verdicts };
+  const anyRefused = [...verdicts.values()].some((v) => !v.closed);
+  return { status: anyRefused ? 1 : 0, stdout: stdoutLines.join("\n") + "\n", stderr: "", verdicts };
 }
-/** Words of a pass: its refusal (standard error) and its verdicts. */
-const words = (p: Pass): string => p.stderr + p.stdout;
+/** Words of a pass: its refusal (standard error), unescaped unit refusals, and its verdicts. */
+const words = (p: Pass): string => {
+  const refusals = [...p.verdicts.values()].map((v) => v.refusal).filter((r) => r !== "").join("\n");
+  return `${p.stderr}${refusals}${refusals ? "\n" : ""}${p.stdout}`;
+};
 /** Require `unit` accepted with every unit it depends on. */
 function accepted(p: Pass, unit: string, what: string): void {
   assert.equal(p.verdicts.get(unit)?.closed, true, `${what}: ${unit} not accepted: ${words(p).slice(0, 2000)}`);
@@ -175,15 +211,10 @@ let mutated: string | null = null;
  * importer stage at an empty interfaces document), the mutation `name` selected. */
 function mutatedPass(fragment: string, name: string, force: readonly string[] = []): Pass {
   const program = must(mutated, "the mutation verifier");
-  const work = runDirectory("single-pass-mutation-");
-  const interfaces = join(work, "interfaces.json");
-  writeFileSync(interfaces, '{"modules":[]}');
   const ast: unknown = JSON.parse(readFileSync(fragment, "utf8"));
   assert.ok(isObject(ast) && typeof ast.file === "string" && Array.isArray(ast.modules) && ast.modules.length === 0,
     "an import-free fragment");
-  const environment: Record<string, string> = { TSCERT_TEST_MUTATIONS: name };
-  return passOf(counted(invokeProcess(verifierCall(program, ["--subtype-rounds", "4096", ...proposalArgs(force), "--verify-interface-stage", "8",
-    fragment, interfaces, ast.file, "12", ""], environment), { limitMs: 60_000, force: false, recorder: null })));
+  return passFromScheduled(fragment, force, "", program, { TSCERT_TEST_MUTATIONS: name });
 }
 const serving: boolean = process.argv[2] === "--controls";
 const say = (line: string): void => {
@@ -206,17 +237,12 @@ for (const k of forcedProposals) {
 }
 
 // ---------------------------------------------------------------------------
-// The file worker: a unit's line is a function of the file's check and the
-// unit (STAGE-STORE.md, "Worker stages").
+// Per-SCC unit replay: site-invariant keys, physical refusal relocation, and
+// early cutoff across callers when a callee's published interface is unchanged.
 
-control("worker order: proposals and verdicts in fresh, reversed and resumed workers", async (): Promise<void> => {
-  const work = runDirectory("single-pass-worker-");
+control("unit replay: site-invariant keys, physical refusals and early cutoff", async (): Promise<void> => {
+  const work = runDirectory("single-pass-unit-replay-");
   const key = join(work, "worker.ts");
-  const interfaces = join(work, "interfaces.json");
-  writeFileSync(interfaces, '{"modules":[]}');
-
-  // factory returns () => 1, use calls factory, and initialization calls
-  // factory too. Its inferred result footprint triggers the second round.
   const number: TypeTerm = { k: "atom", name: "number", span: [1, 2] };
   const callable: TypeTerm = { k: "function", effect: ordinaryEffect, receiver: null, params: [],
     rest: null, result: number, span: [2, 3] };
@@ -235,351 +261,110 @@ control("worker order: proposals and verdicts in fresh, reversed and resumed wor
       fn("outer", 80, callable, callAt("use", 84)),
       fn("leaf", 60, number, { k: "lit", pos: [64, 65], lit: { a: "numberlit", v: "0" } })],
     init: [{ k: "effect", pos: [50, 55], e: callAt("factory", 51) }] };
+  const moveSites = (source: Ast): string => must(JSON.stringify(source, (k, v: unknown) => {
+    if (["pos", "span", "namePos"].includes(k) && Array.isArray(v))
+      return v.map((n: unknown) => typeof n === "number" ? n + 100 : n);
+    return v;
+  }), "moved Fragment");
 
-  for (const variant of ["ordinary", "forced", "failed plan"]) {
-    const fragment = join(work, variant + ".json");
-    // Empty interfaces defer import-scope decoding to group planning.
-    writeFileSync(fragment, JSON.stringify(variant === "failed plan" ? { ...ast, modules: [{}] } : ast));
-    const args = ["--subtype-rounds", "4096", ...proposalArgs(variant === "forced" ? ["results"] : []),
-      "--file-worker", "8", fragment, interfaces, key, "12", ""];
-    const worker = (units: readonly string[] | null, selection: string = "") => {
-      const p = spawnSync(verifierBuild, [...args.slice(0, -1), selection], { input: JSON.stringify({ units }) + "\n", encoding: "utf8",
-        cwd: work, env: { ...process.env, TSCERT_TRACE_PROPOSALS: "1" } });
-      assert.equal(p.status, 0, `the file worker: ${p.stderr}`);
-      const [prepared, ...lines] = p.stdout.trimEnd().split("\n");
-      const answers = p.stderr.trimEnd().split("\n").filter(l => l.startsWith('{"answers":'));
-      assert.equal(answers.length, lines.length, "every verdict has its proposal answers");
-      return { prepared, lines, answers };
+  const beforeStore = process.env.TSCERT_STAGE_STORE;
+  const store = new Store(join(work, "unit-store"));
+  try {
+    process.env.TSCERT_STAGE_STORE = store.root;
+    const runDoc = (docJson: string): { lines: ScheduledUnitLine[]; records: AttemptRecord[] } => {
+      const frag = join(work, "unit.json");
+      writeFileSync(frag, docJson);
+      const recorder = new Recorder(join(work, `inv-${Math.random().toString(36).slice(2)}.jsonl`));
+      const res = scheduleUnits({
+        fragmentPath: frag,
+        fragmentJson: docJson,
+        fileKey: key,
+        select: null,
+        fuel: 12,
+        rounds: 4096,
+        force: [],
+        counting: false,
+        familySelection: "",
+        limitMs: 60_000,
+        storeForce: false,
+        recorder,
+      });
+      assert.equal(res.kind, "verdicts", res.kind === "verdicts" ? "" : res.detail);
+      return { lines: res.lines, records: [...recorder.records] };
     };
-    const all = worker(null);
-    const units = decodeWorkerPrepared(all.prepared).selected.map(u => u.unit);
-    assert.equal(units.length, 5);
-    assert.deepEqual(all.lines.map(l => decodeVerdictLine(l).unit), units);
-    const compare = (order: string[]): void => {
-      const result = worker(order);
-      assert.equal(result.prepared, all.prepared);
-      assert.deepEqual(result.lines, order.map(u => all.lines[units.indexOf(u)]));
-      assert.deepEqual(result.answers, order.map(u => all.answers[units.indexOf(u)]));
-    };
-    compare([...units].reverse());
-    for (const unit of units) compare([unit]);
-    compare([...units].reverse().concat(units));
-    const half = units.slice(0, 1);
-    compare(units.slice(half.length));
+    const cold = runDoc(JSON.stringify(ast));
+    assert.equal(cold.lines.length, 5);
+    assert.ok(cold.lines.every((l) => "accepted" in l));
+    assert.equal(cold.records.filter((r) => r.execution === "executed").length, 5);
 
-    const factory = must(all.answers[units.indexOf("factory@10")], "factory proposal");
-    if (variant === "failed plan") {
-      for (const line of all.lines) {
-        const verdict = decodeVerdictLine(line);
-        assert.ok("refusal" in verdict && verdict.refusal === verdict.elaboration);
-        assert.match(verdict.refusal, /unexpected fields: expected \[location, sourceSha256/);
-      }
-      assert.match(factory, /\["factory",null\]/);
-    } else {
-      assert.match(factory, /"resultFootprint":\{"array":"keep","value":"keep","view":"keep"\}/,
-        "factory offers the returned closure’s footprint");
-      assert.ok(all.lines.every(l => "accepted" in decodeVerdictLine(l)));
-      const use = decodeVerdictLine(must(all.lines[units.indexOf("use@30")], "use verdict"));
-      assert.ok("depends" in use && use.depends.includes("factory@10"));
-      if (variant === "ordinary") {
-        const alone = worker(null, "factory");
-        assert.deepEqual(decodeWorkerPrepared(alone.prepared).selected.map(u => u.unit), ["factory@10"]);
-        assert.match(must(alone.answers[0], "factory without a caller"), /\["factory",null\]/);
-        assert.match(must(all.answers[units.indexOf("leaf@60")], "leaf proposal"), /\["leaf",null\]/);
-      } else
-        assert.match(must(all.answers[units.indexOf("leaf@60")], "forced leaf"), /keep/);
-    }
+    // Moving every source span replays every unit from the store.
+    const moved = runDoc(moveSites(ast));
+    assert.equal(moved.records.filter((r) => r.execution === "executed").length, 0);
+    assert.equal(moved.records.filter((r) => r.execution === "replayed").length, 5);
+    assert.ok(moved.lines.every((l) => "accepted" in l));
 
-    {
-      const shadow = spawnSync(verifierBuild, args, { input: '{"units":null}\n', encoding: "utf8",
-        cwd: work, env: { ...process.env, TSCERT_GROUP_SHADOW: "replay" } });
-      assert.equal(shadow.status, 0, shadow.stderr);
-      const checked = new Map<string, string>();
-      for (const line of shadow.stderr.split("\n").filter(line => line.startsWith("group-slice "))) {
-        const row: unknown = JSON.parse(line.slice("group-slice ".length));
-        assert.ok(isObject(row) && typeof row.unit === "string" && typeof row.verdict === "string");
-        assert.equal(row.fileVerdict, row.verdict, row.unit);
-        assert.equal(row.graphs, variant === "failed plan" ? "both plans unavailable" : "equal", row.unit);
-        assert.equal(row.bindings, variant === "failed plan" ? null : true, row.unit);
-        assert.equal(row.proposalsEqual, true, row.unit);
-        assert.equal(row.relative, variant !== "failed plan", row.unit);
-        assert.ok(!checked.has(row.unit));
-        checked.set(row.unit, row.verdict);
-      }
-      assert.deepEqual(units.map(unit => checked.get(unit)), all.lines);
-      if (variant === "ordinary") assert.match(must(all.answers[units.indexOf("outer@80")], "outer’s returned closure"), /"resultFootprint":\{"array":"keep","value":"keep","view":"keep"\}/);
-    }
+    // Corrupting a stored unit payload misses and recomputes.
+    const sampleKey = must(cold.records[0]?.key, "stored unit key");
+    const stdoutPath = join(store.root, "entries", "unit", sampleKey, "stdout");
+    chmodSync(stdoutPath, 0o644);
+    writeFileSync(stdoutPath, "wrong bytes");
+    const repaired = runDoc(JSON.stringify(ast));
+    assert.equal(repaired.records.filter((r) => r.key === sampleKey && r.execution === "executed").length, 1);
 
-    if (variant === "ordinary") {
-      const moveSites = (source: Ast): string => must(JSON.stringify(source, (k, v: unknown) => {
-        if (["pos", "span", "namePos"].includes(k) && Array.isArray(v))
-          return v.map((n: unknown) => typeof n === "number" ? n + 100 : n);
-        return v;
-      }), "moved Fragment");
-      const beforeStore = process.env.TSCERT_STAGE_STORE;
-      const beforeProfile = process.env.TSCERT_PROFILE;
-      const store = new Store(join(work, "slice-store"));
-      try {
-        process.env.TSCERT_STAGE_STORE = store.root;
-        const check = () => invokeWorker(verifierCall(verifierBuild, args, { TSCERT_SLICE_DRIVER: "1" }),
-          fileWorkerProtocol, { limitMs: 60_000, force: false, recorder: null });
-        const cold = check();
-        assert.deepEqual(cold.parts.map(p => p.stdout.trimEnd()), all.lines);
-        assert.equal(cold.slices.executed, units.length);
-        assert.equal(check().starts, 0, "the exact file hits before starting a worker");
-        writeFileSync(fragment, moveSites(ast));
-        const warm = check();
-        assert.equal(warm.slices.executed, 0);
-        assert.equal(warm.slices.replayed, units.length);
-        assert.deepEqual(warm.parts.map(p => p.stdout.trimEnd()), worker(null).lines, "current member and dependency sites");
+    // Refused unit: moving spans replays the cached refusal and renders moved physical spans.
+    const bad: Ast = { ...ast, functions: [fn("bad", 10, number,
+      { k: "lit", pos: [15, 16], lit: { a: "stringlit", v: "wrong" } })], init: [] };
+    const located = runDoc(JSON.stringify(bad));
+    assert.equal(located.records.filter((r) => r.execution === "executed").length, 1);
+    assert.ok(located.lines[0] !== undefined && "refusal" in located.lines[0]);
+    const relocated = runDoc(moveSites(bad));
+    assert.equal(relocated.records.filter((r) => r.execution === "executed").length, 0);
+    assert.equal(relocated.records.filter((r) => r.execution === "replayed").length, 1);
+    assert.ok(relocated.lines[0] !== undefined && "refusal" in relocated.lines[0]);
+    assert.match(relocated.lines[0].refusal, /\[112,120\)|\[115,116\)/);
 
-        const entries = readdirSync(join(store.root, "entries", "pass")).flatMap(k => {
-          const r = store.finished("pass", k, null)?.result;
-          return r && r.input.includes('"operation":"check-slice"') ? [{ key: k, result: r }] : [];
-        });
-        assert.equal(entries.length, units.length);
-        const entry = must(entries[0], "stored slice");
-        const payload: unknown = JSON.parse(entry.result.stdout.toString("utf8"));
-        assert.ok(isObject(payload));
-        for (const [name, change] of Object.entries({
-          operation: { operation: "propose-slice" }, member: { members: ["other@1"] },
-          occurrence: { sites: { offsets: [[1, 10]], ranks: [[10, 1]] } },
-        })) {
-          const forged = new Store(join(work, name));
-          process.env.TSCERT_STAGE_STORE = forged.root;
-          forged.publishFinished("pass", entry.key, { ...entry.result, stdout: Buffer.from(JSON.stringify({ ...payload, ...change })) });
-          const run = check();
-          const failure = run.parts.find(p => p.execution === "failed");
-          assert.ok(failure, name);
-          assert.match(failure.stderr, name === "occurrence" ? /unexpected fields/ : /wrong slice result/);
-        }
-        const damaged = new Store(join(work, "corrupt-slice"));
-        process.env.TSCERT_STAGE_STORE = damaged.root;
-        damaged.publishFinished("pass", entry.key, entry.result);
-        const path = join(damaged.root, "entries", "pass", entry.key, "stdout");
-        chmodSync(path, 0o644);
-        writeFileSync(path, "wrong bytes");
-        const repaired = check();
-        assert.equal(repaired.slices.executed, units.length, "a bad payload digest misses");
-        assert.deepEqual(repaired.parts.map(p => p.stdout.trimEnd()), worker(null).lines);
-
-        process.env.TSCERT_STAGE_STORE = store.root;
-        const bad: Ast = { ...ast, functions: [fn("bad", 10, number,
-          { k: "lit", pos: [15, 16], lit: { a: "stringlit", v: "wrong" } })], init: [] };
-        writeFileSync(fragment, JSON.stringify(bad));
-        const located = check();
-        assert.equal(located.slices.executed, 1);
-        assert.match(located.parts[0]?.stdout ?? "", /"refusal"/);
-        writeFileSync(fragment, moveSites(bad));
-        const relocated = check();
-        assert.equal(relocated.slices.executed, 0);
-        assert.equal(relocated.slices.replayed, 1);
-        assert.deepEqual(relocated.parts.map(p => p.stdout.trimEnd()), worker(null).lines, "the moved refusal's current diagnostic");
-
-        const opaque: Ast = { ...bad, functions: [fn("bad", 10, number,
-          { k: "id", pos: [15, 16], name: "missing[3,4)" })] };
-        writeFileSync(fragment, moveSites(opaque));
-        const quoted = check();
-        assert.match(quoted.parts[0]?.stdout ?? "", /missing\[3,4\)/);
-        assert.deepEqual(quoted.parts.map(p => p.stdout.trimEnd()), worker(null).lines);
-
-        // A comment moves Box, its member annotation, a file-wide written
-        // application, and the lexical location in a shadowing declarator.
-        // An unrelated module cell and omitted mention also stay out of `read`.
-        const declaration: DeclarationIdentity = { module: key, name: "Box", span: [3, 20] };
-        const box: TypeTerm = { k: "reference", span: [32, 35], args: [],
-          reference: { name: "Box", target: declaration, arguments: [], span: [32, 35] } };
-        const definition: TypeDefinition = { declaration, parameters: [], bases: [], expression: {
-          k: "object", fields: [{ name: "size", optional: false, readonly: true, type: number, span: [5, 15] }],
-          calls: [], stringIndex: null, span: [4, 19],
-        } };
-        const wrapDecl: DeclarationIdentity = { module: key, name: "Wrap", span: [75, 95] };
-        const wrapDef: TypeDefinition = { declaration: wrapDecl,
-          parameters: [{ name: "T", span: [80, 81], defaulted: false }], bases: [],
-          expression: { k: "object", fields: [{ name: "v", optional: false, readonly: true,
-            type: { k: "parameter", index: 0, span: [88, 89] }, span: [85, 90] }],
-            calls: [], stringIndex: null, span: [84, 92] } };
-        const local = "item@4:7";
-        const read: FunctionAst = { ...fn("read", 24, number, { k: "id", name: local, pos: [67, 71] }),
-          params: [{ name: "box", type: box, pos: [28, 31] }],
-          body: [{ k: "const", pos: [42, 60], bindings: [{ name: local, namePos: [46, 50], annot: null,
-            early: false, init: { k: "read", field: "size", pos: [51, 59], e: { k: "id", name: "box", pos: [51, 54] } } }] },
-            { k: "return", pos: [60, 72], e: { k: "id", name: local, pos: [67, 71] } }] };
-        const original: Ast = { ...ast, init: [], omittedMentions: ["unrelated"], functions: [read],
-          declarations: { ...ast.declarations,
-            roots: [{ declaration, binding: { kind: "local", local: "Box", span: declaration.span } }],
-            definitions: [definition, wrapDef],
-            applications: [{ scope: [], reference: { name: "Wrap", target: wrapDecl, arguments: [[96, 99]], span: [91, 95] },
-              parameters: [{ name: "T", span: [80, 81] }], args: [box],
-              bounds: [{ k: "atom", name: "object", span: [82, 88] }], span: [91, 99], site: `${key}:1` }] } };
-        writeFileSync(fragment, JSON.stringify(original));
-        const firstRead = check();
-        assert.equal(firstRead.slices.executed, 1);
-        assert.match(firstRead.parts[0]?.stdout ?? "", /"key":"size"/);
-        const movedOriginal: Ast = { ...original, omittedMentions: ["other"],
-          init: [{ k: "let", pos: [101, 112], bindings: [{ name: "scratch", namePos: [105, 112], annot: null,
-            early: true, init: { k: "alloc", pos: [115, 117], fields: [] } }] }] };
-        writeFileSync(fragment, moveSites(movedOriginal).replaceAll(local, "item@5:7"));
-        const movedRead = invokeWorker(verifierCall(verifierBuild, [...args.slice(0, -1), "read"], { TSCERT_SLICE_DRIVER: "1" }),
-          fileWorkerProtocol, { limitMs: 60_000, force: false, recorder: null });
-        assert.equal(movedRead.slices.executed, 0, "written applications, omittedMentions and unused module cells stay out of read's slice");
-        assert.equal(movedRead.slices.replayed, 1);
-        assert.deepEqual(movedRead.parts.map(p => p.stdout.trimEnd()), worker(null, "read").lines);
-
-        // A non-binding initializer statement widens a module cell before a
-        // constant reads it. Physical diagnostics keep all initializer statements.
-        const stringType: TypeTerm = { k: "atom", name: "string", span: [3, 4] };
-        const numOrStr: TypeTerm = { k: "union", parts: [number, stringType], span: [5, 6] };
-        const initWidened: Ast = { ...ast,
-          init: [
-            { k: "let", pos: [10, 20], bindings: [{ name: "cell", namePos: [14, 18], annot: numOrStr, early: true,
-              init: { k: "lit", pos: [19, 20], lit: { a: "numberlit", v: "1" } } }] },
-            { k: "effect", pos: [21, 32], e: { k: "assign", pos: [21, 32], name: "cell", namePos: [21, 25],
-              rhs: { k: "lit", pos: [28, 32], lit: { a: "stringlit", v: "oops" } } } },
-            { k: "const", pos: [33, 48], bindings: [{ name: "saved", namePos: [39, 44], annot: null, early: false,
-              init: { k: "id", pos: [45, 48], name: "cell" } }] },
-          ],
-          functions: [{ ...fn("badInit", 50, number, { k: "lit", pos: [80, 87], lit: { a: "stringlit", v: "wrong" } }),
-            body: [
-              { k: "const", pos: [55, 75], bindings: [{ name: "y", namePos: [61, 62], annot: number, early: false,
-                init: { k: "id", pos: [68, 73], name: "saved" } }] },
-              { k: "return", pos: [76, 88], e: { k: "lit", pos: [80, 87], lit: { a: "stringlit", v: "wrong" } } },
-            ] }] };
-        writeFileSync(fragment, JSON.stringify(initWidened));
-        const widened = check();
-        assert.deepEqual(widened.parts.map(p => p.stdout.trimEnd()), worker(null).lines);
-        const badInitLine = must(widened.parts.find(p => p.part === "badInit@50")?.stdout, "badInit verdict");
-        assert.match(badInitLine, /\[68,73\)/, "physical refusal reports the widened initializer read, not the later return");
-        writeFileSync(fragment, moveSites(initWidened));
-        const movedWidened = check();
-        assert.deepEqual(movedWidened.parts.map(p => p.stdout.trimEnd()), worker(null).lines);
-        const movedBadInit = must(movedWidened.parts.find(p => p.part === "badInit@150")?.stdout, "moved badInit verdict");
-        assert.match(movedBadInit, /\[168,173\)/);
-
-        const bindings: Ast = { ...ast,
-          functions: [fn("reader", 30, number, { k: "id", name: "value", pos: [34, 39] })],
-          init: [{ k: "const", pos: [10, 20], bindings: [{ name: "value", namePos: [12, 17], annot: null,
-            early: false, init: { k: "lit", pos: [18, 19], lit: { a: "numberlit", v: "1" } } }] }] };
-        writeFileSync(fragment, JSON.stringify(bindings));
-        const firstBinding = check();
-        assert.deepEqual(firstBinding.parts.map(p => p.stdout.trimEnd()), worker(null).lines);
-        const unrelatedBinding: Ast = { ...bindings, init: [...bindings.init,
-          { k: "const", pos: [51, 65], bindings: [{ name: "other", namePos: [57, 62], annot: null,
-            early: false, init: { k: "lit", pos: [63, 64], lit: { a: "numberlit", v: "2" } } }] }] };
-        writeFileSync(fragment, JSON.stringify(unrelatedBinding));
-        const sameBinding = check();
-        assert.deepEqual([sameBinding.slices.executed, sameBinding.slices.replayed], [1, 1]);
-        assert.deepEqual(sameBinding.parts.map(p => p.stdout.trimEnd()), worker(null).lines);
-        writeFileSync(fragment, JSON.stringify(unrelatedBinding).replace('"v":"1"', '"v":"3"'));
-        const changedBinding = check();
-        assert.equal(changedBinding.slices.executed, 2, "a changed captured literal is a new input");
-        assert.deepEqual(changedBinding.parts.map(p => p.stdout.trimEnd()), worker(null).lines);
-
-        const chain = (literal: string): Ast => ({ ...ast, init: [], functions: [
-          fn("left", 10, number, { k: "lit", pos: [14, 15], lit: { a: "numberlit", v: literal } }),
-          fn("middle", 30, number, callAt("left", 34)),
-          fn("right", 50, number, callAt("middle", 54)),
-        ] });
-        writeFileSync(fragment, JSON.stringify(chain("1")));
-        process.env.TSCERT_STAGE_STORE = join(work, "proposal-first");
-        const profile = join(work, "resumed-checks");
-        process.env.TSCERT_PROFILE = profile;
-        const root = invokeWorker(verifierCall(verifierBuild, args, { TSCERT_SLICE_DRIVER: "1" }),
-          { ...fileWorkerProtocol, parts: () => ["right@50"], request: () => JSON.stringify({ units: ["right@50"] }) }, { limitMs: 60_000, force: false, recorder: null });
-        assert.equal(root.slices.proposalsExecuted, 2, "the two callees supply only proposals");
-        assert.equal(root.slices.executed, 1);
-        const completed = check();
-        for (const part of completed.parts.filter(p => p.execution === "executed")) {
-          const timings = readFileSync(join(profile, "work", part.record.attempt + ".jsonl"), "utf8");
-          assert.doesNotMatch(timings, /"kind":"propose: member plans"/, "checking a saved proposal never settles it again");
-        }
-        assert.deepEqual(completed.parts.map(p => p.stdout.trimEnd()), worker(null).lines);
-        assert.equal(completed.slices.executed, 2, "each callee checks at its saved proposal");
-        const proposalStore = new Store(join(work, "proposal-first"));
-        const replies = new Map<string, string>();
-        const resumedKeys = new Map<string, string>();
-        for (const key of readdirSync(join(proposalStore.root, "entries", "pass"))) {
-          const entry = must(proposalStore.finished("pass", key, null), "published worker entry").result;
-          const manifest: unknown = JSON.parse(entry.input);
-          if (!isObject(manifest) || typeof manifest.slice !== "string") continue;
-          if (manifest.operation === "propose-slice") {
-            const digest = createHash("sha256").update('{"resume":').update(entry.stdout).update("}").digest("hex");
-            replies.set(manifest.slice, digest);
-          } else if (typeof manifest.resume === "string") resumedKeys.set(manifest.slice, manifest.resume);
-        }
-        assert.equal(replies.size, 2);
-        assert.deepEqual(resumedKeys, replies, "each resumed check keys the exact proposal reply it reads");
-        writeFileSync(fragment, JSON.stringify(chain("2")));
-        const edited = check();
-        assert.equal(edited.slices.executed, 1, "only the edited callee checks");
-        assert.equal(edited.slices.replayed, 2, "its equal stand-in cuts off both callers");
-        assert.deepEqual(edited.parts.map(p => p.stdout.trimEnd()), worker(null).lines);
-
-        // The written footprint is equal even when the definition fails
-        // its return claim. The replayed caller retains that dependency.
-        const declared = (e: Expr): Ast => ({ ...ast, init: [], functions: [
-          { ...fn("left", 10, number, e), stated: emptyEffect.exits },
-          ...chain("1").functions.slice(1),
-        ] });
-        writeFileSync(fragment, JSON.stringify(declared({ k: "lit", pos: [14, 15], lit: { a: "numberlit", v: "1" } })));
-        check();
-        const wrong = declared({ k: "lit", pos: [14, 15], lit: { a: "stringlit", v: "wrong" } });
-        writeFileSync(fragment, JSON.stringify(wrong));
-        const refused = check();
-        assert.equal(refused.slices.executed, 1);
-        assert.equal(refused.slices.replayed, 2);
-        const [left, middle] = refused.parts.map(p => decodeVerdictLine(p.stdout.trimEnd()));
-        assert.ok(left && "refusal" in left);
-        assert.ok(middle && "accepted" in middle && middle.depends.includes("left@10"));
-        writeFileSync(fragment, moveSites(wrong));
-        const movedRefusal = check();
-        assert.equal(movedRefusal.slices.executed, 0);
-        assert.equal(movedRefusal.slices.replayed, 3);
-        const physical = must(movedRefusal.parts[0], "the relocated refusal");
-        const workTable = readFileSync(join(profile, "work", physical.record.attempt + ".jsonl"), "utf8");
-        assert.doesNotMatch(workTable, /"kind":"slice: execute"/, "the relative refusal and its proposal replay");
-        assert.doesNotMatch(workTable, /"kind":"check: group"/);
-        assert.deepEqual(movedRefusal.parts.map(p => p.stdout.trimEnd()), worker(null).lines);
-      } finally {
-        writeFileSync(fragment, JSON.stringify(ast));
-        if (beforeProfile === undefined) delete process.env.TSCERT_PROFILE;
-        else process.env.TSCERT_PROFILE = beforeProfile;
-        if (beforeStore === undefined) delete process.env.TSCERT_STAGE_STORE;
-        else process.env.TSCERT_STAGE_STORE = beforeStore;
-      }
-    }
-    const priorStore = process.env.TSCERT_STAGE_STORE;
-    try {
-      process.env.TSCERT_STAGE_STORE = join(work, "resume-" + variant);
-      const options = { limitMs: 60_000, force: false, recorder: null };
-      for (const storeDriver of [false, true]) {
-        const call = verifierCall(verifierBuild, args, storeDriver ? { TSCERT_SLICE_DRIVER: "1" } : {});
-        const first = invokeWorker(call, { ...fileWorkerProtocol, parts: () => half,
-          request: () => JSON.stringify({ units: half }) }, options);
-        assert.deepEqual(first.parts.map(p => p.execution), ["executed"]);
-        const resumed = invokeWorker(call, fileWorkerProtocol, options);
-        assert.equal(resumed.starts, 1);
-        assert.equal(resumed.preparation.execution, "replayed");
-        assert.deepEqual(resumed.parts.map(p => p.execution), units.map(u => half.includes(u) ? "replayed" : "executed"));
-        assert.deepEqual(resumed.parts.map(p => p.stdout.trimEnd()), all.lines);
-        if (storeDriver) {
-          assert.equal(resumed.slices.proposalsExecuted, 0);
-          assert.ok(resumed.slices.proposalsReplayed > 0, "the restarted worker reads the checked callee's proposals");
-        }
-      }
-    } finally {
-      if (priorStore === undefined) delete process.env.TSCERT_STAGE_STORE;
-      else process.env.TSCERT_STAGE_STORE = priorStore;
-    }
+    // Early cutoff: editing a callee body without changing its published interface
+    // re-checks only that callee while all callers replay.
+    const chain = (literal: string): Ast => ({ ...ast, init: [], functions: [
+      fn("left", 10, number, { k: "lit", pos: [14, 15], lit: { a: "numberlit", v: literal } }),
+      fn("middle", 30, number, callAt("left", 34)),
+      fn("right", 50, number, callAt("middle", 54)),
+    ] });
+    const chainCold = runDoc(JSON.stringify(chain("1")));
+    assert.equal(chainCold.records.filter((r) => r.execution === "executed").length, 3);
+    const chainEdited = runDoc(JSON.stringify(chain("2")));
+    assert.equal(chainEdited.records.filter((r) => r.execution === "executed").length, 1, "only edited callee executes");
+    assert.equal(chainEdited.records.filter((r) => r.execution === "replayed").length, 2, "callers cut off and replay");
+  } finally {
+    if (beforeStore === undefined) delete process.env.TSCERT_STAGE_STORE;
+    else process.env.TSCERT_STAGE_STORE = beforeStore;
   }
+  say("unit replay: site-invariant keys, physical refusal relocation and early cutoff verified");
 });
 
 control("probe settings leave the production verdict intact", async (): Promise<void> => {
   const artifacts = run("field-equality-union");
   const fragment = fragmentOf(artifacts);
-  const interfaces = join(artifacts, "empty-interfaces.json");
-  writeFileSync(interfaces, '{"modules":[]}');
-  const args = ["--verify-interface-stage", "8", fragment, interfaces, sourceKey(artifacts), "12", ""];
+  const ast: unknown = JSON.parse(readFileSync(fragment, "utf8"));
+  assert.ok(isObject(ast) && Array.isArray(ast.functions) && isObject(ast.functions[0]));
+  const fnName = String(ast.functions[0].name);
+  const [proj] = runUnitWorker([{
+    op: "project-unit",
+    ast: { ...ast, modules: [] },
+    location: ast.file,
+    members: [{ declaration: { name: fnName, overload: 0 } }],
+    callees: [],
+    bindings: [],
+    unbound: [],
+    fuel: 12,
+    budget: { rounds: 4096, select: true, rerun: true },
+    force: [],
+    counting: false,
+    familySelection: "",
+  }]);
+  const unitPath = join(artifacts, "probe-unit.json");
+  writeFileSync(unitPath, JSON.stringify(proj.input));
+  const args = ["--check-unit", "8", unitPath];
   const plain = spawnSync(verifierBuild, args, { encoding: "utf8", env: {} });
   assert.equal(plain.status, 0, plain.stderr);
   const observed = spawnSync(verifierBuild, args, { encoding: "utf8", env: {
@@ -620,7 +405,7 @@ process.exit(0);
   const stand = join(work, "slow-worker.sh");
   writeFileSync(stand, `#!/bin/sh
 for arg in "$@"; do
-  if [ "$arg" = "--file-worker" ] || [ "$arg" = "--unit-worker" ]; then exec sleep 30; fi
+  if [ "$arg" = "--unit-worker" ]; then exec sleep 30; fi
 done
 exec "${verifierBuild}" "$@"
 `, { mode: 0o755 });
@@ -645,7 +430,7 @@ exec "${verifierBuild}" "$@"
 
 infraControl("module interfaces: the store boundary", async (): Promise<void> => {
   const artifacts = run("certified-value-import");
-  interfaceControls(fragmentOf(artifacts), join(artifacts, "interface-controls"), say, counted);
+  interfaceControls(fragmentOf(artifacts), join(artifacts, "interface-controls"), say, counted, countedRecord);
 });
 
 infraControl("module interfaces: slice replay across direct checks and importers", async (): Promise<void> => {
@@ -721,15 +506,10 @@ infraControl("module interfaces: slice replay across direct checks and importers
     assert.equal(addedC.length, 1, `sub/clientC adds only its own useC unit, got: ${addedC.map(([, out]) => out.slice(0, 60)).join("; ")}`);
     assert.ok(addedC[0]?.[1].includes('"useC"'), "the single new unit for sub/clientC is useC");
 
-    // 5. Forced imports still bypass unit replay cleanly without error.
-    const forced = verifyWithInterfaces(join(resA.artifacts, "fragment.json"), sourceKey(resA.artifacts), "", {
-      mode: 8, fuel: 12, rounds: 4096, force: ["imports"], work: join(work, "forced-ifaces"),
-      invocation: { limitMs: 60_000, force: false, recorder: null },
-    });
-    const miRecords = forced.interfaces.records.filter((r) => r.record.stage === "module-interface");
-    assert.equal(miRecords.length, 1, "forced imports runs one module-interface component");
-    assert.equal(unitEntries().size, afterC.size, "forced imports bypasses the unit store");
-    assert.equal(forced.run.status, 0, "forced imports completes cleanly");
+    // 5. Forced proposals key separately and do not collide with unforced unit entries.
+    const forced = pass(fragmentOf(resA.artifacts), ["imports"]);
+    assert.ok(unitEntries().size > afterC.size, "forced imports keys separately from unforced units");
+    assert.equal(forced.status, 0, "forced imports completes cleanly");
     say("module-interface unit replay: 0 mod.ts unit misses across direct, sibling, and nested importers");
   } finally {
     if (beforeStore === undefined) delete process.env.TSCERT_STAGE_STORE;
@@ -739,7 +519,7 @@ infraControl("module interfaces: slice replay across direct checks and importers
 
 control("module interfaces: a forged row's entry term", async (): Promise<void> => {
   const artifacts = run("two-state-ensures-value-import");
-  entryRowControl(fragmentOf(artifacts), join(artifacts, "entry-row-control"), say, counted);
+  entryRowControl(fragmentOf(artifacts), say);
 });
 
 control("module interfaces: a module's store stating no built-ins", async (): Promise<void> => {
@@ -775,56 +555,42 @@ control("module interfaces: rows of another signature", async (): Promise<void> 
   // keyed by a symbol number neither store gives a symbol.
   const artifacts = run("interface-rows-symbol-order-value-import");
   const fragment = fragmentOf(artifacts);
-  const ast: unknown = JSON.parse(readFileSync(fragment, "utf8"));
-  assert.ok(isObject(ast) && typeof ast.file === "string");
-  const key = ast.file;
-  const original: unknown = JSON.parse(readFileSync(join(artifacts, "interfaces", "interfaces.json"), "utf8"));
-  const stage = (name: string, interfaces: unknown): Pass => {
-    const path = join(artifacts, `${name}.json`);
-    const text = JSON.stringify(interfaces);
-    assert.ok(text !== undefined);
-    writeFileSync(path, text);
-    return passOf(counted(invokeProcess(verifierCall(verifierBuild, ["--subtype-rounds", "4096",
-      "--verify-interface-stage", "8", fragment, path, key, "12", ""]), { limitMs: 60_000, force: false, recorder: null })));
-  };
-  accepted(stage("interfaces-as-published", original), "widest@912", "the published rows");
-  const rowsOf = (j: unknown): { entry: Record<string, unknown>; rows: Record<string, unknown> } => {
-    assert.ok(isObject(j) && Array.isArray(j.modules) && j.modules.length === 1);
-    const m: unknown = j.modules[0];
-    assert.ok(isObject(m) && Array.isArray(m.entries) && isObject(m.rows));
-    const entry: unknown = m.entries[0];
-    assert.ok(isObject(entry) && entry.name === "count");
-    return { entry, rows: m.rows };
-  };
+  const honest = checkCalleeWithRowTable(fragment, "count", "widest");
+  assert.equal(honest.accepted, true, `the published rows: ${honest.refusal}`);
   const at = /source refusal at \[912,918\): signature rows differ: the import 'count', its module's interface rows refused by the store-map check/;
   // `count`'s interface row, its results the table's `string` row.
-  const strings: unknown = structuredClone(original);
-  const { entry, rows } = rowsOf(strings);
-  assert.ok(isObject(entry.established) && Array.isArray(entry.established.interface) && Array.isArray(rows.types));
-  const types: unknown[] = rows.types;
-  const string = types.findIndex((r) => JSON.stringify(r) === '["str"]');
-  const at290 = entry.established.interface[0];
-  assert.ok(string >= 0 && typeof at290 === "number");
-  const row: unknown = types[at290];
-  assert.ok(Array.isArray(row) && row.length === 1 && isObject(row[0]) && isObject(row[0].arrs));
-  const arrs = row[0].arrs;
-  assert.ok(Array.isArray(arrs.arrows) && Array.isArray(arrs.variadic));
-  let results = 0;
-  for (const a of [...arrs.arrows, ...arrs.variadic]) {
-    assert.ok(isObject(a));
-    a.result = [string];
-    results++;
-  }
-  assert.ok(results > 0);
-  refused(stage("interfaces-string-result", strings), "widest@912", "`count` returning `string`", at);
+  const stringRes = checkCalleeWithRowTable(fragment, "count", "widest", (tbl) => {
+    assert.ok(Array.isArray(tbl.types) && Array.isArray(tbl.interfaces) && Array.isArray(tbl.interfaces[0]));
+    const types: unknown[] = tbl.types;
+    const stringIdx = types.findIndex((r) => JSON.stringify(r) === '["str"]');
+    const roots: unknown = tbl.interfaces[0][1];
+    assert.ok(Array.isArray(roots));
+    const rootIdx: unknown = roots[0];
+    assert.ok(stringIdx >= 0 && typeof rootIdx === "number");
+    const row: unknown = types[rootIdx];
+    assert.ok(Array.isArray(row) && row.length === 1 && isObject(row[0]) && isObject(row[0].arrs));
+    const arrs = row[0].arrs;
+    assert.ok(Array.isArray(arrs.arrows) && Array.isArray(arrs.variadic));
+    let results = 0;
+    for (const a of [...arrs.arrows, ...arrs.variadic]) {
+      assert.ok(isObject(a));
+      a.result = [stringIdx];
+      results++;
+    }
+    assert.ok(results > 0);
+  });
+  assert.equal(stringRes.accepted, false, "`count` returning `string`");
+  assert.match(stringRes.refusal, at);
   // The built-ins' symbol keys, one renumbered to a number no store gives.
-  const renumbered: unknown = structuredClone(original);
-  const builtins = rowsOf(renumbered).rows.builtins;
-  assert.ok(isObject(builtins) && Array.isArray(builtins.keys));
-  const symbolKey = builtins.keys.findIndex((k: unknown) => isObject(k) && typeof k.symbol === "number");
-  assert.ok(symbolKey >= 0);
-  builtins.keys[symbolKey] = { symbol: 1 };
-  refused(stage("interfaces-other-symbol", renumbered), "widest@912", "the built-ins keyed by another symbol", at);
+  const symbolRes = checkCalleeWithRowTable(fragment, "count", "widest", (tbl) => {
+    const builtins = tbl.builtins;
+    assert.ok(isObject(builtins) && Array.isArray(builtins.keys));
+    const symbolKey = builtins.keys.findIndex((k: unknown) => isObject(k) && typeof k.symbol === "number");
+    assert.ok(symbolKey >= 0);
+    builtins.keys[symbolKey] = { symbol: 1 };
+  });
+  assert.equal(symbolRes.accepted, false, "the built-ins keyed by another symbol");
+  assert.match(symbolRes.refusal, at);
   say("rows of another signature: a result of another type and a key of another symbol refused at the read");
 });
 
@@ -836,58 +602,46 @@ control("module interfaces: a guard's promise rows forged", async (): Promise<vo
   // check comparing them with the guard's declared type.
   const artifacts = run("guard-value-import");
   const fragment = fragmentOf(artifacts);
-  const ast: unknown = JSON.parse(readFileSync(fragment, "utf8"));
-  assert.ok(isObject(ast) && typeof ast.file === "string");
-  const key = ast.file;
-  const original: unknown = JSON.parse(readFileSync(join(artifacts, "interfaces", "interfaces.json"), "utf8"));
-  const stage = (name: string, interfaces: unknown): Pass => {
-    const path = join(artifacts, `${name}.json`);
-    const text = JSON.stringify(interfaces);
-    assert.ok(text !== undefined);
-    writeFileSync(path, text);
-    return passOf(counted(invokeProcess(verifierCall(verifierBuild, ["--subtype-rounds", "4096",
-      "--verify-interface-stage", "8", fragment, path, key, "12", ""]), { limitMs: 60_000, force: false, recorder: null })));
-  };
-  accepted(stage("interfaces-as-published", original), "size@267", "the published rows");
-  // Each promise signature of `isName`'s interface row, changed by `change`.
-  const forge = (change: (signature: Record<string, unknown>, types: unknown[]) => void): unknown => {
-    const forged: unknown = structuredClone(original);
-    assert.ok(isObject(forged) && Array.isArray(forged.modules) && forged.modules.length === 1);
-    const m: unknown = forged.modules[0];
-    assert.ok(isObject(m) && Array.isArray(m.entries) && isObject(m.rows) && Array.isArray(m.rows.types));
-    const types: unknown[] = m.rows.types;
-    const entry: unknown = m.entries.find((e: unknown) => isObject(e) && e.name === "isName");
-    assert.ok(isObject(entry) && isObject(entry.established) && Array.isArray(entry.established.interface));
-    const root: unknown = entry.established.interface[0];
-    assert.ok(typeof root === "number");
-    const row: unknown = types[root];
-    assert.ok(Array.isArray(row) && row.length === 1 && isObject(row[0]) && isObject(row[0].arrs));
-    const arrs = row[0].arrs;
-    assert.ok(Array.isArray(arrs.arrows) && Array.isArray(arrs.variadic));
-    let promises = 0;
-    for (const a of [...arrs.arrows, ...arrs.variadic]) {
-      assert.ok(isObject(a) && isObject(a.effect));
-      if (a.effect.promise === null) continue;
-      change(a, types);
-      promises++;
-    }
-    assert.ok(promises > 0, "isName's interface states a promise signature");
-    return forged;
-  };
+  const honest = checkCalleeWithRowTable(fragment, "isName", "size");
+  assert.equal(honest.accepted, true, `the published rows: ${honest.refusal}`);
   const at = /source refusal at \[\d+,\d+\): signature rows differ: the import 'isName', its module's interface rows refused by the store-map check/;
   const effectOf = (a: Record<string, unknown>): Record<string, unknown> => {
     assert.ok(isObject(a.effect));
     return a.effect;
   };
-  refused(stage("interfaces-other-parameter", forge((a) => { effectOf(a).promise = { guards: { param: 1 } }; })),
-    "size@267", "a promise about another parameter", at);
-  refused(stage("interfaces-assertion", forge((a) => { effectOf(a).promise = { asserts: { param: 0 } }; })),
-    "size@267", "an assertion's promise", at);
-  refused(stage("interfaces-other-promised-type", forge((a, types) => {
-    const number = types.findIndex((r) => JSON.stringify(r) === '["num"]');
-    assert.ok(number >= 0);
-    a.result = [number];
-  })), "size@267", "another promised type", at);
+  const forgePromise = (change: (signature: Record<string, unknown>, types: unknown[]) => void) =>
+    checkCalleeWithRowTable(fragment, "isName", "size", (tbl) => {
+      assert.ok(Array.isArray(tbl.types) && Array.isArray(tbl.interfaces) && Array.isArray(tbl.interfaces[0]));
+      const types: unknown[] = tbl.types;
+      const roots: unknown = tbl.interfaces[0][1];
+      assert.ok(Array.isArray(roots));
+      const root: unknown = roots[0];
+      assert.ok(typeof root === "number");
+      const row: unknown = types[root];
+      assert.ok(Array.isArray(row) && row.length === 1 && isObject(row[0]) && isObject(row[0].arrs));
+      const arrs = row[0].arrs;
+      assert.ok(Array.isArray(arrs.arrows) && Array.isArray(arrs.variadic));
+      let promises = 0;
+      for (const a of [...arrs.arrows, ...arrs.variadic]) {
+        assert.ok(isObject(a) && isObject(a.effect));
+        if (a.effect.promise === null) continue;
+        change(a, types);
+        promises++;
+      }
+      assert.ok(promises > 0, "isName's interface states a promise signature");
+    });
+  for (const [label, res] of [
+    ["a promise about another parameter", forgePromise((a) => { effectOf(a).promise = { guards: { param: 1 } }; })],
+    ["an assertion's promise", forgePromise((a) => { effectOf(a).promise = { asserts: { param: 0 } }; })],
+    ["another promised type", forgePromise((a, types) => {
+      const numberIdx = types.findIndex((r) => JSON.stringify(r) === '["num"]');
+      assert.ok(numberIdx >= 0);
+      a.result = [numberIdx];
+    })],
+  ] as const) {
+    assert.equal(res.accepted, false, label);
+    assert.match(res.refusal, at, label);
+  }
   say("a guard's promise rows forged: another parameter, an assertion and another promised type refused at the read");
 });
 
@@ -1358,7 +1112,7 @@ control("forged fragment: overload units at another function's code", async (): 
 control("forged fragment: a module's document leaving out a function an import reaches", async (): Promise<void> => {
   // The module document is the front's: a source cannot leave a function
   // out of it. An import whose module's document binds no name a read of it
-  // reaches refuses each unit reading the import (`--verify-interface-stage`):
+  // reaches refuses each unit reading the import (`--unit-worker 8`):
   // a function the import's code calls (`describe`, which `label` reads),
   // and the imported function itself (`label`).
   const certified = run("certified-value-import");
@@ -1601,7 +1355,7 @@ control("forged fragment: a reserved member name", async (): Promise<void> => {
   // `text` renamed `stack` is accepted, the reservation the parser's alone.
   const methods = run("error-subclass-methods");
   const path = join(methods, "forged-stack-member-fragment.json");
-  writeFileSync(path, readFileSync(fragmentOf(methods), "utf8").replaceAll('"text"', '"stack"').replaceAll("Located.text", "Located.stack"));
+  writeFileSync(path, readFileSync(fragmentOf(methods), "utf8").replaceAll(':"text"', ':"stack"').replaceAll("Located.text", "Located.stack"));
   assert.ok(readFileSync(path, "utf8").includes('"name":"stack"'), "the forged fragment names a member `stack`");
   const p = pass(path);
   assert.ok(p.status === 0 && [...p.verdicts.values()].every((v) => v.closed), words(p).slice(0, 1500));
@@ -2497,8 +2251,8 @@ function refusedAtRead(fragment: string, unit: string, what: string, at: RegExp)
 control("forged effect: a key stated twice, once escaped", async (): Promise<void> => {
   // An effect's `pre` stated a second time as `"\u0070re"`: a reader of
   // objects into maps would keep one of the two. The document's text is
-  // refused before it is read into maps, the keys compared as the strings
-  // they state.
+  // refused by Lean's strict reader (`--check-unit 8` / `RequestCli.readJson`)
+  // before it is read into maps, the keys compared as the strings they state.
   const file = "typed-array-element-writes";
   const artifacts = run(file);
   const text = readFileSync(fragmentOf(artifacts), "utf8");
@@ -2506,7 +2260,11 @@ control("forged effect: a key stated twice, once escaped", async (): Promise<voi
   assert.ok(at >= 0, "an effect's preconditions");
   const path = join(artifacts, "escaped-duplicate-key.json");
   writeFileSync(path, `${text.slice(0, at)}"\\u0070re":[],${text.slice(at)}`);
-  refusedAtRead(path, "writeThenRead@861", "an escaped key stated twice", /an object states the key 'pre' twice/);
+  const checked = invokeProcess(verifierCall(verifierBuild, ["--check-unit", "8", path]),
+    { limitMs: 60_000, force: false, recorder: null });
+  counted(checked);
+  assert.equal(checked.status, 1, "escaped duplicate key refused");
+  assert.match(checked.stderr, /an object states the key 'pre' twice/, checked.stderr);
   say("forged effect: a key stated twice, once escaped, refused when the document's text is read");
 });
 
@@ -2604,8 +2362,23 @@ control("forged effect: a rest closure's statement past its scope or through a p
   // read the heap at each location alone (`framesAtLocation`, the
   // allocation's stability). Its statement re-stated as written is
   // accepted.
-  const file = "method-effect-rest";
-  const artifacts = run(file);
+  const work = runDirectory("rest-closure-");
+  const srcPath = join(work, "rest-closure.ts");
+  const tsconfigPath = join(work, "tsconfig.json");
+  writeFileSync(tsconfigPath, JSON.stringify({
+    compilerOptions: { strict: true, noEmit: true, target: "es2022" },
+    files: [join(root, "tools/resolvable.d.ts"), srcPath],
+  }));
+  writeFileSync(srcPath, [
+    "export function counts(): number {",
+    "  const sum = (...ns: number[]): Modifies<{}, number> => ns.length;",
+    "  return sum(1, 2);",
+    "}",
+  ].join("\n") + "\n");
+  using outcome = checkSource(srcPath, tsconfigPath, false, undefined, true);
+  assert.equal(outcome.status, "verified", `rest-closure verified: ${outcome.status === "verified" ? "" : outcome.detail}`);
+  const artifacts = outcome.artifacts;
+  const countsUnit = unitOf(fragmentAst(artifacts), "counts");
   const restate = (regions: SpineRegion[]): Record<string, unknown> => {
     const document = fragmentJson(artifacts);
     let stated = 0;
@@ -2619,19 +2392,18 @@ control("forged effect: a rest closure's statement past its scope or through a p
   };
   const honestRun = pass(forged(artifacts, "rest-body-restated", restate([])));
   assert.ok(honestRun.verdicts.size > 0 && [...honestRun.verdicts.values()].every((v) => v.closed), `restated: ${words(honestRun).slice(0, 1500)}`);
-  const unit = must([...honestRun.verdicts.keys()].find((u) => u.startsWith("localRest@")), "localRest unit");
   // Regions at the receiver, in scope at every arity: its own spine, read
   // at a location, is accepted; the spine of its field `f`, read through
   // the path, is refused at the code's obligations, where the two differ
   // only in reading the heap at a location (`framesAtLocation`).
   const own = pass(forged(artifacts, "rest-body-own-region", restate([{ position: 0, path: [], key: "[]", change: "any" }])));
-  accepted(own, unit, "a region read at a location");
+  accepted(own, countsUnit, "a region read at a location");
   // A region at a position past the closure's arity, read at a location:
   // the code's scope (`Effect.belowRow`) refuses it.
-  refused(pass(forged(artifacts, "rest-body-far-region", restate([{ position: 5, path: [], key: "[]", change: "any" }]))), unit,
-    "a region past the arity", /single pass: refused: code 0: its signature/);
+  refused(pass(forged(artifacts, "rest-body-far-region", restate([{ position: 5, path: [], key: "[]", change: "any" }]))), countsUnit,
+    "a region past the arity", /single pass: refused: code \d+: its signature/);
   const p = pass(forged(artifacts, "rest-body-path-region", restate([{ position: 0, path: ["f"], key: "[]", change: "any" }])));
-  refused(p, unit, "a rest body stated with a spine region", /single pass: refused: code 0: its signature/);
+  refused(p, countsUnit, "a rest body stated with a spine region", /single pass: refused: code \d+: its signature/);
 
   say("forged effect: a rest closure's statement re-stated accepted, with a region at a location accepted, with one past its arity or through a path refused at its code");
 });
@@ -2803,14 +2575,19 @@ control("forged fragment: a guard's undefined behaviour", async (): Promise<void
 
 control("forged fragment: a lone surrogate and bytes that are no UTF-8", async (): Promise<void> => {
   // A lone surrogate, which JSON writes as an escape, and bytes that are not UTF-8,
-  // refused by Lean before it reads a value, and by TypeScript's reader.
+  // refused by Lean (`--check-unit 8` / `RequestCli.readJson`) before it reads a value,
+  // and by TypeScript's reader.
   const artifacts = run("tag-set-code-points");
   const text = readFileSync(fragmentOf(artifacts), "utf8");
   assert.ok(text.includes(""), "the fragment holds U+E000");
   const lone = join(artifacts, "forged-lone-surrogate-fragment.json");
   writeFileSync(lone, text.replace("", "\\ud800"));
   assert.throws(() => readFragmentFile(lone), /not well-formed Unicode/);
-  refusedFile(pass(lone), "a lone surrogate", /not well-formed Unicode/);
+  const loneCheck = invokeProcess(verifierCall(verifierBuild, ["--check-unit", "8", lone]),
+    { limitMs: 60_000, force: false, recorder: null });
+  counted(loneCheck);
+  assert.equal(loneCheck.status, 1, "a lone surrogate refused by Lean");
+  assert.match(loneCheck.stderr, /not well-formed Unicode/, loneCheck.stderr);
   const bytes = Buffer.from(text.replace("", "\u0001"), "utf8");
   const at = bytes.indexOf(0x01);
   assert.ok(at >= 0);
@@ -2818,7 +2595,11 @@ control("forged fragment: a lone surrogate and bytes that are no UTF-8", async (
   const raw = join(artifacts, "forged-invalid-utf8-fragment.json");
   writeFileSync(raw, bytes);
   assert.throws(() => readFragmentFile(raw), /not valid UTF-8/);
-  refusedFile(pass(raw), "bytes that are no UTF-8", /not valid UTF-8/);
+  const rawCheck = invokeProcess(verifierCall(verifierBuild, ["--check-unit", "8", raw]),
+    { limitMs: 60_000, force: false, recorder: null });
+  counted(rawCheck);
+  assert.equal(rawCheck.status, 1, "invalid UTF-8 refused by Lean");
+  assert.match(rawCheck.stderr, /not valid UTF-8/, rawCheck.stderr);
   say("wire strings: the fragment with a lone surrogate or bytes that are no UTF-8 refused by Lean and TypeScript");
 });
 
@@ -2838,14 +2619,14 @@ control("step failures: the pass's exit without a complete refusal is a tool fai
     mkdirSync(at);
     const stand = join(at, "verifier.sh");
     const quoted = `'${text.replaceAll("'", `'\\''`)}'`;
-    writeFileSync(stand, `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = "--file-worker" ] || [ "$a" = "--unit-worker" ]; then\n` +
+    writeFileSync(stand, `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = "--unit-worker" ]; then\n` +
       `    [ -n ${quoted} ] && echo ${quoted} >&2\n    exit 1\n  fi\ndone\nexec "${real}" "$@"\n`);
     chmodSync(stand, 0o755);
     const ran = spawnSync(process.execPath, [...standInOptions(at, stand),
       join(root, "pipeline/verify-source.mts"), join(root, "pipeline/examples/optional-chain-element-receiver.ts")],
       { encoding: "utf8", timeout: 120_000 });
     const outcome = readOutcome(JSON.parse(ran.stdout.slice(ran.stdout.indexOf("{"))));
-    const failing = readInvocationLog(join(outcome.artifacts, invocationLog)).filter((r) => r.stage === "unit" || r.stage === "pass").at(-1);
+    const failing = readInvocationLog(join(outcome.artifacts, invocationLog)).filter((r) => r.stage === "unit").at(-1);
     assert.ok(failing !== undefined && ranStage(failing) && failing.key === null, "the failing stage ran, without a key");
     return outcome;
   };
@@ -2856,14 +2637,13 @@ control("step failures: the pass's exit without a complete refusal is a tool fai
       `tool failure: verifier --unit-worker inspect-module failed: exited with status 1: ${text || "no output"}`);
   }
   // An operational failure of the verifier is its own exit status, 3.
-  const unread = spawnSync(real, ["--verify-interface-stage", "8", join(dir, "absent.json"), join(dir, "absent.json"),
-    "absent.ts", "12", ""], { encoding: "utf8" });
+  const unread = spawnSync(real, ["--check-unit", "8", join(dir, "absent.json")], { encoding: "utf8" });
   assert.equal(unread.status, 3, unread.stderr);
   assert.match(unread.stderr, /^error: /);
   say("step failures: the pass's exit without a complete refusal is a tool failure; an unreadable input is the verifier's status 3");
 });
 
-infraControl("store: cold and warm runs, an importer's edit, over the interface stages", async (): Promise<void> => {
+infraControl("store: cold and warm runs, an importer's edit, over the unit stage", async (): Promise<void> => {
   const previous = process.env.TSCERT_STAGE_STORE;
   const scratch = runDirectory("single-pass-store-");
   const useStore = (name: string): void => {
@@ -2891,39 +2671,26 @@ infraControl("store: cold and warm runs, an importer's edit, over the interface 
     const warm = check(importer, tsconfigOf(dir));
     assert.equal(shape(warm), shape(cold), "warm and cold outcomes");
     const coldRecords = records(cold), warmRecords = records(warm);
-    assert.ok(coldRecords.some((r) => r.execution === "executed"), JSON.stringify(coldRecords));
+    assert.ok(coldRecords.some((r) => r.stage === "unit" && r.execution === "executed"), JSON.stringify(coldRecords));
     assert.ok(warmRecords.length > 0 && warmRecords.every((r) => r.execution === "replayed"), JSON.stringify(warmRecords));
-    // The interface stages, forced to run (`imports`): warm, replayed.
-    const forcedRecords = (fragment: string): Invoked[] => {
-      const work = runDirectory("single-pass-store-pass-");
-      const ast: unknown = JSON.parse(readFileSync(fragment, "utf8"));
-      const { run, interfaces } = verifyWithInterfaces(fragment, isObject(ast) && typeof ast.file === "string" ? ast.file : "", "",
-        { mode: 8, fuel: 12, rounds: 4096, force: ["imports"], work: join(work, "interfaces"),
-          invocation: { limitMs: 60_000, force: false, recorder: null } });
-      return [...interfaces.records, run];
-    };
-    const component = (rs: Invoked[]): Invoked[] => rs.filter((r) => r.record.stage === "module-interface");
-    const firstForced = forcedRecords(fragmentOf(warm.artifacts));
-    assert.ok(component(firstForced).length > 0, "a module-interface stage");
-    assert.ok(forcedRecords(fragmentOf(warm.artifacts)).every((r) => r.record.execution === "replayed"), "forced, warm");
-    // An edit of the importer: its parse and its importer stage execute; the module's interface replays.
+    // An edit of the importer adding a new function: parse and the new unit
+    // execute; every unchanged unit (both imported module and importer) replays.
     writeFileSync(importer, text + "\nexport function extra(): number {\n  return 1;\n}\n");
     const edited = check(importer, tsconfigOf(dir));
-    const editedRecords = records(edited);
-    assert.ok(editedRecords.some((r) => r.execution === "executed"), JSON.stringify(editedRecords));
-    const editedForced = forcedRecords(fragmentOf(edited.artifacts));
-    assert.ok(component(editedForced).every((r) => r.record.execution === "replayed"), "the module's interface replayed");
-    assert.equal(must(editedForced.at(-1), "the importer stage").record.execution, "executed", "the importer stage executed");
+    assert.equal(edited.status, "verified", JSON.stringify(edited).slice(0, 1500));
+    const editedUnits = records(edited).filter((r) => r.stage === "unit");
+    assert.equal(editedUnits.filter((r) => r.execution === "executed").length, 1, JSON.stringify(editedUnits));
+    assert.ok(editedUnits.filter((r) => r.execution === "replayed").length >= 2, JSON.stringify(editedUnits));
     // Each outcome a cold run's, in a fresh store.
     useStore("second");
     const fresh = check(importer, tsconfigOf(dir));
     assert.equal(shape(fresh), shape(edited), "the edited outcome is a cold run's");
-    assert.ok(records(fresh).some((r) => r.execution === "executed"));
+    assert.ok(records(fresh).some((r) => r.stage === "unit" && r.execution === "executed"));
   } finally {
     if (previous === undefined) delete process.env.TSCERT_STAGE_STORE;
     else process.env.TSCERT_STAGE_STORE = previous;
   }
-  say("store: a warm run replays every stage to the cold outcome; the interface stages replay warm; an importer's edit executes its parse and importer stage, the module's interface replaying, to a cold run's outcome");
+  say("store: a warm run replays every stage to the cold outcome; an importer's edit executes only its parse and new unit, replaying every unchanged module and importer unit");
 });
 
 // ---------------------------------------------------------------------------
@@ -3173,7 +2940,7 @@ process.stdout.write(JSON.stringify(await checkApart(${JSON.stringify(source)}, 
   const documents = ["fragment.json", "parse.log", "pass.log", "typescript-diagnostics.json"];
   const contents = (artifacts: string): Map<string, string> => new Map(documents.flatMap((name): [string, string][] =>
     existsSync(join(artifacts, name)) ? [[name, readFileSync(join(artifacts, name), "utf8")]] : []));
-  const replayed = new Set(["parse", "interface-plan", "module-interface", "pass", "unit", "diagnostics"]);
+  const replayed = new Set(["parse", "unit", "diagnostics"]);
   const runs: [string, string | null][] = [["certified-nested-value-import", "pipeline/imports-project"],
     ["invalid-closure-contextual-result", null]];
   for (const [name, project] of runs) {

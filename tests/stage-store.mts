@@ -16,7 +16,7 @@ import { hostname, platform } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { runDirectory } from "../pipeline/run-directory.mts";
 import { Store, StoreError, pausePublicationForTests, pauseLockForTests, type StoredResult } from "../pipeline/stage-store.mts";
-import { claimWaitMs, invokeProcess, invokeWorker, readInvocationLog, Recorder, startEviction, type Invoked } from "../pipeline/stages.mts";
+import { claimWaitMs, invokeProcess, readInvocationLog, Recorder, startEviction, type Invoked } from "../pipeline/stages.mts";
 import { auditForTests, canonical, pauseIdentificationForTests, linkedLibraries, runnerBuild, sha256, verifierCall, verifierProtocol,
   type ProcessCall }
   from "../pipeline/stage-execution.mts";
@@ -44,7 +44,7 @@ function file(name: string, text: string): string {
 const lower = (program: string, input: string): ProcessCall => verifierCall(program, ["--lower-control-flow", input]);
 /** A stage of `program` writing an output file, `out`: the adapter's output
  * roles, which a call may name beside its inputs. */
-const search = (program: string, out: string): ProcessCall => ({ stage: "pass", program, arguments: [{ text: "--write" },
+const search = (program: string, out: string): ProcessCall => ({ stage: "unit", program, arguments: [{ text: "--write" },
   { input: "f.json", path: file("f.json", "fragment") }, { input: "c.json", path: file("c.json", "claims") },
   { input: "q.json", path: file("q.json", "[]") }, { output: "out.json", path: out }, { text: "12" }],
   environment: {}, protocol: verifierProtocol });
@@ -146,18 +146,6 @@ if (process.argv[2] === "--child") {
   } catch (error) {
     process.stdout.write(JSON.stringify({ error: error instanceof StoreError ? "store" : String(error) }));
   }
-  process.exit(0);
-}
-
-// A child process of the lost-runner control: a worker stage whose program
-// answers its parts, then kills its runner; the driver's result, as JSON.
-if (process.argv[2] === "--lost-runner") {
-  const [, , , program, input] = process.argv;
-  auditForTests(program, ["/bin/sleep"]);
-  const run = invokeWorker(lower(program, input), { parts: (prepared) => prepared.trim().split(" "),
-    request: () => "all", partOf: (answer) => answer.trim() }, { limitMs: 1_000, force: true, recorder: null });
-  process.stdout.write(JSON.stringify({ preparation: run.preparation.execution,
-    parts: run.parts.map((p) => [p.part, p.execution, p.error?.message ?? null]) }));
   process.exit(0);
 }
 
@@ -553,16 +541,8 @@ static int dropping_sigwait(const sigset_t *set, int *sig) {
   const limited = timedRun(injected("SIGALRM"), 300, ["/bin/sleep", "30"]);
   assert.ok(limited.ms < 3_000 && /^deadline$/m.test(limited.report),
     `a limit whose first SIGALRM went unnamed: ${Math.round(limited.ms)} ms, ${limited.report}`);
-  const program = script("lost-runner.sh", 'echo "a b"; echo a; echo b; kill -KILL $PPID; /bin/sleep 30', ["/bin/sleep"]);
-  const started = performance.now();
-  const lost = spawnSync(process.execPath, [import.meta.filename, "--lost-runner", program, file("lost-runner.json", "")],
-    { encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL" });
-  assert.equal(lost.status, 0, `the driver of a killed runner: ${lost.error ?? lost.stderr}`);
-  assert.deepEqual(JSON.parse(lost.stdout), { preparation: "failed", parts: [["a", "executed", null], ["b", "executed", null]] },
-    lost.stdout);
   process.stdout.write(`lost wakes: a runner reaps a program whose SIGCHLD a wait did not name (${Math.round(exited.ms)} ms) ` +
-    `and stops one at its limit when a SIGALRM went unnamed (${Math.round(limited.ms)} ms); a worker whose runner was ` +
-    `killed after its last line is a tool failure in ${((performance.now() - started) / 1000).toFixed(1)} s\n`);
+    `and stops one at its limit when a SIGALRM went unnamed (${Math.round(limited.ms)} ms)\n`);
 }
 
 if (eligible) {
@@ -595,13 +575,12 @@ if (eligible) {
   // digest, including the refusal status and the stored measurement.
   const store = freshStore("manifest-integrity");
   const program = script("refusal.sh", 'echo "reject: control"; echo "end of refusal"; exit 1');
-  const call = verifierCall(program, ["--verify-interface-stage", "8", file("integrity-fragment.json", "fragment"),
-    file("integrity-interfaces.json", "interfaces"), "key", "12", ""]);
+  const call = verifierCall(program, ["--check-unit", "8", file("integrity-unit.json", "unit")]);
   const first = invoke(call);
   assert.equal(first.status, 1);
   assert.ok(first.record.key !== null);
   assert.equal(invoke(call).record.execution, "replayed");
-  const path = join(store.root, "entries", "pass", first.record.key, "manifest.json");
+  const path = join(store.root, "entries", "unit", first.record.key, "manifest.json");
   const original = readFileSync(path, "utf8");
   chmodSync(path, 0o644);
   for (const corrupted of [
@@ -616,46 +595,6 @@ if (eligible) {
     assert.equal(readFileSync(path, "utf8"), corrupted, "an invalid entry is not replaced");
   }
   process.stdout.write("manifest integrity: changed exit status or measurement is a miss and is not replaced\n");
-}
-
-if (eligible) {
-  const store = freshStore("incomplete-slice");
-  // A worker dies after writing the proposals in its result, before its verdict.
-  const program = script("partial-group.sh", [
-    'echo u', `echo 'slice-order ["u"]'`, 'echo slice > slice-input', 'echo "slice-lookup check-slice"',
-    'while [ ! -f slice-reply ]; do /bin/sleep 0.01; done',
-    `printf 'slice-result {"answers":[]'`, 'kill -KILL $$',
-  ].join("\n"), ["/bin/sleep"]);
-  const call = { ...lower(program, file("partial-fragment", "ast")), environment: { TSCERT_SLICE_DRIVER: "1" } };
-  const run = invokeWorker(call, { parts: () => ["u"], request: () => "all", partOf: line => line },
-    { limitMs: 5_000, force: false, recorder: null });
-  assert.equal(run.parts[0]?.execution, "failed");
-  const entries = readdirSync(join(store.root, "entries", "lower"));
-  assert.deepEqual(entries, [run.preparation.record.key], "only the preparation is complete");
-  for (const key of readdirSync(join(store.root, "running", "lower"))) {
-    const release = store.claim("lower", key);
-    assert.notEqual(release, "held", "the killed operation released its claim");
-    if (release !== "held") release();
-  }
-}
-
-if (eligible) {
-  freshStore("physical-fallback");
-  const fallback = (physicalSeconds: number) => {
-    const program = script(`fallback-${physicalSeconds}.sh`, [
-      'echo u', `echo 'slice-order ["u"]'`, 'echo slice > slice-input', 'echo "slice-lookup check-slice"',
-      'while [ ! -f slice-reply ]; do /bin/sleep 0.01; done',
-      '/bin/sleep 0.65', 'echo slice-physical', `/bin/sleep ${physicalSeconds}`, 'echo "slice-verdict u"',
-    ].join("\n"), ["/bin/sleep"]);
-    const call = { ...lower(program, file("physical-fragment", "ast")), environment: { TSCERT_SLICE_DRIVER: "1" } };
-    return invokeWorker(call, { parts: () => ["u"], request: () => "all", partOf: line => line },
-      { limitMs: 1_000, force: false, recorder: null });
-  };
-  const ok = fallback(0.65);
-  assert.equal(ok.parts[0]?.stdout, "u\n");
-  assert.equal(ok.slices.executed, 1);
-  assert.equal(ok.slices.physicalChecks, 1);
-  assert.equal(fallback(2).parts[0]?.execution, "timed-out", "the physical check has the same stage limit");
 }
 
 /** A child process of this test, its status and output: for a section

@@ -894,6 +894,7 @@ export type UnitScheduleOptions = {
   recorder: Recorder | null;
   program?: string;
   concurrency?: number;
+  extraEnv?: Readonly<Record<string, string>>;
 };
 
 export type ScheduledUnitLine =
@@ -975,7 +976,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
   }
 
   const program = options.program ?? verifier;
-  const workerEnv: Record<string, string> = {};
+  const workerEnv: Record<string, string> = { ...(options.extraEnv ?? {}) };
   if (process.env["TSCERT_PASS_REFUSALS"] === "raw") workerEnv["TSCERT_PASS_REFUSALS"] = "raw";
   const unitImpl: UnitImplementation = bindUnitImplementation(program, workerEnv);
   const store: Store | null = currentStore();
@@ -1662,6 +1663,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     }
     const { callees, bindings, includeInit } = buildUnitArgs(node);
     const unbound = unboundByModule.get(node.location) ?? [];
+    const unitForce = node.isMain ? options.force.filter((f) => f !== "imports") : [...options.force];
     const req: Record<string, Canonical> = {
       op: "project-unit",
       ast: modEntry.ast,
@@ -1672,7 +1674,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       unbound,
       fuel: options.fuel,
       budget,
-      force: [...options.force],
+      force: unitForce,
       counting: options.counting,
       familySelection: options.familySelection,
     };
@@ -1957,6 +1959,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     if (modEntry !== undefined) {
       const { callees, bindings, includeInit } = buildUnitArgs(node);
       const unbound = unboundByModule.get(node.location) ?? [];
+      const unitForce = node.isMain ? options.force.filter((f) => f !== "imports") : [...options.force];
       const req: Record<string, Canonical> = {
         op: "render-refusal",
         ast: modEntry.ast,
@@ -1967,7 +1970,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         unbound,
         fuel: options.fuel,
         budget,
-        force: [...options.force],
+        force: unitForce,
         counting: options.counting,
         familySelection: options.familySelection,
         verdict: out.verdict.raw,
