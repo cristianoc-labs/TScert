@@ -1058,14 +1058,14 @@ private def PreparedFile.diagnosticPlan (p : PreparedFile) (i : Nat) (own : Grou
       pure (.ok (imports, { front with proposalInputs := some ⟨order, p.index.initMentions.toList, fixed, false⟩ }))
   return .ok (p.groupOperation i true fixed inputs).1
 
-private def memberError (plan : Except String SourceClaimJson.FilePlans) (unit : SourceClaimJson.UnitRef) :
+def memberError (plan : Except String SourceClaimJson.FilePlans) (unit : SourceClaimJson.UnitRef) :
     Except String (String × String) := do
   let f ← plan
   let some i := f.fr.unitReferences.finIdxOf? unit | throw "missing elaboration unit"
   let some (.error reason) := f.plans[i.val]? | throw "missing elaboration error"
   return (reason, f.beforePass i.val true reason)
 
-private def failureMessage (failure : GroupProjection.StoredFailure) (sites : GroupProjection.Sites)
+def failureMessage (failure : GroupProjection.StoredFailure) (sites : GroupProjection.Sites)
     (plan : Except String SourceClaimJson.FilePlans) (fuel : Nat) : Except String String :=
   match failure with
   | .planning reason => pure (match plan with | .error msg => msg | .ok _ => reason)

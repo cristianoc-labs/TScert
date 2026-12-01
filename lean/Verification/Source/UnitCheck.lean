@@ -94,7 +94,7 @@ structure UnitInput where
 /-- Verdict produced by checking one SCC unit. -/
 inductive UnitVerdict where
   | accepted (unit : UnitRef) (members : List UnitRef)
-      (depends : List String) (contracts : List Json)
+      (depends : List String) (localDepends : List UnitRef) (contracts : List Json)
   | refused (unit : UnitRef) (members : List UnitRef)
       (storedFailure : StoredFailure) (elaboration : Option String)
       (contracts : List Json)
@@ -348,12 +348,13 @@ def decodeUnitInput (j : Json) : Except String UnitInput := do
   }
 
 def encodeUnitVerdict : UnitVerdict → Json
-  | .accepted unit members depends contracts =>
+  | .accepted unit members depends localDepends contracts =>
     Json.mkObj [
       ("accepted", toJson true),
       ("unit", toJson unit),
       ("members", toJson members),
       ("depends", toJson depends),
+      ("localDepends", toJson localDepends),
       ("contracts", Json.arr (contracts.eraseDups.toArray.qsort (·.compress < ·.compress)))
     ]
   | .refused unit members failure elaboration contracts =>
@@ -681,7 +682,14 @@ private def computeUnit (u : UnitInput) : UnitOutput × UnitAcceptance u :=
             rw [same]
         let permit : UnitAcceptance u := ⟨true, fun _ =>
           ⟨imports, est, tables, sameFileChecks, names, front, updated, known, f₀, i, deps, hp, hsel, hacc⟩⟩
-        return (⟨.accepted leader u.members deps contracts, iface, assumed⟩, permit)
+        let uNames := UnitNames.ofFront f.fr
+        let mut extDeps : List String := []
+        let mut locDeps : List UnitRef := []
+        for d in deps do
+          match uNames.fromWire.get? d with
+          | some ref => locDeps := locDeps ++ [ref]
+          | none => extDeps := extDeps ++ [d]
+        return (⟨.accepted leader u.members extDeps.eraseDups locDeps.eraseDups contracts, iface, assumed⟩, permit)
       | .error rawFail =>
         let failure : StoredFailure := match Json.parse rawFail >>= fromJson? with
           | .ok sf => sf
@@ -741,7 +749,8 @@ private partial def hasCallableType : Json → Bool
 
 /-- Extract a module's declaration graph metadata so the TS `UnitScheduler`
 computes Tarjan SCCs and classifies `stated` vs `inferred` edges without
-duplicating Lean AST/effect decoding. -/
+duplicating Lean AST/effect decoding. Intra-file `localDeps`, `initBindingsRead`,
+and `groups` match `Front.indexed` (`stmtNames` + `Lean.SCC.scc`) exactly. -/
 def inspectModule (rawAst : Json) (location : String) : Except String Json := do
   Fragment.symbolNumbersApart [rawAst]
   let ast ← Fragment.canonicalSymbols rawAst
@@ -760,11 +769,25 @@ def inspectModule (rawAst : Json) (location : String) : Except String Json := do
   let genericClasses := SourceClaimJson.genericClassNames (ast.getObjValD "init")
   let initBindings : List Json := init.flatMap fun
     | .constants _ bs => (bs.filter fun b => !genericClasses.contains b.name).map fun b =>
-      Json.mkObj [("name", toJson b.name), ("written", toJson b.annot.isSome), ("ownedCell", toJson false)]
+      let written := b.annot.isSome
+      let ifaceJson : Json := if written then
+          encodeBindingInterface {
+            name := b.name, kind := .written, ownedCell := false,
+            bindingEnv := { slots := [(b.name, .written, [])], heads := #[], origins := #[] }
+          }
+        else Json.null
+      Json.mkObj [
+        ("name", toJson b.name), ("written", toJson written),
+        ("ownedCell", toJson false), ("interface", ifaceJson)
+      ]
     | .mutables _ bs => (bs.filter (·.early)).map fun b =>
-      Json.mkObj [("name", toJson b.name), ("written", toJson false), ("ownedCell", toJson (ownedCells.contains b.name))]
+      Json.mkObj [
+        ("name", toJson b.name), ("written", toJson false),
+        ("ownedCell", toJson (ownedCells.contains b.name)), ("interface", Json.null)
+      ]
     | _ => []
-  let initBoundNames := init.flatMap Fragment.Stmt.bound
+  let bound := init.flatMap Fragment.Stmt.bound
+  let initTargetNames := (bound ++ bound.map Fragment.selfBindingOf ++ genericClasses).eraseDups
   let valueImports : Std.HashMap String Json := Id.run do
     let mut m : Std.HashMap String Json := {}
     let vals := ((ast.getObjValD "declarations").getObjValAs? (Array Json) "values").toOption.getD #[]
@@ -779,17 +802,27 @@ def inspectModule (rawAst : Json) (location : String) : Except String Json := do
               ("name", toJson name), ("span", toJson span)
             ])
     return m
+  -- Build unit list and Front.indexed-identical intra-file edge & SCC tables.
   let mut fnCounts : Std.HashMap String Nat := {}
+  let mut unitRefs : Array UnitRef := #[]
+  let mut unitIds : List (UnitRef × String) := []
+  let mut unitMentions : Array (List String) := #[]
+  let mut targets : Std.HashMap String (List Nat) := {}
   let mut units : List Json := []
   for (fn, tps) in all do
     let idx := fnCounts.getD fn.name 0
     fnCounts := fnCounts.insert fn.name (idx + 1)
     let ref : UnitRef := .declaration fn.name idx
     let unitId := s!"{fn.name}@{fn.namePos.1}"
-    let free := (SourceElaboration.moduleReadNames fn.body).eraseDups
-    let localDeps := free.filter fun n => fnNames.contains n
-    let initReads := free.filter fun n => initBoundNames.contains n
-    let impReads := free.filterMap valueImports.get?
+    let uIdx := unitRefs.size
+    unitRefs := unitRefs.push ref
+    unitIds := unitIds ++ [(ref, unitId)]
+    targets := targets.insert fn.name (uIdx :: targets.getD fn.name [])
+    let mentions := (fn.body.flatMap SourceElaboration.stmtNames).eraseDups
+    unitMentions := unitMentions.push mentions
+    let localDeps := mentions.filter fun n => fnNames.contains n
+    let initReads := mentions.filter fun n => initTargetNames.contains n
+    let impReads := mentions.filterMap valueImports.get?
     let hasStated := fn.stated.isSome || fn.guard.isSome || !fn.ensures.isEmpty
     let statedJson : Json := if !hasStated then Json.null else
       let eff : QualifiedEffect := match fn.stated with
@@ -814,9 +847,15 @@ def inspectModule (rawAst : Json) (location : String) : Except String Json := do
       ("generic", toJson (!tps.isEmpty))
     ]]
   if !init.isEmpty then
-    let free := (SourceElaboration.moduleReadNames init).eraseDups
-    let localDeps := free.filter fun n => fnNames.contains n
-    let impReads := free.filterMap valueImports.get?
+    let uIdx := unitRefs.size
+    unitRefs := unitRefs.push .initialization
+    unitIds := unitIds ++ [(.initialization, "init")]
+    for nm in initTargetNames do
+      targets := targets.insert nm (uIdx :: targets.getD nm [])
+    let mentions := (init.flatMap SourceElaboration.stmtNames).eraseDups
+    unitMentions := unitMentions.push mentions
+    let localDeps := mentions.filter fun n => fnNames.contains n
+    let impReads := mentions.filterMap valueImports.get?
     units := units ++ [Json.mkObj [
       ("ref", toJson UnitRef.initialization),
       ("unitId", toJson "init"),
@@ -828,23 +867,47 @@ def inspectModule (rawAst : Json) (location : String) : Except String Json := do
       ("async", toJson false),
       ("generic", toJson false)
     ]]
+  let edgeTable := unitMentions.zipIdx.map fun (ms, i) =>
+    let found := ms.foldl (fun seen name =>
+      (targets.getD name []).foldl (·.insert ·) seen) ({} : Std.HashSet Nat)
+    ((found.erase i).toList.mergeSort (· ≤ ·))
+  let vertices := List.range edgeTable.size
+  let mut groupTable := Array.replicate edgeTable.size ([] : List Nat)
+  for component in Lean.SCC.scc vertices (edgeTable.getD · []) do
+    let group := component.mergeSort (· ≤ ·)
+    for i in group do groupTable := groupTable.setIfInBounds i group
+  let groups : List (List UnitRef) := vertices.filterMap fun i =>
+    let g := groupTable.getD i []
+    if g.head? == some i then some (g.filterMap fun j => unitRefs[j]?) else none
   return Json.mkObj [
     ("location", toJson location),
     ("units", Json.arr units.toArray),
+    ("groups", toJson groups),
+    ("unitIds", toJson unitIds),
     ("initBindings", Json.arr initBindings.toArray),
     ("ownedCells", toJson ownedCells),
     ("stableFunctions", toJson stableFunctions),
     ("classes", toJson classes)
   ]
 
-/-- Build a canonical, self-relative `UnitInput` (and its `wire` key) for one
-SCC of a parsed module AST, reusing `DeclarationIndex.slice`,
-`DeclarationSites.of`, `sliceProgram`, `ownedIn`, and `normalizeUnitAst`. -/
-def projectUnit (req : Json) : Except String Json := do
-  fieldsExactly req [
+private structure ProjectedUnit where
+  input : UnitInput
+  physicalInput : UnitInput
+  sites : GroupProjection.Sites
+  unitIds : List (UnitRef × String)
+
+private def checkAllowedFields (j : Json) (required optional : List String) : Except String Unit := do
+  let .obj kvs := j | throw "expected JSON object"
+  for k in required do
+    unless kvs.contains k do throw s!"missing required field '{k}'"
+  for (k, _) in kvs do
+    unless required.contains k || optional.contains k do throw s!"unexpected field '{k}'"
+
+private def projectUnitRaw (req : Json) (extraOptional : List String := []) : Except String ProjectedUnit := do
+  checkAllowedFields req [
     "ast", "location", "members", "callees", "bindings",
     "unbound", "fuel", "budget", "force", "counting", "familySelection"
-  ]
+  ] ("includeInit" :: extraOptional)
   let rawAst ← jField req "ast"
   let _ ← req.getObjValAs? String "location"
   let members : List UnitRef ← fromJson? (← jField req "members")
@@ -858,6 +921,9 @@ def projectUnit (req : Json) : Except String Json := do
   let force : List String ← fromJson? (← jField req "force")
   let counting ← req.getObjValAs? Bool "counting"
   let familySelection ← req.getObjValAs? String "familySelection"
+  let includeInit : Bool ← match req.getObjVal? "includeInit" with
+    | .ok v => fromJson? v
+    | .error _ => pure false
   Fragment.symbolNumbersApart [rawAst]
   let ast ← Fragment.canonicalSymbols rawAst
   let declIndex ← DeclarationIndex.of (ast.getObjValD "declarations")
@@ -870,30 +936,42 @@ def projectUnit (req : Json) : Except String Json := do
   let initStmts ← Fragment.decodeInit ast
   let omitted ← Fragment.decodeOmittedMentions ast
   let moduleOwned := SourceElaboration.ownedModuleCells initStmts (all.map (·.1.body)) omitted
-  -- Assign each function its UnitRef in document order.
+  -- Assign each function its UnitRef and physical unitId in document order.
   let mut fnCounts : Std.HashMap String Nat := {}
   let mut fnRefs : List (Nat × UnitRef × Fragment.Fn) := []
+  let mut unitIds : List (UnitRef × String) := []
   for ((fn, _), idx) in all.zipIdx do
     let k := fnCounts.getD fn.name 0
     fnCounts := fnCounts.insert fn.name (k + 1)
-    fnRefs := fnRefs ++ [(idx, .declaration fn.name k, fn)]
-  let bodyEntries := fnRefs.filter fun (_, ref, _) => members.contains ref
+    let ref : UnitRef := .declaration fn.name k
+    fnRefs := fnRefs ++ [(idx, ref, fn)]
+    unitIds := unitIds ++ [(ref, s!"{fn.name}@{fn.namePos.1}")]
+  if !initStmts.isEmpty then
+    unitIds := unitIds ++ [(.initialization, "init")]
+  -- Include all overloads sharing any member function's name so
+  -- `sameCodeOverloads` and `ordinarySlots` see the complete overload family.
+  let directBodyNames : Std.HashSet String := (fnRefs.filter fun (_, ref, _) => members.contains ref).foldl
+    (fun s (_, _, fn) => s.insert fn.name) {}
+  let bodyEntries := fnRefs.filter fun (_, ref, fn) => members.contains ref || directBodyNames.contains fn.name
   let bodyIndices := bodyEntries.map (·.1)
   let hasInit := members.contains .initialization
-  let bodyReads := (bodyEntries.flatMap fun (_, _, fn) => SourceElaboration.moduleReadNames fn.body) ++
-    (if hasInit then SourceElaboration.moduleReadNames initStmts else [])
+  let keepFullInit := hasInit || includeInit
+  let bodyReads := (bodyEntries.flatMap fun (_, _, fn) =>
+      SourceElaboration.moduleReadNames fn.body ++ fn.body.flatMap SourceElaboration.stmtNames) ++
+    (if keepFullInit then SourceElaboration.moduleReadNames initStmts ++ initStmts.flatMap SourceElaboration.stmtNames else [])
   let calleeNames := callees.map Prod.fst
   let sigEntries := fnRefs.filter fun (idx, _, fn) =>
     !bodyIndices.contains idx && (bodyReads.contains fn.name || calleeNames.contains fn.name)
   let sigIndices := sigEntries.map (·.1)
   let initArr : Array Json := (← jArr ast "init").toArray
-  let sliced ← if hasInit then
+  let effectiveBindings := if keepFullInit then [] else bindings
+  let sliced ← if keepFullInit then
       sliceProgram ast bodyIndices sigIndices (List.range initArr.size)
     else
       let base ← sliceProgram ast bodyIndices sigIndices []
-      if bindings.isEmpty then pure base
+      if effectiveBindings.isEmpty then pure base
       else do
-        let slotNames := bindings.map Prod.fst
+        let slotNames := effectiveBindings.map Prod.fst
         let mut stubInit : Array Json := #[]
         for statement in initArr do
           let bs := (statement.getObjValAs? (Array Json) "bindings").toOption.getD #[]
@@ -905,27 +983,114 @@ def projectUnit (req : Json) : Except String Json := do
               let binder := binding.setObjVal! "init" value
               stubInit := stubInit.push (statement.setObjVal! "pos" pos |>.setObjVal! "bindings" (.arr #[binder]))
         pure (base.setObjVal! "init" (.arr stubInit))
-  let physicalOrigins : List Json := bindings.flatMap fun (_, bi) =>
+  let physicalOrigins : List Json := effectiveBindings.flatMap fun (_, bi) =>
     bi.bindingEnv.origins.toList.filterMap (·.map fun id => declSites.physicalIds.getD id id)
   let code := Json.arr #[sliced.getObjValD "functions", sliced.getObjValD "init", toJson physicalOrigins]
   let names := (bodyReads ++ bodyEntries.map (·.2.2.name) ++ sigEntries.map (·.2.2.name) ++
-    calleeNames ++ bindings.map Prod.fst).eraseDups
+    calleeNames ++ effectiveBindings.map Prod.fst).eraseDups
   let readBuiltins := callees.any fun (_, a) => match a with
     | .certified _ _ _ tbl _ => tbl.builtins.isSome
     | _ => false
   let (declarations, missing) := declIndex.slice code names readBuiltins
   let sliced := sliced.setObjVal! "declarations" declarations
   let owned := ownedIn moduleOwned names code
-  let (normAst, _, normForce, normMissing) :=
-    normalizeUnitAst sliced declSites force (!bindings.isEmpty && !hasInit) missing "self.ts"
+  -- Compute initOrder on the full module AST before slicing whenever `:init` is checked.
+  let initOrder : Option String := if hasInit then
+      match checkInitializationOrder ({ doc := #[] } : EquationStore.State) all initStmts with
+      | .ok () => none
+      | .error reason => some reason
+    else none
+  let (normAst, sites, normForce, normMissing) :=
+    normalizeUnitAst sliced declSites force (!effectiveBindings.isEmpty) missing "self.ts"
   let unitInput : UnitInput := {
-    members, ast := normAst, initOrder := none, ownedCells := owned,
-    callees, bindings, unbound, missing := normMissing,
+    members, ast := normAst, initOrder, ownedCells := owned,
+    callees, bindings := effectiveBindings, unbound, missing := normMissing,
     mode := 8, fuel, budget, force := normForce, counting, familySelection
   }
+  let physicalBindings := effectiveBindings.map fun (n, bi) =>
+    (n, { bi with bindingEnv := { bi.bindingEnv with
+      origins := bi.bindingEnv.origins.map (·.map fun id => declSites.physicalIds.getD id id) } })
+  let physicalInput : UnitInput := {
+    members, ast := sliced, initOrder, ownedCells := owned,
+    callees, bindings := physicalBindings, unbound, missing,
+    mode := 8, fuel, budget, force, counting, familySelection
+  }
+  return { input := unitInput, physicalInput, sites, unitIds }
+
+/-- Build a canonical, self-relative `UnitInput`, its `wire` key, declaration
+remapping table (`declMap`), and physical `unitIds` for one SCC of a parsed
+module AST. -/
+def projectUnit (req : Json) : Except String Json := do
+  let p ← projectUnitRaw req
+  let declMap := p.sites.declarations.toList.map fun (canon, phys) => toJson (canon, phys)
   return Json.mkObj [
-    ("input", encodeUnitInput unitInput),
-    ("wire", toJson unitInput.wire)
+    ("input", encodeUnitInput p.input),
+    ("wire", toJson p.input.wire),
+    ("declMap", Json.arr declMap.toArray),
+    ("unitIds", toJson p.unitIds)
+  ]
+
+/-- Build the physical `FilePlans` for a unit (used only by `renderRefusal` on
+refusals so diagnostic messages, `NodeRecord`s, and obligation failures print
+in physical file coordinates). -/
+private def planPhysicalUnit (u : UnitInput) : Except String (FilePlans × Nat) := do
+  unless u.mode == 8 do throw "unit mode must be 8"
+  let (claims, raw) ← unitFront u
+  let hasInit := u.members.contains .initialization
+  let owned := (u.ownedCells ++ (u.bindings.filter (·.2.ownedCell)).map (·.1)).eraseDups
+  let initOrd := if hasInit then u.initOrder <|> raw.initOrder else u.initOrder
+  let fr := { raw with moduleOwned := owned, initOrder := initOrd }
+  let refs := (UnitNames.ofFront fr).references
+  let some leaderRef := u.members.head? | throw "empty unit member list"
+  let some idx := refs.finIdxOf? leaderRef | throw "missing unit leader"
+  let i := idx.val
+  let indices := Std.HashMap.ofList refs.toList.zipIdx
+  let indexOf := fun (id : UnitRef) => match indices.get? id with
+    | some j => Except.ok j
+    | none => .error s!"missing unit member {repr id}"
+  let membersIdx ← u.members.mapM indexOf
+  let groups := membersIdx.foldl (fun gs j => gs.setIfInBounds j membersIdx) fr.groupTable
+  let fr := { fr with groupTable := groups }
+  let (imports, est, tables, sameFileChecks, known, _) := unitImports u fr membersIdx
+  let order := (PassProposals.calleesFirst fr membersIdx).filter (!fr.isInitialization ·)
+  let front : PlanningFront u.force := {
+    claims, raw := fr, qualified := imports.qualified,
+    proposalInputs := some ⟨order, [], known, false⟩
+  }
+  let names := some [memberName (fr.unitId i)]
+  let (f₀, _) ← unitPlan u imports est tables sameFileChecks names front known
+  return (PassUnit.preparedMode8 u.force {} true f₀, i)
+
+/-- Render a refused `UnitOutput.verdict` back into physical file coordinates
+using `RequestCli.failureMessage`, `RequestCli.memberError`, and
+`Sites.printContracts`. Called only on refusals. -/
+def renderRefusal (req : Json) : Except String Json := do
+  let p ← projectUnitRaw req ["verdict"]
+  let verdict ← jField req "verdict"
+  let failure : StoredFailure ← fromJson? (← jField verdict "refusal")
+  let contractsText ← p.sites.printContracts (Json.mkObj [("contracts", verdict.getObjValD "contracts")])
+  let contractsJson ← Json.parse contractsText
+  let contracts := contractsJson.getObjValD "contracts"
+  let rawElab : Option String ← match verdict.getObjVal? "elaboration" with
+    | .ok .null | .error _ => pure none
+    | .ok v => some <$> v.getStr?
+  let needPlan := failure.readsPlan || rawElab.isSome
+  let planResult : Except String (FilePlans × Nat) :=
+    if needPlan then planPhysicalUnit p.physicalInput else .error "no physical plan needed"
+  let plan := planResult.map Prod.fst
+  let rendered ← RequestCli.failureMessage failure p.sites plan p.physicalInput.fuel
+  let elaboration : Option String ← match failure with
+    | .planning reason => pure (some (match plan with | .error msg => msg | .ok _ => reason))
+    | .elaboration unit => match RequestCli.memberError plan unit with
+      | .ok (why, _) => pure (some why)
+      | .error _ => pure rawElab
+    | _ => match planResult with
+      | .ok (f, i) => pure (f.elaborationRefusal (some [memberName (f.fr.unitId i)]) <|> rawElab)
+      | .error _ => pure rawElab
+  return Json.mkObj [
+    ("refusal", toJson rendered),
+    ("elaboration", toJson elaboration),
+    ("contracts", contracts)
   ]
 
 /-! ## CLI entry points: `--check-unit 8` and `--unit-worker 8` -/
@@ -953,7 +1118,9 @@ def checkUnitFile (path : String) (budgetOverride : Option PositiveCertificates.
 - `{"op": "check-unit", "input": <UnitInput>}`
 - `{"op": "match-rows", "callee": <RowTable>, "calleeName": <String>, "caller": <RowTable>, "callerName": <String>}`
 - `{"op": "inspect-module", "ast": <Fragment>, "location": <String>}`
-- `{"op": "project-unit", ...}` -/
+- `{"op": "project-unit", ...}`
+- `{"op": "render-refusal", ..., "verdict": <RefusedVerdict>}`
+- `{"op": "unbound-imports", "ast": <Fragment>}` -/
 def handleWorkerRequest (line : String) : Except String String := do
   let j ← Json.parse line
   match ← j.getObjValAs? String "op" with
@@ -977,15 +1144,25 @@ def handleWorkerRequest (line : String) : Except String String := do
     let res ← inspectModule ast loc
     return res.compress
   | "project-unit" =>
-    fieldsExactly j [
-      "op", "ast", "location", "members", "callees", "bindings",
-      "unbound", "fuel", "budget", "force", "counting", "familySelection"
-    ]
     let payload := match j with
       | .obj kvs => Json.mkObj (kvs.toList.filter (·.1 != "op"))
       | other => other
     let res ← projectUnit payload
     return res.compress
+  | "render-refusal" =>
+    let payload := match j with
+      | .obj kvs => Json.mkObj (kvs.toList.filter (·.1 != "op"))
+      | other => other
+    let res ← renderRefusal payload
+    return res.compress
+  | "unbound-imports" =>
+    fieldsExactly j ["op", "ast"]
+    let rawAst ← jField j "ast"
+    Fragment.symbolNumbersApart [rawAst]
+    let ast ← Fragment.canonicalSymbols rawAst
+    let sc ← ImportScope.of ast
+    let unbound := SourceClaimJson.unboundImports sc ast
+    return (Json.mkObj [("unbound", toJson unbound)]).compress
   | other => throw s!"unknown unit-worker op '{other}'"
 
 /-- Persistent stdin/stdout JSON-line worker (`--unit-worker 8`). Each input
