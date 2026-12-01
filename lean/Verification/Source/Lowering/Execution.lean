@@ -1052,29 +1052,33 @@ the one the graph checker computes for the dispatch. -/
       if offset > 1 && Δ.length == scope'.length then
         -- Internal temporaries allocated while evaluating `evaluate` are out
         -- of scope in `next`; drop them now rather than carrying them across
-        -- every subsequent sibling expression.
+        -- every subsequent sibling expression, unless a live guard/predicate
+        -- origin or path witness still references one of them.
         let droppedSet : Std.HashSet String :=
           (scope'.tail.take (offset - 1)).foldl (fun m b => m.insert b.source.name) {}
-        let cleanOrigin := if origin.freeNames.any droppedSet.contains then Fragment.Expr.var binding.source "" else origin
-        let outerScope := scope'.drop offset
-        let outerΔ := Δ.drop offset
-        let bound : ScopeBinding Tree := { source := ⟨binding.name,some binding.source⟩, fixed := some A }
-        let witness := match cleanOrigin with
-          | .read .. => (pathWitness outerScope cleanOrigin).bind fun i =>
-              (outerScope[i]?).map fun (b : ScopeBinding Tree) => b.source.name
-          | _ => none
-        let keptTypes := previous.types.filter fun (n, _) => !droppedSet.contains n
-        let keptBindingOrigins := previous.origins.filter fun (n, o) =>
-          !droppedSet.contains n && !o.freeNames.any droppedSet.contains
-        let keptExecOrigins := (← executionOrigins).filter fun (n, _) => !droppedSet.contains n
-        let rest := withExecutionOrigins keptExecOrigins <|
-          withExecutionBindings ⟨(binding.name,A)::keptTypes,(binding.name,cleanOrigin)::keptBindingOrigins⟩
-            (executePlanTail recursive fc (bound :: outerScope) (A :: outerΔ) next k exit)
-        let target ← match witness with
-          | some w => withExecutionWitness binding.name w rest
-          | none => rest
-        return ⟨target.label,some ((target.mapping.getD (List.range (outerΔ.length + 1))).map
-          (fun i => if i == 0 then 0 else offset + i - 1))⟩
+        let witnesses ← executionWitnesses
+        let usedByOrigins := origin.freeNames.any droppedSet.contains ||
+          previous.origins.any (fun (n, o) => !droppedSet.contains n && o.freeNames.any droppedSet.contains) ||
+          witnesses.any (fun (n, w) => droppedSet.contains n || droppedSet.contains w)
+        if !usedByOrigins then
+          let outerScope := scope'.drop offset
+          let outerΔ := Δ.drop offset
+          let bound : ScopeBinding Tree := { source := ⟨binding.name,some binding.source⟩, fixed := some A }
+          let witness := match origin with
+            | .read .. => (pathWitness outerScope origin).bind fun i =>
+                (outerScope[i]?).map fun (b : ScopeBinding Tree) => b.source.name
+            | _ => none
+          let keptTypes := previous.types.filter fun (n, _) => !droppedSet.contains n
+          let keptBindingOrigins := previous.origins.filter fun (n, _) => !droppedSet.contains n
+          let keptExecOrigins := (← executionOrigins).filter fun (n, _) => !droppedSet.contains n
+          let rest := withExecutionOrigins keptExecOrigins <|
+            withExecutionBindings ⟨(binding.name,A)::keptTypes,(binding.name,origin)::keptBindingOrigins⟩
+              (executePlanTail recursive fc (bound :: outerScope) (A :: outerΔ) next k exit)
+          let target ← match witness with
+            | some w => withExecutionWitness binding.name w rest
+            | none => rest
+          return ⟨target.label,some ((target.mapping.getD (List.range (outerΔ.length + 1))).map
+            (fun i => if i == 0 then 0 else offset + i - 1))⟩
       let bound : ScopeBinding Tree := { source := ⟨binding.name,some binding.source⟩, fixed := some A }
       -- A value read from a member path is the path's witness's value.
       let witness := match origin with
