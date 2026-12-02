@@ -92,6 +92,7 @@ def compactGraph (c : Compaction) (program : List Node) (claims : List (PointCla
     if (passOn P C c pinned l0).isNone || (final[l0]!).isSome then continue
     -- The chain of left-out nodes from `l0`, at most as many as there are nodes.
     let mut chain : Array (Nat × Array Nat) := #[]
+    let mut inChain : Std.HashSet Nat := {}
     let mut cur := l0
     let mut endsAt : Option (Nat × Array Nat) := none
     for _ in [0:P.size + 1] do
@@ -100,7 +101,8 @@ def compactGraph (c : Compaction) (program : List Node) (claims : List (PointCla
       | none =>
         match passOn P C c pinned cur with
         | some (t, compose) =>
-          if chain.any (·.1 == cur) then break
+          if inChain.contains cur then break
+          inChain := inChain.insert cur
           chain := chain.push (cur, ((compose none).getD []).toArray)
           cur := t.label
         | none => endsAt := some (cur, #[]); break
@@ -172,10 +174,16 @@ private def callMentioned (d : Nat) : CallCode → List Nat
   | .graph _ _ _ _ caps _ _ _ => tmMentionedList d caps
 end
 
+/-- Look up an old slot in a dense old-to-new index array storing `newIdx + 1`
+(`0` means absent, falling back to `dflt`). -/
+private def renGetD (ren : Array Nat) (i dflt : Nat) : Nat :=
+  let v := ren.getD i 0
+  if v == 0 then dflt else v - 1
+
 mutual
 /-- Remap free slot indices in a term below `d` binders through `ren` (exhaustive over `Tm`). -/
-private def tmRemap (d : Nat) (ren : Std.HashMap Nat Nat) : Tm → Tm
-  | .var i => if i ≥ d then .var (d + ren.getD (i - d) (i - d)) else .var i
+private def tmRemap (d : Nat) (ren : Array Nat) : Tm → Tm
+  | .var i => if i ≥ d then .var (d + renGetD ren (i - d) (i - d)) else .var i
   | .invoke f r args => .invoke (tmRemap d ren f) (tmRemap d ren r) (tmRemapList d ren args)
   | .construct f args => .construct (tmRemap d ren f) (tmRemapList d ren args)
   | .letE a b => .letE (tmRemap d ren a) (tmRemap (d + 1) ren b)
@@ -201,11 +209,11 @@ private def tmRemap (d : Nat) (ren : Std.HashMap Nat Nat) : Tm → Tm
   | .frame es cs t env dflt k h comp =>
       .frame es cs (tmRemap d ren t) (tmRemapList d ren env) (tmRemap d ren dflt) k h comp
 
-private def tmRemapList (d : Nat) (ren : Std.HashMap Nat Nat) : List Tm → List Tm
+private def tmRemapList (d : Nat) (ren : Array Nat) : List Tm → List Tm
   | [] => []
   | a :: as => tmRemap d ren a :: tmRemapList d ren as
 
-private def callRemap (d : Nat) (ren : Std.HashMap Nat Nat) : CallCode → CallCode
+private def callRemap (d : Nat) (ren : Array Nat) : CallCode → CallCode
   | c@(.absent) | c@(.view ..) => c
   | .bound t r pre => .bound (tmRemap d ren t) (tmRemap d ren r) (tmRemapList d ren pre)
   | .graph ar es cs st caps k rest comp => .graph ar es cs st (tmRemapList d ren caps) k rest comp
@@ -243,10 +251,10 @@ private def planRuleSlotsList (d : Nat) : List (DirectProof.Plan Tree) → List 
   | p :: ps => planRuleSlots d p ++ planRuleSlotsList d ps
 end
 
-private def ruleRemap (d : Nat) (ren : Std.HashMap Nat Nat) :
+private def ruleRemap (d : Nat) (ren : Array Nat) :
     ProgramCertificates.Rule Tree → ProgramCertificates.Rule Tree
-  | .unionVar i => .unionVar (if i ≥ d then d + ren.getD (i - d) (i - d) else i)
-  | .lenView i => .lenView (if i ≥ d then d + ren.getD (i - d) (i - d) else i)
+  | .unionVar i => .unionVar (if i ≥ d then d + renGetD ren (i - d) (i - d) else i)
+  | .lenView i => .lenView (if i ≥ d then d + renGetD ren (i - d) (i - d) else i)
   | r => r
 
 private def remapPlanCtx (d : Nat) (ks : Array Nat) (ctx : List (ProgramTyping.Ty Tree)) : List (ProgramTyping.Ty Tree) :=
@@ -255,7 +263,7 @@ private def remapPlanCtx (d : Nat) (ks : Array Nat) (ctx : List (ProgramTyping.T
 
 mutual
 /-- Remap a `DirectProof.Plan` after dropping dead slots outside `d` local `.letE` binders. -/
-private def planRemap (d : Nat) (ks : Array Nat) (ren : Std.HashMap Nat Nat) :
+private def planRemap (d : Nat) (ks : Array Nat) (ren : Array Nat) :
     DirectProof.Plan Tree → DirectProof.Plan Tree
   | .cast j child =>
     .cast ⟨remapPlanCtx d ks j.context, tmRemap d ren j.term, j.type⟩ (planRemap d ks ren child)
@@ -266,11 +274,52 @@ private def planRemap (d : Nat) (ks : Array Nat) (ren : Std.HashMap Nat Nat) :
     let j' : ProgramCertificates.Sequent Tree := ⟨remapPlanCtx d ks j.context, tmRemap d ren j.term, j.type⟩
     .rule j' (ruleRemap d ren r) (planRemapList d ks ren children)
 
-private def planRemapList (d : Nat) (ks : Array Nat) (ren : Std.HashMap Nat Nat) :
+private def planRemapList (d : Nat) (ks : Array Nat) (ren : Array Nat) :
     List (DirectProof.Plan Tree) → List (DirectProof.Plan Tree)
   | [] => []
   | p :: ps => planRemap d ks ren p :: planRemapList d ks ren ps
 end
+
+/-- Precomputed inverse of an explicit edge mapping `arr : Array Nat`, storing
+for each source slot `s` an intrusive linked list of target slots `k` with
+`arr[k] = s` (`head[s]` is the first `k`, `next[k]` the next, `arr.size` is
+the sentinel), together with the source slots that map to two or more targets. -/
+private structure EdgeInv where
+  head : Array Nat
+  next : Array Nat
+  dupSrcs : Array Nat
+
+private def buildEdgeInv (arr : Array Nat) : EdgeInv := Id.run do
+  let m := arr.size
+  if m == 0 then return ⟨#[], #[], #[]⟩
+  let mut maxSrc := 0
+  for s in arr do
+    if s > maxSrc then maxSrc := s
+  let mut head := Array.replicate (maxSrc + 1) m
+  let mut next := Array.replicate m m
+  let mut dupSrcs : Array Nat := #[]
+  for h : k in [:m] do
+    let s := arr[k]
+    let prev := head[s]!
+    if prev < m && next[prev]! == m then
+      dupSrcs := dupSrcs.push s
+    next := next.set! k prev
+    head := head.set! s k
+  return ⟨head, next, dupSrcs⟩
+
+/-- Target slots reading `src` through an edge mapping (`none`: identity up to
+`w`; `some inv`: the precomputed inverse of the explicit mapping). -/
+private def targetSlotsInv (w : Nat) (inv? : Option EdgeInv) (src : Nat) : Array Nat :=
+  match inv? with
+  | none => if src < w then #[src] else #[]
+  | some inv => Id.run do
+    let m := inv.next.size
+    let mut k := inv.head.getD src m
+    let mut out : Array Nat := #[]
+    while k < m do
+      out := out.push k
+      k := inv.next[k]!
+    return out
 
 /-- Drop dead synthetic expression temporaries (`%eval@...%`) from each
 unpinned node's context via backward liveness over the CFG, keeping every user
@@ -295,7 +344,8 @@ def pruneDeadSlots (program : List Node) (claims : List (PointClaim Tree)) (sour
   -- every non-temporary slot).
   let mut isTemp : Array (Array Bool) := Array.mkEmpty n
   let mut fixedKeep : Array (Array Nat) := Array.mkEmpty n
-  let mut liveTemp : Array (Std.HashSet Nat) := Array.mkEmpty n
+  let mut liveTemp : Array (Array Bool) := Array.mkEmpty n
+  let mut work : Array (Nat × Nat) := #[]
   let mut hasAnyTemp := false
   for h : l in [:n] do
     have hlC : l < C.size := hC.symm ▸ h.2.1
@@ -317,176 +367,256 @@ def pruneDeadSlots (program : List Node) (claims : List (PointClaim Tree)) (sour
           else
             temps := temps.push false
             fixed := fixed.push i
-        let mut initLive : Std.HashSet Nat := {}
+        let mut initLive : Array Bool := Array.replicate w false
         for s in tmMentioned 0 P[l].expression do
           if hs : s < temps.size then
-            if temps[s] then initLive := initLive.insert s
+            if temps[s] && !initLive[s]! then
+              initLive := initLive.set! s true
+              work := work.push (l, s)
         isTemp := isTemp.push temps
         fixedKeep := fixedKeep.push fixed
         liveTemp := liveTemp.push initLive
       else
         isTemp := isTemp.push (Array.replicate w false)
         fixedKeep := fixedKeep.push ((List.range w).toArray)
-        liveTemp := liveTemp.push {}
+        liveTemp := liveTemp.push (Array.replicate w false)
     | _, _ =>
       isTemp := isTemp.push (Array.replicate w false)
       fixedKeep := fixedKeep.push ((List.range w).toArray)
-      liveTemp := liveTemp.push {}
+      liveTemp := liveTemp.push (Array.replicate w false)
   if !hasAnyTemp then return (program, claims, source, graphPlans.map Prod.snd)
   -- Keep any temporary slot referenced by a recorded `DirectProof.Plan`'s rule payload.
   for (l, plan) in graphPlans do
     if l < n then
       let temps := isTemp[l]!
-      let mut cur := liveTemp[l]!
       for s in planRuleSlots 0 plan do
-        if s < temps.size && temps[s]! then cur := cur.insert s
-      liveTemp := liveTemp.set! l cur
-  -- Pre-convert each outgoing target's mapping to an array for O(1) lookup.
-  let targetArrs : Array (List (Nat × Option (Array Nat) × Bool)) := P.map fun node =>
-    (nodeTargets node).map fun (t, pushes) => (t.label, t.mapping.map List.toArray, pushes)
+        if s < temps.size && temps[s]! && !liveTemp[l]![s]! then
+          liveTemp := liveTemp.modify l (·.set! s true)
+          work := work.push (l, s)
+  -- Pre-convert each outgoing target's mapping to an array for O(1) lookup,
+  -- and build predecessor adjacency once for backward passes.
+  let targetArrs : Array (Array (Nat × Option (Array Nat) × Bool)) := P.map fun node =>
+    ((nodeTargets node).map fun (t, pushes) => (t.label, t.mapping.map List.toArray, pushes)).toArray
+  let mut preds : Array (List (Nat × Option (Array Nat) × Bool)) := Array.replicate n []
+  for l in [0:n] do
+    for (tl, m?, pushes) in targetArrs[l]! do
+      if tl < n then
+        preds := preds.modify tl ((l, m?, pushes) :: ·)
   -- Track `readAt` link-parent pairs `(child, parent)` forward across edges so
   -- that dropping an intermediate field-read temporary never severs a multi-hop
   -- field-read link chain while its child slot is still live. Also track slot
   -- aliases (e.g. a copy of a temp introduced before a read and dropped by the
-  -- read's outgoing mapping) so `readAt _ (var o)` links its result to any
-  -- surviving alias of `o`. Skip entirely when the graph contains no `readAt`.
+  -- read's outgoing mapping) restricted to slots that can reach a `.readAt`
+  -- receiver, so `readAt _ (var o)` links its result to any surviving alias of
+  -- `o` without propagating aliases across unrelated slots. Skip entirely when
+  -- the graph contains no `readAt`.
   let hasReadAt := P.any fun nd => match nd.expression with | .readAt _ (.var _) => true | _ => false
-  let targetSlotsOf (w : Nat) (m? : Option (Array Nat)) (src : Nat) : List Nat :=
-    match m? with
-    | none => if src < w then [src] else []
-    | some arr => (List.range arr.size).filter fun k => arr[k]! == src
   let mut parentsOf : Array (Std.HashMap Nat (List Nat)) := if hasReadAt then Array.replicate n {} else #[]
   if hasReadAt then
+    -- Backward reachability from `(l, o)` at every `.readAt _ (.var o)` node:
+    -- an alias pair `(tl, a, b)` can contribute to `aliasMap[l].getD o []` only
+    -- when `a` traces forward through edge mappings to some `.readAt` receiver.
+    let mut reachesRead : Array (Std.HashSet Nat) := Array.replicate n {}
+    let mut rwork : Array (Nat × Nat) := #[]
+    for h : l in [:n] do
+      if let Tm.readAt _ (.var o) := P[l].expression then
+        if o < isTemp[l]!.size && !reachesRead[l]!.contains o then
+          reachesRead := reachesRead.modify l (·.insert o)
+          rwork := rwork.push (l, o)
+    let mut ri := 0
+    while ri < rwork.size do
+      let (tl, k) := rwork[ri]!
+      ri := ri + 1
+      for (l, m?, pushes) in preds[tl]! do
+        let src? : Option Nat := match m? with
+          | none => some k
+          | some arr => arr[k]?
+        if let some src := src? then
+          let w := isTemp[l]!.size
+          let s? : Option Nat := if pushes then
+            if src > 0 && src - 1 < w then some (src - 1) else none
+          else
+            if src < w then some src else none
+          if let some s := s? then
+            if !reachesRead[l]!.contains s then
+              reachesRead := reachesRead.modify l (·.insert s)
+              rwork := rwork.push (l, s)
+    -- Lazily precompute inverse edge maps per node (`O(W)` once per queried
+    -- edge, `O(1)` lookup per target slot).
+    let mut edgeInvs : Array (Option (Array (Option EdgeInv))) := Array.replicate n none
+    let getNodeInvs := fun (ei : Array (Option (Array (Option EdgeInv)))) (l : Nat) =>
+      match ei[l]! with
+      | some invs => (ei, invs)
+      | none =>
+        let edges := targetArrs[l]!
+        let invs : Array (Option EdgeInv) := edges.map fun (e : Nat × Option (Array Nat) × Bool) => e.2.1.map buildEdgeInv
+        (ei.set! l (some invs), invs)
     let mut aliasPairs : Array (Std.HashSet (Nat × Nat)) := Array.replicate n {}
     let mut aliasMap : Array (Std.HashMap Nat (List Nat)) := Array.replicate n {}
     let mut awork : Array (Nat × Nat × Nat) := #[]
     let addAlias := fun (ap : Array (Std.HashSet (Nat × Nat))) (am : Array (Std.HashMap Nat (List Nat)))
         (aw : Array (Nat × Nat × Nat)) (tl a b : Nat) =>
       let tTemps := isTemp[tl]!
-      if a != b && a < tTemps.size && b < tTemps.size && (tTemps[a]! || tTemps[b]!) then
-        let s := ap[tl]!
-        if s.contains (a, b) then (ap, am, aw)
+      if a != b && a < tTemps.size && b < tTemps.size && (tTemps[a]! || tTemps[b]!) &&
+          reachesRead[tl]!.contains a then
+        if ap[tl]!.contains (a, b) then (ap, am, aw)
         else
-          let s := (s.insert (a, b)).insert (b, a)
-          let m := am[tl]!
-          let m := (m.insert a (b :: m.getD a [])).insert b (a :: m.getD b [])
-          (ap.set! tl s, am.set! tl m, (aw.push (tl, a, b)).push (tl, b, a))
+          (ap.modify tl (·.insert (a, b)),
+           am.modify tl (fun m => m.insert a (b :: m.getD a [])),
+           aw.push (tl, a, b))
       else (ap, am, aw)
     for h : l in [:n] do
-      for (tl, m?, pushes) in targetArrs[l]! do
-        if tl < n then
-          let tw := isTemp[tl]!.size
-          if let some arr := m? then
-            let mut bySrc : Std.HashMap Nat (List Nat) := {}
-            for k in [0:arr.size] do
-              let s := arr[k]!
-              let prev := bySrc.getD s []
-              for p in prev do
-                let (ap', am', aw') := addAlias aliasPairs aliasMap awork tl p k
-                aliasPairs := ap'; aliasMap := am'; awork := aw'
-              bySrc := bySrc.insert s (k :: prev)
-          if pushes then
-            if let Tm.var i := P[l].expression then
-              for k1 in targetSlotsOf tw m? 0 do
-                for k2 in targetSlotsOf tw m? (i + 1) do
-                  let (ap', am', aw') := addAlias aliasPairs aliasMap awork tl k1 k2
-                  aliasPairs := ap'; aliasMap := am'; awork := aw'
+      let edges := targetArrs[l]!
+      let needDup := edges.any fun e => e.1 < n && e.2.1.isSome && !reachesRead[e.1]!.isEmpty
+      let isVar := match P[l].expression with | Tm.var _ => true | _ => false
+      let needVar := isVar && edges.any fun e => e.2.2 && e.1 < n && !reachesRead[e.1]!.isEmpty
+      if needDup || needVar then
+        let (ei', invs) := getNodeInvs edgeInvs l
+        edgeInvs := ei'
+        for hei : ei in [:edges.size] do
+          let (tl, _, pushes) := edges[ei]
+          if tl < n && !reachesRead[tl]!.isEmpty then
+            let inv? := invs[ei]!
+            if let some inv := inv? then
+              let m := inv.next.size
+              let rSet := reachesRead[tl]!
+              for s in inv.dupSrcs do
+                let mut allKs : Array Nat := #[]
+                let mut reachKs : Array Nat := #[]
+                let mut k := inv.head.getD s m
+                while k < m do
+                  allKs := allKs.push k
+                  if rSet.contains k then reachKs := reachKs.push k
+                  k := inv.next[k]!
+                for p in reachKs do
+                  for k2 in allKs do
+                    if p != k2 then
+                      let (ap', am', aw') := addAlias aliasPairs aliasMap awork tl p k2
+                      aliasPairs := ap'; aliasMap := am'; awork := aw'
+            if pushes then
+              if let Tm.var i := P[l].expression then
+                let tw := isTemp[tl]!.size
+                let rSet := reachesRead[tl]!
+                let ks1 := targetSlotsInv tw inv? 0
+                let ks2 := targetSlotsInv tw inv? (i + 1)
+                for k1 in ks1 do
+                  let r1 := rSet.contains k1
+                  for k2 in ks2 do
+                    if r1 then
+                      let (ap', am', aw') := addAlias aliasPairs aliasMap awork tl k1 k2
+                      aliasPairs := ap'; aliasMap := am'; awork := aw'
+                    if rSet.contains k2 then
+                      let (ap', am', aw') := addAlias aliasPairs aliasMap awork tl k2 k1
+                      aliasPairs := ap'; aliasMap := am'; awork := aw'
     let mut ai := 0
     while ai < awork.size do
       let (u, a, b) := awork[ai]!
       ai := ai + 1
-      for (tl, m?, pushes) in targetArrs[u]! do
-        if tl < n then
-          let tw := isTemp[tl]!.size
-          let srcA := if pushes then a + 1 else a
-          let srcB := if pushes then b + 1 else b
-          for a' in targetSlotsOf tw m? srcA do
-            for b' in targetSlotsOf tw m? srcB do
-              let (ap', am', aw') := addAlias aliasPairs aliasMap awork tl a' b'
-              aliasPairs := ap'; aliasMap := am'; awork := aw'
+      let edges := targetArrs[u]!
+      if edges.any fun e => e.1 < n && !reachesRead[e.1]!.isEmpty then
+        let (ei', invs) := getNodeInvs edgeInvs u
+        edgeInvs := ei'
+        for hei : ei in [:edges.size] do
+          let (tl, _, pushes) := edges[ei]
+          if tl < n && !reachesRead[tl]!.isEmpty then
+            let tw := isTemp[tl]!.size
+            let inv? := invs[ei]!
+            let srcA := if pushes then a + 1 else a
+            let srcB := if pushes then b + 1 else b
+            let rSet := reachesRead[tl]!
+            for a' in targetSlotsInv tw inv? srcA do
+              if rSet.contains a' then
+                for b' in targetSlotsInv tw inv? srcB do
+                  let (ap', am', aw') := addAlias aliasPairs aliasMap awork tl a' b'
+                  aliasPairs := ap'; aliasMap := am'; awork := aw'
     let mut linkPairs : Array (Std.HashSet (Nat × Nat)) := Array.replicate n {}
     let mut lwork : Array (Nat × Nat × Nat) := #[]
     for h : l in [:n] do
       if let Tm.readAt _ (.var o) := P[l].expression then
         let origParents := o :: aliasMap[l]!.getD o []
-        for (tl, m?, pushes) in targetArrs[l]! do
-          if pushes && tl < n then
-            let tTemps := isTemp[tl]!
-            let tw := tTemps.size
-            let children := targetSlotsOf tw m? 0
-            let parents := origParents.flatMap fun op =>
-              (targetSlotsOf tw m? (op + 1)).filter fun kp => kp < tw && tTemps[kp]!
-            if !children.isEmpty && !parents.isEmpty then
-              let mut lp := linkPairs[tl]!
-              let mut pm := parentsOf[tl]!
-              for kc in children do
-                for kp in parents do
-                  if kc != kp && !lp.contains (kc, kp) then
-                    lp := lp.insert (kc, kp)
-                    pm := pm.insert kc (kp :: pm.getD kc [])
-                    lwork := lwork.push (tl, kc, kp)
-              linkPairs := linkPairs.set! tl lp
-              parentsOf := parentsOf.set! tl pm
+        let edges := targetArrs[l]!
+        if edges.any fun e => e.2.2 && e.1 < n then
+          let (ei', invs) := getNodeInvs edgeInvs l
+          edgeInvs := ei'
+          for hei : ei in [:edges.size] do
+            let (tl, _, pushes) := edges[ei]
+            if pushes && tl < n then
+              let tTemps := isTemp[tl]!
+              let tw := tTemps.size
+              let inv? := invs[ei]!
+              let children := targetSlotsInv tw inv? 0
+              if !children.isEmpty then
+                let mut parents : Array Nat := #[]
+                for op in origParents do
+                  for kp in targetSlotsInv tw inv? (op + 1) do
+                    if kp < tw && tTemps[kp]! then parents := parents.push kp
+                if !parents.isEmpty then
+                  for kc in children do
+                    for kp in parents do
+                      if kc != kp && !linkPairs[tl]!.contains (kc, kp) then
+                        linkPairs := linkPairs.modify tl (·.insert (kc, kp))
+                        parentsOf := parentsOf.modify tl (fun pm => pm.insert kc (kp :: pm.getD kc []))
+                        lwork := lwork.push (tl, kc, kp)
     let mut li := 0
     while li < lwork.size do
       let (u, kc, kp) := lwork[li]!
       li := li + 1
-      for (tl, m?, pushes) in targetArrs[u]! do
-        if tl < n then
-          let tTemps := isTemp[tl]!
-          let tw := tTemps.size
-          let srcC := if pushes then kc + 1 else kc
-          let srcP := if pushes then kp + 1 else kp
-          let children := targetSlotsOf tw m? srcC
-          let parents := (targetSlotsOf tw m? srcP).filter fun p => p < tw && tTemps[p]!
-          if !children.isEmpty && !parents.isEmpty then
-            let mut lp := linkPairs[tl]!
-            let mut pm := parentsOf[tl]!
-            for kc' in children do
-              for kp' in parents do
-                if kc' != kp' && !lp.contains (kc', kp') then
-                  lp := lp.insert (kc', kp')
-                  pm := pm.insert kc' (kp' :: pm.getD kc' [])
-                  lwork := lwork.push (tl, kc', kp')
-            linkPairs := linkPairs.set! tl lp
-            parentsOf := parentsOf.set! tl pm
-  -- Build predecessor adjacency and seed liveTemp once from fixedKeep of targets
-  -- and from link-parents of fixedKeep slots.
-  let mut preds : Array (List (Nat × Option (Array Nat) × Bool)) := Array.replicate n []
+      let edges := targetArrs[u]!
+      if !edges.isEmpty then
+        let (ei', invs) := getNodeInvs edgeInvs u
+        edgeInvs := ei'
+        for hei : ei in [:edges.size] do
+          let (tl, _, pushes) := edges[ei]
+          if tl < n then
+            let tTemps := isTemp[tl]!
+            let tw := tTemps.size
+            let inv? := invs[ei]!
+            let srcC := if pushes then kc + 1 else kc
+            let srcP := if pushes then kp + 1 else kp
+            let children := targetSlotsInv tw inv? srcC
+            if !children.isEmpty then
+              for kp' in targetSlotsInv tw inv? srcP do
+                if kp' < tw && tTemps[kp']! then
+                  for kc' in children do
+                    if kc' != kp' && !linkPairs[tl]!.contains (kc', kp') then
+                      linkPairs := linkPairs.modify tl (·.insert (kc', kp'))
+                      parentsOf := parentsOf.modify tl (fun pm => pm.insert kc' (kp' :: pm.getD kc' []))
+                      lwork := lwork.push (tl, kc', kp')
+  -- Seed liveTemp once from fixedKeep of targets and from link-parents of
+  -- fixedKeep slots.
   for l in [0:n] do
     let temps := isTemp[l]!
     let w := temps.size
-    let mut cur := liveTemp[l]!
     if hasReadAt then
       let pm := parentsOf[l]!
       for k in fixedKeep[l]! do
         for kp in pm.getD k [] do
-          cur := cur.insert kp
+          if kp < w && !liveTemp[l]![kp]! then
+            liveTemp := liveTemp.modify l (·.set! kp true)
+            work := work.push (l, kp)
     for (tl, m?, pushes) in targetArrs[l]! do
       if tl < n then
-        preds := preds.set! tl ((l, m?, pushes) :: preds[tl]!)
         for k in fixedKeep[tl]! do
           let src := through m? k
-          if pushes then
-            if src > 0 && src - 1 < w && temps[src - 1]! then cur := cur.insert (src - 1)
+          let s? : Option Nat := if pushes then
+            if src > 0 && src - 1 < w && temps[src - 1]! then some (src - 1) else none
           else
-            if src < w && temps[src]! then cur := cur.insert src
-    liveTemp := liveTemp.set! l cur
+            if src < w && temps[src]! then some src else none
+          if let some s := s? then
+            if !liveTemp[l]![s]! then
+              liveTemp := liveTemp.modify l (·.set! s true)
+              work := work.push (l, s)
   -- Worklist of (node, liveTempSlot): each live (node, slot) pair is propagated at most once.
-  let mut work : Array (Nat × Nat) := #[]
-  for l in [0:n] do
-    for k in liveTemp[l]! do
-      work := work.push (l, k)
   let mut wi := 0
   while wi < work.size do
     let (tl, k) := work[wi]!
     wi := wi + 1
     -- Keep any link-parent temporary of `k` live at `tl`.
     if hasReadAt then
+      let tw := liveTemp[tl]!.size
       for kp in parentsOf[tl]!.getD k [] do
-        let cur := liveTemp[tl]!
-        if !cur.contains kp then
-          liveTemp := liveTemp.set! tl (cur.insert kp)
+        if kp < tw && !liveTemp[tl]![kp]! then
+          liveTemp := liveTemp.modify tl (·.set! kp true)
           work := work.push (tl, kp)
     for (l, m?, pushes) in preds[tl]! do
       let temps := isTemp[l]!
@@ -497,43 +627,55 @@ def pruneDeadSlots (program : List Node) (claims : List (PointClaim Tree)) (sour
       else
         if src < w && temps[src]! then some src else none
       if let some s := s? then
-        let cur := liveTemp[l]!
-        if !cur.contains s then
-          liveTemp := liveTemp.set! l (cur.insert s)
+        if !liveTemp[l]![s]! then
+          liveTemp := liveTemp.modify l (·.set! s true)
           work := work.push (l, s)
-  -- Build each node's kept slot array and old->new index map.
+  -- Build each node's kept slot array and dense old->new index map (`newIdx + 1`,
+  -- empty when no slot is dropped at that node).
   let mut kept : Array (Array Nat) := Array.mkEmpty n
-  let mut ren : Array (Std.HashMap Nat Nat) := Array.mkEmpty n
+  let mut ren : Array (Array Nat) := Array.mkEmpty n
   let mut anyDropped := false
   for h : l in [:n] do
     have hlC : l < C.size := hC.symm ▸ h.2.1
     let w := C[l].context.length
     let temps := isTemp[l]!
     let lt := liveTemp[l]!
-    let mut ks : Array Nat := #[]
-    let mut mp : Std.HashMap Nat Nat := {}
+    let mut ks : Array Nat := Array.mkEmpty w
     for i in [0:w] do
-      if !temps.getD i false || lt.contains i then
-        mp := mp.insert i ks.size
+      if !temps.getD i false || lt.getD i false then
         ks := ks.push i
-    if ks.size < w then anyDropped := true
+    if ks.size < w then
+      anyDropped := true
+      let mut mp : Array Nat := Array.replicate w 0
+      for hidx : idx in [:ks.size] do
+        mp := mp.set! ks[idx] (idx + 1)
+      ren := ren.push mp
+    else
+      ren := ren.push #[]
     kept := kept.push ks
-    ren := ren.push mp
   if !anyDropped then return (program, claims, source, graphPlans.map Prod.snd)
   -- Rewrite nodes, claims, and sourceMap.
-  let rewriteTarget := fun (l : Nat) (pushes : Bool) (t : Target) =>
-    if t.label >= n then t else
+  let rewriteTarget := fun (l : Nat) (pushes : Bool) (t : Target) => Id.run do
+    if t.label >= n then return t
     let m? := t.mapping.map List.toArray
     let ks := kept[t.label]!
     let r := ren[l]!
-    let newMap := ks.toList.map fun k =>
-      let src := through m? k
-      if pushes then
-        if src == 0 then 0 else r.getD (src - 1) 0 + 1
-      else r.getD src 0
+    let srcW := isTemp[l]!.size
+    let mapSrc := fun (s : Nat) =>
+      if r.isEmpty then (if s < srcW then s else 0) else renGetD r s 0
     let expectedWidth := if pushes then kept[l]!.size + 1 else kept[l]!.size
-    let identity := ks.size == expectedWidth && newMap == List.range expectedWidth
-    ({ label := t.label, mapping := if identity then none else some newMap } : Target)
+    let mut isIdentity := ks.size == expectedWidth
+    let mut newMapArr : Array Nat := Array.mkEmpty ks.size
+    for hidx : idx in [:ks.size] do
+      let k := ks[idx]
+      let src := through m? k
+      let mapped :=
+        if pushes then
+          if src == 0 then 0 else mapSrc (src - 1) + 1
+        else mapSrc src
+      if mapped != idx then isIdentity := false
+      newMapArr := newMapArr.push mapped
+    return ({ label := t.label, mapping := if isIdentity then none else some newMapArr.toList } : Target)
   let mut newProg : Array Node := Array.mkEmpty n
   let mut newClaims : Array (PointClaim Tree) := Array.mkEmpty n
   let mut newSM : Array (Option SourceMapEntry) := Array.mkEmpty n
