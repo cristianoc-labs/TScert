@@ -64,7 +64,9 @@
       "@fixture/failures-setter-hook": ["./failures-setter-hook.ts"],
       "@fixture/mapped-service-api": ["./mapped-service-api.d.ts"],
       "@fixture/merged-interface-value": ["./merged-interface-value.d.ts"],
-      "@fixture/cyclic-class-method-helper": ["./cyclic-class-method-helper.ts"],
+      "@fixture/cyclic-class-method-helper": [
+        "./cyclic-class-method-helper.ts"
+      ],
       "@fixture/base-class-method": ["./base-class-method.ts"]
     }
   },
