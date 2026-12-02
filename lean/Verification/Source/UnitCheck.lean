@@ -851,21 +851,67 @@ private partial def isNonCallableReturn (j : Json) : Bool :=
     | .error _ => false
   | _ => false
 
-/-- Extract a module's declaration graph metadata so the TS `UnitScheduler`
-computes Tarjan SCCs and classifies `stated` vs `inferred` edges without
-duplicating Lean AST/effect decoding. Intra-file `localDeps`, `initBindingsRead`,
-and `groups` match `Front.indexed` (`stmtNames` + `Lean.SCC.scc`) exactly. -/
-def inspectModule (rawAst : Json) (location : String) : Except String Json := do
+/-- Pre-parsed and indexed per-module data cached inside `--unit-worker 8`
+by `moduleId` so `inspect-module`, `check-applications`, `project-unit`, and
+`render-refusal` parse and index each module once per worker rather than once
+per SCC. -/
+private structure PreparedModule where
+  ast : Json
+  declIndex : DeclarationIndex
+  declSites : DeclarationSites
+  all : List (Fragment.Fn × List Fragment.TypeParam)
+  initStmts : List Fragment.Stmt
+  moduleOwned : List String
+  fnRefs : List (Nat × UnitRef × Fragment.Fn)
+  unitIds : List (UnitRef × String)
+  initArr : Array Json
+  hasArrayProto : Bool
+  hasApplications : Bool
+  initOrder : Option String
+
+private def prepareModule (rawAst : Json) : Except String PreparedModule := do
   Fragment.symbolNumbersApart [rawAst]
   let ast ← Fragment.canonicalSymbols rawAst
+  let declIndex ← DeclarationIndex.of (ast.getObjValD "declarations")
+  let declSites := DeclarationSites.of ast "self.ts"
   let bare := ast.setObjVal! "modules" (.arr #[]) |>.setObjVal! "declarations" (Json.mkObj [
     ("roots", .arr #[]), ("definitions", .arr #[]), ("values", .arr #[]),
     ("symbols", .arr #[]), ("applications", .arr #[])
   ])
   let all ← Fragment.decodeAstWithParams bare
-  let init ← Fragment.decodeInit ast
+  let initStmts ← Fragment.decodeInit ast
   let omitted ← Fragment.decodeOmittedMentions ast
-  let ownedCells := SourceElaboration.ownedModuleCells init (all.map (·.1.body)) omitted
+  let moduleOwned := SourceElaboration.ownedModuleCells initStmts (all.map (·.1.body)) omitted
+  let mut fnCounts : Std.HashMap String Nat := {}
+  let mut fnRefs : List (Nat × UnitRef × Fragment.Fn) := []
+  let mut unitIds : List (UnitRef × String) := []
+  for ((fn, _), idx) in all.zipIdx do
+    let k := fnCounts.getD fn.name 0
+    fnCounts := fnCounts.insert fn.name (k + 1)
+    let ref : UnitRef := .declaration fn.name k
+    fnRefs := fnRefs ++ [(idx, ref, fn)]
+    unitIds := unitIds ++ [(ref, s!"{fn.name}@{fn.namePos.1}")]
+  if !initStmts.isEmpty then
+    unitIds := unitIds ++ [(.initialization, "init")]
+  let initArr : Array Json := (← jArr ast "init").toArray
+  let hasArrayProto := declIndex.definitions.contains EquationLowering.arrayProtoIdentity
+  let apps := ((ast.getObjValD "declarations").getObjValAs? (Array Json) "applications").toOption.getD #[]
+  let initOrder : Option String :=
+    if initStmts.isEmpty then none
+    else match checkInitializationOrder ({ doc := #[] } : EquationStore.State) all initStmts with
+      | .ok () => none
+      | .error reason => some reason
+  return {
+    ast, declIndex, declSites, all, initStmts, moduleOwned, fnRefs, unitIds,
+    initArr, hasArrayProto, hasApplications := !apps.isEmpty, initOrder
+  }
+
+/-- Extract a module's declaration graph metadata from a `PreparedModule`. -/
+private def inspectPreparedModule (pm : PreparedModule) (location : String) : Except String Json := do
+  let ast := pm.ast
+  let all := pm.all
+  let init := pm.initStmts
+  let ownedCells := pm.moduleOwned
   let code := init ++ all.flatMap (·.1.body)
   let fnNames := (all.map (·.1.name)).eraseDups
   let stableFunctions := fnNames.filter fun n => !code.any (SourceElaboration.assignsStmt n)
@@ -1005,8 +1051,31 @@ def inspectModule (rawAst : Json) (location : String) : Except String Json := do
     ("initBindings", Json.arr initBindings.toArray),
     ("ownedCells", toJson ownedCells),
     ("stableFunctions", toJson stableFunctions),
-    ("classes", toJson classes)
+    ("classes", toJson classes),
+    ("hasApplications", toJson pm.hasApplications)
   ]
+
+/-- Extract a module's declaration graph metadata so the TS `UnitScheduler`
+computes Tarjan SCCs and classifies `stated` vs `inferred` edges without
+duplicating Lean AST/effect decoding. -/
+def inspectModule (rawAst : Json) (location : String) : Except String Json := do
+  inspectPreparedModule (← prepareModule rawAst) location
+
+/-- Check every written type application in `declarations.applications` once
+for a module (replacing per-SCC `keepApplications := true` duplication). -/
+private def checkModuleApplications (pm : PreparedModule) (budget : PositiveCertificates.SearchBudget) : Except String Json := do
+  if !pm.hasApplications then return Json.mkObj [("ok", toJson true)]
+  let emptyCode := Json.arr #[.arr #[], .arr #[]]
+  let (declarations, _) := pm.declIndex.slice emptyCode [] pm.hasArrayProto (keepApplications := true)
+  let minimalAst := pm.ast
+    |>.setObjVal! "modules" (.arr #[])
+    |>.setObjVal! "functions" (.arr #[])
+    |>.setObjVal! "init" (.arr #[])
+    |>.setObjVal! "declarations" declarations
+  let key ← minimalAst.getObjValAs? String "file"
+  let claims ← fragmentClaims minimalAst key {} []
+  let _ ← lowerEquationFront minimalAst claims budget ∅
+  return Json.mkObj [("ok", toJson true)]
 
 private structure ProjectedUnit where
   input : UnitInput
@@ -1021,12 +1090,11 @@ private def checkAllowedFields (j : Json) (required optional : List String) : Ex
   for (k, _) in kvs do
     unless required.contains k || optional.contains k do throw s!"unexpected field '{k}'"
 
-private def projectUnitRaw (req : Json) (extraOptional : List String := []) : Except String ProjectedUnit := do
+private def projectUnitRaw (pm : PreparedModule) (req : Json) (extraOptional : List String := []) : Except String ProjectedUnit := do
   checkAllowedFields req [
-    "ast", "location", "members", "callees", "bindings",
+    "location", "members", "callees", "bindings",
     "unbound", "fuel", "budget", "force", "counting", "familySelection"
-  ] ("includeInit" :: extraOptional)
-  let rawAst ← jField req "ast"
+  ] ("ast" :: "moduleId" :: "includeInit" :: "needDeclMap" :: extraOptional)
   let _ ← req.getObjValAs? String "location"
   let members : List UnitRef ← fromJson? (← jField req "members")
   let rawCallees : List (String × Json) ← fromJson? (← jField req "callees")
@@ -1042,30 +1110,13 @@ private def projectUnitRaw (req : Json) (extraOptional : List String := []) : Ex
   let includeInit : Bool ← match req.getObjVal? "includeInit" with
     | .ok v => fromJson? v
     | .error _ => pure false
-  Fragment.symbolNumbersApart [rawAst]
-  let ast ← Fragment.canonicalSymbols rawAst
-  let declIndex ← DeclarationIndex.of (ast.getObjValD "declarations")
-  let declSites := DeclarationSites.of ast "self.ts"
-  let bare := ast.setObjVal! "modules" (.arr #[]) |>.setObjVal! "declarations" (Json.mkObj [
-    ("roots", .arr #[]), ("definitions", .arr #[]), ("values", .arr #[]),
-    ("symbols", .arr #[]), ("applications", .arr #[])
-  ])
-  let all ← Fragment.decodeAstWithParams bare
-  let initStmts ← Fragment.decodeInit ast
-  let omitted ← Fragment.decodeOmittedMentions ast
-  let moduleOwned := SourceElaboration.ownedModuleCells initStmts (all.map (·.1.body)) omitted
-  -- Assign each function its UnitRef and physical unitId in document order.
-  let mut fnCounts : Std.HashMap String Nat := {}
-  let mut fnRefs : List (Nat × UnitRef × Fragment.Fn) := []
-  let mut unitIds : List (UnitRef × String) := []
-  for ((fn, _), idx) in all.zipIdx do
-    let k := fnCounts.getD fn.name 0
-    fnCounts := fnCounts.insert fn.name (k + 1)
-    let ref : UnitRef := .declaration fn.name k
-    fnRefs := fnRefs ++ [(idx, ref, fn)]
-    unitIds := unitIds ++ [(ref, s!"{fn.name}@{fn.namePos.1}")]
-  if !initStmts.isEmpty then
-    unitIds := unitIds ++ [(.initialization, "init")]
+  let ast := pm.ast
+  let declIndex := pm.declIndex
+  let declSites := pm.declSites
+  let initStmts := pm.initStmts
+  let moduleOwned := pm.moduleOwned
+  let fnRefs := pm.fnRefs
+  let unitIds := pm.unitIds
   -- Include all overloads sharing any member function's name so
   -- `sameCodeOverloads` and `ordinarySlots` see the complete overload family.
   let directBodyNames : Std.HashSet String := (fnRefs.filter fun (_, ref, _) => members.contains ref).foldl
@@ -1081,7 +1132,7 @@ private def projectUnitRaw (req : Json) (extraOptional : List String := []) : Ex
   let sigEntries := fnRefs.filter fun (idx, _, fn) =>
     !bodyIndices.contains idx && (bodyReads.contains fn.name || calleeNames.contains fn.name)
   let sigIndices := sigEntries.map (·.1)
-  let initArr : Array Json := (← jArr ast "init").toArray
+  let initArr := pm.initArr
   let effectiveBindings := if keepFullInit then [] else bindings
   let sliced ← if keepFullInit then
       sliceProgram ast bodyIndices sigIndices (List.range initArr.size)
@@ -1109,19 +1160,13 @@ private def projectUnitRaw (req : Json) (extraOptional : List String := []) : Ex
   -- Keep `ArrayProto` whenever the file declares it (every imported module,
   -- every importing file, and every file using arrays), so same-file and
   -- cross-file SCC units share a consistent `builtins` presence for `BuiltinsRel`.
-  let hasArrayProto := declIndex.definitions.contains EquationLowering.arrayProtoIdentity
-  let readBuiltins := hasArrayProto || callees.any fun (_, a) => match a with
+  let readBuiltins := pm.hasArrayProto || callees.any fun (_, a) => match a with
     | .certified _ _ _ tbl _ => tbl.builtins.isSome
     | _ => false
-  let (declarations, missing) := declIndex.slice code names readBuiltins (keepApplications := true)
+  let (declarations, missing) := declIndex.slice code names readBuiltins (keepApplications := false)
   let sliced := sliced.setObjVal! "declarations" declarations
   let owned := ownedIn moduleOwned names code
-  -- Compute initOrder on the full module AST before slicing whenever `:init` is checked.
-  let initOrder : Option String := if hasInit then
-      match checkInitializationOrder ({ doc := #[] } : EquationStore.State) all initStmts with
-      | .ok () => none
-      | .error reason => some reason
-    else none
+  let initOrder : Option String := if hasInit then pm.initOrder else none
   let (normAst, sites, normForce, normMissing) :=
     normalizeUnitAst sliced declSites force (!effectiveBindings.isEmpty) missing "self.ts"
   let unitInput : UnitInput := {
@@ -1142,15 +1187,24 @@ private def projectUnitRaw (req : Json) (extraOptional : List String := []) : Ex
 /-- Build a canonical, self-relative `UnitInput`, its `wire` key, declaration
 remapping table (`declMap`), and physical `unitIds` for one SCC of a parsed
 module AST. -/
-def projectUnit (req : Json) : Except String Json := do
-  let p ← projectUnitRaw req
-  let declMap := p.sites.declarations.toList.map fun (canon, phys) => toJson (canon, phys)
+private def projectUnitWith (pm : PreparedModule) (req : Json) : Except String Json := do
+  let p ← projectUnitRaw pm req
+  let needDeclMap : Bool ← match req.getObjVal? "needDeclMap" with
+    | .ok v => fromJson? v
+    | .error _ => pure true
+  let declMap := if needDeclMap then
+      p.sites.declarations.toList.map fun (canon, phys) => toJson (canon, phys)
+    else []
   return Json.mkObj [
     ("input", encodeUnitInput p.input),
     ("wire", toJson p.input.wire),
     ("declMap", Json.arr declMap.toArray),
     ("unitIds", toJson p.unitIds)
   ]
+
+def projectUnit (req : Json) : Except String Json := do
+  let pm ← prepareModule (← jField req "ast")
+  projectUnitWith pm req
 
 /-- Build the physical `FilePlans` for a unit (used only by `renderRefusal` on
 refusals so diagnostic messages, `NodeRecord`s, and obligation failures print
@@ -1186,8 +1240,8 @@ private def planPhysicalUnit (u : UnitInput) : Except String (FilePlans × Nat) 
 /-- Render a refused `UnitOutput.verdict` back into physical file coordinates
 using `RequestCli.failureMessage`, `RequestCli.memberError`, and
 `Sites.printContracts`. Called only on refusals. -/
-def renderRefusal (req : Json) : Except String Json := do
-  let p ← projectUnitRaw req ["verdict"]
+private def renderRefusalWith (pm : PreparedModule) (req : Json) : Except String Json := do
+  let p ← projectUnitRaw pm req ["verdict"]
   let verdict ← jField req "verdict"
   let failure : StoredFailure ← fromJson? (← jField verdict "refusal")
   let contractsText ← p.sites.printContracts (Json.mkObj [("contracts", verdict.getObjValD "contracts")])
@@ -1214,6 +1268,10 @@ def renderRefusal (req : Json) : Except String Json := do
     ("elaboration", toJson elaboration),
     ("contracts", contracts)
   ]
+
+def renderRefusal (req : Json) : Except String Json := do
+  let pm ← prepareModule (← jField req "ast")
+  renderRefusalWith pm req
 
 /-! ## CLI entry points: `--check-unit 8` and `--unit-worker 8` -/
 
@@ -1243,14 +1301,31 @@ def checkUnitFile (path : String) (budgetOverride : Option PositiveCertificates.
 - `{"op": "project-unit", ...}`
 - `{"op": "render-refusal", ..., "verdict": <RefusedVerdict>}`
 - `{"op": "unbound-imports", "ast": <Fragment>}` -/
-def handleWorkerRequest (line : String) : Except String String := do
+private def resolvePreparedModule (cache : Std.HashMap String PreparedModule) (j : Json) :
+    Except String (PreparedModule × Std.HashMap String PreparedModule) := do
+  match j.getObjValAs? String "moduleId" with
+  | .ok mid =>
+    match cache[mid]? with
+    | some pm => return (pm, cache)
+    | none =>
+      let rawAst ← jField j "ast"
+      let pm ← prepareModule rawAst
+      let cache' := if cache.size ≥ 8 then ({} : Std.HashMap String PreparedModule).insert mid pm else cache.insert mid pm
+      return (pm, cache')
+  | .error _ =>
+    let rawAst ← jField j "ast"
+    let pm ← prepareModule rawAst
+    return (pm, cache)
+
+private def handleWorkerRequestCached (cache : Std.HashMap String PreparedModule) (line : String) :
+    Except String (String × Std.HashMap String PreparedModule) := do
   let j ← Json.parse line
   match ← j.getObjValAs? String "op" with
   | "check-unit" =>
     fieldsExactly j ["op", "input"]
     let u ← decodeUnitInput (← jField j "input")
     let (_, bytes) ← unitResult u
-    return bytes
+    return (bytes, cache)
   | "match-rows" =>
     fieldsExactly j ["op", "callee", "calleeName", "caller", "callerName"]
     let callee ← decodeFullRowTable (← jField j "callee")
@@ -1258,25 +1333,33 @@ def handleWorkerRequest (line : String) : Except String String := do
     let caller ← decodeFullRowTable (← jField j "caller")
     let callerName ← j.getObjValAs? String "callerName"
     let ok := rowTablesAgree callee calleeName caller callerName
-    return (Json.mkObj [("ok", toJson ok)]).compress
+    return ((Json.mkObj [("ok", toJson ok)]).compress, cache)
   | "inspect-module" =>
-    fieldsExactly j ["op", "ast", "location"]
-    let ast ← jField j "ast"
+    checkAllowedFields j ["op", "location"] ["ast", "moduleId"]
+    let (pm, cache') ← resolvePreparedModule cache j
     let loc ← j.getObjValAs? String "location"
-    let res ← inspectModule ast loc
-    return res.compress
+    let res ← inspectPreparedModule pm loc
+    return (res.compress, cache')
+  | "check-applications" =>
+    checkAllowedFields j ["op", "budget"] ["ast", "moduleId"]
+    let (pm, cache') ← resolvePreparedModule cache j
+    let budget ← decodeBudget (← jField j "budget")
+    let res ← checkModuleApplications pm budget
+    return (res.compress, cache')
   | "project-unit" =>
+    let (pm, cache') ← resolvePreparedModule cache j
     let payload := match j with
       | .obj kvs => Json.mkObj (kvs.toList.filter (·.1 != "op"))
       | other => other
-    let res ← projectUnit payload
-    return res.compress
+    let res ← projectUnitWith pm payload
+    return (res.compress, cache')
   | "render-refusal" =>
+    let (pm, cache') ← resolvePreparedModule cache j
     let payload := match j with
       | .obj kvs => Json.mkObj (kvs.toList.filter (·.1 != "op"))
       | other => other
-    let res ← renderRefusal payload
-    return res.compress
+    let res ← renderRefusalWith pm payload
+    return (res.compress, cache')
   | "unbound-imports" =>
     fieldsExactly j ["op", "ast"]
     let rawAst ← jField j "ast"
@@ -1284,23 +1367,29 @@ def handleWorkerRequest (line : String) : Except String String := do
     let ast ← Fragment.canonicalSymbols rawAst
     let sc ← ImportScope.of ast
     let unbound := SourceClaimJson.unboundImports sc ast
-    return (Json.mkObj [("unbound", toJson unbound)]).compress
+    return ((Json.mkObj [("unbound", toJson unbound)]).compress, cache)
   | other => throw s!"unknown unit-worker op '{other}'"
+
+def handleWorkerRequest (line : String) : Except String String :=
+  Prod.fst <$> handleWorkerRequestCached {} line
 
 /-- Persistent stdin/stdout JSON-line worker (`--unit-worker 8`). Each input
 line yields one flushed JSON line on stdout (`{"error": ...}` on malformed
-requests) until stdin closes. -/
+requests) until stdin closes. Caches `PreparedModule` by `moduleId` in memory
+across requests in the same worker. -/
 def unitWorker : IO UInt32 := do
   let stdin ← IO.getStdin
+  let mut cache : Std.HashMap String PreparedModule := {}
   repeat
     let line ← stdin.getLine
     if line.isEmpty then break
     let trimmed := line.trimAscii.toString
     if trimmed.isEmpty then continue
-    let reply ← IO.lazyPure fun _ =>
-      match handleWorkerRequest trimmed with
-      | .ok out => out
-      | .error msg => (Json.mkObj [("error", toJson msg)]).compress
+    let (reply, nextCache) ← IO.lazyPure fun _ =>
+      match handleWorkerRequestCached cache trimmed with
+      | .ok (out, c') => (out, c')
+      | .error msg => ((Json.mkObj [("error", toJson msg)]).compress, cache)
+    cache := nextCache
     RequestCli.printFlushed reply
   return 0
 

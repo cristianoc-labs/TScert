@@ -11,6 +11,7 @@ import {
   codeFailure,
   decodeContractRead,
   executionDirectory,
+  memoryLimitBytes,
   processCode,
   resourcePolicy,
   sha256,
@@ -241,6 +242,7 @@ export type InspectedModule = {
   ownedCells: string[];
   stableFunctions: string[];
   classes: string[];
+  hasApplications: boolean;
 };
 
 export type ProjectedUnit = {
@@ -434,6 +436,7 @@ function decodeInspectedModule(parsed: Canonical): InspectedModule {
     ownedCells: asStringArray(obj["ownedCells"], "inspect-module.ownedCells"),
     stableFunctions: asStringArray(obj["stableFunctions"], "inspect-module.stableFunctions"),
     classes: asStringArray(obj["classes"], "inspect-module.classes"),
+    hasApplications: obj["hasApplications"] === true,
   };
 }
 
@@ -556,7 +559,10 @@ const pauseArray = new Int32Array(new SharedArrayBuffer(4));
 const workerPollMs = 2;
 const claimPollMs = 50;
 const lostGraceMs = 2_000;
-const workerBackstopMs = 3_600_000;
+const workerBackstopMs = 7_200_000;
+const workerRecycleAgeMs = 900_000;
+const workerRecyclePeakBytes = Math.floor(memoryLimitBytes * 0.6);
+const workerModuleCacheCap = 8;
 
 export type WorkerReply =
   | { kind: "ok"; line: string; elapsedMs: number; cpu: Cpu }
@@ -566,6 +572,7 @@ export type WorkerReply =
 
 type PendingRequest = {
   payload: Buffer;
+  moduleRef?: { moduleId: string; buildPayload: (includeAst: boolean) => Buffer } | undefined;
   limitMs: number;
   onDone: (reply: WorkerReply) => void;
 };
@@ -587,6 +594,8 @@ type WorkerSlot = {
   decoder: StringDecoder;
   buffer: string;
   active: ActiveJob | null;
+  loadedModules: Set<string>;
+  spawnedAt: number;
 };
 
 function defaultConcurrency(): number {
@@ -607,6 +616,7 @@ export class UnitWorkerPool implements Disposable {
   private readonly environment: Readonly<Record<string, string>>;
   private readonly maxWorkers: number;
   private readonly workers: WorkerSlot[] = [];
+  private readonly retiring: { slot: WorkerSlot; killAt: number }[] = [];
   private readonly pending: PendingRequest[] = [];
   private disposed = false;
 
@@ -655,6 +665,34 @@ export class UnitWorkerPool implements Disposable {
     return this.callSyncRaw(Buffer.from(stringifyWire(request) + "\n", "utf8"), limitMs);
   }
 
+  /** Enqueue one module-scoped request; sends `ast` only on the first call to
+   * a given worker for `moduleId` and prefers idle workers that already hold it. */
+  submitWithModule(
+    moduleId: string,
+    buildPayload: (includeAst: boolean) => Buffer,
+    limitMs: number,
+    onDone: (reply: WorkerReply) => void,
+  ): void {
+    if (this.disposed) throw Error("UnitWorkerPool is disposed");
+    this.pending.push({ payload: Buffer.alloc(0), moduleRef: { moduleId, buildPayload }, limitMs, onDone });
+    this.dispatch();
+  }
+
+  /** Run a single module-scoped request synchronously to completion. */
+  callSyncWithModule(
+    moduleId: string,
+    buildPayload: (includeAst: boolean) => Buffer,
+    limitMs: number,
+  ): WorkerReply {
+    let reply: WorkerReply | null = null;
+    this.submitWithModule(moduleId, buildPayload, limitMs, (r) => { reply = r; });
+    while (reply === null) {
+      const progressed = this.step();
+      if (reply === null && !progressed) Atomics.wait(pauseArray, 0, 0, workerPollMs);
+    }
+    return reply;
+  }
+
   private spawnWorker(): WorkerSlot {
     const directory = executionDirectory("unit");
     const proc = startPersistentProcess(this.program, ["--unit-worker", "8"], this.environment, directory, workerBackstopMs);
@@ -664,6 +702,8 @@ export class UnitWorkerPool implements Disposable {
       decoder: new StringDecoder("utf8"),
       buffer: "",
       active: null,
+      loadedModules: new Set(),
+      spawnedAt: performance.now(),
     };
     this.workers.push(slot);
     return slot;
@@ -683,13 +723,27 @@ export class UnitWorkerPool implements Disposable {
 
   private dispatch(): void {
     while (this.pending.length > 0) {
-      let slot = this.workers.find((w) => w.active === null);
+      const peek = this.pending[0];
+      const wantMod = peek?.moduleRef?.moduleId;
+      let slot = wantMod !== undefined
+        ? this.workers.find((w) => w.active === null && w.loadedModules.has(wantMod)) ??
+          this.workers.find((w) => w.active === null)
+        : this.workers.find((w) => w.active === null);
       if (slot === undefined) {
         if (this.workers.length >= this.maxWorkers) break;
         slot = this.spawnWorker();
       }
       const req = this.pending.shift();
       if (req === undefined) break;
+      if (req.moduleRef !== undefined) {
+        const alreadyLoaded = slot.loadedModules.has(req.moduleRef.moduleId);
+        req.payload = req.moduleRef.buildPayload(!alreadyLoaded);
+        if (!alreadyLoaded) {
+          if (slot.loadedModules.size >= workerModuleCacheCap) slot.loadedModules.clear();
+          slot.loadedModules.add(req.moduleRef.moduleId);
+        }
+        req.moduleRef = undefined;
+      }
       const cpuBefore = slot.proc.cpu();
       const job: ActiveJob = {
         req,
@@ -768,9 +822,20 @@ export class UnitWorkerPool implements Disposable {
         const line = slot.buffer.slice(0, nl).replace(/\r$/, "");
         slot.buffer = slot.buffer.slice(nl + 1);
         const cpuAfter = slot.proc.cpu();
-        const elapsedMs = performance.now() - job.startedAt;
+        const finishedAt = performance.now();
+        const elapsedMs = finishedAt - job.startedAt;
         slot.active = null;
         progressed = true;
+        // Recycle idle workers before they approach the process backstop timer
+        // or the per-worker memory ceiling across long-running files.
+        const tooOld = finishedAt - slot.spawnedAt > workerRecycleAgeMs;
+        const tooBig = cpuAfter !== null && cpuAfter.peakBytes > workerRecyclePeakBytes;
+        if (tooOld || tooBig) {
+          const idx = this.workers.indexOf(slot);
+          if (idx >= 0) this.workers.splice(idx, 1);
+          slot.proc.closeStdin();
+          this.retiring.push({ slot, killAt: finishedAt + 500 });
+        }
         job.req.onDone({ kind: "ok", line, elapsedMs, cpu: this.cpuDelta(job.cpuBefore, cpuAfter) });
         continue;
       }
@@ -807,25 +872,47 @@ export class UnitWorkerPool implements Disposable {
         progressed = true;
       }
     }
+    this.reapRetiring(now);
     this.dispatch();
     return progressed;
+  }
+
+  private reapRetiring(now: number): void {
+    for (let i = this.retiring.length - 1; i >= 0; i--) {
+      const entry = this.retiring[i];
+      if (entry === undefined) continue;
+      if (entry.slot.proc.ended()) {
+        this.retiring.splice(i, 1);
+        this.destroyWorker(entry.slot);
+      } else if (now > entry.killAt) {
+        entry.slot.proc.signal("SIGKILL");
+        this.retiring.splice(i, 1);
+        this.destroyWorker(entry.slot);
+      }
+    }
   }
 
   [Symbol.dispose](): void {
     if (this.disposed) return;
     this.disposed = true;
-    for (const slot of [...this.workers]) {
+    const allSlots = [...this.workers, ...this.retiring.map((r) => r.slot)];
+    this.retiring.length = 0;
+    for (const slot of allSlots) {
       slot.proc.closeStdin();
       slot.proc.signal("SIGTERM");
     }
     const deadline = performance.now() + 500;
-    while (this.workers.length > 0 && performance.now() < deadline) {
-      for (const slot of [...this.workers]) {
-        if (slot.proc.ended()) this.destroyWorker(slot);
+    const remaining = new Set(allSlots);
+    while (remaining.size > 0 && performance.now() < deadline) {
+      for (const slot of [...remaining]) {
+        if (slot.proc.ended()) {
+          remaining.delete(slot);
+          this.destroyWorker(slot);
+        }
       }
-      if (this.workers.length > 0) Atomics.wait(pauseArray, 0, 0, 5);
+      if (remaining.size > 0) Atomics.wait(pauseArray, 0, 0, 5);
     }
-    for (const slot of [...this.workers]) {
+    for (const slot of [...remaining]) {
       slot.proc.signal("SIGKILL");
       this.destroyWorker(slot);
     }
@@ -883,11 +970,14 @@ function tarjanScc(count: number, edges: readonly (readonly number[])[]): number
 type ModuleEntry = {
   location: string;
   isMain: boolean;
+  moduleId: string;
+  moduleIdBuf: Buffer;
   astBuf: Buffer;
   /** Temporary parsed AST retained only until `unbound-imports` completes, then cleared. */
   astForUnbound: JsonRecord | null;
   absentNames: Set<string>;
   inspected: InspectedModule | null;
+  applicationsFailed: boolean;
 };
 
 type FunctionEdge = {
@@ -1040,11 +1130,88 @@ export type UnitScheduleResult =
       log: string[];
     };
 
+function decodeFileFastPath(raw: string): { lines: ScheduledUnitLine[]; log: string[] } {
+  const obj = asObject(parseJson(raw, "file-fast-path"), "file-fast-path");
+  const rawLines = asArray(obj["lines"], "file-fast-path.lines");
+  const lines: ScheduledUnitLine[] = rawLines.map((item, i) => {
+    const o = asObject(item, `file-fast-path.lines[${i}]`);
+    const unit = asString(o["unit"], `file-fast-path.lines[${i}].unit`);
+    const members = asStringArray(o["members"], `file-fast-path.lines[${i}].members`);
+    const elabRaw = o["elaboration"];
+    const elaboration = elabRaw === null || elabRaw === undefined ? null : asString(elabRaw, `file-fast-path.lines[${i}].elaboration`);
+    const contracts = asArray(o["contracts"], `file-fast-path.lines[${i}].contracts`).map((c) => decodeContractRead(c, "file-fast-path contract"));
+    if (o["accepted"] === true) {
+      const depends = asStringArray(o["depends"], `file-fast-path.lines[${i}].depends`);
+      return { unit, members, accepted: true, depends, elaboration, contracts };
+    }
+    const refusal = asString(o["refusal"], `file-fast-path.lines[${i}].refusal`);
+    return { unit, members, refusal, elaboration, contracts };
+  });
+  const log = asStringArray(obj["log"], "file-fast-path.log");
+  return { lines, log };
+}
+
 /** Discover cross-file SCCs, execute them in parallel through the persistent
  * `--unit-worker 8` pool and content-addressed `"unit"` stage store, link-check
  * parallel `stated` edges (with single-step `Ordinary` refusal fallback), and
  * return verdict lines matching `verify-source.mts`. */
 export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult {
+  const scheduleStartedAt = performance.now();
+  const program = options.program ?? verifier;
+  const workerEnv: Record<string, string> = { ...(options.extraEnv ?? {}) };
+  if (process.env["TSCERT_PASS_REFUSALS"] === "raw") workerEnv["TSCERT_PASS_REFUSALS"] = "raw";
+  const unitImpl: UnitImplementation = bindUnitImplementation(program, workerEnv);
+  const store: Store | null = currentStore();
+  const storeForced = options.storeForce || store === null;
+
+  // Lightweight file-level fast-path: on an exact repeat of `(unitImpl, fragmentJson, options)`
+  // with no edits, replay the complete verdict list in one store lookup without parsing
+  // `fragment.json`, spawning `--unit-worker 8`, or projecting individual SCCs.
+  const fastPathEnabled = !options.counting && process.env["TSCERT_NO_FILE_FAST_PATH"] !== "1";
+  const fileIneligible = unitImpl.ineligible ?? codeFailure(processCode);
+  const fileManifest: Canonical = {
+    stage: "unit",
+    op: "file-fast-path",
+    ...unitImpl.manifest,
+    fragmentDigest: sha256(options.fragmentJson),
+    fileKey: options.fileKey,
+    select: options.select === null ? null : [...options.select],
+    fuel: options.fuel,
+    rounds: options.rounds,
+    force: [...options.force],
+    counting: options.counting,
+    familySelection: options.familySelection,
+  };
+  const fileManifestText = canonical(fileManifest);
+  const fileFastPathKey = fastPathEnabled && fileIneligible === null ? sha256(fileManifestText) : null;
+  if (store !== null && !storeForced && fileFastPathKey !== null && !retryingTimeouts()) {
+    const found = store.finished("unit", fileFastPathKey, fileManifestText);
+    if (found) {
+      const decoded = decodeFileFastPath(text(found.result.stdout).trim());
+      options.recorder?.finish({
+        attempt: randomUUID(),
+        stage: "unit",
+        key: fileFastPathKey,
+        ineligible: null,
+        manifest: fileManifest,
+        context: null,
+        forced: false,
+        limitMs: options.limitMs,
+        execution: "replayed",
+        exitStatus: found.result.exitStatus,
+        elapsedMs: performance.now() - scheduleStartedAt,
+        cpu: found.result.measurement.cpu,
+        replay: {
+          lookupMs: found.lookupMs,
+          validationMs: found.validationMs,
+          materializationMs: 0,
+          stored: found.result.measurement,
+        },
+      });
+      return { kind: "verdicts", lines: decoded.lines, log: decoded.log };
+    }
+  }
+
   const modulesByLocation = new Map<string, ModuleEntry>();
   let mainLocation = "";
   let mainEntry: ModuleEntry;
@@ -1055,13 +1222,18 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     mainLocation = asString(fragment["file"], "fragment.file");
     const rawModules = asArray(fragment["modules"], "fragment.modules");
     const mainDoc: JsonRecord = { ...fragment, modules: [] };
+    const mainAstBuf = jsonBuf(mainDoc);
+    const mainModuleId = sha256(mainAstBuf);
     mainEntry = {
       location: mainLocation,
       isMain: true,
-      astBuf: jsonBuf(mainDoc),
+      moduleId: mainModuleId,
+      moduleIdBuf: jsonBuf(mainModuleId),
+      astBuf: mainAstBuf,
       astForUnbound: null,
       absentNames: new Set(),
       inspected: null,
+      applicationsFailed: false,
     };
     modulesByLocation.set(mainLocation, mainEntry);
     if (rawModules.length > 0) {
@@ -1084,38 +1256,44 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         modules: [],
         omittedMentions: [],
       };
+      const modAstBuf = jsonBuf(doc);
+      const modId = sha256(modAstBuf);
       modulesByLocation.set(location, {
         location,
         isMain: false,
-        astBuf: jsonBuf(doc),
+        moduleId: modId,
+        moduleIdBuf: jsonBuf(modId),
+        astBuf: modAstBuf,
         astForUnbound: rawModules.length > 0 ? doc : null,
         absentNames,
         inspected: null,
+        applicationsFailed: false,
       });
     }
   }
 
-  const program = options.program ?? verifier;
-  const workerEnv: Record<string, string> = { ...(options.extraEnv ?? {}) };
-  if (process.env["TSCERT_PASS_REFUSALS"] === "raw") workerEnv["TSCERT_PASS_REFUSALS"] = "raw";
-  const unitImpl: UnitImplementation = bindUnitImplementation(program, workerEnv);
-  const store: Store | null = currentStore();
-  const storeForced = options.storeForce || store === null;
   const budgetBuf = jsonBuf({ rounds: options.rounds, select: true, rerun: true });
   const log: string[] = [];
 
   using pool = new UnitWorkerPool(program, workerEnv, options.concurrency);
 
-  // Helper: call `inspect-module` for one module (cached in `entry.inspected`).
+  // Helper: call `inspect-module` for one module (cached in `entry.inspected`),
+  // then check written `declarations.applications` once for the module so
+  // individual SCC units do not duplicate all module-wide applications.
   const inspectOne = (entry: ModuleEntry): { ok: true; inspected: InspectedModule } | { ok: false; kind: "refusal" | "error"; detail: string } => {
     if (entry.inspected !== null) return { ok: true, inspected: entry.inspected };
     const startedAt = performance.now();
-    const reply = pool.callSyncRaw(
-      buildJsonLine([
-        ["op", jsonBuf("inspect-module")],
-        ["ast", entry.astBuf],
-        ["location", jsonBuf(entry.location)],
-      ]),
+    const reply = pool.callSyncWithModule(
+      entry.moduleId,
+      (includeAst) => {
+        const parts: [string, Buffer][] = [
+          ["op", jsonBuf("inspect-module")],
+          ["moduleId", entry.moduleIdBuf],
+          ["location", jsonBuf(entry.location)],
+        ];
+        if (includeAst) parts.push(["ast", entry.astBuf]);
+        return buildJsonLine(parts);
+      },
       options.limitMs,
     );
     if (reply.kind === "timed-out" || reply.kind === "memory-limit" || reply.kind === "failed") {
@@ -1143,6 +1321,31 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     const err = decodeWorkerError(parsed);
     if (err !== null) return { ok: false, kind: "refusal", detail: `reject: ${err}` };
     entry.inspected = decodeInspectedModule(parsed);
+    if (entry.inspected.hasApplications) {
+      const appReply = pool.callSyncWithModule(
+        entry.moduleId,
+        (includeAst) => {
+          const parts: [string, Buffer][] = [
+            ["op", jsonBuf("check-applications")],
+            ["moduleId", entry.moduleIdBuf],
+            ["budget", budgetBuf],
+          ];
+          if (includeAst) parts.push(["ast", entry.astBuf]);
+          return buildJsonLine(parts);
+        },
+        options.limitMs,
+      );
+      if (appReply.kind === "timed-out")
+        return { ok: false, kind: "error", detail: `timeout: verifier --unit-worker check-applications did not finish within ${options.limitMs / 1000} s` };
+      if (appReply.kind !== "ok")
+        return { ok: false, kind: "error", detail: `tool failure: verifier --unit-worker check-applications failed: ${appReply.message}` };
+      const appParsed = parseJson(appReply.line, "check-applications reply");
+      const appErr = decodeWorkerError(appParsed);
+      if (appErr !== null) {
+        if (entry.isMain) return { ok: false, kind: "refusal", detail: `reject: ${appErr}` };
+        entry.applicationsFailed = true;
+      }
+    }
     return { ok: true, inspected: entry.inspected };
   };
 
@@ -1298,7 +1501,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
             : { kind: "tool-failure", detail: targetBuilt.detail, log };
         }
         const targetInspected = targetMod.inspected;
-        if (targetInspected === null || !targetInspected.stableFunctions.includes(imp.name)) continue;
+        if (targetInspected === null || targetMod.applicationsFailed || !targetInspected.stableFunctions.includes(imp.name)) continue;
         const targetNode = targetBuilt.built.byFnName.get(imp.name);
         if (targetNode === undefined || targetNode === node) continue;
         const withinSpan = targetNode.members.some(
@@ -1860,9 +2063,9 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     node.lastCrossCertified = crossCertified;
     const unboundBuf = unboundByModule.get(node.location) ?? emptyArrayBuf;
     const unitForce = node.isMain ? options.force.filter((f) => f !== "imports") : [...options.force];
-    const reqParts: [string, Buffer][] = [
+    const baseReqParts: [string, Buffer][] = [
       ["op", jsonBuf("project-unit")],
-      ["ast", modEntry.astBuf],
+      ["moduleId", modEntry.moduleIdBuf],
       ["location", jsonBuf(node.location)],
       ["members", jsonBuf(node.memberRefs)],
       ["callees", calleesBuf],
@@ -1873,10 +2076,15 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       ["force", jsonBuf(unitForce)],
       ["counting", jsonBuf(options.counting)],
       ["familySelection", jsonBuf(options.familySelection)],
+      ["needDeclMap", jsonBuf(node.isMain)],
     ];
-    if (includeInit) reqParts.push(["includeInit", jsonBuf(true)]);
+    if (includeInit) baseReqParts.push(["includeInit", jsonBuf(true)]);
     inFlightProjects++;
-    pool.submitRaw(buildJsonLine(reqParts), options.limitMs, (projReply) => {
+    pool.submitWithModule(
+      modEntry.moduleId,
+      (includeAst) => buildJsonLine(includeAst ? [...baseReqParts, ["ast", modEntry.astBuf]] : baseReqParts),
+      options.limitMs,
+      (projReply) => {
       inFlightProjects--;
       if (fatalError !== null) return;
       if (projReply.kind === "timed-out") {
@@ -2183,9 +2391,9 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       const { calleesBuf, bindingsBuf, includeInit } = buildUnitArgs(node, false);
       const unboundBuf = unboundByModule.get(node.location) ?? emptyArrayBuf;
       const unitForce = node.isMain ? options.force.filter((f) => f !== "imports") : [...options.force];
-      const reqParts: [string, Buffer][] = [
+      const baseReqParts: [string, Buffer][] = [
         ["op", jsonBuf("render-refusal")],
-        ["ast", modEntry.astBuf],
+        ["moduleId", modEntry.moduleIdBuf],
         ["location", jsonBuf(node.location)],
         ["members", jsonBuf(node.memberRefs)],
         ["callees", calleesBuf],
@@ -2198,8 +2406,12 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         ["familySelection", jsonBuf(options.familySelection)],
         ["verdict", out.verdict.rawBuf],
       ];
-      if (includeInit) reqParts.push(["includeInit", jsonBuf(true)]);
-      const reply = pool.callSyncRaw(buildJsonLine(reqParts), options.limitMs);
+      if (includeInit) baseReqParts.push(["includeInit", jsonBuf(true)]);
+      const reply = pool.callSyncWithModule(
+        modEntry.moduleId,
+        (includeAst) => buildJsonLine(includeAst ? [...baseReqParts, ["ast", modEntry.astBuf]] : baseReqParts),
+        options.limitMs,
+      );
       if (reply.kind === "ok") {
         const parsed = parseJson(reply.line, "render-refusal");
         const err = decodeWorkerError(parsed);
@@ -2284,16 +2496,19 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
   };
 
   const lines: ScheduledUnitLine[] = [];
+  let canPublishFastPath = store !== null && !storeForced && fileFastPathKey !== null && codeFailure(processCode) === null;
   for (const node of reachableNodes) {
     if (node.toolError !== null) {
       log.push(`unit ${node.wireUnitId}: tool failure: ${node.toolError}`);
       return { kind: "tool-failure", detail: `tool failure: verifier --unit-worker failed checking ${node.wireUnitId}: ${node.toolError}`, log };
     }
     if (node.memoryError !== null) {
+      canPublishFastPath = false;
       log.push(`unit ${node.wireUnitId}: tool failure: ${node.memoryError}`);
       continue;
     }
     if (node.execution === "timed-out" || node.execution === "timeout-replayed") {
+      canPublishFastPath = false;
       const limitSec = (node.timeoutLimitMs ?? options.limitMs) / 1000;
       const msg = `timeout: verifier --unit-worker did not finish within ${limitSec} s` +
         (node.execution === "timeout-replayed" ? " (an earlier attempt; TSCERT_RETRY_TIMEOUTS=1 runs it again)" : "");
@@ -2338,6 +2553,23 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       lines.push(line);
       if (node.isMain) log.push(JSON.stringify(line));
     }
+  }
+
+  if (canPublishFastPath && store !== null && fileFastPathKey !== null) {
+    const elapsedMs = performance.now() - scheduleStartedAt;
+    store.publishFinished("unit", fileFastPathKey, {
+      input: fileManifestText,
+      exitStatus: 0,
+      stdout: Buffer.from(JSON.stringify({ lines, log }) + "\n", "utf8"),
+      stderr: Buffer.alloc(0),
+      outputs: [],
+      measurement: {
+        attempt: randomUUID(),
+        elapsedMs,
+        limitMs: options.limitMs,
+        cpu: { userMs: 0, systemMs: 0, peakBytes: null, covers: "file-fast-path" },
+      },
+    });
   }
 
   return { kind: "verdicts", lines, log };
