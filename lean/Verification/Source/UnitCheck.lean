@@ -159,8 +159,8 @@ def encodeQualifiedEffect (q : QualifiedEffect) : Json :=
 def decodeQualifiedEffect (j : Json) : Except String QualifiedEffect := do
   fieldsExactly j ["exits", "resultExits"]
   let s ← EffectJson.StatedEffect.ofExits (← fromJson? (← jField j "exits"))
-  let (ret, rt, ra) ← EffectJson.classOfExits (← fromJson? (← jField j "resultExits"))
-  if rt || ra.isSome then throw "a returned function's exits bound no throw"
+  let (ret, rt, ra, rf) ← EffectJson.classOfExits (← fromJson? (← jField j "resultExits"))
+  if rt || ra.isSome || rf then throw "a returned function's exits bound no throw"
   return (s, ret)
 
 def decodeBindingKind (j : Json) : Except String BindingKind := do
@@ -506,7 +506,7 @@ theorem unitPlan_overStore {u : UnitInput} {imports : GroupImports} {est : Estab
 
 private def standInOfEffect (name : String) (eff : QualifiedEffect) : Option StandIn :=
   if eff.1.regions.isEmpty then
-    some (StandIn.ofFormat name eff.1.closed eff.1.onThrow eff.2 eff.1.retAlias)
+    some (StandIn.ofFormat name eff.1.closed eff.1.onThrow eff.2 eff.1.retAlias eff.1.fresh)
   else none
 
 /-- Partitioned callee inputs computed from `u.callees` and `fr`. -/
