@@ -921,29 +921,41 @@ private def isClassCtorBinding (b : Fragment.Binding) : Bool :=
   | .ctor .. => true
   | _ => false
 
+/-- Whether an unannotated `const` binding's initializer can depend on
+`Synthesis.lean`'s `following` lookahead (evolving `[]`, first-use array/object
+hints on `.arrayLit`/`.alloc`/`.invoke`, nested open-record paths on `.alloc`/
+`.ifBody`, or `generalCalls` on `.invoke`). -/
+private def isUnannotatedContextualConst (b : Fragment.Binding) : Bool :=
+  b.annot.isNone && match b.init with
+    | .arrayLit .. | .alloc .. | .ifBody .. | .invoke .. => true
+    | _ => false
+
 /-- Whether a single top-level initialization statement is directly representable
 across a `BindingInterface` boundary without cross-statement `.early` const,
 class metadata (`sourceClasses` / `generics` / `classSelves`), non-early `let`,
-destructuring, or structured control-flow coupling. -/
+destructuring, expression effects, or structured control-flow coupling. -/
 private def stmtDirectlySeparable (classes genericClasses : List String) : Fragment.Stmt → Bool
   | .constants _ bs =>
     !bs.any (·.early) &&
     !bs.any isClassCtorBinding &&
     !bs.any fun b => classes.contains b.name || genericClasses.contains b.name
   | .mutables _ bs => bs.all (·.early)
-  | .effect _ _ => true
   | _ => false
 
 /-- Partition a module's top-level initialization statements into standalone
 `UnitRef.initStmt k` units and a residual `UnitRef.initialization` unit.
 
 General rule:
-1. Only statements whose declared bindings are representable by `BindingInterface`
-   (non-early, non-class `const`, early module-cell `let`, or binding-free
-   expression statements) are eligible for separation.
-2. Any statement referencing a coupled statement's binding, or referencing a
-   non-cell binding declared at index `j ≥ k` (forward/self reference), is
-   coupled to preserve exact scope and initialization-order semantics.
+1. Only pure binding declarations whose post-state is represented by
+   `BindingInterface` (non-early, non-class `const` and early module-cell
+   `let`) are eligible for separation.
+2. Coupling is symmetric across mentions of non-cell bindings: any statement
+   reading a coupled binding, any non-cell binding mentioned by a coupled
+   statement (such as an `.effect` assertion/mutation or `.ite` guard), any
+   forward/self read of a non-cell binding (`j > k`), and any unannotated
+   contextual `const` read by a later initialization statement (`k > j`) are
+   coupled into `.initialization` to preserve exact scope, narrowing, and
+   `following` lookahead semantics.
 3. Any SCC that would contain two distinct init units collapses those init
    statements into `.initialization` at fixed point, guaranteeing every SCC has
    at most one init `UnitRef`. -/
@@ -956,6 +968,7 @@ def partitionInit (all : List (Fragment.Fn × List Fragment.TypeParam))
   let mut ownerIdx : Std.HashMap String Nat := {}
   let mut duplicateNames : Std.HashSet String := {}
   let mut cellBindings : Std.HashSet String := {}
+  let mut contextualConstBindings : Std.HashSet String := {}
   let mut ownTargets : Array (List String) := Array.replicate m []
   for h : k in [:m] do
     let s := stmts[k]
@@ -965,10 +978,17 @@ def partitionInit (all : List (Fragment.Fn × List Fragment.TypeParam))
     for nm in targets do
       if ownerIdx.contains nm then duplicateNames := duplicateNames.insert nm
       else ownerIdx := ownerIdx.insert nm k
-    if let .mutables _ bs := s then
+    match s with
+    | .mutables _ bs =>
       for b in bs do
         if b.early then cellBindings := cellBindings.insert b.name
-  let mut sep : Array Bool := stmts.map (stmtDirectlySeparable classes genericClasses)
+    | .constants _ bs =>
+      for b in bs do
+        if isUnannotatedContextualConst b then
+          contextualConstBindings := contextualConstBindings.insert b.name
+    | _ => pure ()
+  let directSep : Array Bool := stmts.map (stmtDirectlySeparable classes genericClasses)
+  let mut sep : Array Bool := directSep
   -- Any statement declaring a duplicate name stays coupled.
   for h : k in [:m] do
     if (ownTargets.getD k []).any duplicateNames.contains then
@@ -977,21 +997,27 @@ def partitionInit (all : List (Fragment.Fn × List Fragment.TypeParam))
     (fn.body.flatMap SourceElaboration.stmtNames).eraseDups
   -- Outer fixed point: coupling propagation + SCC collision collapse.
   for _ in [:m + 1] do
-    -- Step 1: Propagate coupling across binding reads and forward non-cell reads.
+    -- Step 1: Propagate coupling across binding reads, intrinsically coupled
+    -- statement mentions of non-cell bindings, forward non-cell reads, and
+    -- later reads of unannotated contextual constants.
     let mut propChanged := true
     for _ in [:m + 1] do
       if !propChanged then break
       propChanged := false
       for k in [:m] do
-        let kSep := sep.getD k false
         for nm in mentionsAt.getD k [] do
           if let some j := ownerIdx.get? nm then
             if j ≠ k then
+              let kSep := sep.getD k false
               let jSep := sep.getD j false
               if kSep && !jSep then
                 sep := sep.set! k false
                 propChanged := true
-              else if j > k && !cellBindings.contains nm then
+              else if !(directSep.getD k false) && jSep && !cellBindings.contains nm then
+                sep := sep.set! j false
+                propChanged := true
+              else if (j > k && !cellBindings.contains nm) ||
+                      (k > j && contextualConstBindings.contains nm) then
                 if kSep then
                   sep := sep.set! k false
                   propChanged := true
