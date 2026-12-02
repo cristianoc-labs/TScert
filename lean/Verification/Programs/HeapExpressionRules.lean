@@ -3782,34 +3782,6 @@ theorem read_instantiate {G : NormalGraph ι} {Γ t ρ n W} {d : Nat}
       have hv := (meaning_value (he.2 (i-d) Γ[i-d] (List.getElem?_eq_some_iff.mpr ⟨hi,rfl⟩))).1
       exact read_value hv
 
-theorem operand_instantiate {G : NormalGraph ι} {Γ t ρ n W} {d : Nat}
-    (ho : Purity.operandTerm t = true) (hc : checkScope (Γ.length + d) t = true)
-    (he : EnvOk G Γ ρ n W) : Purity.operandTerm (instantiate d ρ t) = true := by
-  cases t
-  case var i =>
-    simp only [instantiate]
-    split
-    · rfl
-    · have hi : i - d < Γ.length := by simp [checkScope] at hc; omega
-      have hv := (meaning_value (he.2 (i-d) Γ[i-d] (List.getElem?_eq_some_iff.mpr ⟨hi,rfl⟩))).1
-      cases h : ρ (i-d) <;> simp_all [Purity.operandTerm, isVal]
-  case objAt fs code oid => cases code <;> simp [instantiate, Purity.operandTerm, isVal]
-  all_goals simp_all [Purity.operandTerm, isVal, instantiate]
-
-theorem init_instantiate {G : NormalGraph ι} {Γ t ρ n W} {d : Nat}
-    (hp : Purity.initTerm t = true) (hc : checkScope (Γ.length + d) t = true)
-    (he : EnvOk G Γ ρ n W) : Purity.initTerm (instantiate d ρ t) = true := by
-  by_cases hs : ∃ b, t = .spread b
-  · obtain ⟨b, rfl⟩ := hs
-    simp only [instantiate, Purity.initTerm, checkScope] at hp hc ⊢
-    exact read_instantiate hp hc he
-  · have ho : Purity.operandTerm t = true := by cases t <;> simp_all [Purity.initTerm]
-    have h' := operand_instantiate ho hc he
-    revert h'
-    generalize instantiate d ρ t = u
-    intro hu
-    cases u <;> simp_all [Purity.initTerm, Purity.operandTerm, isVal]
-
 /-- Substituting the environment's values for the free slots keeps an
 inspection: a slot becomes the value it holds. -/
 theorem inspect_instantiate {G : NormalGraph ι} {Γ t ρ n W} {d : Nat}
@@ -3819,17 +3791,15 @@ theorem inspect_instantiate {G : NormalGraph ι} {Γ t ρ n W} {d : Nat}
   case var i =>
     simp only [instantiate]
     split
-    · rfl
+    · simp [Purity.inspectTerm]
     · have hi : i - d < Γ.length := by simp [checkScope] at hc; omega
       exact Purity.inspect_value
         (meaning_value (he.2 (i-d) Γ[i-d] (List.getElem?_eq_some_iff.mpr ⟨hi,rfl⟩))).1
   all_goals
-    simp only [Purity.inspectTerm, instantiate, instantiateArgs_eq_map, List.all_eq_true,
+    simp only [Purity.inspect_makeAt_iff, Purity.inspect_arrLit_iff, Purity.inspectTerm,
+      Purity.inspectTermList_eq_all, instantiate, instantiateArgs_eq_map, List.all_eq_true,
       List.mem_map, Bool.and_eq_true, checkScope, checkScopes_iff] at hp hc ⊢
   all_goals first
-    | (rintro _ ⟨x, hx, rfl⟩; exact operand_instantiate (hp x hx) (hc.2 x hx) he)
-    | (rintro _ ⟨x, hx, rfl⟩; exact operand_instantiate (hp x hx) (hc x hx) he)
-    | (rintro _ ⟨x, hx, rfl⟩; exact init_instantiate (hp x hx) (hc x hx) he)
     | (simp [isVal] at hp ⊢; done)
     | (simp_all [Nat.add_assoc]; done)
 
@@ -4748,7 +4718,7 @@ theorem base_shape {G : NormalGraph ι} {images : InstanceImageCheck G} {j : Seq
       · rename_i hq
         obtain ⟨code, ht⟩ := allocationSlots_eq hs
         refine .inl (inspect_instantiate (d := 0) ?_ (by simpa using hq.2.1) he)
-        rw [ht]; simp [Purity.inspectTerm, Purity.operandTerm]
+        rw [ht]; simp [Purity.inspectTermList_eq_all, Purity.inspectTerm]
       · cases hc
     · split at hc
       · rename_i d a b hm
@@ -4765,12 +4735,12 @@ theorem base_shape {G : NormalGraph ι} {images : InstanceImageCheck G} {j : Seq
             obtain ⟨-, -, hin⟩ := hq
             refine .inl ?_
             rw [spineSlots_eq hs]
-            simp only [instantiate, instantiateArgs_eq_map, Purity.inspectTerm, List.map_map, List.all_eq_true,
-              List.mem_map]
+            simp only [instantiate, instantiateArgs_eq_map, Purity.inspect_arrLit_iff, List.map_map,
+              List.all_eq_true, List.mem_map]
             rintro _ ⟨i, hi, rfl⟩
             have hv := (meaning_value (he.2 i _ (List.getElem?_eq_getElem (hin i hi)))).1
             simp only [Function.comp, instantiate, Nat.not_lt_zero, ite_false, Nat.sub_zero]
-            cases hr : ρ i <;> simp_all [Purity.initTerm, Purity.operandTerm, isVal]
+            exact Purity.inspect_value hv
           · cases hc
         · cases hc
 

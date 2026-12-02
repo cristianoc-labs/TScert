@@ -213,19 +213,9 @@ theorem read_step {h t h' t'} (hs : Step h t h' t') (hp : readTerm t = true)
   | elemStr => exact ⟨rfl, by unfold codeUnitAt; split <;> rfl⟩
   | _ => simp [readTerm, isVal] at hp
 
-/-- An operand already evaluated, or a slot holding one. -/
-def operandTerm : Tm → Bool
-  | .var _ => true
-  | t => isVal t
-
-/-- A spine initializer an inspection admits: an operand, or a spread of a
-read, whose spine's elements the literal reads in place of it. -/
-def initTerm : Tm → Bool
-  | .spread a => readTerm a
-  | t => operandTerm t
-
+mutual
 /-- Computations that read the heap and only append to it: the pure forms,
-field, key and element reads, allocations whose initializers are operands,
+field, key and element reads, allocations whose initializers are inspections,
 merges, which read their operands' own properties and allocate the copy, and
 a key's record, which converts a primitive key and allocates the record. A
 read gives the value its location holds; an allocation appends fresh
@@ -242,91 +232,51 @@ def inspectTerm : Tm → Bool
   | .readAt _ a => inspectTerm a
   | .indexAt a key => inspectTerm a && inspectTerm key
   | .elemAt a i => inspectTerm a && inspectTerm i
-  | .makeAt _ _ inits => inits.all operandTerm
-  | .arrLit inits => inits.all initTerm
+  | .spread a => inspectTerm a
+  | .makeAt _ _ inits => inspectTermList inits
+  | .arrLit inits => inspectTermList inits
   | .merge _ a b => inspectTerm a && inspectTerm b
   | .makeKey k a => inspectTerm k && inspectTerm a
   | t => isVal t
 
+def inspectTermList : List Tm → Bool
+  | [] => true
+  | x :: xs => inspectTerm x && inspectTermList xs
+end
+
+theorem inspectTermList_eq_all (inits : List Tm) :
+    inspectTermList inits = inits.all inspectTerm := by
+  induction inits with
+  | nil => simp [inspectTermList]
+  | cons x xs ih => simp [inspectTermList, ih]
+
+@[simp] theorem inspect_makeAt_iff (c : CallCode) (ns : List PropKey) (inits : List Tm) :
+    inspectTerm (.makeAt c ns inits) = inits.all inspectTerm := by
+  rw [inspectTerm, inspectTermList_eq_all]
+
+@[simp] theorem inspect_arrLit_iff (inits : List Tm) :
+    inspectTerm (.arrLit inits) = inits.all inspectTerm := by
+  rw [inspectTerm, inspectTermList_eq_all]
+
 theorem inspect_value {v : Tm} (hv : isVal v = true) : inspectTerm v = true := by
   cases v <;> simp_all [inspectTerm, isVal]
-
-private theorem subst_value {v : Tm} (hv : isVal v = true) (j : Nat) (a : Tm) :
-    isVal (subst j a v) = true := by
-  cases v <;> simp_all [isVal, subst]
-  case objAt fs code oid => cases code <;> simp [subst]
-
-private theorem operand_subst {t a : Tm} {j : Nat} (ht : operandTerm t = true)
-    (ha : isVal a = true) : operandTerm (subst j a t) = true := by
-  cases t
-  case var i =>
-    simp only [subst]
-    split
-    · cases a <;> simp_all [operandTerm, isVal]
-    · split <;> rfl
-  all_goals
-    have hv := subst_value (j := j) (a := a) (by simpa [operandTerm] using ht)
-    revert hv
-    generalize subst j a _ = u
-    intro hv
-    cases u <;> simp_all [operandTerm]
-
-private theorem read_subst {t a : Tm} {j : Nat} (ht : readTerm t = true)
-    (ha : isVal a = true) : readTerm (subst j a t) = true := by
-  induction t using Tm.induct generalizing j
-  case var i =>
-    simp only [subst]
-    split
-    · exact read_value ha
-    · split <;> rfl
-  all_goals simp only [readTerm, subst, Bool.and_eq_true] at ht ⊢
-  all_goals first
-    | (simp_all; done)
-    | exact read_value (subst_value (by simpa [readTerm] using ht) _ _)
-    | (simp [isVal] at ht ⊢; done)
-
-private theorem init_of_operand {u : Tm} (h : operandTerm u = true) : initTerm u = true := by
-  cases u <;> simp_all [initTerm, operandTerm, isVal]
-
-private theorem init_subst {t a : Tm} {j : Nat} (ht : initTerm t = true)
-    (ha : isVal a = true) : initTerm (subst j a t) = true := by
-  by_cases hs : ∃ b, t = .spread b
-  · obtain ⟨b, rfl⟩ := hs
-    simp only [subst, initTerm]
-    exact read_subst (by simpa [initTerm] using ht) ha
-  · have ho : operandTerm t = true := by
-      cases t <;> simp_all [initTerm]
-    exact init_of_operand (operand_subst ho ha)
 
 /-- Immutable binding substitutes a value without introducing an effect. -/
 theorem inspect_subst {t a : Tm} {j : Nat}
     (ht : inspectTerm t = true) (ha : isVal a = true) :
     inspectTerm (subst j a t) = true := by
-  have hop : ∀ (k : Nat) (x : Tm), operandTerm x = true → operandTerm (subst k a x) = true :=
-    fun _ _ hx => operand_subst hx ha
-  have hin : ∀ (k : Nat) (x : Tm), initTerm x = true → initTerm (subst k a x) = true :=
-    fun _ _ hx => init_subst hx ha
   induction t using Tm.induct generalizing j
   case var i =>
     simp only [subst]
     split
     · exact inspect_value ha
-    · split <;> rfl
+    · split <;> simp [inspectTerm]
   all_goals
-    simp only [inspectTerm, subst, substArgs_eq_map, List.all_eq_true, List.mem_map, Bool.and_eq_true] at ht ⊢
+    simp only [inspect_makeAt_iff, inspect_arrLit_iff, inspectTerm, inspectTermList_eq_all, subst,
+      substArgs_eq_map, List.all_eq_true, List.mem_map, Bool.and_eq_true] at ht ⊢
   all_goals first
-    | (rintro _ ⟨x, hx, rfl⟩; exact hop _ x (ht x hx))
-    | (rintro _ ⟨x, hx, rfl⟩; exact hin _ x (ht x hx))
     | (simp_all; done)
     | simp [isVal] at ht ⊢
-
-theorem operand_of_val {a : Tm} (hv : isVal a = true) : operandTerm a = true := by
-  cases a <;> simp_all [operandTerm, isVal]
-
-theorem operand_no_step {a : Tm} (ho : operandTerm a = true) {h h' a'} : ¬ Step h a h' a' := by
-  intro st
-  cases a <;> simp only [operandTerm, isVal, Bool.false_eq_true] at ho <;>
-    first | cases st | exact value_no_step (by simp [isVal]) st
 
 /-- The elements a spine's locations hold are values, when the heap holds
 only values. -/
@@ -351,7 +301,7 @@ theorem readElems_values {h : Heap} : ∀ {ls : List (Option Nat)} {vs : List Tm
 
 /-- A step of an inspection keeps the heap as a prefix and leaves an
 inspection, when the heap holds only values: a read gives a stored value, an
-allocation stores operands already evaluated. -/
+allocation appends fresh locations. -/
 theorem inspect_step {h t h' t'} (hs : Step h t h' t') (hp : inspectTerm t = true)
     (hv : ∀ (l : Nat) (v : Tm), h[l]? = some v → isVal v = true) :
     h.IsPrefix h' ∧ inspectTerm t' = true := by
@@ -363,72 +313,64 @@ theorem inspect_step {h t h' t'} (hs : Step h t h' t') (hp : inspectTerm t = tru
   case indexProto _ _ _ hl =>
     exact ⟨List.prefix_refl _, by simp_all [inspectTerm, inspect_value (hv _ _ hl)]⟩
   case elemRead _ hl => exact ⟨List.prefix_refl _, inspect_value (hv _ _ hl)⟩
-  case elemStr => exact ⟨List.prefix_refl _, by unfold codeUnitAt; split <;> rfl⟩
-  case testV => exact ⟨List.prefix_refl _, by split <;> rfl⟩
+  case elemStr => exact ⟨List.prefix_refl _, by unfold codeUnitAt; split <;> simp [inspectTerm, isVal]⟩
+  case testV => exact ⟨List.prefix_refl _, by split <;> simp [inspectTerm, isVal]⟩
   case arithV hb =>
     refine ⟨List.prefix_refl _, ?_⟩
-    rcases (binop_result hb).2.2 with rfl | rfl | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> rfl
-  case arithThrow => exact ⟨⟨[.nul], rfl⟩, rfl⟩
-  case lenStrThrow => exact ⟨⟨[.nul], rfl⟩, rfl⟩
-  case makeFields => exact ⟨⟨_, (List.append_assoc _ _ _).symm⟩, rfl⟩
-  case arrAlloc => exact ⟨⟨_, rfl⟩, rfl⟩
-  case arrAllocThrow => exact ⟨⟨[.nul], rfl⟩, rfl⟩
+    rcases (binop_result hb).2.2 with rfl | rfl | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> simp [inspectTerm, isVal]
+  case arithThrow => exact ⟨⟨[.nul], rfl⟩, by simp [inspectTerm, thrownError, isVal]⟩
+  case lenStrThrow => exact ⟨⟨[.nul], rfl⟩, by simp [inspectTerm, thrownError, isVal]⟩
+  case makeFields => exact ⟨⟨_, (List.append_assoc _ _ _).symm⟩, by simp [inspectTerm, isVal]⟩
+  case arrAlloc => exact ⟨⟨_, rfl⟩, by simp [inspectTerm, isVal]⟩
+  case arrAllocThrow => exact ⟨⟨[.nul], rfl⟩, by simp [inspectTerm, thrownError, isVal]⟩
   case mergeV _ _ hparts =>
     refine ⟨List.prefix_refl _, ?_⟩
-    simp only [inspectTerm, List.all_eq_true, List.mem_map]
+    simp only [inspect_makeAt_iff, List.all_eq_true, List.mem_map]
     rintro _ ⟨p, hm, rfl⟩
     have hval : isVal p.2 = true := by
       rcases mergeParts_vals hparts p hm with he | ⟨-, he⟩ | ⟨u, he⟩
       · rw [he]; rfl
       · exact he
       · rw [he]; rfl
-    revert hval
-    generalize p.2 = x
-    intro hval
-    cases x <;> simp_all [operandTerm, isVal]
+    exact inspect_value hval
   case makeKeyV hva _ =>
     refine ⟨List.prefix_refl _, ?_⟩
-    simp only [inspectTerm, List.all_eq_true, List.mem_singleton]
+    simp only [inspect_makeAt_iff, List.all_eq_true, List.mem_singleton]
     rintro _ rfl
-    exact operand_of_val hva
-  case makeArg =>
-    rename_i hg _ st _
-    exact (operand_no_step (List.all_eq_true.mp (by simpa [inspectTerm] using hp) _
-      (List.mem_of_getElem? hg)) st).elim
-  case arrArg inits i h₀ h₁ a a' hg _ st _ =>
-    have hall : ∀ x ∈ inits, initTerm x = true := by simpa [inspectTerm] using hp
-    have ha := hall a (List.mem_of_getElem? hg)
-    by_cases hs : ∃ b, a = .spread b
-    · obtain ⟨b, rfl⟩ := hs
-      cases st with
-      | spreadC st' =>
-        rename_i b'
-        obtain ⟨rfl, hb'⟩ := read_step st' (by simpa [initTerm] using ha) hv
-        refine ⟨List.prefix_refl _, ?_⟩
-        simp only [inspectTerm, List.all_eq_true]
-        intro x hx
-        rcases List.mem_or_eq_of_mem_set hx with hx | rfl
-        · exact hall x hx
-        · simpa [initTerm] using hb'
-    · have ho : operandTerm a = true := by cases a <;> simp_all [initTerm]
-      exact (operand_no_step ho st).elim
-  case arrSpread pre post ls vs h₀ heq hpre hr =>
+    exact inspect_value hva
+  case makeArg inits i _ _ a a' hg _ _ ih =>
+    have hall : ∀ x ∈ inits, inspectTerm x = true := by simpa [inspect_makeAt_iff] using hp
+    obtain ⟨hpre, ha'⟩ := ih (hall a (List.mem_of_getElem? hg)) hv
+    refine ⟨hpre, ?_⟩
+    simp only [inspect_makeAt_iff, List.all_eq_true]
+    intro x hx
+    rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+    · exact hall x hx
+    · exact ha'
+  case arrArg inits i _ _ a a' hg _ _ ih =>
+    have hall : ∀ x ∈ inits, inspectTerm x = true := by simpa [inspect_arrLit_iff] using hp
+    obtain ⟨hpre, ha'⟩ := ih (hall a (List.mem_of_getElem? hg)) hv
+    refine ⟨hpre, ?_⟩
+    simp only [inspect_arrLit_iff, List.all_eq_true]
+    intro x hx
+    rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+    · exact hall x hx
+    · exact ha'
+  case arrSpread pre post ls vs _ heq hpre hr =>
     subst heq
     refine ⟨List.prefix_refl _, ?_⟩
-    obtain ⟨-, -, hpost⟩ : (∀ x ∈ pre, initTerm x = true) ∧ initTerm (.spread (.arr ls)) = true ∧
-        ∀ x ∈ post, initTerm x = true := by simpa [inspectTerm] using hp
-    have hval : ∀ {x : Tm}, isVal x = true → initTerm x = true := fun {x} hx =>
-      init_of_operand (by cases x <;> simp_all [operandTerm, isVal])
-    simp only [inspectTerm, List.all_eq_true, List.mem_append]
+    obtain ⟨-, -, hpost⟩ : (∀ x ∈ pre, inspectTerm x = true) ∧ inspectTerm (.spread (.arr ls)) = true ∧
+        ∀ x ∈ post, inspectTerm x = true := by simpa [inspect_arrLit_iff] using hp
+    simp only [inspect_arrLit_iff, List.all_eq_true, List.mem_append]
     rintro x ((hx | hx) | hx)
-    · exact hval (hpre x hx)
-    · exact hval (readElems_values hr hv x hx)
+    · exact inspect_value (hpre x hx)
+    · exact inspect_value (readElems_values hr hv x hx)
     · exact hpost x hx
   all_goals first
     | (simp only [inspectTerm, Bool.and_eq_true] at hp ⊢; done)
     | (simp only [inspectTerm, isVal, Bool.false_eq_true] at hp; done)
-    | exact ⟨List.prefix_refl _, rfl⟩
-    | (refine ⟨List.prefix_refl _, ?_⟩; simp_all [inspectTerm]; done)
+    | exact ⟨List.prefix_refl _, by simp [inspectTerm, isVal]⟩
+    | (refine ⟨List.prefix_refl _, ?_⟩; simp_all [inspectTerm, isVal]; done)
     | (rename_i ih; simp only [inspectTerm, Bool.and_eq_true] at hp ⊢
        obtain ⟨hpre, hq⟩ := ih (by simp_all) hv
        exact ⟨hpre, by simp_all⟩)
