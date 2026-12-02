@@ -5443,4 +5443,6 @@ export const cases: Case[] = [
   negative("invalid-class-generic-method-nullable", "a class with a generic method and a mutable nullable field aliased through `pick(b)` and cleared to `null` cannot keep `b.current` narrowed to `number` (under Node `broken()` returns `null`)",
     /source expression obligation at \[\d+,\d+\): evidence search failed: no derivation of its return-contract claim/),
   positive("refined-empty-context-footprint", "an unreachable branch inside a pure filter callback where `PromiseCalls.intRefine` refines a slot to empty discharges `footprintCheck` via `emptyContextAt`"),
+  { ...negative("invalid-unverified-later-init-value-import", "an imported function reading an earlier verified `const` is not certified when a later top-level `const` in its module is refused (at module load `poison(wide)` overwrites `tuple[0]` to `undefined` and `crash([1])` throws `TypeError` under Node)", /source expression obligation at \[\d+,\d+\): evidence search failed: no derivation of its node-typing claim/), project: "pipeline/imports-project" },
+  positive("module-init-coupled-narrowing", "top-level `const` bindings coupled with assertion narrowing, evolving empty arrays, or unannotated contextual tuple initializers stay grouped in module initialization alongside unrelated separable `const` bindings"),
 ];

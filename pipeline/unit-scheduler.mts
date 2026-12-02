@@ -1373,12 +1373,20 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     byRefKey: Map<string, SccNode>;
     byUnitId: Map<string, SccNode>;
     initNode: SccNode | null;
+    initNodes: SccNode[];
   }>();
   const allNodes = new Map<string, SccNode>();
 
   const buildModuleSccs = (entry: ModuleEntry): {
     ok: true;
-    built: { nodes: SccNode[]; byFnName: Map<string, SccNode>; byRefKey: Map<string, SccNode>; byUnitId: Map<string, SccNode>; initNode: SccNode | null };
+    built: {
+      nodes: SccNode[];
+      byFnName: Map<string, SccNode>;
+      byRefKey: Map<string, SccNode>;
+      byUnitId: Map<string, SccNode>;
+      initNode: SccNode | null;
+      initNodes: SccNode[];
+    };
   } | { ok: false; kind: "refusal" | "error"; detail: string } => {
     const existing = sccsByModule.get(entry.location);
     if (existing !== undefined) return { ok: true, built: existing };
@@ -1391,6 +1399,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     const byRefKey = new Map<string, SccNode>();
     const byUnitId = new Map<string, SccNode>();
     let initNode: SccNode | null = null;
+    const initNodes: SccNode[] = [];
     for (const groupRefs of ins.groups) {
       const members = groupRefs.map((ref) => {
         const u = unitByRefKey.get(canonical(ref));
@@ -1430,6 +1439,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         renderedRefusal: null,
       };
       nodes.push(node);
+      if (node.hasInit) initNodes.push(node);
       allNodes.set(node.key, node);
       for (const m of members) {
         byRefKey.set(m.refKey, node);
@@ -1438,7 +1448,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         else if (!isInitUnitId(m.unitId)) byFnName.set(m.name, node);
       }
     }
-    const built = { nodes, byFnName, byRefKey, byUnitId, initNode };
+    const built = { nodes, byFnName, byRefKey, byUnitId, initNode, initNodes };
     sccsByModule.set(entry.location, built);
     return { ok: true, built };
   };
@@ -1576,6 +1586,16 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         enqueueExplore(target);
       }
     }
+
+    // Soundness invariant (`PassUnit.initPartition_sequence_safe`): every
+    // top-level initialization statement runs sequentially at module load, so
+    // an unverified init unit can mutate bindings or cells established by an
+    // earlier init unit. Whenever any init unit is explored, an imported
+    // module's function is explored for certification, or a function depends on
+    // module init (`initReads.size > 0`), explore all init units of that module.
+    if (node.hasInit || !node.isMain || initReads.size > 0) {
+      for (const initN of modBuilt.initNodes) enqueueExplore(initN);
+    }
   }
 
   const reachableNodes = [...reachableSet].sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0));
@@ -1712,6 +1732,12 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     if (visiting.has(node)) return true;
     if (node.output === null || !node.output.verdict.accepted) return false;
     visiting.add(node);
+    const modBuilt = sccsByModule.get(node.location);
+    if (modBuilt !== undefined && (!node.isMain || node.hasInit || node.initEdges.length > 0)) {
+      for (const initN of modBuilt.initNodes) {
+        if (!isClosedAccepted(initN, visiting)) return false;
+      }
+    }
     for (const e of node.functionEdges) {
       if (e.cut) continue;
       if (e.sameFile) {
@@ -1744,6 +1770,12 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     if (node.execution === null) return true;
     if (node.output === null || !node.output.verdict.accepted) return false;
     visiting.add(node);
+    const modBuilt = sccsByModule.get(node.location);
+    if (modBuilt !== undefined && (!node.isMain || node.hasInit || node.initEdges.length > 0)) {
+      for (const initN of modBuilt.initNodes) {
+        if (!isClosedAcceptedOrPending(initN, visiting)) return false;
+      }
+    }
     for (const e of node.functionEdges) {
       if (e.cut) continue;
       if (e.sameFile) {
@@ -2523,6 +2555,11 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     }
     for (const ie of node.initEdges) {
       if (ie.target !== node) out.add(ie.target.wireUnitId);
+    }
+    if (modBuilt !== undefined && (!node.isMain || (!node.hasInit && node.initEdges.length > 0))) {
+      for (const initN of modBuilt.initNodes) {
+        if (initN !== node) out.add(initN.wireUnitId);
+      }
     }
     return [...out];
   };
