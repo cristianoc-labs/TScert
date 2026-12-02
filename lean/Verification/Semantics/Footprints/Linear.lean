@@ -1078,23 +1078,25 @@ private theorem elimCombine_holds [DecidableEq V] [LT V] [DecidableRel (α := V)
 
 /-- Soundness invariant for the variable-to-facts bucket map during elimination. -/
 private def ElimMapHolds [DecidableEq V] [Hashable V] (v : V → Int)
-    (m : Std.HashMap V (List (Form V × Int))) : Prop :=
-  ∀ x F b, (F, b) ∈ m.getD x [] → (Fact.le F b).Holds v
+    (m : Std.HashMap V (Array (Form V × Int))) : Prop :=
+  ∀ x F b, (F, b) ∈ (m.getD x #[]).toList → (Fact.le F b).Holds v
 
-/-- Index a normalized `≤` fact under each of its variables present in `xset`. -/
+/-- Index a normalized `≤` fact under each of its variables present in `xset`,
+preserving fact order in O(1) amortized time per variable. -/
 def elimInsert [DecidableEq V] [Hashable V] (xset : Std.HashSet V)
-    (m : Std.HashMap V (List (Form V × Int))) (F : Form V) (b : Int) :
-    Std.HashMap V (List (Form V × Int)) :=
-  F.foldl (fun acc (y, _) => if xset.contains y then acc.insert y ((F, b) :: acc.getD y []) else acc) m
+    (m : Std.HashMap V (Array (Form V × Int))) (F : Form V) (b : Int) :
+    Std.HashMap V (Array (Form V × Int)) :=
+  F.foldl (fun acc (y, _) =>
+    if xset.contains y then acc.insert y ((acc.getD y #[]).push (F, b)) else acc) m
 
 private theorem elimMapHolds_insert [DecidableEq V] [Hashable V] {v : V → Int}
-    {xset : Std.HashSet V} {m : Std.HashMap V (List (Form V × Int))} {F : Form V} {b : Int}
+    {xset : Std.HashSet V} {m : Std.HashMap V (Array (Form V × Int))} {F : Form V} {b : Int}
     (hm : ElimMapHolds v m) (hF : (Fact.le F b).Holds v) :
     ElimMapHolds v (elimInsert xset m F b) := by
   unfold elimInsert
-  suffices ∀ (ys : List (V × Int)) (acc : Std.HashMap V (List (Form V × Int))),
+  suffices ∀ (ys : List (V × Int)) (acc : Std.HashMap V (Array (Form V × Int))),
       ElimMapHolds v acc → ElimMapHolds v (ys.foldl (fun acc (y, _) =>
-        if xset.contains y then acc.insert y ((F, b) :: acc.getD y []) else acc) acc) from this F m hm
+        if xset.contains y then acc.insert y ((acc.getD y #[]).push (F, b)) else acc) acc) from this F m hm
   intro ys
   induction ys with
   | nil => intro acc hacc; exact hacc
@@ -1106,38 +1108,42 @@ private theorem elimMapHolds_insert [DecidableEq V] [Hashable V] {v : V → Int}
     · intro x G c hx
       rw [Std.HashMap.getD_eq_getD_getElem?, Std.HashMap.getElem?_insert] at hx
       split at hx
-      · simp only [Option.getD_some, List.mem_cons] at hx
-        rcases hx with ⟨rfl, rfl⟩ | hx
-        · exact hF
+      · simp only [Option.getD_some, Array.toList_push, List.mem_append, List.mem_singleton] at hx
+        rcases hx with hx | ⟨rfl, rfl⟩
         · exact hacc _ _ _ hx
+        · exact hF
       · rw [← Std.HashMap.getD_eq_getD_getElem?] at hx
         exact hacc _ _ _ hx
     · exact hacc
 
-/-- Combine each opposite-signed pair on `x` within `bucket`, up to `limit`. -/
+/-- Combine each opposite-signed pair on `x` within `bucket`, in original fact
+order up to `limit`. -/
 def elimBucket [DecidableEq V] [LT V] [DecidableRel (α := V) (· < ·)]
-    (bucket : List (Form V × Int)) (x : V) (limit : Nat := 64) : List (Form V × Int) :=
-  let pos := bucket.filter fun (F, _) => 0 < F.coeff x
-  let neg := bucket.filter fun (F, _) => F.coeff x < 0
+    (bucket : Array (Form V × Int)) (x : V) (limit : Nat := 64) : List (Form V × Int) :=
+  let entries := bucket.toList
+  let pos := entries.filter fun (F, _) => 0 < F.coeff x
+  let neg := entries.filter fun (F, _) => F.coeff x < 0
   ((pos.flatMap fun (F, b) => neg.map fun (F', b') => elimCombine x F b F' b')).take limit
 
 private theorem elimBucket_holds [DecidableEq V] [LT V] [DecidableRel (α := V) (· < ·)] {v : V → Int}
-    {bucket : List (Form V × Int)} {x : V} {limit : Nat}
-    (hb : ∀ F b, (F, b) ∈ bucket → (Fact.le F b).Holds v) :
+    {bucket : Array (Form V × Int)} {x : V} {limit : Nat}
+    (hb : ∀ F b, (F, b) ∈ bucket.toList → (Fact.le F b).Holds v) :
     ∀ p ∈ elimBucket bucket x limit, (Fact.le p.1 p.2).Holds v := by
   intro p hp
   unfold elimBucket at hp
   have hp' := List.mem_of_mem_take hp
   obtain ⟨⟨F, b⟩, hF, hp'⟩ := List.mem_flatMap.mp hp'
   obtain ⟨⟨F', b'⟩, hF', rfl⟩ := List.mem_map.mp hp'
-  exact elimCombine_holds (hb F b (List.mem_filter.mp hF).1) (hb F' b' (List.mem_filter.mp hF').1)
+  exact elimCombine_holds
+    (hb F b (List.mem_filter.mp hF).1)
+    (hb F' b' (List.mem_filter.mp hF').1)
 
 def eliminateAllAux [DecidableEq V] [Hashable V] [LT V] [DecidableRel (α := V) (· < ·)]
-    (xset : Std.HashSet V) (m : Std.HashMap V (List (Form V × Int))) (acc : List (Fact V)) :
+    (xset : Std.HashSet V) (m : Std.HashMap V (Array (Form V × Int))) (acc : List (Fact V)) :
     List V → List (Fact V)
-  | [] => acc
+  | [] => acc.reverse
   | x :: xs =>
-    let derived := elimBucket (m.getD x []) x
+    let derived := elimBucket (m.getD x #[]) x
     let m' := derived.foldl (fun acc (G, d) =>
       if G.isEmpty && decide (0 ≤ d) then acc else elimInsert xset acc G d) m
     let acc' := derived.foldl (fun acc (G, d) =>
@@ -1146,16 +1152,16 @@ def eliminateAllAux [DecidableEq V] [Hashable V] [LT V] [DecidableRel (α := V) 
 
 private theorem eliminateAllAux_sound [DecidableEq V] [Hashable V] [LT V] [DecidableRel (α := V) (· < ·)]
     {v : V → Int} {xset : Std.HashSet V} :
-    ∀ {xs : List V} {m : Std.HashMap V (List (Form V × Int))} {acc : List (Fact V)},
+    ∀ {xs : List V} {m : Std.HashMap V (Array (Form V × Int))} {acc : List (Fact V)},
       ElimMapHolds v m → (∀ F ∈ acc, F.Holds v) → ∀ F ∈ eliminateAllAux xset m acc xs, F.Holds v
-  | [], _, _, _, ha, F, hF => ha F hF
+  | [], _, _, _, ha, F, hF => ha F (List.mem_reverse.mp hF)
   | x :: xs, m, acc, hm, ha, F, hF => by
     unfold eliminateAllAux at hF
-    have hder : ∀ p ∈ elimBucket (m.getD x []) x, (Fact.le p.1 p.2).Holds v :=
+    have hder : ∀ p ∈ elimBucket (m.getD x #[]) x, (Fact.le p.1 p.2).Holds v :=
       elimBucket_holds (fun G d hG => hm x G d hG)
-    have hm' : ElimMapHolds v ((elimBucket (m.getD x []) x).foldl (fun acc (G, d) =>
+    have hm' : ElimMapHolds v ((elimBucket (m.getD x #[]) x).foldl (fun acc (G, d) =>
         if G.isEmpty && decide (0 ≤ d) then acc else elimInsert xset acc G d) m) := by
-      suffices ∀ (ps : List (Form V × Int)) (m0 : Std.HashMap V (List (Form V × Int))),
+      suffices ∀ (ps : List (Form V × Int)) (m0 : Std.HashMap V (Array (Form V × Int))),
           (∀ p ∈ ps, (Fact.le p.1 p.2).Holds v) → ElimMapHolds v m0 →
           ElimMapHolds v (ps.foldl (fun acc (G, d) =>
             if G.isEmpty && decide (0 ≤ d) then acc else elimInsert xset acc G d) m0) from
@@ -1170,7 +1176,7 @@ private theorem eliminateAllAux_sound [DecidableEq V] [Hashable V] [LT V] [Decid
         split
         · exact hm0
         · exact elimMapHolds_insert hm0 (hp p List.mem_cons_self)
-    have ha' : ∀ G ∈ (elimBucket (m.getD x []) x).foldl (fun acc (G, d) =>
+    have ha' : ∀ G ∈ (elimBucket (m.getD x #[]) x).foldl (fun acc (G, d) =>
         if G.isEmpty && decide (0 ≤ d) then acc else .le G d :: acc) acc, G.Holds v := by
       suffices ∀ (ps : List (Form V × Int)) (a0 : List (Fact V)),
           (∀ p ∈ ps, (Fact.le p.1 p.2).Holds v) → (∀ G ∈ a0, G.Holds v) →
@@ -1212,7 +1218,7 @@ theorem eliminateAll_sound [DecidableEq V] [Hashable V] [LT V] [DecidableRel (α
   · have hm : ElimMapHolds v (known.foldl (fun acc F => match F with
         | .le form b => elimInsert (xs.foldl (·.insert ·) {}) acc (normalize form) b
         | .ne _ _ => acc) {}) := by
-      suffices ∀ (fs : List (Fact V)) (m0 : Std.HashMap V (List (Form V × Int))),
+      suffices ∀ (fs : List (Fact V)) (m0 : Std.HashMap V (Array (Form V × Int))),
           (∀ G ∈ fs, G.Holds v) → ElimMapHolds v m0 →
           ElimMapHolds v (fs.foldl (fun acc F => match F with
             | .le form b => elimInsert (xs.foldl (·.insert ·) {}) acc (normalize form) b

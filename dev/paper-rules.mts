@@ -529,7 +529,11 @@ async function run(file: string, project: string | undefined, quiet: boolean = f
   const key = sourceKey(artifacts);
   const fragText = readFileSync(join(artifacts, "fragment.json"), "utf8");
   const ifacesFull = join(artifacts, interfaces);
-  const ifacesText = existsSync(ifacesFull) ? readFileSync(ifacesFull, "utf8") : "";
+  if (!existsSync(ifacesFull)) {
+    mkdirSync(dirname(ifacesFull), { recursive: true });
+    writeFileSync(ifacesFull, '{"modules":[]}\n');
+  }
+  const ifacesText = readFileSync(ifacesFull, "utf8");
   const verdictCacheKey = createHash("sha256")
     .update(prototypeDigest()).update("\0")
     .update(fragText).update("\0")
