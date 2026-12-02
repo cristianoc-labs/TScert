@@ -4,6 +4,10 @@ inputs:
   platform:
     description: Platform suffix of the tarball.
     required: true
+  version:
+    description: Package version (defaults to 1.0.0-preview.<short-sha>).
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -19,9 +23,10 @@ runs:
       shell: bash
       env:
         PLATFORM: ${{ inputs.platform }}
+        INPUT_VERSION: ${{ inputs.version }}
       run: |
         commit="$(git rev-parse --short=12 HEAD)"
-        version="0.1.0-preview.$commit"
+        version="${INPUT_VERSION:-1.0.0-preview.$commit}"
         make build-runner
         node dev/pack-cli.mts "$version"
         node tests/installed-cli.mts "_build/npm/tscert-$version-$PLATFORM.tgz"

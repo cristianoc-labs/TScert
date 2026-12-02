@@ -57,10 +57,6 @@ export const ONE_CLUSTER = 0x80
 export const DROPPED = 0x80
 export type SegmentKindCode = typeof TEXT | typeof SPACE | typeof ZERO_WIDTH_BREAK | typeof SOFT_HYPHEN |
   typeof PRESERVED_SPACE | typeof TAB | typeof ZERO_WIDTH_GLUE | typeof CONTROL | typeof HARD_BREAK
-// Each kind's name by its code, as prepareWithSegments() gives them.
-export const SEGMENT_KINDS: readonly SegmentBreakKind[] = [
-  'text', 'space', 'zero-width-break', 'soft-hyphen', 'preserved-space', 'tab', 'zero-width-glue', 'control', 'hard-break',
-]
 
 // `spaceSources` holds, in the WebKit profile where normal white space collapsed, the source
 // unit each normalized unit starts from, such as the TAB or LF a space came from. Null otherwise.
@@ -497,14 +493,7 @@ type TextAnalysisWithOffsets = TextAnalysis & {
   /** @stable */ readonly sourceOffsets: Int32Array
 }
 
-/** @invariant this.starts.length === this.flags.length && this.texts.length === this.flags.length
- *  @invariant this.spaceSources === null || this.spaceSources.length === this.normalized.length
- *  @invariant this.segmentSourceStarts.length === this.flags.length && this.segmentSourceEnds.length === this.flags.length */
-export type ParagraphAnalysis = TextAnalysis & {
-  /** @stable */ readonly sourceOffsets: Int32Array
-  /** @stable */ readonly segmentSourceStarts: Int32Array
-  /** @stable */ readonly segmentSourceEnds: Int32Array
-}
+export type ParagraphAnalysis = TextAnalysisWithOffsets
 
 /** @ensures result.texts.length === result.flags.length && result.starts.length === result.flags.length
  *  @ensures paragraph === null || result.sourceOffsets.length === result.normalized.length
@@ -684,8 +673,7 @@ export function analyzeText(
 }
 
 /** @ensures result.texts.length === result.flags.length && result.starts.length === result.flags.length
- *  @ensures result.sourceOffsets.length === result.normalized.length
- *  @ensures result.segmentSourceStarts.length === result.flags.length && result.segmentSourceEnds.length === result.flags.length */
+ *  @ensures result.sourceOffsets.length === result.normalized.length */
 export function analyzeParagraph(
   text: string,
   profile: AnalysisProfile,
@@ -694,36 +682,7 @@ export function analyzeParagraph(
   language: string | null,
   paragraph: ParagraphItems,
 ): Effects<{ "paragraph.sourceOffsets": "any"; views: "grow"; "@state": "any" }, ParagraphAnalysis> {
-  const base = analyzeCore(text, profile, whiteSpace, wordBreak, language, paragraph)
-  const starts = base.starts
-  const flags = base.flags
-  const texts = base.texts
-  const normalized = base.normalized
-  const spaceSources = base.spaceSources
-  const offsets = base.sourceOffsets
-  const count = flags.length
-  const segmentSourceStarts = new Int32Array(count)
-  const segmentSourceEnds = new Int32Array(count)
-  /** @invariant safeInteger(i) && safeInteger(count) && 0 <= i && i <= count && count === flags.length && starts.length === count && texts.length === count && offsets.length === normalized.length && segmentSourceStarts.length === count && segmentSourceEnds.length === count
-   *  @invariant spaceSources === null || spaceSources.length === normalized.length
-   *  @invariant forall k in starts: safeInteger(starts[k]) && 0 <= starts[k] && k <= starts[k] && starts[k] < normalized.length */
-  for (let i = 0; i < count; i++) {
-    const start = starts[i]!
-    const end = i + 1 < count ? starts[i + 1]! : normalized.length
-    segmentSourceStarts[i] = offsets[start]!
-    segmentSourceEnds[i] = offsets[end - 1]! + 1
-  }
-  return {
-    normalized,
-    spaceSources,
-    texts,
-    starts,
-    flags,
-    hasUnbroken: base.hasUnbroken,
-    sourceOffsets: offsets,
-    segmentSourceStarts,
-    segmentSourceEnds,
-  }
+  return analyzeCore(text, profile, whiteSpace, wordBreak, language, paragraph)
 }
 
 // A paragraph's text after each item's own segment break transformation, where the engine

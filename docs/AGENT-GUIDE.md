@@ -7,10 +7,12 @@ code so it verifies without weakening soundness.
 
 ### Project configuration
 
-TScert requires a `tsconfig.json` with `"strict": true`. To write effect or
-arithmetic type annotations (`Modifies`, `Fresh`, `SafeInt`, `Dense`,
+TScert requires a `tsconfig.json` with `"strict": true`. To write ordinary
+effect or arithmetic type annotations (`Modifies`, `Fresh`, `SafeInt`, `Dense`,
 `Resolvable`, `Awaitable`), include `@cristianoc/tscert/effects` in
-`compilerOptions.types`:
+`compilerOptions.types`. To also use paper-rules declarations (`Footprint`,
+`AtMost`, `Effects`, `Join`), include `@cristianoc/tscert/paper` (which
+references `@cristianoc/tscert/effects`):
 
 ```json
 {
@@ -32,6 +34,10 @@ npx tscert src/file.ts --project .
 
 # Verify several files in one session (one JSON verdict line per file)
 npx tscert --batch src/a.ts src/b.ts --project .
+
+# Paper-rules mode (AtMost, Effects, Join, @state, @callbackRequires)
+npx tscert --paper src/file.ts --project .
+npx tscert-paper --batch src/a.ts src/b.ts --project . --json
 
 # Show TypeScript's own diagnostics alongside a refusal
 npx tscert src/file.ts --project . --typescript-errors

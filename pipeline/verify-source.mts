@@ -1497,8 +1497,11 @@ if (isEntryPoint && process.argv[2] === "--serve") {
     });
   });
   process.on("disconnect", () => end(0));
-} else if (isEntryPoint) {
-  const all = process.argv.slice(2);
+}
+
+/** Run the ordinary `tscert` CLI over `rawArgs`. */
+export async function runCli(rawArgs: readonly string[]): Promise<void> {
+  const all = [...rawArgs];
   const budgetAt = all.indexOf("--subtype-rounds");
   const subtypeRounds = budgetAt < 0 ? undefined : Number(all.splice(budgetAt, 2)[1]);
   // `--omit f,g` reads those functions at their declared signatures.
@@ -1522,8 +1525,8 @@ if (isEntryPoint && process.argv[2] === "--serve") {
   if (all.length === 1 && (all[0] === "--help" || all[0] === "-h")) {
     process.stdout.write(`Usage: ${usage}\n\n` +
       "Use --batch for one JSON line per input file. Options apply to every file.\n\n" +
-      "Research preview. A verified result applies to the checked units under the contracts used for that run.\n" +
-      "Use --contracts to inspect those contracts. The supported TypeScript fragment, CLI, and output format may change.\n" +
+      "A verified result applies to the checked units under the contracts used for that run.\n" +
+      "Use --contracts to inspect those contracts.\n" +
       "See AGENT-GUIDE.md in this package for CLI workflows and refactoring patterns.\n");
   } else if (sources.length === 0 || (!batch && sources.length !== 1) ||
       (projectAt !== -1 && projectAt !== args.length - 2)) {
@@ -1586,4 +1589,8 @@ if (isEntryPoint && process.argv[2] === "--serve") {
       closeParser();
     }
   }
+}
+
+if (isEntryPoint && process.argv[2] !== "--serve") {
+  await runCli(process.argv.slice(2));
 }

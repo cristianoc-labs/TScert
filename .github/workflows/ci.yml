@@ -40,7 +40,9 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: verifier-linux-x64
-          path: lean/.lake/build/bin/verifier
+          path: |
+            lean/.lake/build/bin/verifier
+            lean/.lake/build/bin/paper-rules-prototype
           if-no-files-found: error
           retention-days: 7
 
@@ -76,8 +78,8 @@ jobs:
           name: verifier-linux-x64
           path: lean/.lake/build/bin
 
-      - name: Restore the verifier's executable bit
-        run: chmod +x lean/.lake/build/bin/verifier
+      - name: Restore the verifier executable bits
+        run: chmod +x lean/.lake/build/bin/verifier lean/.lake/build/bin/paper-rules-prototype
 
       - uses: ./.github/actions/package-cli
         with:
@@ -150,7 +152,9 @@ jobs:
           printf '{"private":true}\n' > package.json
           npm install --ignore-scripts --no-audit --no-fund --save-dev "$url"
           ./node_modules/.bin/tscert --help
-          printf 'Install this research preview with `npm install --save-dev %s`\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+          ./node_modules/.bin/tscert-paper --help
+          ./node_modules/.bin/tscert --paper --help
+          printf 'Install this preview with `npm install --save-dev %s`\n' "$url" >> "$GITHUB_STEP_SUMMARY"
 
   test:
     needs: lean-build

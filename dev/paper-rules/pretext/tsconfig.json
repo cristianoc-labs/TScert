@@ -22,5 +22,6 @@
     "noFallthroughCasesInSwitch": true,
     "noPropertyAccessFromIndexSignature": true
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts"],
+  "files": ["../../../tools/resolvable.d.ts", "../../../dev/paper.d.ts"]
 }

@@ -158,7 +158,7 @@ function prepareInternal(
 //   7. Record what changes at a line's edges: Blink's halts of CJK punctuation,
 //      U+3000 hangs, and how much narrower a soft hyphen's neighbors measure joined
 export function prepare(text: string, font: string, options?: PrepareOptions): PreparedText {
-  return prepareInternal(text, font, null, options) as PreparedText
+  return prepareInternal(text, font, null, options)
 }
 
 // Rich variant used by callers that need enough information to render the
