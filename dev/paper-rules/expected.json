@@ -317,5 +317,15 @@
       "useBadHof": "refused",
       "forwardBadHof": "refused"
     }
+  },
+  "nullish-alias.ts": {
+    "ordinary": "verified",
+    "units": {
+      "fillEnds": "accepted",
+      "useNullishViews": "accepted",
+      "useNullishNamed": "accepted",
+      "useNullishEmpty": "refused",
+      "useNullishTwoParams": "refused"
+    }
   }
 }
