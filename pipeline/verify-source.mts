@@ -1247,6 +1247,7 @@ const selectorText = (s: Selector): string =>
 /** A region of a frame (`Region`), by the call's entry positions. */
 function regionText(r: Region): string {
   if (r === "all") return "all";
+  if (r === "allFields") return "fields";
   if (r.field !== undefined) return `${positionText(r.field.x)}.${regionKey(r.field.key)}`;
   if (r.fields !== undefined) return `${positionText(r.fields.x)}.*`;
   if (r.cells !== undefined) return `${positionText(r.cells.x)}[*]`;

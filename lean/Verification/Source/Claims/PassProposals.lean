@@ -158,7 +158,7 @@ def regional (G : NormalGraph ι) (images : InstanceImageCheck G) (sums : List (
   -- (the parts no bound enters checked once, `closedParts_at`)
   let closed := leastAccepted fun Φ => parts.at G Φ cEv t thr
   let rebased := fun (se : GraphCode.ArgumentRegionGraph.StepEffect) =>
-    let ev := GraphCode.ArgumentRegionGraph.nodeRebase [] rs.facts rs.values rs.fields se
+    let ev := GraphCode.ArgumentRegionGraph.nodeRebase .empty [] rs.facts rs.values rs.fields se
     let n := ofFrame (Footprints.rebaseAll ev se.normal)
     if thr then joinOpt n (ofFrame (Footprints.rebaseAll ev se.raised)) else n
   let call := (GraphCode.ArgumentRegionGraph.callStep G images sums cEv t).bind rebased

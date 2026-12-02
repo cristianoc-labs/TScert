@@ -85,6 +85,7 @@ private theorem g_categories : ClassOk intrinsicClasses fieldK g := by
   | cells x =>
     simp [Region.mem, Region.cats, g, Selector.selects, contentsCategory, Selector.has]
   | cls s => exact hm
+  | allFields => simp [Region.mem, Region.cats, g, Selector.selects, contentsCategory, Selector.has]
   | all => simp [Region.mem, Region.cats, g, Selector.selects, contentsCategory, Selector.has]
   | path x p k =>
     cases p with
@@ -171,6 +172,8 @@ private theorem noLinks_ok (ρ₀ : Env) (a : Heap) : RebaseOk noLinks fieldK ρ
   agree := by intro _ _ h; simp [noLinks] at h
   fresh := by intro _ _ h; exact absurd h (by simp [noLinks])
   categories := g_categories
+  nonSpineField := by intro h; simp [noLinks] at h
+  preserveSpineCells := by intro h; simp [noLinks] at h
 
 theorem valueK_ok_current : ClassOk valueK fieldK g := by
   intro r c l hc hm _

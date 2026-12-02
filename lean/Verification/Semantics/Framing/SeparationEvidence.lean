@@ -229,7 +229,7 @@ theorem elementsOf_of_spineOf {u : Val} {l : Nat} (hs : spineOf u = some l) : el
 theorem arraySite_of_spineSite : ∀ {r : Region} {x : Nat × List String}, spineSite r = some x → arraySite r = some x
   | .path _ _ _, _, h => by simpa [spineSite, arraySite] using h
   | .field _ _, _, h => by simpa [spineSite, arraySite] using h
-  | .fields _, _, h | .cells _, _, h | .cls _, _, h | .all, _, h | .pathFields _ _, _, h
+  | .fields _, _, h | .cells _, _, h | .cls _, _, h | .allFields, _, h | .all, _, h | .pathFields _ _, _, h
   | .pathCells _ _, _, h | .spine _ _, _, h | .elemSpines _ _, _, h | .viewBuffer _ _, _, h => by simp [spineSite] at h
 
 /-- The view-buffer site a `.viewBuffer` region names. -/
@@ -632,10 +632,10 @@ def SepEvidence.fresh (E : SepEvidence) (r s : Region) : Bool :=
   | _, _ => false
 
 /-- **The one disjointness check**: by the regions' bounds under the
-evidence or their keys (`Region.keysApart`), by freshness, or by a
-separation fact, either way round. -/
+evidence, their keys (`Region.keysApart`), `allFields`/cells separation
+(`Region.allFieldsApart`), freshness, or a separation fact, either way round. -/
 def SepEvidence.query (E : SepEvidence) : SepQuery :=
-  ⟨fun r s => (((E.bound r).inter (E.bound s)).isEmpty || r.keysApart s) || E.fresh r s || E.fresh s r ||
+  ⟨fun r s => (((E.bound r).inter (E.bound s)).isEmpty || r.keysApart s || r.allFieldsApart s) || E.fresh r s || E.fresh s r ||
     E.facts.any fun f => E.byFact r s f || E.byFact s r f⟩
 
 theorem SepEvidence.byFact_sound {E : SepEvidence} {μ : Nat → Nat} {n : Nat} {W : WorldT n} {h : Heap}
@@ -791,13 +791,14 @@ theorem SepEvidence.query_sound {E : SepEvidence} {μ : Nat → Nat} {n : Nat} {
     {ρ : Env} (hE : E.Holds μ ρ h) (hok : HeapOk n W h) (hρ : RootsOk W ρ) : E.query.Sound ρ h := by
   intro r s l hl hd hr hs
   simp only [SepEvidence.query, Bool.or_eq_true] at hd
-  rcases hd with (((hd | hd) | hd) | hd) | hd
+  rcases hd with ((((hd | hd) | hd) | hd) | hd) | hd
   · obtain ⟨role, hrole, hb⟩ := E.bound_sound hE hok hρ r hl hr
     obtain ⟨role', hrole', hb'⟩ := E.bound_sound hE hok hρ s hl hs
     rw [hrole] at hrole'; cases hrole'
     rw [KindSet.inter_isEmpty hd hb] at hb'
     cases hb'
   · exact Region.apart_of_keys hok hρ hd hr hs
+  · exact Region.apart_of_allFields hd hr hs
   · exact SepEvidence.fresh_sound hE hd hr hs
   · exact SepEvidence.fresh_sound hE hd hs hr
   · obtain ⟨f, hf, hb⟩ := List.any_eq_true.mp hd
@@ -808,12 +809,16 @@ theorem SepEvidence.query_sound {E : SepEvidence} {μ : Nat → Nat} {n : Nat} {
 
 /-! ## The check answers every pair its parts answer -/
 
+private theorem allFieldsApart_symm (r s : Region) : r.allFieldsApart s = s.allFieldsApart r := by
+  unfold Region.allFieldsApart
+  cases r == .allFields <;> cases s == .allFields <;> cases r.isCells <;> cases s.isCells <;> rfl
+
 /-- The check is symmetric. -/
 theorem SepEvidence.query_symm (E : SepEvidence) (r s : Region) :
     E.query.disjoint r s = E.query.disjoint s r := by
-  simp only [SepEvidence.query, KindSet.inter_comm (E.bound r), Region.keysApart_symm r s]
-  cases ((E.bound s).inter (E.bound r)).isEmpty <;> cases s.keysApart r <;> cases E.fresh r s <;>
-    cases E.fresh s r <;> simp [Bool.or_comm]
+  simp only [SepEvidence.query, KindSet.inter_comm (E.bound r), Region.keysApart_symm r s, allFieldsApart_symm r s]
+  cases ((E.bound s).inter (E.bound r)).isEmpty <;> cases s.keysApart r <;> cases s.allFieldsApart r <;>
+    cases E.fresh r s <;> cases E.fresh s r <;> simp [Bool.or_comm]
 
 /-- A region's bound under the evidence is within its bound. -/
 theorem SepEvidence.bound_le (E : SepEvidence) :
@@ -829,18 +834,19 @@ theorem SepEvidence.bound_le (E : SepEvidence) :
 theorem SepEvidence.query_of_bound (E : SepEvidence) {r s : Region}
     (hd : boundQuery.disjoint r s = true) : E.query.disjoint r s = true := by
   simp only [boundQuery, Bool.or_eq_true] at hd
-  rcases hd with hd | hd
-  case inr => simp [SepEvidence.query, hd]
-  have : ((E.bound r).inter (E.bound s)).isEmpty = true := by
-    refine KindSet.isEmpty_iff.mpr fun k => ?_
-    have h0 := KindSet.isEmpty_iff.mp hd k
-    simp only [KindSet.contains_inter] at h0 ⊢
-    cases hr : (E.bound r).contains k
-    · simp
-    · cases hs : (E.bound s).contains k
+  rcases hd with (hd | hd) | hd
+  · have : ((E.bound r).inter (E.bound s)).isEmpty = true := by
+      refine KindSet.isEmpty_iff.mpr fun k => ?_
+      have h0 := KindSet.isEmpty_iff.mp hd k
+      simp only [KindSet.contains_inter] at h0 ⊢
+      cases hr : (E.bound r).contains k
       · simp
-      · simp [E.bound_le r k hr, E.bound_le s k hs] at h0
-  simp [SepEvidence.query, this]
+      · cases hs : (E.bound s).contains k
+        · simp
+        · simp [E.bound_le r k hr, E.bound_le s k hs] at h0
+    simp [SepEvidence.query, this]
+  · simp [SepEvidence.query, hd]
+  · simp [SepEvidence.query, hd]
 
 /-- A region whose class evidence is a class disjoint from `c` is separated
 from every region bounded by `c`'s kinds: `cls c`, a field or cell where
@@ -1553,7 +1559,7 @@ private theorem SepIndex.byFacts_eq (E : SepEvidence) (r s : Region) :
 def SepEvidence.queryFast (E : SepEvidence) : SepQuery :=
   let idx := Thunk.mk fun _ => SepIndex.ofEvidence E
   ⟨fun r s =>
-    (((E.bound r).inter (E.bound s)).isEmpty || r.keysApart s) ||
+    (((E.bound r).inter (E.bound s)).isEmpty || r.keysApart s || r.allFieldsApart s) ||
     let i := idx.get
     i.fresh E r s || i.fresh E s r ||
     i.byFacts r s || i.byFacts s r⟩
@@ -1574,7 +1580,7 @@ def SepEvidence.queryFast (E : SepEvidence) : SepQuery :=
       cases E.byFact r s f <;> cases E.byFact s r f <;> cases fs.any (E.byFact r s ·) <;>
         cases fs.any (E.byFact s r ·) <;> rfl
   rw [hany]
-  cases (((E.bound r).inter (E.bound s)).isEmpty || r.keysApart s) <;>
+  cases (((E.bound r).inter (E.bound s)).isEmpty || r.keysApart s || r.allFieldsApart s) <;>
     cases E.fresh r s <;> cases E.fresh s r <;> cases E.facts.any (E.byFact r s ·) <;>
     cases E.facts.any (E.byFact s r ·) <;> rfl
 

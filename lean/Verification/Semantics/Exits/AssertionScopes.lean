@@ -25,6 +25,7 @@ def Region.rename (σ : Nat → Nat) : Region → Region
   | .fields x => .fields (σ x)
   | .cells x => .cells (σ x)
   | .cls c => .cls c
+  | .allFields => .allFields
   | .all => .all
   | .path x p k => .path (σ x) p k
   | .pathFields x p => .pathFields (σ x) p
@@ -52,7 +53,7 @@ def Path.var (x : Nat) : Path := ⟨x, []⟩
 /-- The slots a region reads its roots at. -/
 def regionRoots : Region → List Nat
   | .field x _ | .fields x | .cells x | .path x _ _ | .pathFields x _ | .pathCells x _ | .spine x _ | .elemSpines x _ | .viewBuffer x _ => [x]
-  | .cls _ | .all => []
+  | .cls _ | .allFields | .all => []
 
 /-- An effect reading runtime slots below `n` alone. -/
 def effectScoped (n : Nat) (Φ : Footprint) : Bool := Φ.all fun e => (regionRoots e.1).all (· < n)

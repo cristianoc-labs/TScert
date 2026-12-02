@@ -495,16 +495,29 @@ def parallelCells (c : ReadContext) (s' : Nat) (p' : List String) : Footprint :=
       if c.arrayPath s' p' then .extend else .keep),
      (.pathCells s' p', .keep)]
 
-/-- The support of a quantified body clause's guard targets and variables. -/
+/-- Whether a quantified body clause constrains an element-length bound `b`
+exclusively via monotone lower bounds (preserved when element spines extend or
+grow, rule `Elem-Len-Extend`). -/
+def bodyElemLenGrown (B : BodyClause) : Bound → Bool
+  | .project .length [] => B.monotone (· != .project .length []) (· == .project .length [])
+  | .parallel s' p' sh .length [] =>
+    B.monotone (· != .parallel s' p' sh .length []) (· == .parallel s' p' sh .length [])
+  | _ => false
+
+/-- The support of a quantified body clause's guard targets and variables.
+Element-length reads that occur only as monotone lower bounds tolerate `.grow`
+(hence `.extend`) on their `.elemSpines` region. -/
 def bodyClauseSupport (c : ReadContext) (s : Nat) (p : List String) (B : BodyClause) : Footprint :=
   B.targets.flatMap (fun
     | .parallel s' p' sh [] => parallelCells c s' p' ++ sh.support c
     | _ => []) ++
   B.vars.flatMap fun
     | .free t => t.support c .keep
-    | .project .length [] => [(.elemSpines s p, .keep)]
+    | .project .length [] => [(.elemSpines s p, if bodyElemLenGrown B (.project .length []) then .grow else .keep)]
     | .parallel s' p' sh k [] => parallelCells c s' p' ++ sh.support c ++
-        if k == .length then [(.elemSpines s' p', .keep)] else []
+        if k == .length then
+          [(.elemSpines s' p', if bodyElemLenGrown B (.parallel s' p' sh .length []) then .grow else .keep)]
+        else []
     | _ => []
 
 /-- The supports of a quantified body's clauses. -/
@@ -566,16 +579,22 @@ def everySupport (c : ReadContext) (s : Nat) (p : List String) (start stop : Ind
   pathReads c s .grow [] p ++ everyCells c s p stop (body.any BodyClause.needsKeep) ++
     start.support c .keep ++ stop.support c .keep ++ bodySupport c s p body
 
+/-- Whether an indexed-element body constrains `.project .length []` exclusively
+via monotone lower bounds (preserved when element spines extend or grow). -/
+def atIndexElemLenGrown (body : LinearClause Bound) : Bool :=
+  body.monotone (· != .project .length []) (· == .project .length [])
+
 /-- The support of an indexed-element fact whose body variables meet
 `Bound.atIndexSupported`: the array's path at `grow`, its spine at `keep`, its
 element cells at `init` (when unguarded; `keep` when guarded, since a guard may
 read `null` or `undefined`), the index term and body free terms at `keep`, and
-the elements' spines at `keep` when the body reads the element's array length. -/
+the elements' spines at `grow` (when element length occurs only as a monotone
+lower bound) or `keep` otherwise. -/
 def atIndexSupport (c : ReadContext) (s : Nat) (p : List String) (idx : IndexShift) (guard : Option GuardTag)
     (body : LinearClause Bound) : Footprint :=
   pathReads c s .grow [] p ++ [(.spine s p, .keep), (.pathCells s p, if guard.isNone then .init else .keep)] ++
     idx.support c ++ atIndexBodySupport c body ++
-    (if bodyUsesElemLength body then [(.elemSpines s p, .keep)] else [])
+    (if bodyUsesElemLength body then [(.elemSpines s p, if atIndexElemLenGrown body then .grow else .keep)] else [])
 
 /-- The support of an element-spine separation `elemSpineApart a p b q`: the
 two path reads, the second array's spine, and its element cells. -/
@@ -674,6 +693,32 @@ private theorem elemKindValue_kept {x : Nat} {q : List String} {k : Term.Kind} {
     simp only [Change.Holds] at hk
     subst hk
     exact lengthOf_of_spine hsv hv' hmax
+
+/-- A present element's array length (at path `[]`) denotes at least as much
+where `elemSpines` is supported at `.grow` (including `.extend`). -/
+private theorem elemLength_grown {x : Nat} {q : List String} {ρ : Env} {h h' : Heap}
+    {w v : Val} {st l : Nat} {ls : List (Option Nat)} {i : Nat} {z : Int}
+    (hsp : Supported [(.elemSpines x q, .grow)] ρ h h')
+    (hw : readPath h (ρ x) q = some w) (he : elementsOf w = some st)
+    (hls : h[st]?.bind spineEntries = some ls) (hl : ls[i]? = some (some l)) (hv : h[l]? = some v)
+    (hz : termValue ε (fun _ => v) h (Term.now .length 0 []) = some z) :
+    ∃ z', termValue ε (fun _ => v) h' (Term.now .length 0 []) = some z' ∧ z ≤ z' := by
+  simp only [termValue, termAt, Bool.false_eq_true, ite_false, readPath, Option.bind_some, kindValue] at hz ⊢
+  obtain ⟨sv, lv, hsv, hlv, rfl, hmax⟩ := lengthOf_spine hz
+  have hmem : (Region.elemSpines x q).mem ρ h sv = true := by
+    have ho : some l ∈ entriesAt h (some st) := by
+      simp only [entriesAt, hls, Option.getD_some]
+      exact List.mem_of_getElem? hl
+    have hsc : some l ∈ spineCells h w := elementsOf_entries_sub he ho
+    simp only [Region.mem, hw, List.any_eq_true]
+    exact ⟨some l, hsc, by simp [hv, show (fieldsOf v).lookup arraySpineKey = some sv from hsv]⟩
+  obtain ⟨v', hv', hk⟩ := hsp (.elemSpines x q, .grow) (List.mem_singleton_self _) sv _ hmem hlv
+  rcases hk with rfl | ⟨ls₁, lv', h₁, rfl, -, -, hg⟩ | hsc | ⟨_, _, _, _, he', -⟩
+  · exact ⟨lv.length, lengthOf_of_spine hsv hv' hmax, Int.le_refl _⟩
+  · cases h₁
+    exact ⟨lv'.length, lengthOf_of_spine hsv hv' (hg.2 hmax), by exact_mod_cast hg.1⟩
+  · exact absurd hsc.2.1 (by simp [isArr])
+  · cases he'
 
 /-- An `.extend` change on an array spine preserves every existing entry as a prefix. -/
 private theorem extend_arr {b : Nat} {ls : List (Option Nat)} {v' : Val}
@@ -888,10 +933,22 @@ theorem FactSupport.check_sound (c : ReadContext) :
       intro w st _ he; cases w <;> simp_all [elementsOf, isObj]
     have hpc : Supported [(.pathCells s p, if body.any BodyClause.needsKeep then .keep else .init)] ρ h h' :=
       supported_sub hcells (by simp [everyCells])
-    refine IndexFact.every_frame hF (fun w hw => ?_) (fun w st ls hw he hls => ?_)
+    refine IndexFact.every_frame_mono (kept := fun F b => !bodyElemLenGrown F b) (grown := bodyElemLenGrown) hF
+      (fun F _ => BodyClause.monotone_of_each fun b hb => by
+        cases b with
+        | project k q =>
+          cases k <;> cases q <;> simp [bodyElemLenGrown] at hb ⊢
+          exact hb
+        | parallel s' p' sh k q =>
+          cases k <;> cases q <;> simp [bodyElemLenGrown] at hb ⊢
+          exact hb
+        | _ => simp [bodyElemLenGrown] at hb)
+      (fun w hw => ?_) (fun w st ls hw he hls => ?_)
       (fun m hm => IndexBound.support_sound hc hstart hm)
       (fun z hz => IndexBound.support_sound hc hstop hz)
-      (fun w st ls ls' hw he hls hpre F hFm i t htm v hv => ?_) (fun w st ls ls' hw he hls hpre F hFm i b hbm z hz => ?_)
+      (fun w st ls ls' hw he hls hpre F hFm i t htm v hv => ?_)
+      (fun w st ls ls' hw he hls hpre F hFm i b hbm hkept z hz => ?_)
+      (fun w st ls ls' hw he hls hpre F hFm i b hbm hgrown z hz => ?_)
     · obtain ⟨w0, st0, -, -, -, hw0, he0, -⟩ := hF
       have hww : w0 = w := by rw [hw0] at hw; exact Option.some.inj hw
       subst hww
@@ -1021,16 +1078,19 @@ theorem FactSupport.check_sound (c : ReadContext) :
             have hv' := pathCells_elem_kept hpc (keeps_keep v) hw he hls hl hv
             have hsp : k = .length → Supported [(.elemSpines s p, .keep)] ρ h h' := fun hk => by
               subst hk
+              have hng : bodyElemLenGrown F (.project .length []) = false := by
+                simpa using hkept
               exact supported_sub hbody fun e he' => by
                 simp only [bodySupport, List.mem_flatMap, bodyClauseSupport, List.mem_append]
-                exact ⟨F, hFm, .inr ⟨.project .length [], hbm, he'⟩⟩
+                exact ⟨F, hFm, .inr ⟨.project .length [], hbm, by simpa [hng] using he'⟩⟩
             exact Option.bind_eq_some_iff.mpr ⟨v, hv', elemKindValue_kept hsp hw he hls hl hv htv⟩
           · cases hz
       | parallel s' p' sh k ep =>
         cases ep with
         | cons _ _ => simp [Bound.supported] at hbsup
         | nil =>
-          have hpsAll : Supported (parallelCells c s' p' ++ sh.support c ++ if k == .length then [(.elemSpines s' p', .keep)] else []) ρ h h' :=
+          have hpsAll : Supported (parallelCells c s' p' ++ sh.support c ++
+              if k == .length then [(.elemSpines s' p', if bodyElemLenGrown F (.parallel s' p' sh .length []) then .grow else .keep)] else []) ρ h h' :=
             supported_sub hbody fun e he' => by
               simp only [bodySupport, List.mem_flatMap, bodyClauseSupport, List.mem_append]
               exact ⟨F, hFm, .inr ⟨.parallel s' p' sh k [], hbm, he'⟩⟩
@@ -1064,7 +1124,10 @@ theorem FactSupport.check_sound (c : ReadContext) :
                       supported_sub (supported_right hps) (by simp)
                     have hv' := pathCells_elem_kept hpc' (keeps_keep v) ha hea hls' hl hv
                     have hsp : k = .length → Supported [(.elemSpines s' p', .keep)] ρ h h' := fun hk => by
-                      subst hk; simpa using supported_right hpsAll
+                      subst hk
+                      have hng : bodyElemLenGrown F (.parallel s' p' sh .length []) = false := by
+                        simpa using hkept
+                      simpa [hng] using supported_right hpsAll
                     exact Option.bind_eq_some_iff.mpr ⟨v, hv', elemKindValue_kept hsp ha hea hls' hl hv htv⟩
                   · cases hz
       | free t =>
@@ -1073,6 +1136,65 @@ theorem FactSupport.check_sound (c : ReadContext) :
           exact ⟨F, hFm, .inr ⟨.free t, hbm, he'⟩⟩
         obtain ⟨n', h1, -, h3⟩ := Term.support_sound hc (.inl rfl) hsub hz
         rw [h3 rfl] at h1; exact h1
+    · cases b with
+      | project k q =>
+        cases k <;> cases q <;> simp only [bodyElemLenGrown, Bool.false_eq_true] at hgrown
+        have hkeep : body.any BodyClause.needsKeep = true :=
+          List.any_eq_true.mpr ⟨F, hFm, Bool.or_eq_true_iff.mpr (.inr (List.any_eq_true.mpr ⟨.project .length [], hbm, rfl⟩))⟩
+        simp only [hkeep, ite_true] at hpc
+        simp only [boundValue] at hz ⊢
+        split at hz
+        · rename_i l hl
+          obtain ⟨tail, rfl⟩ := hpre
+          rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp hl).1, hl]
+          obtain ⟨v, hv, htv⟩ := Option.bind_eq_some_iff.mp hz
+          have hv' := pathCells_elem_kept hpc (keeps_keep v) hw he hls hl hv
+          have hsp : Supported [(.elemSpines s p, .grow)] ρ h h' :=
+            supported_sub hbody fun e he' => by
+              simp only [bodySupport, List.mem_flatMap, bodyClauseSupport, List.mem_append]
+              exact ⟨F, hFm, .inr ⟨.project .length [], hbm, by simpa [bodyElemLenGrown, hgrown] using he'⟩⟩
+          obtain ⟨z', hz', hle⟩ := elemLength_grown hsp hw he hls hl hv htv
+          exact ⟨z', Option.bind_eq_some_iff.mpr ⟨v, hv', hz'⟩, hle⟩
+        · cases hz
+      | parallel s' p' sh k ep =>
+        cases k <;> cases ep <;> simp only [bodyElemLenGrown, Bool.false_eq_true] at hgrown
+        have hpsAll : Supported (parallelCells c s' p' ++ sh.support c ++ [(.elemSpines s' p', .grow)]) ρ h h' :=
+          supported_sub hbody fun e he' => by
+            simp only [bodySupport, List.mem_flatMap, bodyClauseSupport, List.mem_append]
+            exact ⟨F, hFm, .inr ⟨.parallel s' p' sh .length [], hbm, by simpa [bodyElemLenGrown, hgrown] using he'⟩⟩
+        have hps := supported_left (supported_left hpsAll)
+        have hsh := supported_right (supported_left hpsAll)
+        simp only [boundValue] at hz ⊢
+        cases hshe : sh.eval ε ρ h i with
+        | none => simp [hshe] at hz
+        | some j =>
+          simp only [hshe, IndexShift.support_sound hc hsh hshe] at hz ⊢
+          cases ha : readPath h (ρ s') p' with
+          | none => simp [ha] at hz
+          | some a =>
+            simp only [ha] at hz
+            cases hea : elementsOf a with
+            | none => simp [hea] at hz
+            | some st' =>
+              simp only [hea] at hz
+              cases hls' : h[st']?.bind spineEntries with
+              | none => simp [hls'] at hz
+              | some ls2 =>
+                simp only [hls'] at hz
+                obtain ⟨ha', ls2', hls2', hpre2⟩ := parallelCells_kept hc hps ha hea hls'
+                simp only [ha', hea, hls2']
+                split at hz
+                · rename_i l hl
+                  obtain ⟨tail2, rfl⟩ := hpre2
+                  rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp hl).1, hl]
+                  obtain ⟨v, hv, htv⟩ := Option.bind_eq_some_iff.mp hz
+                  have hpc' : Supported [(.pathCells s' p', .keep)] ρ h h' :=
+                    supported_sub (supported_right hps) (by simp)
+                  have hv' := pathCells_elem_kept hpc' (keeps_keep v) ha hea hls' hl hv
+                  obtain ⟨z', hz', hle⟩ := elemLength_grown (supported_right hpsAll) ha hea hls' hl hv htv
+                  exact ⟨z', Option.bind_eq_some_iff.mpr ⟨v, hv', hz'⟩, hle⟩
+                · cases hz
+      | _ => simp [bodyElemLenGrown] at hgrown
   | atIndex s p idx guard body =>
     intro S ev hS
     cases ev <;> simp only [FactSupport.check, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at hS
@@ -1105,9 +1227,17 @@ theorem FactSupport.check_sound (c : ReadContext) :
         · have := hinit.1; rw [hnn hg] at this; cases this
     have hw_obj : ∀ w st, readPath h (ρ s) p = some w → elementsOf w = some st → isObj w = true := by
       intro w st _ he; cases w <;> simp_all [elementsOf, isObj]
-    refine IndexFact.atIndex_frame hF (fun w hw => ?_) (fun w st ls hw he hls => ?_) (fun z hz => ?_)
+    refine IndexFact.atIndex_frame_mono
+      (kept := fun b => !(atIndexElemLenGrown body && (b == .project .length [])))
+      (grown := fun b => atIndexElemLenGrown body && (b == .project .length [])) hF
+      (LinearClause.monotone_of_each fun b hb => by
+        simp only [Bool.and_eq_true, beq_iff_eq] at hb
+        obtain ⟨hg, rfl⟩ := hb
+        exact hg)
+      (fun w hw => ?_) (fun w st ls hw he hls => ?_) (fun z hz => ?_)
       (fun g hg w st ls i l v hw he hls hli hv _ => hcell w st ls i l v hw he hls hli hv (by simp [hg]))
-      (fun w st ls hw he hls i b hb z hz => ?_)
+      (fun w st ls hw he hls i b hb hkept z hz => ?_)
+      (fun w st ls hw he hls i b hb hgrown z hz => ?_)
     · obtain ⟨w0, st0, -, -, hw0, he0, -⟩ := hF
       have hww : w0 = w := by rw [hw0] at hw; exact Option.some.inj hw
       subst hww
@@ -1167,7 +1297,8 @@ theorem FactSupport.check_sound (c : ReadContext) :
                 have hsc : some l ∈ spineCells h w := elementsOf_entries_sub he ho
                 simp only [Region.mem, hw, List.any_eq_true]
                 exact ⟨some l, hsc, by simp [hv, show (fieldsOf v).lookup arraySpineKey = some s1 from hs1]⟩
-              obtain ⟨u', hu', hk⟩ := helen (.elemSpines s p, .keep) (by simp [huse]) s1 _ hmem hls1
+              have hng : atIndexElemLenGrown body = false := by simpa using hkept
+              obtain ⟨u', hu', hk⟩ := helen (.elemSpines s p, .keep) (by simp [huse, hng]) s1 _ hmem hls1
               simp only [Change.Holds] at hk
               exact lengthOf_of_spine hs1 (by rw [hu', hk]) hmax
             · cases hz
@@ -1178,6 +1309,22 @@ theorem FactSupport.check_sound (c : ReadContext) :
           exact ⟨.free t, hb, he'⟩
         obtain ⟨n', h1, -, h3⟩ := Term.support_sound hc (.inl rfl) hsub hz
         rw [h3 rfl] at h1; exact h1
+    · simp only [Bool.and_eq_true, beq_iff_eq] at hgrown
+      obtain ⟨hgr, rfl⟩ := hgrown
+      have huse : bodyUsesElemLength body = true := by
+        simp only [bodyUsesElemLength, List.any_eq_true]
+        exact ⟨.project .length [], hb, rfl⟩
+      simp only [boundValue] at hz ⊢
+      split at hz
+      · rename_i l hli
+        obtain ⟨v, hv, ht⟩ := Option.bind_eq_some_iff.mp hz
+        have hnn : Footprints.nullish v = false := by
+          simp only [termValue, termAt, Bool.false_eq_true, ite_false, readPath, Option.bind_some, kindValue] at ht
+          obtain ⟨_, _, hs1, -⟩ := lengthOf_spine ht
+          cases v with | nul | undef => cases hs1 | _ => rfl
+        rw [hcell w st ls i l v hw he hls hli hv (fun _ => hnn), Option.bind_some]
+        exact elemLength_grown (by simpa [huse, hgr] using helen) hw he hls hli hv ht
+      · cases hz
 
 /-- **The support of an index fact, with its evidence**, where one is
 produced. -/

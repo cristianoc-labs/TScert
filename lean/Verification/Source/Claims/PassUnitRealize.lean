@@ -588,14 +588,14 @@ theorem rowSpec_of_requestSafe {r : SourceRequest σ ι} {c : CodeEntry ι}
     subst hregs
     simp only [rowConditions, Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at hcond
     obtain ⟨⟨⟨harity, hrow⟩, _hreq⟩, hx⟩ := hcond
-    have hpos : ∀ g ∈ regs, g.position ≤ c.arity := by
-      intro g hg
+    have hpos : ∀ g ∈ regs, g.allFields = false → g.position ≤ c.arity := by
+      intro g hg hga
       have hsb := CallEffects.Effect.schema_belowRow hrow
       simp only [CallEffects.Exits.belowRow, CallEffects.ExitSchema.belowRow, Bool.and_eq_true] at hsb
       have hsc := List.all_eq_true.mp hsb.1.2.1.1 g.entry (by rw [hnorm]; exact List.mem_append_right _ (List.mem_map.mpr ⟨g, hg, rfl⟩))
       have hlt : g.position < c.arity + 1 := by
         cases hgk : g.key <;>
-          simpa [Footprints.ArgumentSpineRegion.entry, hgk, Parity.regionRoots] using hsc
+          simpa [Footprints.ArgumentSpineRegion.entry, hga, hgk, Parity.regionRoots] using hsc
       omega
     intro η
     refine ⟨harity, hrow, ?_⟩
@@ -622,7 +622,7 @@ theorem rowSpec_of_requestSafe {r : SourceRequest σ ι} {c : CodeEntry ι}
       intro h' hw'
       exact Footprints.ArgumentSpineRegionsWithin.iff_post.mp
         (Footprints.ArgumentSpineRegionsWithin.of_env (fun g hg =>
-          ⟨g, hg, rfl, rfl, rfl, CallEffects.callEnv_frame (hpos g hg) recv args vs .nul⟩) hw')
+          ⟨g, hg, rfl, rfl, rfl, rfl, fun hga => CallEffects.callEnv_frame (hpos g hg hga) recv args vs .nul⟩) hw')
     have hbase : HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
         (c.row.effect.result (meaning (reassign (RequestJson.graph r.toRequest) η) c.row.result)
           (framePromised c.row.effect (frameOffset (none : Option (Ty ι))) (recv :: CallArguments.parameters c.arity args ++ vs)))
@@ -1107,15 +1107,15 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
             (fun _ hq => Footprints.Footprint.classBound_sound hq) hrun
         · obtain ⟨Φ, qregs, regs, hrg, hfr, hregs, hnorm, hexc⟩ := hreg
           simp only [↓reduceIte] at hregs
-          have hpos : ∀ g ∈ regs, g.position ≤ c.arity := by
-            intro g hg
+          have hpos : ∀ g ∈ regs, g.allFields = false → g.position ≤ c.arity := by
+            intro g hg hga
             have hsb := CallEffects.Effect.schema_belowRow hrow
             simp only [CallEffects.Exits.belowRow, CallEffects.ExitSchema.belowRow, Bool.and_eq_true] at hsb
             have hsc := List.all_eq_true.mp hsb.1.2.1.1 g.entry
               (by rw [hnorm]; exact List.mem_append_right _ (List.mem_map.mpr ⟨g, hg, rfl⟩))
             have hlt : g.position < c.arity + 1 := by
               cases hgk : g.key <;>
-                simpa [Footprints.ArgumentSpineRegion.entry, hgk, Parity.regionRoots] using hsc
+                simpa [Footprints.ArgumentSpineRegion.entry, hga, hgk, Parity.regionRoots] using hsc
             omega
           have hregRun := SafePostExc.grow (Nat.le_refl heap.length)
             ((HeapObservations.SafePostExcW.goto_comp_iff r.comp comp).mp
@@ -1129,17 +1129,24 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
             obtain ⟨g, hg, hfg⟩ := mapM_mem_orig hregs g' hg'
             unfold Footprints.ArgumentSpineRegion.pastReceiver at hfg
             split at hfg
-            · cases hfg
-            · rename_i hne0
+            · rename_i hga
               simp only [Option.some.injEq] at hfg
               subst hfg
-              refine ⟨g, hg, rfl, rfl, rfl, ?_⟩
-              have hle := hpos g hg
-              have h1 := CallEffects.callEnv_frame hle recv args vs .nul
-              have h2 := dropReceiver_envOf_lt kLen recv tail (i := g.position - 1) (by omega)
-              have hadd : g.position - 1 + 1 = g.position := by omega
-              rw [hadd] at h2
-              exact h1.trans h2.symm
+              exact ⟨g, hg, rfl, rfl, rfl, rfl, fun hfalse => by rw [hga] at hfalse; cases hfalse⟩
+            · rename_i hga
+              simp only [Bool.not_eq_true] at hga
+              split at hfg
+              · cases hfg
+              · rename_i hne0
+                simp only [Option.some.injEq] at hfg
+                subst hfg
+                refine ⟨g, hg, rfl, rfl, rfl, rfl, fun _ => ?_⟩
+                have hle := hpos g hg hga
+                have h1 := CallEffects.callEnv_frame hle recv args vs .nul
+                have h2 := dropReceiver_envOf_lt kLen recv tail (i := g.position - 1) (by omega)
+                have hadd : g.position - 1 + 1 = g.position := by omega
+                rw [hadd] at h2
+                exact h1.trans h2.symm
           refine HeapObservations.SafePostExc.weaken (fun h' _ hq => ?_) (fun h' hq => ?_) hregRun
           · exact ⟨by rw [hnorm]; exact htransfer h' hq.1, by simp [hfr]⟩
           · rcases hexc with htop | ⟨hot, hframeExc⟩

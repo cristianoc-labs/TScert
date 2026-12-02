@@ -208,7 +208,7 @@ at one (every region except `cls` and `all`). -/
 def rootOf : Region → Option Nat
   | .field x _ | .fields x | .cells x | .path x _ _ | .pathFields x _ | .pathCells x _
   | .spine x _ | .elemSpines x _ => some x
-  | .cls _ | .all | .viewBuffer _ _ => none
+  | .cls _ | .allFields | .all | .viewBuffer _ _ => none
 
 /-- **Module disjointness for concrete regions**: in a `ClosedOut` heap,
 every location of any concrete region rooted at an external value `ρ x`
@@ -217,7 +217,7 @@ theorem closedOut_region_disjoint {h : Heap} {priv : Nat → Prop} {ρ : Env} {x
     (hc : ClosedOut h priv) (hnd : HeapNoDup h) (hnp : NoPriv priv (ρ x)) (hxd : ObjNoDup (ρ x))
     (r : Region) (hr : rootOf r = some x) (hmem : r.mem ρ h l = true) : ¬ priv l := by
   cases r with
-  | cls _ | all => simp [rootOf] at hr
+  | cls _ | allFields | all => simp [rootOf] at hr
   | field y k =>
     simp [rootOf] at hr; subst hr
     simp only [Region.mem, beq_iff_eq] at hmem
@@ -366,7 +366,7 @@ theorem fieldClass_region_disjoint (F : FieldClass) {ρ : Env} {h : Heap} {r : R
     | some v =>
       rw [hrp] at hm; simp only [beq_iff_eq] at hm
       exact F.noSpineKey h v l hm
-  | fields _ | pathFields _ _ | cls _ | all | viewBuffer _ _ => cases hnf
+  | fields _ | pathFields _ _ | cls _ | allFields | all | viewBuffer _ _ => cases hnf
 
 /-! ## Plain-array element-cell disjointness (`Plain-Cells-Disj`) -/
 
@@ -643,7 +643,7 @@ theorem mem_renameM_total {σ : Nat → Option Nat} {ρ env : Env} {h : Heap} {l
     ∀ r : Region, (r.renameM σ).mem ρ h l = r.mem env h l := by
   intro r
   cases r with
-  | cls | all => rfl
+  | cls | allFields | all => rfl
   | field x | fields x | cells x | path x | pathFields x | pathCells x | spine x | elemSpines x | viewBuffer x =>
     obtain ⟨j, hj, hρ⟩ := hσ x
     simp only [Region.renameM, hj, Region.mem, hρ]

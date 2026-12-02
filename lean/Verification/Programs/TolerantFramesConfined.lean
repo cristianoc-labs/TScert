@@ -345,7 +345,7 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
     refine ⟨⟨⟨r.start.entered η ρ m s hv hs hi, hm⟩, Nat.le_refl _,
       LocalConfinement.confinedAt_empty (width := widthFn) hstart_empty⟩, ?_⟩
     cases hr : Target.regionOf c.regional with
-    | none => intro p hp'; simp [regionFields] at hp'
+    | none => exact ⟨fun p hp' => by simp [regionFields] at hp', fun l hl => Footprints.HeapOk.isSpineCell_role s.ok hl⟩
     | some reg =>
       obtain ⟨Φ, regions, exc⟩ := reg
       simpa [regionFields] using hstable η hη Φ regions exc hr ρ s hv

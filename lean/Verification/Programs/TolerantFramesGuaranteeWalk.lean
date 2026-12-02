@@ -143,7 +143,7 @@ theorem PassWalkSound.start {G : NormalGraph ι} {P : Program} {start : Nat} {go
     passPreU G w (List.range inputs.length) ⟨ρ, s.h⟩ ctx stated (regionFields regional) s.h start ρ m s := by
   refine ⟨⟨hp.entered ρ m s he hs hi, hm⟩, ?_⟩
   cases hr : regional with
-  | none => intro p hp'; simp [regionFields] at hp'
+  | none => exact ⟨fun p hp' => by simp [regionFields] at hp', fun l hl => Footprints.HeapOk.isSpineCell_role s.ok hl⟩
   | some r =>
     obtain ⟨Φ, regions, exc⟩ := r
     simpa [regionFields] using hp.stable Φ regions exc hr ρ s he
@@ -311,7 +311,7 @@ theorem PassWalkSoundR.start {G : NormalGraph ι} {P : Program} {start : Nat} {g
     passPreU G w (List.range inputs.length) ⟨ρ, s.h⟩ ctx stated (regionFields regional) s.h start ρ m s := by
   refine ⟨⟨hp.entered ρ m s he hs hi, hm⟩, ?_⟩
   cases hr : regional with
-  | none => intro p hp'; simp [regionFields] at hp'
+  | none => exact ⟨fun p hp' => by simp [regionFields] at hp', fun l hl => Footprints.HeapOk.isSpineCell_role s.ok hl⟩
   | some r =>
     obtain ⟨Φ, regions, exc⟩ := r
     simpa [regionFields] using hp.stable Φ regions exc hr ρ s he

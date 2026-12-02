@@ -8,7 +8,7 @@ import type { Span } from "./span.mts";
 import { clauseParameterName, functionTypeRequiresTags, statesTag } from "./bound-annotations.mts";
 import { childrenOf, isTypeAlias, unparenthesized } from "./syntax.mts";
 import type { ClosedFootprint, PropertyKey, ResolutionSlots, TypeTerm } from "./declaration-types.mts";
-import { withPromise, footprintEffect, ordinaryEffect, promiseEffect, sameEffect } from "./type-graph.mts";
+import { withPromise, classFrame, frameEffect, footprintEffect, ordinaryEffect, promiseEffect, sameEffect } from "./type-graph.mts";
 import type { CallEffect, CallPromise, StatedFrame, SpineRegion } from "./type-graph.mts";
 
 /** The projections a resolvable parameter owns: its observation and its
@@ -1580,8 +1580,12 @@ export const FRESH_PLACE = "`Fresh` states a written signature's fresh result, a
  * letting every location change (`StatedEffect.footprint`): the
  * regions are read only from a unit's own statement. */
 export function statedEffect(stated: StatedFrame): Modifies<{ values: "any"; spines: "grow" }, CallEffect> {
-  return footprintEffect(stated.regions.length ? { value: "any", spine: "any" } : stated.footprint,
-    { onThrow: stated.onThrow, fresh: stated.fresh });
+  if (stated.regions.length)
+    return footprintEffect({ value: "any", spine: "any" }, { onThrow: stated.onThrow, fresh: stated.fresh });
+  if (stated.allFields !== undefined && stated.allFields !== "keep")
+    return frameEffect([...classFrame(stated.footprint), { region: "allFields", change: stated.allFields }],
+      { onThrow: stated.onThrow, fresh: stated.fresh });
+  return footprintEffect(stated.footprint, { onThrow: stated.onThrow, fresh: stated.fresh });
 }
 
 /** A result annotation's statement of its signature's frame,
@@ -1620,7 +1624,7 @@ export function statedResult(scope: TermScope, result: TypeNode | undefined, at:
   if (withFresh && predicate)
     return scope.fail(inner, "`Fresh` on a guard's promise states nothing: its result is a Boolean");
   const stated = { ...frame, fresh: withFresh };
-  if (withFresh && stated.regions.length)
+  if (withFresh && (stated.regions.length || (stated.allFields !== undefined && stated.allFields !== "keep")))
     return scope.fail(footprint, "a fresh result beside spine regions is outside the fragment: a frame with spine regions states no fresh result");
   if (!variable && stated.footprint.value === "any" && stated.footprint.spine === "any" && (stated.footprint.view ?? stated.footprint.spine) === "any" && !stated.fresh)
     return scope.fail(footprint, "`Modifies` letting every value and every spine change states nothing: a throw's heap is as unconstrained by it as a normal return's");
@@ -1704,11 +1708,12 @@ const variableFrame: StatedFrame = { footprint: { value: "any", spine: "any" }, 
  * §3.1). */
 function statementOf(scope: TermScope, written: TypeNode, at: Node | null): StatedFrame {
   const node = unwrap(written);
-  const shape = "a frame is written in place as a type literal `{ values?: c; spines?: c; views?: c; onThrow?: true; \"L\"?: c }`, each `c` one of \"keep\", \"init\", \"scalar\", \"extend\", \"grow\", \"any\"";
+  const shape = "a frame is written in place as a type literal `{ values?: c; fields?: c; spines?: c; views?: c; onThrow?: true; \"L\"?: c }`, each `c` one of \"keep\", \"init\", \"scalar\", \"extend\", \"grow\", \"any\"";
   if (!ts.isTypeLiteralNode(node)) return scope.fail(written, shape);
   let value: ClosedFootprint["value"] = "keep";
   let spine: ClosedFootprint["spine"] = "keep";
   let view: ClosedFootprint["spine"] | undefined;
+  let allFields: ClosedFootprint["value"] | undefined;
   let onThrow = false;
   const regions: SpineRegion[] = [];
   const seen: string[] = [];
@@ -1724,6 +1729,7 @@ function statementOf(scope: TermScope, written: TypeNode, at: Node | null): Stat
     const text = literal && ts.isStringLiteral(literal) ? literal.text : null;
     const change = parseChange(text);
     if (ts.isIdentifier(member.name) && key === "values" && change !== null) value = onValue(change);
+    else if (ts.isIdentifier(member.name) && key === "fields" && change !== null) allFields = onValue(change);
     else if (ts.isIdentifier(member.name) && key === "spines" && change !== null) spine = onSpine(change);
     else if (ts.isIdentifier(member.name) && key === "views" && change !== null) view = onSpine(change);
     else if (ts.isIdentifier(member.name) && key === "onThrow" && literal?.kind === ts.SyntaxKind.TrueKeyword) onThrow = true;
@@ -1746,13 +1752,14 @@ function statementOf(scope: TermScope, written: TypeNode, at: Node | null): Stat
         regions.push({ position: regionPosition(scope, member, fieldRoot, at), path: fieldMid === "" ? [] : [fieldMid.slice(1)],
           key: fieldLeaf === "*" ? null : fieldLeaf, change });
       else if (fieldMatch) return scope.fail(member, `a field region "${key}" is stated at a change: a class map at a field region is outside the fragment`);
-      else return scope.fail(member, `the location key "${key}" names regions no source statement reaches yet: a frame states \`values\`, \`spines\`, \`views\`, \`onThrow\`, a parameter's spine region \`"x[*]"\` or \`"x.f[*]"\`, and a parameter's field region \`"x.g"\`, \`"x.*"\`, \`"x.f.g"\` or \`"x.f.*"\``);
+      else return scope.fail(member, `the location key "${key}" names regions no source statement reaches yet: a frame states \`values\`, \`fields\`, \`spines\`, \`views\`, \`onThrow\`, a parameter's spine region \`"x[*]"\` or \`"x.f[*]"\`, and a parameter's field region \`"x.g"\`, \`"x.*"\`, \`"x.f.g"\` or \`"x.f.*"\``);
     } else if (ts.isIdentifier(member.name) && (key === "value" || key === "store"))
-      return scope.fail(member, `\`${key}\` is no key of a frame: the class keys are \`values\`, \`spines\` and \`views\`, and a module cell is written \`"cell(${key})"\``);
-    else if (!ts.isIdentifier(member.name) || key === "values" || key === "spines" || key === "views" || key === "onThrow") return scope.fail(member, shape);
+      return scope.fail(member, `\`${key}\` is no key of a frame: the class keys are \`values\`, \`fields\`, \`spines\` and \`views\`, and a module cell is written \`"cell(${key})"\``);
+    else if (!ts.isIdentifier(member.name) || key === "values" || key === "fields" || key === "spines" || key === "views" || key === "onThrow") return scope.fail(member, shape);
     else return scope.fail(member, `\`${key}\` is no key of a frame: a location is a quoted key (\`"x.f"\`, \`"x[*]"\`, \`"x.*"\`), and a module cell is written \`"cell(${key})"\``);
   }
-  return { footprint: view === undefined ? { value, spine } : { value, spine, view }, onThrow, fresh: false, regions };
+  const footprint = view === undefined ? { value, spine } : { value, spine, view };
+  return allFields === undefined ? { footprint, onThrow, fresh: false, regions } : { footprint, onThrow, fresh: false, regions, allFields };
 }
 
 /** The call position of a spine region's root: a parameter of the function

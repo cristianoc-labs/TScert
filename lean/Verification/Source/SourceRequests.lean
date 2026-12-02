@@ -214,8 +214,8 @@ decides whether the result holds on every edge. -/
     (regions : List Footprints.ArgumentSpineRegion) : List (List GraphCode.ArgumentPathTracking.Fact) :=
   let nodes := (P.zip C).zipIdx
   -- Each region's root, its position's own value, and the region itself.
-  let roots := (regions.map fun r => ({ position := r.position, path := [] } : Footprints.ArgumentSpineRegion)).eraseDups
-  let candidates := (roots ++ regions).eraseDups
+  let roots := ((regions.filter (!·.allFields)).map fun r => ({ position := r.position, path := [] } : Footprints.ArgumentSpineRegion)).eraseDups
+  let candidates := (roots ++ regions.filter (!·.allFields)).eraseDups
   let init := (nodes.map fun ((_, c), l) =>
     if l = start then roots.map fun r => ⟨r.position, r⟩
     else (List.range (ControlFlow.entry c).length).flatMap fun j => candidates.map fun r => ⟨j, r⟩).toArray

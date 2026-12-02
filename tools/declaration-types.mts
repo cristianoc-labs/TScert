@@ -41,6 +41,7 @@ export type Region =
   | { readonly fields: { readonly x: number }; readonly field?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never }
   | { readonly cells: { readonly x: number }; readonly field?: never; readonly fields?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never }
   | { readonly cls: Selector; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never }
+  | "allFields"
   | "all"
   | { readonly path: { readonly x: number; readonly fields: readonly string[]; readonly key: Key }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never }
   | { readonly pathFields: { readonly x: number; readonly fields: readonly string[] }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never }

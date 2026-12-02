@@ -626,6 +626,7 @@ def regionJ : Region → Json
   | .fields x => tagged "fields" (obj ["x"] [natJ x])
   | .cells x => tagged "cells" (obj ["x"] [natJ x])
   | .cls c => tagged "cls" (selectorJ c)
+  | .allFields => "allFields"
   | .all => "all"
   | .path x p k => tagged "path" (obj ["x", "fields", "key"] [natJ x, strsJ p, keyJ k])
   | .pathFields x p => tagged "pathFields" (obj ["x", "fields"] [natJ x, strsJ p])
@@ -647,6 +648,7 @@ def regionOf (j : Json) : Except String Region := do
     let [x] ← fields v ["x"] | throw "cells"
     pure (.cells (← under "x" (natOf x)))
   | "cls" => .cls <$> selectorOf v
+  | "allFields" => pure .allFields
   | "all" => pure .all
   | "path" => do
     let [x, p, key] ← fields v ["x", "fields", "key"] | throw "path"

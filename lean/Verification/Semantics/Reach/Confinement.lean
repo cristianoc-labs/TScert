@@ -480,6 +480,10 @@ theorem regionSub_mem {ρ : Env} {h : Heap} {r R : Region} {loc : Nat}
     cases R with
     | viewBuffer y p' => simp only [regionSub, beq_iff_eq] at hsub; cases hsub; exact hm
     | _ => simp only [regionSub, beq_iff_eq] at hsub; cases hsub
+  | allFields =>
+    cases R with
+    | allFields => exact hm
+    | _ => simp only [regionSub, beq_iff_eq] at hsub; cases hsub
   | all =>
     cases R with
     | all => exact hm
@@ -512,7 +516,7 @@ under `ClosedOut` and `HoldersCoverB` every location it selects lies outside `Pr
 def outsideRegion (width : Nat) (holders : List Nat) : Region → Bool
   | .field x _ | .path x _ _ | .spine x _ | .cells x | .pathCells x _ | .elemSpines x _ =>
       x < width && !holders.contains x
-  | .fields _ | .pathFields _ _ | .cls _ | .all | .viewBuffer _ _ => false
+  | .fields _ | .pathFields _ _ | .cls _ | .allFields | .all | .viewBuffer _ _ => false
 
 /-- A frame support specification kept at a framed node: either an explicit
 `.keep` footprint (e.g. `confinedFootprint` of owned slots) or every region
@@ -676,7 +680,7 @@ theorem outsideRegion_not_priv {h : Heap} {ρ : Env} {width : Nat} {holders : Li
           simp only [beq_iff_eq] at hce
           have hlt : cl < h.length := (List.getElem?_eq_some_iff.mp he).1
           exact noPriv_lookup (hcl cl hlt hnpc e he) hce
-  | fields _ | pathFields _ _ | cls _ | all | viewBuffer _ _ => simp [outsideRegion] at hout
+  | fields _ | pathFields _ _ | cls _ | allFields | all | viewBuffer _ _ => simp [outsideRegion] at hout
 
 /-- When every allocated location outside `Priv` keeps its contents from `h` to `h'`,
 `FrameSpec.outside width holders` is `Supported`. -/

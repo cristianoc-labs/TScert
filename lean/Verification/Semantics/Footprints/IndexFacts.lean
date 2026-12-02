@@ -3940,6 +3940,206 @@ theorem LinearClause.holdsAt_monotone {val val' : V → Option Int} {kept grown 
     obtain ⟨hA, hB⟩ := Bool.and_eq_true_iff.mp hm
     exact hF.imp (ihA hA) (ihB hB)
 
+private theorem form_monotone_mem {V : Type} {kept grown : V → Bool} {val val' : V → Option Int} :
+    ∀ {G : Linear.Form V},
+      (∀ x ∈ G.map (·.1), kept x = true → ∀ n, val x = some n → val' x = some n) →
+      (∀ x ∈ G.map (·.1), grown x = true → ∀ n, val x = some n → ∃ n', val' x = some n' ∧ n ≤ n') →
+      (G.all fun p => kept p.1 || (decide (p.2 ≤ 0) && grown p.1)) = true →
+      (∀ x ∈ G.map (·.1), (val x).isSome) →
+      (∀ x ∈ G.map (·.1), (val' x).isSome) ∧
+        Linear.Form.eval (fun x => (val' x).getD 0) G ≤ Linear.Form.eval (fun x => (val x).getD 0) G
+  | [], _, _, _, _ => ⟨by simp, Int.le_refl _⟩
+  | (x, a) :: G, hk, hg, hm, hd => by
+    simp only [List.all_cons, Bool.and_eq_true] at hm
+    obtain ⟨hm1, hm2⟩ := hm
+    obtain ⟨hdr, hev⟩ := form_monotone_mem (G := G)
+      (fun u hu => hk u (by simp [hu])) (fun u hu => hg u (by simp [hu])) hm2 (fun u hu => hd u (by simp [hu]))
+    obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp (hd x (by simp))
+    rcases Bool.or_eq_true_iff.mp hm1 with hkx | hgx
+    · have hn' := hk x (by simp) hkx n hn
+      refine ⟨fun u hu => ?_, ?_⟩
+      · simp only [List.map_cons, List.mem_cons] at hu
+        rcases hu with rfl | hu
+        · simp [hn']
+        · exact hdr u hu
+      · simp only [Linear.Form.eval, hn, hn', Option.getD_some]; omega
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at hgx
+      obtain ⟨ha, hgx⟩ := hgx
+      obtain ⟨n', hn', hle⟩ := hg x (by simp) hgx n hn
+      refine ⟨fun u hu => ?_, ?_⟩
+      · simp only [List.map_cons, List.mem_cons] at hu
+        rcases hu with rfl | hu
+        · simp [hn']
+        · exact hdr u hu
+      · simp only [Linear.Form.eval, hn, hn', Option.getD_some]
+        have : a * n' ≤ a * n := Int.mul_le_mul_of_nonpos_left ha hle
+        omega
+
+theorem factAt_monotone_mem {V : Type} {kept grown : V → Bool} {val val' : V → Option Int}
+    {F : Linear.Fact V}
+    (hk : ∀ x ∈ F.vars, kept x = true → ∀ n, val x = some n → val' x = some n)
+    (hg : ∀ x ∈ F.vars, grown x = true → ∀ n, val x = some n → ∃ n', val' x = some n' ∧ n ≤ n')
+    (hm : factMonotone kept grown F = true) (hF : FactAt val F) : FactAt val' F := by
+  cases F with
+  | le G d =>
+    obtain ⟨hd, hev⟩ := form_monotone_mem (G := G)
+      (by simpa only [Linear.Fact.vars] using hk) (by simpa only [Linear.Fact.vars] using hg)
+      (by simpa only [factMonotone] using hm) (by simpa only [Linear.Fact.vars] using hF.1)
+    exact ⟨by simpa only [Linear.Fact.vars] using hd, Int.le_trans hev hF.2⟩
+  | ne G d =>
+    have he : ∀ x ∈ (Linear.Fact.ne G d).vars, val' x = val x := by
+      intro x hx
+      simp only [factMonotone, List.all_eq_true] at hm
+      simp only [Linear.Fact.vars, List.mem_map] at hx
+      obtain ⟨q, hq, rfl⟩ := hx
+      obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp (hF.1 q.1 (List.mem_map_of_mem hq))
+      rw [hn, hk q.1 (List.mem_map_of_mem hq) (hm q hq) n hn]
+    exact factAt_congr he hF
+
+theorem LinearClause.holdsAt_monotone_mem {V : Type} {val val' : V → Option Int} {kept grown : V → Bool}
+    {F : LinearClause V}
+    (hk : ∀ x ∈ F.vars, kept x = true → ∀ n, val x = some n → val' x = some n)
+    (hg : ∀ x ∈ F.vars, grown x = true → ∀ n, val x = some n → ∃ n', val' x = some n' ∧ n ≤ n')
+    (hm : F.monotone kept grown = true) (hF : F.HoldsAt val) : F.HoldsAt val' := by
+  induction F with
+  | atom F => exact factAt_monotone_mem hk hg hm hF
+  | either A B ihA ihB =>
+    obtain ⟨hA, hB⟩ := Bool.and_eq_true_iff.mp hm
+    exact hF.imp
+      (ihA (fun x hx => hk x (List.mem_append_left _ hx)) (fun x hx => hg x (List.mem_append_left _ hx)) hA)
+      (ihB (fun x hx => hk x (List.mem_append_right _ hx)) (fun x hx => hg x (List.mem_append_right _ hx)) hB)
+
+/-- Whether every linear leaf of a quantified body clause is preserved when
+each variable in `kept` keeps its value and each variable in `grown` denotes
+at least as much. -/
+def BodyClause.monotone (kept grown : Bound → Bool) : BodyClause → Bool
+  | .clause F => F.monotone kept grown
+  | .guarded _ _ B => B.monotone kept grown
+  | .either A B => A.monotone kept grown && B.monotone kept grown
+
+private theorem factMonotone_of_each {V : Type} [DecidableEq V] {grown : V → Bool} {F : Linear.Fact V}
+    (h : ∀ x, grown x = true → factMonotone (· != x) (· == x) F = true) :
+    factMonotone (fun x => !grown x) grown F = true := by
+  cases F with
+  | le G d =>
+    refine List.all_eq_true.mpr fun p hp => ?_
+    cases hgx : grown p.1 with
+    | false => simp [hgx]
+    | true =>
+      have := List.all_eq_true.mp (h p.1 hgx) p hp
+      simpa [hgx] using this
+  | ne G d =>
+    refine List.all_eq_true.mpr fun p hp => ?_
+    cases hgx : grown p.1 with
+    | false => simp [hgx]
+    | true =>
+      have := List.all_eq_true.mp (h p.1 hgx) p hp
+      simp at this
+
+theorem LinearClause.monotone_of_each {V : Type} [DecidableEq V] {grown : V → Bool} :
+    ∀ {F : LinearClause V},
+      (∀ x, grown x = true → F.monotone (· != x) (· == x) = true) →
+      F.monotone (fun x => !grown x) grown = true
+  | .atom _, h => factMonotone_of_each h
+  | .either A B, h => by
+    simp only [LinearClause.monotone, Bool.and_eq_true]
+    exact ⟨LinearClause.monotone_of_each (F := A) fun x hx => (Bool.and_eq_true_iff.mp (h x hx)).1,
+      LinearClause.monotone_of_each (F := B) fun x hx => (Bool.and_eq_true_iff.mp (h x hx)).2⟩
+
+theorem BodyClause.monotone_of_each {grown : Bound → Bool} :
+    ∀ {B : BodyClause},
+      (∀ b, grown b = true → B.monotone (· != b) (· == b) = true) →
+      B.monotone (fun b => !grown b) grown = true
+  | .clause _, h => LinearClause.monotone_of_each h
+  | .guarded _ _ B, h => BodyClause.monotone_of_each (B := B) h
+  | .either A B, h => by
+    simp only [BodyClause.monotone, Bool.and_eq_true]
+    exact ⟨BodyClause.monotone_of_each (B := A) fun b hb => (Bool.and_eq_true_iff.mp (h b hb)).1,
+      BodyClause.monotone_of_each (B := B) fun b hb => (Bool.and_eq_true_iff.mp (h b hb)).2⟩
+
+theorem BodyClause.holdsAt_frame_mono {kept grown : Bound → Bool}
+    {ρ : Env} {h h' : Heap} {ls ls' : List (Option Nat)} {i : Nat} :
+    ∀ {B : BodyClause},
+      B.monotone kept grown = true →
+      (∀ t ∈ B.targets, ∀ w, t.read ε ρ h ls i = some w → t.read ε ρ h' ls' i = some w) →
+      (∀ b ∈ B.vars, kept b = true → ∀ z, boundValue ε ρ h ls i b = some z → boundValue ε ρ h' ls' i b = some z) →
+      (∀ b ∈ B.vars, grown b = true → ∀ z, boundValue ε ρ h ls i b = some z →
+        ∃ z', boundValue ε ρ h' ls' i b = some z' ∧ z ≤ z') →
+      B.HoldsAt ε ρ h ls i → B.HoldsAt ε ρ h' ls' i
+  | .clause _, hm, _, hk, hg, hB => LinearClause.holdsAt_monotone_mem hk hg hm hB
+  | .guarded t _ _, _, ht, _, _, .inl ⟨w, hw, htag⟩ =>
+    .inl ⟨w, ht t (List.mem_cons_self ..) w hw, htag⟩
+  | .guarded t _ _, hm, ht, hk, hg, .inr ⟨hp, hB⟩ =>
+    .inr ⟨fun hne => let ⟨w, hw⟩ := hp hne; ⟨w, ht t (List.mem_cons_self ..) w hw⟩,
+      holdsAt_frame_mono hm (fun t' ht' => ht t' (List.mem_cons_of_mem _ ht')) hk hg hB⟩
+  | .either _ _, hm, ht, hk, hg, hB => by
+    obtain ⟨hA, hBm⟩ := Bool.and_eq_true_iff.mp hm
+    exact hB.imp
+      (holdsAt_frame_mono hA (fun t h => ht t (List.mem_append_left _ h))
+        (fun b h => hk b (List.mem_append_left _ h)) (fun b h => hg b (List.mem_append_left _ h)))
+      (holdsAt_frame_mono hBm (fun t h => ht t (List.mem_append_right _ h))
+        (fun b h => hk b (List.mem_append_right _ h)) (fun b h => hg b (List.mem_append_right _ h)))
+
+/-- A quantified clause is framed by its array path, spine (kept or extended),
+bounds, guard targets, and kept or monotone-grown body values. -/
+theorem IndexFact.every_frame_mono {s p start stop body ρ h h'}
+    {kept grown : BodyClause → Bound → Bool}
+    (he : (IndexFact.every s p start stop body).HoldsAt ε ρ h)
+    (hmono : ∀ F ∈ body, F.monotone (kept F) (grown F) = true)
+    (hp : ∀ w, readPath h (ρ s) p = some w → readPath h' (ρ s) p = some w)
+    (hs : ∀ w st ls, readPath h (ρ s) p = some w → elementsOf w = some st →
+      h[st]?.bind spineEntries = some ls → ∃ ls', h'[st]?.bind spineEntries = some ls' ∧ ls <+: ls')
+    (hm : ∀ m, start.eval ε ρ h = some m → start.eval ε ρ h' = some m)
+    (hn : ∀ z, stop.eval ε ρ h = some z → stop.eval ε ρ h' = some z)
+    (ht : ∀ w st ls ls', readPath h (ρ s) p = some w → elementsOf w = some st →
+      h[st]?.bind spineEntries = some ls → ls <+: ls' → ∀ F ∈ body, ∀ i t, t ∈ F.targets → ∀ v,
+      t.read ε ρ h ls i = some v → t.read ε ρ h' ls' i = some v)
+    (hk : ∀ w st ls ls', readPath h (ρ s) p = some w → elementsOf w = some st →
+      h[st]?.bind spineEntries = some ls → ls <+: ls' → ∀ F ∈ body, ∀ i b, b ∈ F.vars →
+      kept F b = true → ∀ z, boundValue ε ρ h ls i b = some z → boundValue ε ρ h' ls' i b = some z)
+    (hg : ∀ w st ls ls', readPath h (ρ s) p = some w → elementsOf w = some st →
+      h[st]?.bind spineEntries = some ls → ls <+: ls' → ∀ F ∈ body, ∀ i b, b ∈ F.vars →
+      grown F b = true → ∀ z, boundValue ε ρ h ls i b = some z →
+        ∃ z', boundValue ε ρ h' ls' i b = some z' ∧ z ≤ z') :
+    (IndexFact.every s p start stop body).HoldsAt ε ρ h' := by
+  obtain ⟨w, st, ls, m, z, hw, hst, hls, hmv, hz, hall⟩ := he
+  obtain ⟨ls', hls', hpre⟩ := hs w st ls hw hst hls
+  exact ⟨w, st, ls', m, z, hp w hw, hst, hls', hm m hmv, hn z hz,
+    fun i hlo hi F hF => BodyClause.holdsAt_frame_mono (hmono F hF)
+      (ht w st ls ls' hw hst hls hpre F hF i)
+      (hk w st ls ls' hw hst hls hpre F hF i)
+      (hg w st ls ls' hw hst hls hpre F hF i)
+      (hall i hlo hi F hF)⟩
+
+/-- An indexed-element clause is framed by its array path, spine, index, element
+cell (when guarded), and kept or monotone-grown body values. -/
+theorem IndexFact.atIndex_frame_mono {s p idx guard body ρ h h'}
+    {kept grown : Bound → Bool}
+    (he : (IndexFact.atIndex s p idx guard body).HoldsAt ε ρ h)
+    (hmono : body.monotone kept grown = true)
+    (hp : ∀ w, readPath h (ρ s) p = some w → readPath h' (ρ s) p = some w)
+    (hs : ∀ w st ls, readPath h (ρ s) p = some w → elementsOf w = some st →
+      h[st]?.bind spineEntries = some ls → h'[st]?.bind spineEntries = some ls)
+    (hn : ∀ i : Nat, idx.eval ε ρ h 0 = some i → idx.eval ε ρ h' 0 = some i)
+    (hguard : ∀ g, guard = some g → ∀ w st ls (i l : Nat) v, readPath h (ρ s) p = some w → elementsOf w = some st →
+      h[st]?.bind spineEntries = some ls → ls[i]? = some (some l) → h[l]? = some v → g.holds v → h'[l]? = some v)
+    (hk : ∀ w st ls, readPath h (ρ s) p = some w → elementsOf w = some st →
+      h[st]?.bind spineEntries = some ls → ∀ i b, b ∈ body.vars → kept b = true → ∀ z,
+      boundValue ε ρ h ls i b = some z → boundValue ε ρ h' ls i b = some z)
+    (hg : ∀ w st ls, readPath h (ρ s) p = some w → elementsOf w = some st →
+      h[st]?.bind spineEntries = some ls → ∀ i b, b ∈ body.vars → grown b = true → ∀ z,
+      boundValue ε ρ h ls i b = some z → ∃ z', boundValue ε ρ h' ls i b = some z' ∧ z ≤ z') :
+    (IndexFact.atIndex s p idx guard body).HoldsAt ε ρ h' := by
+  obtain ⟨w, st, ls, i, hw, hst, hls, hi, hlt, hrest⟩ := he
+  refine ⟨w, st, ls, i, hp w hw, hst, hs w st ls hw hst hls, hn i hi, hlt, ?_⟩
+  cases guard with
+  | none => exact LinearClause.holdsAt_monotone_mem (hk w st ls hw hst hls i) (hg w st ls hw hst hls i) hmono hrest
+  | some g =>
+    rcases hrest with ⟨l, v, hli, hlv, hgv⟩ | ⟨hli, hgu⟩ | hbody
+    · exact .inl ⟨l, v, hli, hguard g rfl w st ls i l v hw hst hls hli hlv hgv, hgv⟩
+    · exact .inr (.inl ⟨hli, hgu⟩)
+    · exact .inr (.inr (LinearClause.holdsAt_monotone_mem (hk w st ls hw hst hls i) (hg w st ls hw hst hls i) hmono hbody))
+
 def IndexShift.keptBy (c : Changes) (first : Nat → String → Bool) (sh : IndexShift) : Bool :=
   sh.terms.all fun p => p.1.keptBy c first
 

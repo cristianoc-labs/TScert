@@ -699,6 +699,45 @@ theorem elementsOf_entries_sub {h : Heap} {v : Tm} {s : Nat} (hs : HeapKnowledge
       exact List.mem_append_right _ (by simpa [HeapKnowledge.descriptorSpine] using ho)
   | _ => simp [HeapKnowledge.elementsOf] at hs
 
+/-- Whether location `l` is listed as an element cell by any spine (array or
+typed-array view) in heap `h`. -/
+def isSpineCell (h : Heap) (l : Nat) : Bool :=
+  h.any fun v => match spineEntries v with
+    | some ls => ls.contains (some l)
+    | none => false
+
+theorem isSpineCell_of_entriesAt {h : Heap} {o : Option Nat} {l : Nat}
+    (hm : some l ∈ entriesAt h o) : isSpineCell h l = true := by
+  cases o with
+  | none => simp [entriesAt] at hm
+  | some s =>
+    simp only [entriesAt] at hm
+    cases hs : h[s]? with
+    | none => simp [hs] at hm
+    | some v =>
+      cases he : spineEntries v with
+      | none => simp [hs, he] at hm
+      | some ls =>
+        simp only [hs, he, Option.bind_some, Option.getD_some] at hm
+        exact List.any_eq_true.mpr ⟨v, List.mem_of_getElem? hs, by simp [he, hm]⟩
+
+theorem isSpineCell_of_spineCells {h : Heap} {v : Val} {l : Nat}
+    (hm : (spineCells h v).contains (some l) = true) : isSpineCell h l = true := by
+  simp only [spineCells, List.contains_iff_mem, List.mem_append] at hm
+  exact hm.elim isSpineCell_of_entriesAt isSpineCell_of_entriesAt
+
+theorem HeapOk.isSpineCell_role {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W h)
+    {l : Nat} (hm : isSpineCell h l = true) : roleAt W l = some .elem := by
+  obtain ⟨v, hv_mem, hv_sp⟩ := List.any_eq_true.mp hm
+  obtain ⟨s, hs_lt, rfl⟩ := List.getElem_of_mem hv_mem
+  have hs : h[s]? = some h[s] := List.getElem?_eq_getElem hs_lt
+  cases he : spineEntries h[s] with
+  | none => rw [he] at hv_sp; cases hv_sp
+  | some ls =>
+    rw [he] at hv_sp
+    have hbind : h[s]?.bind spineEntries = some ls := by simp [hs, he]
+    exact (hok.entries_cells hbind (List.contains_iff_mem.mp hv_sp)).1
+
 /-- The field locations of a value: an object's own locations under every
 key but the spine key `[]` (the note's $`\pi.\mathsf{fields}`$). -/
 def fieldLocs (v : Tm) : List Nat :=
@@ -708,19 +747,23 @@ def fieldLocs (v : Tm) : List Nat :=
 `fields x` is the field locations of the object `x` holds (`fieldLocs`), its
 spine slot excluded.
 `field`, `fields` are timeless; `cells` and `cls` are read at a heap: `cls S`
-is the class region of the selector `S`, read from the contents. A path
-`p` reads own data fields from a slot's value (`HeapKnowledge.readPath`):
-`path x p k` is the own field `k` of the object it reads, `pathFields x p` that
-object's field locations and `pathCells x p` the element cells its spine
-lists; a read that fails denotes no location, and at the empty path they are
-`field`, `fields` and `cells`. `spine x p` selects the spine location of the
-value the path reads (`HeapKnowledge.elementsOf`). `all` is every allocated
-location. -/
+is the class region of the selector `S`, read from the contents. `allFields`
+selects every allocated non-spine location that is not listed as an element
+cell by any spine in the heap (every object field, closure cell, and non-element
+value location, disjoint from array spines, view spines, and array element
+cells). A path `p` reads own data fields from a slot's value
+(`HeapKnowledge.readPath`): `path x p k` is the own field `k` of the object it
+reads, `pathFields x p` that object's field locations and `pathCells x p` the
+element cells its spine lists; a read that fails denotes no location, and at
+the empty path they are `field`, `fields` and `cells`. `spine x p` selects the
+spine location of the value the path reads (`HeapKnowledge.elementsOf`). `all`
+is every allocated location. -/
 inductive Region where
   | field (x : Nat) (k : PropKey)
   | fields (x : Nat)
   | cells (x : Nat)
   | cls (c : Selector)
+  | allFields
   | all
   | path (x : Nat) (p : List String) (k : PropKey)
   | pathFields (x : Nat) (p : List String)
@@ -745,6 +788,9 @@ def Region.mem (ρ : Env) (h : Heap) : Region → Nat → Bool
   | .cells x, l => (spineCells h (ρ x)).contains (some l)
   | .cls c, l => match h[l]? with
     | some v => c.selects v
+    | none => false
+  | .allFields, l => match h[l]? with
+    | some v => !isArr v && !isSpineCell h l
     | none => false
   | .all, l => decide (l < h.length)
   | .path x p k, l => match HeapKnowledge.readPath h (ρ x) p with
@@ -846,13 +892,20 @@ spine for the array spine key, a value otherwise (`SlotRole`). -/
 def keyClass (k : PropKey) : Selector :=
   if k = arraySpineKey then .arrays else .values
 
+/-- Whether a region selects only non-spine object fields/cells (`Role.field` or
+`Role.cell`, never an array spine or element cell). -/
+def Region.isNonSpineField : Region → Bool
+  | .field _ k | .path _ _ k => k != arraySpineKey
+  | .fields _ | .pathFields _ _ => true
+  | _ => false
+
 /-- **The categories a region's locations may hold** at a well-formed state
 (`Region.bound_sound`, `intrinsicClasses_ok`): a field or path field its key's
-class, field locations and element cells values, a selected spine spines, a
-class region its selector, and `all` every category. -/
+class, field locations, `allFields`, and element cells values, a selected spine
+spines, a class region its selector, and `all` every category. -/
 def Region.cats : Region → Selector
   | .field _ k | .path _ _ k => keyClass k
-  | .fields _ | .pathFields _ _ | .cells _ | .pathCells _ _ => .values
+  | .fields _ | .pathFields _ _ | .cells _ | .pathCells _ _ | .allFields => .values
   | .spine _ _ => .spines
   | .elemSpines _ _ => .arrays
   | .viewBuffer _ _ => .views
@@ -1025,6 +1078,7 @@ theorem Region.sub_mem {cl : ClassEvidence} {r s : Region} {ρ h l}
     case field.cls c => exact byCl c hs
     case fields.cls c => exact byCl c hs
     case cells.cls c => exact byCl c hs
+    case allFields.cls c => exact byCl c hs
     case all.cls c => exact byCl c hs
     case path.cls c => exact byCl c hs
     case pathFields.cls c => exact byCl c hs

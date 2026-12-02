@@ -328,8 +328,10 @@ gives of the names it read. -/
   let some regional := (f.stated.bind fun (s : EffectJson.StatedEffect) =>
       if s.regions.isEmpty then none else some (s.closed, s.regions)).mapM
         fun ((c, rs) : Footprints.Closed × List Footprints.ArgumentSpineRegion) =>
-          (rs.mapM fun (r : Footprints.ArgumentSpineRegion) => (regionSlot r.position).map fun q =>
-            ({ r with position := q } : Footprints.ArgumentSpineRegion)).map (c, ·)
+          (rs.mapM fun (r : Footprints.ArgumentSpineRegion) =>
+            if r.allFields then some r
+            else (regionSlot r.position).map fun q =>
+              ({ r with position := q } : Footprints.ArgumentSpineRegion)).map (c, ·)
     | throw "a stated spine region names the receiver, which the function does not declare"
   let (program, claims, source, start, mainPlans) := compactLowered built.program built.claims built.source entry.label built.graphPlans
   let hasRestParam := match f.params.getLast? with

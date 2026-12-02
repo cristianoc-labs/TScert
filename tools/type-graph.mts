@@ -70,7 +70,7 @@ export type SpineRegion = {
  * footprint, off the spines its `regions` select, which may change
  * arbitrarily; whether it holds on a throw; whether the result is fresh.
  * The Fragment states its exits (`statedExits`). */
-export type StatedFrame = { footprint: ClosedFootprint; onThrow: boolean; fresh: boolean; regions: SpineRegion[] };
+export type StatedFrame = { footprint: ClosedFootprint; onThrow: boolean; fresh: boolean; regions: SpineRegion[]; allFields?: ClosedFootprint["value"] };
 /** The guarantees a footprint's signature states beside its footprint, an
  * authoring form of an effect (`footprintEffect` builds the effect): its
  * promise, whether its footprint also bounds a throw (`onThrow`), whether
@@ -234,7 +234,9 @@ export function footprintEffect(footprint: ClosedFootprint, options?: EffectOpti
  * and the spine regions at `any`, a fresh result spine where it states one,
  * and on a throw the same frame where it states `onThrow`, `⊤` otherwise. */
 export function statedExits(s: StatedFrame): Modifies<{}, Exits<ExitSchema>> {
-  const frame: Frame = [...classFrame(s.footprint),
+  const fieldsEntry: Frame = s.allFields !== undefined && s.allFields !== "keep"
+    ? [{ region: "allFields", change: s.allFields }] : [];
+  const frame: Frame = [...classFrame(s.footprint), ...fieldsEntry,
     ...s.regions.map((r): Frame[number] => r.key === null
       ? { region: { pathFields: { x: r.position, fields: r.path } }, change: r.change }
       : { region: { path: { x: r.position, fields: r.path, key: r.key } }, change: r.change })];
@@ -448,6 +450,7 @@ export function indexFactText(f: IndexFact): Modifies<{}, string> {
 }
 function regionText(r: Region): Modifies<{}, string> {
   if (r === "all") return '"all"';
+  if (r === "allFields") return '"allFields"';
   if (r.field !== undefined) return `{"field":{"key":${regionKeyText(r.field.key)},"x":${JSON.stringify(r.field.x)}}}`;
   if (r.fields !== undefined) return `{"fields":{"x":${JSON.stringify(r.fields.x)}}}`;
   if (r.cells !== undefined) return `{"cells":{"x":${JSON.stringify(r.cells.x)}}}`;
@@ -598,7 +601,7 @@ const grammar: { readonly [name: string]: Shape } = {
     pathFields: record({ x: "nat", fields: strings }), pathCells: record({ x: "nat", fields: strings }),
     spine: record({ x: "nat", fields: strings }),
     elemSpines: record({ x: "nat", fields: strings }),
-    viewBuffer: record({ x: "nat", fields: strings }) }, ["all"]),
+    viewBuffer: record({ x: "nat", fields: strings }) }, ["all", "allFields"]),
   frame: list(record({ region: ref("region"), change: names(["keep", "init", "scalar", "extend", "grow", "any"]) })),
   path: record({ root: "nat", fields: strings }),
   literal: union({ num: record({ bits: "bits" }), str: record({ value: "string" }),
@@ -809,6 +812,7 @@ function decodeSelector(v: JsonRead): Modifies<{}, Selector | undefined> {
 }
 function decodeRegion(v: JsonRead): Modifies<{}, Region | undefined> {
   if (v === "all") return "all";
+  if (v === "allFields") return "allFields";
   if (!isJsonObject(v)) return undefined;
   if (isJsonObject(v.field) && typeof v.field.x === "number") {
     const key = decodeKey(v.field.key);

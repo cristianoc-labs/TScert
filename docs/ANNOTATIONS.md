@@ -201,10 +201,12 @@ call returns a `T`; on a normal return every previously allocated location
 keeps its contents but those `P` names, each changed at most as `P` says.
 `P` is a type literal: `values` (`"keep"`, `"init"`, `"scalar"`,
 `"extend"`, `"grow"` or `"any"`) bounds changes to locations holding a
-value, `spines` bounds array spines (and view spines when `views` is omitted),
-`"extend"` appending fresh cells at a spine's end, as `push` does, `views`
-bounds typed-array view spines independently of array spines, and `onThrow: true`
-makes the bound hold on a throw too;
+value, `fields` bounds non-spine object fields and module cells (disjoint from
+array spines, view spines, and array element cells), `spines` bounds array
+spines (and view spines when `views` is omitted), `"extend"` appending fresh
+cells at a spine's end, as `push` does, `views` bounds typed-array view spines
+independently of array spines, and `onThrow: true` makes the bound hold on a
+throw too;
 `{}` states that nothing previously allocated changes. `P` may instead be
 a type parameter in scope, `Modifies<E, T>`, which the verifier reads as
 letting every location change, at every instance of `E`; an application

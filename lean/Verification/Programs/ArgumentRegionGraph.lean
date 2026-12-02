@@ -94,33 +94,51 @@ def nodeFreshField (Fs : List (Nat × String)) (se : StepEffect) (p : Nat) (f : 
   | some s => Fs.contains (s, f)
   | none => false
 
-def nodeRebase (regions : List ArgumentSpineRegion) (facts : List ArgumentPathTracking.Fact) (F : List Nat)
+def nodeRebase (Φ : Footprints.Closed) (regions : List ArgumentSpineRegion)
+    (facts : List ArgumentPathTracking.Fact) (F : List Nat)
     (Fs : List (Nat × String)) (se : StepEffect) : RebaseEvidence :=
-  ⟨nodeLink facts se, nodeAgree regions facts se, fun p q => match q with
-    | [] => nodeFresh F se p
-    | [f] => nodeFreshField Fs se p f
-    | _ => false⟩
+  let frame := statedFrame Φ regions
+  let base : RebaseEvidence :=
+    ⟨nodeLink facts se, nodeAgree regions facts se, fun p q => match q with
+      | [] => nodeFresh F se p
+      | [f] => nodeFreshField Fs se p f
+      | _ => false,
+      true, frame.spinesExtendOnly, fun _ => false⟩
+  { base with
+    widenToAllFields := fun r =>
+      let rebased := match r with
+        | .field s k => (base.path s []).map fun (x, q) => Region.path x q k
+        | .fields s => (base.path s []).map fun (x, q) => Region.pathFields x q
+        | .path s p k => (base.path s p).map fun (x, q) => Region.path x q k
+        | .pathFields s p => (base.path s p).map fun (x, q) => Region.pathFields x q
+        | _ => none
+      match rebased with
+      | some r' => !frame.any fun e => e.1 != .cls .values && e.1 != .all && Region.sub intrinsicClasses r' e.1
+      | none => false }
 
 /-- **The common check**: the step's frames, rebased to the entry, are
 included in the stated frame under intrinsic region categories. -/
 def stepWithin (Φ : Footprints.Closed) (regions : List ArgumentSpineRegion)
     (facts : List ArgumentPathTracking.Fact) (F : List Nat) (Fs : List (Nat × String)) (se : StepEffect)
     (thr : Bool) : Bool :=
-  Footprint.le intrinsicClasses (statedFrame Φ regions ++ rebaseAll (nodeRebase regions facts F Fs se) se.normal)
-      (statedFrame Φ regions) &&
-    (!thr || Footprint.le intrinsicClasses (statedFrame Φ regions ++ rebaseAll (nodeRebase regions facts F Fs se) se.raised)
-      (statedFrame Φ regions))
+  let frame := statedFrame Φ regions
+  let ev := nodeRebase Φ regions facts F Fs se
+  Footprint.le intrinsicClasses (frame ++ rebaseAll ev se.normal) frame &&
+    (!thr || Footprint.le intrinsicClasses (frame ++ rebaseAll ev se.raised) frame)
 
 /-- The tracked facts and the entry world's witnesses are rebasing evidence. -/
-theorem nodeRebase_ok {regions : List ArgumentSpineRegion} {facts : List ArgumentPathTracking.Fact}
+theorem nodeRebase_ok {Φ : Footprints.Closed} {regions : List ArgumentSpineRegion}
+    {facts : List ArgumentPathTracking.Fact}
     {F : List Nat} {Fs : List (Nat × String)} {se : StepEffect} {σ ρ entry : Env} {initial h : Heap} {n : Nat}
     {W : WorldT n}
+    (hcat : ClassOk intrinsicClasses entry initial)
+    (hp : Post (statedFrame Φ regions) entry initial h)
     (hσ : ∀ p s, se.slot p = some s → σ p = ρ s) (hσr : RootsOk W σ)
     (hf : ArgumentPathTracking.Holds facts ρ entry initial)
     (hF : ∀ i ∈ F, FreshValue initial.length (ρ i)) (hFs : FieldsHold Fs initial.length ρ h)
     (hst : ArgumentPathTracking.StableNow (ArgumentPathTracking.stableFields regions) entry initial W)
     (hn : 0 < n) (hh : HeapOk n W h) :
-    RebaseOk (nodeRebase regions facts F Fs se) σ entry initial h := by
+    RebaseOk (nodeRebase Φ regions facts F Fs se) σ entry initial h := by
   have hlink : ∀ p x q, nodeLink facts se p = some (x, q) →
       HeapKnowledge.readPath initial (entry x) q = some (σ p) := by
     intro p x q hl
@@ -131,7 +149,8 @@ theorem nodeRebase_ok {regions : List ArgumentSpineRegion} {facts : List Argumen
     have hslot : f.slot = s := by simpa using List.find?_some hfind
     rw [hσ p s hs, ← hslot]
     exact hf f (List.mem_of_find?_eq_some hfind)
-  refine ⟨hlink, fun p q hq v hv => ?_, fun p q hp v hv => ?_, intrinsicClasses_ok hh hσr⟩
+  refine ⟨hlink, fun p q hq v hv => ?_, fun p q hp' v hv => ?_, intrinsicClasses_ok hh hσr,
+    fun _ r l hnf hm hl => ?_, fun hsp l _ h0 => Footprint.spinesExtendOnly_preserves_spineCells hsp hcat hp h0⟩
   · simp only [nodeRebase] at hq
     unfold nodeAgree at hq
     split at hq
@@ -140,24 +159,39 @@ theorem nodeRebase_ok {regions : List ArgumentSpineRegion} {facts : List Argumen
       rw [← he] at hv ⊢
       exact hst.agree (List.contains_iff_mem.mp hq) hn hh hv
     · cases hq
-  · simp only [nodeRebase] at hp
-    match q, hp with
-    | [], hp =>
-      simp only [nodeFresh] at hp
+  · simp only [nodeRebase] at hp'
+    match q, hp' with
+    | [], hp' =>
+      simp only [nodeFresh] at hp'
       simp only [HeapKnowledge.readPath, Option.some.injEq] at hv
       subst hv
-      split at hp
+      split at hp'
       · rename_i s hs
         rw [hσ p s hs]
-        exact (hF s (List.contains_iff_mem.mp hp)).2
-      · cases hp
-    | [f], hp =>
-      simp only [nodeFreshField] at hp
-      split at hp
+        exact (hF s (List.contains_iff_mem.mp hp')).2
+      · cases hp'
+    | [f], hp' =>
+      simp only [nodeFreshField] at hp'
+      split at hp'
       · rename_i s hs
         rw [hσ p s hs] at hv
-        exact hFs (s, f) (List.contains_iff_mem.mp hp) v hv
-      · cases hp
+        exact hFs (s, f) (List.contains_iff_mem.mp hp') v hv
+      · cases hp'
+  · cases hsp : isSpineCell initial l with
+    | false => rfl
+    | true =>
+      have hlh : l < h.length := Nat.lt_of_lt_of_le hl hp.1
+      obtain ⟨role, hrole, hbound⟩ := Region.bound_sound hh hσr r hlh hm
+      have helem : roleAt W l = some .elem := hst.2 l hsp
+      rw [helem] at hrole; cases hrole
+      have hne : r.bound.contains Role.elem.kind = false := by
+        cases r with
+        | field _ k | path _ _ k =>
+          have hk : k ≠ arraySpineKey := by simpa [Region.isNonSpineField] using hnf
+          simp [Region.bound, Footprints.slotBound, hk, Role.kind, KindSet.contains, KindSet.fieldsAndCells]
+        | fields _ | pathFields _ _ => rfl
+        | _ => simp [Region.isNonSpineField] at hnf
+      rw [hne] at hbound; cases hbound
 
 /-- **The step-frame rule.** A step meeting its local effect, whose frames
 the common check includes in the stated frame, keeps the invocation within
@@ -175,14 +209,14 @@ theorem nodeWithin_of_step [DecidableEq ι] {G : NormalGraph ι} {Φ : Footprint
     simp only [stepWithin, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hc
     obtain ⟨σ, hσ, hσr, hrun⟩ := hs ε (n + 1) W h ρ he hi hk hw hh href hρ
     have hp := ArgumentSpineRegionsWithin.iff_post.mp hb
-    have hok := nodeRebase_ok (regions := regions) hσ hσr hf hF hFs (hst (Nat.succ_pos n)) (Nat.succ_pos n) hh
+    have hok := nodeRebase_ok (Φ := Φ) (regions := regions) hcat hp hσ hσr hf hF hFs (hst (Nat.succ_pos n)) (Nat.succ_pos n) hh
     apply HeapObservations.SafePostExc.weaken _ _ hrun
     · intro h' _ hq
       exact ⟨ArgumentSpineRegionsWithin.iff_post.mpr
         (Post.compose_at hp hq hok hc.1 hcat), fun r hr => nomatch hr⟩
     · intro h' hq hthr
       have hle : Footprint.le intrinsicClasses (statedFrame Φ regions ++
-          rebaseAll (nodeRebase regions facts F Fs se) se.raised) (statedFrame Φ regions) = true := by
+          rebaseAll (nodeRebase Φ regions facts F Fs se) se.raised) (statedFrame Φ regions) = true := by
         rcases hc.2 with hf | hle
         · rw [hthr] at hf; cases hf
         · exact hle

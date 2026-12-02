@@ -7653,7 +7653,7 @@ function effectUsesReceiver(effect: CallEffect | undefined): boolean {
 /** The argument position a region is rooted at, by cases over every form of
  * `Region`; a content class and every location are rooted at none. */
 function regionPosition(r: Region): number | null {
-  if (r === "all") return null;
+  if (r === "all" || r === "allFields") return null;
   if ("cls" in r) return null;
   if ("field" in r) return r.field.x;
   if ("fields" in r) return r.fields.x;

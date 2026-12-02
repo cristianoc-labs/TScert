@@ -128,25 +128,28 @@ stable witness; the graph proof carries it, transferred to each node's world
 path. -/
 
 /-- The fields a region's path traverses from its position: a path of one
-field, `(x, [f])`, names `f` of position `x`. -/
+field, `(x, [f])`, names `f` of position `x` (excluding global `allFields`). -/
 def stableFields (regions : List ArgumentSpineRegion) : List (Nat × String) :=
-  regions.filterMap fun r => match r.path with
+  regions.filterMap fun r => if r.allFields then none else match r.path with
     | [f] => some (r.position, f)
     | _ => none
 
 /-- Each traversed field, where the entry value has it, read a value at the
 entry heap, and its read is fixed in the world `W` (`StablePath`): the entry
 world's witness, transferred to `W`. Where the entry value has no such field
-(`null`, `undefined`), no heap reads it. -/
+(`null`, `undefined`), no heap reads it. Additionally, every spine element cell
+of the entry heap keeps role `.elem` in `W`. -/
 def StableNow (fields : List (Nat × String)) (entry : Env) (h₀ : Heap) {n : Nat} (W : WorldT n) : Prop :=
-  ∀ p ∈ fields, (Footprints.fieldsOf (entry p.1)).lookup (.str p.2) = none ∨
+  (∀ p ∈ fields, (Footprints.fieldsOf (entry p.1)).lookup (.str p.2) = none ∨
     ∃ v, isVal v = true ∧ HeapKnowledge.readPath h₀ (entry p.1) [p.2] = some v ∧
-      StablePath W (entry p.1) [p.2] v
+      StablePath W (entry p.1) [p.2] v) ∧
+  (∀ l, Footprints.isSpineCell h₀ l = true → roleAt W l = some .elem)
 
 theorem StableNow.transfer {fields : List (Nat × String)} {entry : Env} {h₀ : Heap} {n m : Nat}
     {W : WorldT n} {U : WorldT m} (hs : StableNow fields entry h₀ W) (hm : m ≤ n)
     (hx : WExt (trunc m hm W) U) : StableNow fields entry h₀ U :=
-  fun p hp => (hs p hp).imp id fun ⟨v, hv, hr, hsp⟩ => ⟨v, hv, hr, hsp.transfer hm hx⟩
+  ⟨fun p hp => (hs.1 p hp).imp id fun ⟨v, hv, hr, hsp⟩ => ⟨v, hv, hr, hsp.transfer hm hx⟩,
+   fun l hl => WExt_roleAt hx (by simpa using hs.2 l hl)⟩
 
 /-- **Conditional agreement.** Where the current heap reads a traversed
 field of its entry value, the entry heap read the same value. -/
@@ -154,7 +157,7 @@ theorem StableNow.agree {fields : List (Nat × String)} {entry : Env} {h₀ h : 
     {W : WorldT n} {x : Nat} {f : String} {v : Val} (hs : StableNow fields entry h₀ W) (hfld : (x, f) ∈ fields)
     (hn : 0 < n) (hh : HeapOk n W h) (hv : HeapKnowledge.readPath h (entry x) [f] = some v) :
     HeapKnowledge.readPath h₀ (entry x) [f] = some v := by
-  rcases hs _ hfld with hnone | ⟨u, -, hu, hsp⟩
+  rcases hs.1 _ hfld with hnone | ⟨u, -, hu, hsp⟩
   · have hnil : HeapKnowledge.readPath h (entry x) [f] = none := by
       cases hx : entry x <;> simp only [hx, Footprints.fieldsOf] at hnone <;>
         simp [HeapKnowledge.readPath, hnone]
@@ -208,7 +211,8 @@ type of the field it reads on every present alternative, is a collection
 type (`arrayType`), and a field region's path reads at most one field. -/
 def regionKindOk [DecidableEq ι] (G : PositiveGraphs.NormalGraph ι) (inputs : List (ProgramTyping.Ty ι))
     (r : ArgumentSpineRegion) : Bool :=
-  match inputs[r.position]? with
+  if r.allFields then r.path.isEmpty
+  else match inputs[r.position]? with
   | none => false
   | some A => if r.key = some arraySpineKey then match r.path with
       | [] => arrayType G A
@@ -234,7 +238,7 @@ theorem checkEntryFields_sound [DecidableEq ι] {G : PositiveGraphs.NormalGraph 
     (hc : checkEntryFields G inputs regions = true) {entry : Env} {n : Nat} {W : WorldT n} {h : Heap}
     (he : ProgramTyping.EnvOk G inputs entry n W) (hn : 0 < n) (hh : HeapOk n W h) :
     StableNow (stableFields regions) entry h W := by
-  intro p hp
+  refine ⟨fun p hp => ?_, fun l hl => Footprints.HeapOk.isSpineCell_role hh hl⟩
   simp only [checkEntryFields, Bool.and_eq_true, List.all_eq_true] at hc
   have hx := hc.2 p hp
   cases hA : inputs[p.1]? with
@@ -285,7 +289,7 @@ theorem read_now {facts : List Fact} {ρ entry : Env} {h₀ h : Heap} {fields : 
   have hx : entry x = ρ i := by
     have := hs _ hf
     simpa [HeapKnowledge.readPath] using this
-  rcases hst _ hfld with hnone | ⟨v, hv, hr, hsp⟩
+  rcases hst.1 _ hfld with hnone | ⟨v, hv, hr, hsp⟩
   · exact absurd (hx ▸ hnone) hpresent
   · exact ⟨v, hv, hr, hx ▸ hsp.read hn hh⟩
 

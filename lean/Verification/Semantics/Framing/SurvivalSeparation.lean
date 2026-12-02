@@ -706,6 +706,7 @@ def Region.renameM (σ : Nat → Option Nat) : Region → Region
   | .pathFields x p => match σ x with | some y => .pathFields y p | none => .all
   | .pathCells x p => match σ x with | some y => .pathCells y p | none => .all
   | .cls c => .cls c
+  | .allFields => .allFields
   | .all => .all
   | .spine x p => match σ x with | some y => .spine y p | none => .all
   | .elemSpines x p => match σ x with | some y => .elemSpines y p | none => .all
@@ -716,7 +717,7 @@ theorem Region.mem_renameM {σ : Nat → Option Nat} {ρ env : Env} {h : Heap} {
     ∀ r : Region, r.mem env h l = true → (r.renameM σ).mem ρ h l = true := by
   intro r
   cases r with
-  | cls | all => intro hm; exact hm
+  | cls | allFields | all => intro hm; exact hm
   | viewBuffer x p =>
     intro hm
     simp only [Region.renameM]

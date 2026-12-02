@@ -64,6 +64,7 @@ def Region.bound : Region → KindSet
   | .fields _ | .pathFields _ _ => KindSet.fieldsAndCells
   | .cells _ | .pathCells _ _ => KindSet.elems
   | .cls c => c.kinds
+  | .allFields => Selector.values.kinds
   | .all => KindSet.all
   | .spine _ _ => KindSet.spines
   | .elemSpines _ _ => KindSet.arraySpine
@@ -214,6 +215,13 @@ theorem Region.bound_sound {n : Nat} {W : WorldT n} {h : Heap} {ρ : Env}
     split at hm
     · rename_i v hv; exact selects_bound hok hv hm
     · cases hm
+  | .allFields, l, _, hm => by
+    simp only [Region.mem] at hm
+    split at hm
+    · rename_i v hv
+      simp only [Bool.and_eq_true] at hm
+      exact selects_bound hok hv (by simpa [Selector.selects_values] using hm.1)
+    · cases hm
   | .all, l, hl, _ => by
     obtain ⟨role, hr⟩ := roleAt_some (W := W) (l := l) (by have := hok.1.1; simp at this; omega)
     exact ⟨role, hr, KindSet.contains_all _⟩
@@ -294,6 +302,7 @@ theorem Region.bound_cats (r : Region) (k : Kind) (hb : r.bound.contains k = tru
   | viewBuffer _ _ =>
     cases k <;> simp [Region.bound, KindSet.contains, KindSet.viewSpine] at hb <;> rfl
   | cls c => simpa [Region.bound, Region.cats, Selector.kinds] using hb
+  | allFields => simpa [Region.bound, Region.cats, Selector.kinds] using hb
   | all => exact Selector.has_all _
 
 /-- **The intrinsic class evidence holds at every well-formed state**
@@ -400,7 +409,7 @@ theorem Region.key_sound {n : Nat} {W : WorldT n} {h : Heap} {ρ : Env}
       · rename_i v hv
         exact slotRole_key hne (slotRole_of_refs (readPath_refs hok p (hρ x) hv) (by simpa using hm))
       · cases hm
-  | .fields _, _, _, hk, _ | .cells _, _, _, hk, _ | .cls _, _, _, hk, _ | .all, _, _, hk, _
+  | .fields _, _, _, hk, _ | .cells _, _, _, hk, _ | .cls _, _, _, hk, _ | .allFields, _, _, hk, _ | .all, _, _, hk, _
   | .pathFields _ _, _, _, hk, _ | .pathCells _ _, _, _, hk, _ | .spine _ _, _, _, hk, _
   | .elemSpines _ _, _, _, hk, _ | .viewBuffer _ _, _, _, hk, _ => by
     simp [Region.key?] at hk
@@ -431,13 +440,52 @@ theorem Region.apart_of_keys {n : Nat} {W : WorldT n} {h : Heap} {ρ : Env}
     simp at hd
   · cases hd
 
+/-! ## `allFields` and array element cells -/
+
+/-- Whether a region selects array or view element cells (`cells` or `pathCells`). -/
+def Region.isCells : Region → Bool
+  | .cells _ | .pathCells _ _ => true
+  | _ => false
+
+/-- Whether one region is `allFields` and the other selects array/view element cells. -/
+def Region.allFieldsApart (r s : Region) : Bool :=
+  (r == .allFields && s.isCells) || (s == .allFields && r.isCells)
+
+private theorem isSpineCell_of_cells_mem {ρ : Env} {h : Heap} {r : Region} {l : Nat}
+    (hc : r.isCells = true) (hm : r.mem ρ h l = true) : isSpineCell h l = true := by
+  cases r with
+  | cells x => exact isSpineCell_of_spineCells hm
+  | pathCells x p =>
+    simp only [Region.mem] at hm
+    split at hm
+    · exact isSpineCell_of_spineCells hm
+    · cases hm
+  | _ => simp [Region.isCells] at hc
+
+/-- **`allFields` and element cells share no location**: every location in
+`cells` or `pathCells` is listed as a spine cell in `h`, which `allFields`
+excludes. -/
+theorem Region.apart_of_allFields {ρ : Env} {h : Heap} {r s : Region}
+    (hd : r.allFieldsApart s = true) {l : Nat}
+    (hr : r.mem ρ h l = true) (hs : s.mem ρ h l = true) : False := by
+  have contra : ∀ {c : Region}, c.isCells = true →
+      Region.allFields.mem ρ h l = true → c.mem ρ h l = true → False := by
+    intro c hc haf hcm
+    have hsp := isSpineCell_of_cells_mem hc hcm
+    simp only [Region.mem, hsp, Bool.not_true, Bool.and_false] at haf
+    split at haf <;> cases haf
+  simp only [Region.allFieldsApart, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hd
+  rcases hd with ⟨rfl, hc⟩ | ⟨rfl, hc⟩
+  · exact contra hc hr hs
+  · exact contra hc hs hr
+
 /-! ## The query by bounds -/
 
 /-- **Disjointness by bounds** (the note, §3: no kind of location belongs
-to both, and Definition "Derivations": no key belongs to both): two regions
-whose bounds hold no location kind in common, or whose forms fix different
-keys. -/
-def boundQuery : SepQuery := ⟨fun r s => (r.bound.inter s.bound).isEmpty || r.keysApart s⟩
+to both, Definition "Derivations": no key belongs to both, and `Fields-Disj`:
+`allFields` excludes every element cell listed by a spine). -/
+def boundQuery : SepQuery :=
+  ⟨fun r s => (r.bound.inter s.bound).isEmpty || r.keysApart s || r.allFieldsApart s⟩
 
 /-- Bounds with no kind in common answer the query. -/
 theorem boundQuery_of_isEmpty {r s : Region} (h : (r.bound.inter s.bound).isEmpty = true) :
@@ -445,14 +493,16 @@ theorem boundQuery_of_isEmpty {r s : Region} (h : (r.bound.inter s.bound).isEmpt
   simp [boundQuery, h]
 
 /-- **The query by bounds is sound** at a heap meeting its world with
-valid roots (`Region.apart_of_bound`, `Region.apart_of_keys`). -/
+valid roots (`Region.apart_of_bound`, `Region.apart_of_keys`,
+`Region.apart_of_allFields`). -/
 theorem boundQuery_sound {n : Nat} {W : WorldT n} {h : Heap} {ρ : Env} (hok : HeapOk n W h)
     (hρ : RootsOk W ρ) : boundQuery.Sound ρ h := by
   intro _ _ _ hl hd hr hs
   simp only [boundQuery, Bool.or_eq_true] at hd
-  rcases hd with hd | hd
+  rcases hd with (hd | hd) | hd
   · exact Region.apart_of_bound hok hρ hd hl hr hs
   · exact Region.apart_of_keys hok hρ hd hr hs
+  · exact Region.apart_of_allFields hd hr hs
 
 /-- **The query by bounds separates every region from a class region of a
 disjoint category selector**, either way round (`Region.bound_cats`). -/
@@ -464,7 +514,7 @@ theorem boundQuery_cats_cls (r : Region) {c' : Selector} (hd : r.cats.disjoint c
     simpa using this
   have hcls : (Region.cls c').bound = c'.kinds := rfl
   simp only [boundQuery, hcls, Bool.or_eq_true]
-  constructor <;> refine .inl (KindSet.isEmpty_iff.mpr fun k => ?_) <;>
+  constructor <;> refine .inl (.inl (KindSet.isEmpty_iff.mpr fun k => ?_)) <;>
     simp only [KindSet.contains_inter] <;> cases hr : r.bound.contains k
   · simp
   · have hcat : r.cats.kinds.contains k = true := by

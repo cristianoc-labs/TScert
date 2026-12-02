@@ -132,8 +132,9 @@ theorem StatedEffect.effect_exits (s : StatedEffect) (pre : List HeapKnowledge.I
 (`ArgumentSpineRegion.entry`): a path's field or spine, or a path's
 fields, at a change. -/
 def spineRegionOf : Footprints.Region × Footprints.Change → Option Footprints.ArgumentSpineRegion
-  | (.path p path k, δ) => some ⟨p, path, some k, δ⟩
-  | (.pathFields p path, δ) => some ⟨p, path, none, δ⟩
+  | (.path p path k, δ) => some ⟨p, path, some k, δ, false⟩
+  | (.pathFields p path, δ) => some ⟨p, path, none, δ, false⟩
+  | (.allFields, δ) => some ⟨0, [], none, δ, true⟩
   | _ => none
 
 /-- **The statement whose exits these are**, where there is one: the normal
