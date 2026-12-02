@@ -789,6 +789,10 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
     onlyItem = index
   }
 
+  const norm = padItemSegments(itemSegments, items.length, segmentCount, segments)
+
+  // boundary check (api): upstream public API caps rich-inline item count at Int32Array max
+  if (items.length > 2147483647) failRange('Too many rich-text inline items')
   const segmentFlags = segmentCount === flags.length ? flags : flags.subarray(0, segmentCount)
   // A paragraph whose lines return from an unfit hyphen marks every break the scan gives before
   // text, so its walk records each as the line's latest break (pendingBreakSegmentIndex in
@@ -801,37 +805,27 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
   // the run of them that hangs (ParagraphSegmentData, hangEnds).
   const trackHangEnds = preserve && profile.hangsSpacesPerTextFrame && source.includes('\u200B')
   const hangBuf = new Uint8Array(trackHangEnds ? segmentCount : 0)
+  const segmentItems = new Int32Array(segmentCount)
   let hasHangEnds = false
   let itemIndex: SafeInt = 0
   let prevItemIndex = -1
-  /** @invariant safeInteger(itemIndex) && 0 <= itemIndex && itemIndex < items.length && itemSegments.length === items.length + 1 && segmentCount <= flags.length && segmentFlags.length === segmentCount */
-  for (let i = 0; i < segmentCount; i++) {
+  let i: SafeInt = 0
+  /** @invariant safeInteger(i) && safeInteger(itemIndex) && 0 <= i && i <= segmentCount && 0 <= itemIndex && itemIndex < items.length && items.length <= 2147483647 && itemSegments.length === items.length + 1 && norm.itemSegments.length === items.length + 1 && segmentCount <= flags.length && segmentFlags.length === segmentCount
+   *  @invariant forall k < i of segmentItems: safeInteger(segmentItems[k]) && 0 <= segmentItems[k] && segmentItems[k] + 1 < itemSegments.length */
+  while (i < segmentCount) {
     if (doMarksReturnable && (segmentFlags[i]! & UNBROKEN) === 0) segmentFlags[i] = segmentFlags[i]! | RETURNABLE
     itemIndex = findItemIndex(itemSegments, itemIndex, i, items.length)
+    const nextI: SafeInt = i + 1
+    segmentItems[i] = itemIndex
     if ((i === itemSegments[itemIndex]! || i === itemSegments[itemIndex + 1]! - 1) && (segmentFlags[i]! & KIND_BITS) === SPACE && i < segments.length && segments[i]!.length === 1) gapSegments[i] = 1
     if (trackHangEnds && i > 0 && itemIndex === prevItemIndex && (segmentFlags[i]! & (KIND_BITS | DROPPED)) === ZERO_WIDTH_BREAK && (segmentFlags[i - 1]! & KIND_BITS) === PRESERVED_SPACE) {
       hangBuf[i] = 1
       hasHangEnds = true
     }
     prevItemIndex = itemIndex
+    i = nextI
   }
   const hangEnds = hasHangEnds ? hangBuf : null
-
-  const norm = padItemSegments(itemSegments, items.length, segmentCount, segments)
-
-  // boundary check (api): upstream public API caps rich-inline item count at Int32Array max
-  if (items.length > 2147483647) failRange('Too many rich-text inline items')
-  const segmentItems = new Int32Array(segmentCount)
-  let segItemIdx: SafeInt = 0
-  let segIdx: SafeInt = 0
-  /** @invariant safeInteger(segIdx) && safeInteger(segItemIdx) && 0 <= segIdx && segIdx <= segmentCount && 0 <= segItemIdx && segItemIdx < items.length && items.length <= 2147483647 && itemSegments.length === items.length + 1 && norm.itemSegments.length === items.length + 1 && segmentCount <= flags.length
-   *  @invariant forall k < segIdx of segmentItems: safeInteger(segmentItems[k]) && 0 <= segmentItems[k] && segmentItems[k] + 1 < itemSegments.length */
-  while (segIdx < segmentCount) {
-    segItemIdx = findItemIndex(itemSegments, segItemIdx, segIdx, items.length)
-    const nextSeg: SafeInt = segIdx + 1
-    segmentItems[segIdx] = segItemIdx
-    segIdx = nextSeg
-  }
 
   const preparedSegments = norm.segments
   const clampedItemSegments = norm.itemSegments

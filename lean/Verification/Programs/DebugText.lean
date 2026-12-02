@@ -74,7 +74,7 @@ partial def term (depth : Nat := 6) : Tm → String
     | .throw a => s!"throw {go a}"
     | .merge _ a b => s!"merge({go a}, {go b})"
     | .makeKey k v => s!"key({go k}, {go v})"
-    | .arr _ => "arr" | .viewSpine _ _ => "view"
+    | .arr _ => "arr" | .viewSpine _ _ _ => "view"
     | .goto es .. => s!"goto[{es.length} nodes]"
     | .frame es .. => s!"frame[{es.length} nodes]"
 

@@ -90,7 +90,7 @@ theorem RefsOk_spine {n} {W : WorldT n} {u : Val} {ls : List (Option Nat)} (hu :
     cases u <;> simp only [spineEntries, reduceCtorEq, Option.some.injEq] at hu <;> subst hu
     · simp only [refs, spineRefs]; exact List.mem_filterMap.mpr ⟨some l, hl, rfl⟩
     · simp only [List.mem_map, Option.some.injEq, exists_eq_right] at hl
-      simp only [refs, List.mem_map]; exact ⟨l, hl, rfl⟩
+      simp only [refs, List.mem_cons, List.mem_map]; exact .inr ⟨l, hl, rfl⟩
   have := h _ hr
   simp [RefOk] at this; simp [K, kindAt, this, Role.kind]
 
@@ -165,9 +165,23 @@ theorem HeapOk.spine_cells {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W
 
 /-- A view spine's cells (`HeapOk.entries_cells`). -/
 theorem HeapOk.view_cells {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W h) {s : Nat}
-    {f : ViewFormat} {cs : List Nat} (hs : h[s]? = some (Tm.viewSpine f cs)) {l : Nat} (hl : l ∈ cs) :
+    {f : ViewFormat} {buf : Nat} {cs : List Nat} (hs : h[s]? = some (Tm.viewSpine f buf cs)) {l : Nat} (hl : l ∈ cs) :
     roleAt W l = some .elem ∧ l < h.length :=
   hok.entries_cells (ls := cs.map some) (by rw [hs]; rfl) (by simpa using hl)
+
+/-- Every view spine's backing-buffer identifier lies below the heap's length. -/
+theorem HeapOk.view_buf_lt {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W h) {s : Nat}
+    {f : ViewFormat} {buf : Nat} {cs : List Nat} (hs : h[s]? = some (Tm.viewSpine f buf cs)) :
+    buf < h.length := by
+  have hs_lt : s < (entries W).length := by
+    have := (List.getElem?_eq_some_iff.mp hs).1
+    have h1 := hok.1.1; simp only [toList_length] at h1; omega
+  obtain ⟨r, hr⟩ := roleAt_some hs_lt
+  obtain ⟨u, hu, -, hrefs⟩ := hok.2 s r hr
+  rw [hs] at hu; cases hu
+  have hlt := hrefs (.viewBuf buf) (by simp [refs])
+  have h1 := hok.1.1; simp only [toList_length] at h1
+  simpa [RefOk, h1] using hlt
 
 theorem RefsOk_arr_iff {k : Nat} {W : WorldT k} {ls : List (Option Nat)} :
     RefsOk W (.arr ls) ↔ ∀ l, some l ∈ ls → roleAt W l = some .elem := by
@@ -314,7 +328,7 @@ theorem HeapOk.error {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W h) (h
     ⟨fun _ _ _ _ _ _ h => h, fun _ _ _ _ h => by rw [show _ = Tm.nul from h]; rfl⟩
   have hlen : h.length = (entries W).length := by have := hok.1.1; simpa using this
   have hA : appendW W .identity (fun _ _ _ u => u = .nul) = appendWs W [(.identity, fun _ _ _ u => u = .nul)] := rfl
-  refine ⟨WorldAdm_append hadm hcadm (fun _ _ h => by cases h), ⟨?_, ?_⟩, ?_⟩
+  refine ⟨WorldAdm_append hadm hcadm (fun _ _ _ h => by cases h), ⟨?_, ?_⟩, ?_⟩
   · rw [hA]
     exact HeapMeets_appendWs hok.1 hadm (by simpa using hcadm) rfl (fun i c v hc hv j hj => by
       obtain rfl : i = 0 := by have := (List.getElem?_eq_some_iff.mp hc).1; simpa using this

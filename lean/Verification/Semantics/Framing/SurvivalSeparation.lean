@@ -24,17 +24,19 @@ open HeapKnowledge
 /-- The sites a separation fact names, when it names two. -/
 def SepFact.sites : SepFact → Option ((Nat × List String) × (Nat × List String))
   | .spines a b | .arrays a b => some (a, b)
-  | .elemSpines .. | .locs .. => none
+  | .elemSpines .. | .buffers .. | .locs .. => none
 
 /-- The separations an unconditional fact states: a spine separation
 ($`\pi \mathrel{\#} \pi'`$), a region fact ($`\mathrm{apart}(x, y)`$),
-an element-spine separation (`elemSpineApart`), and
+an element-spine separation (`elemSpineApart`), a view-buffer separation
+(`bufferApart`), and
 either guarded by a slot's value being a guard's tag where one of its paths
 starts at that slot: there it reads no object, so it selects no location. -/
 def factSeps (ls : HeapLinks.Links) : IndexFact → List SepFact
   | .spineApart a p b q => [.spines (a, p) (b, q)]
   | .apart a p b q => [.arrays (a, p) (b, q)]
   | .elemSpineApart a p b q => [.elemSpines (a, p) (b, q)]
+  | .bufferApart a p b q => [.buffers (a, p) (b, q)]
   | .guarded g [] t B => if t.isPositive then (factSeps ls B).filter fun e => match e.sites with
     | some (a, b) => (HeapLinks.aliases ls g).contains a.1 || (HeapLinks.aliases ls g).contains b.1
     | none => false
@@ -52,6 +54,10 @@ private theorem tag_reads {t : GuardTag} {h : Heap} {p : List String} {v u : Val
 private theorem tag_spine {t : GuardTag} {v : Val} (hp : t.isPositive = true) (ht : t.holds v) :
     spineOf v = none := by
   cases t <;> simp_all [GuardTag.isPositive, GuardTag.holds, spineOf, fieldsOf]
+
+private theorem tag_viewBuffer {t : GuardTag} {h : Heap} {v : Val} (hp : t.isPositive = true) (ht : t.holds v) :
+    viewBufferOf h v = none := by
+  cases t <;> simp_all [GuardTag.isPositive, GuardTag.holds, viewBufferOf, descriptorSpine]
 
 private theorem tag_array {t : GuardTag} {h : Heap} {v : Val} {l : Nat}
     (hp : t.isPositive = true) (ht : t.holds v) (ha : ArrayPart h v l) : False := by
@@ -94,6 +100,17 @@ theorem factSeps_holds {ls : HeapLinks.Links} {ρ : Env} {h : Heap} (hl : HeapLi
     obtain ⟨e', he', hne⟩ := hcel c hcm
     rw [hel] at he'; cases he'
     exact hne l l hul hse rfl
+  | bufferApart a p b q =>
+    intro hF e he
+    simp only [factSeps, List.mem_singleton] at he
+    subst he
+    obtain ⟨u0, w0, ba0, bb0, hu0, hw0, hba0, hbb0, hne⟩ := hF
+    intro u w ba bb hu hw hba hbb
+    rw [hu0] at hu; cases hu
+    rw [hw0] at hw; cases hw
+    rw [hba0] at hba; cases hba
+    rw [hbb0] at hbb; cases hbb
+    exact hne
   | guarded g p tag B ih =>
     intro hF e he
     cases p with
@@ -124,6 +141,7 @@ theorem factSeps_holds {ls : HeapLinks.Links} {ρ : Env} {h : Heap} (hl : HeapLi
             rcases hroot with hr | hr
             · rw [tagAt hr hu] at hul; exact tag_array hpos htag hul
             · rw [tagAt hr hw] at hwl; exact tag_array hpos htag hwl
+          | buffers _ _ => simp [SepFact.sites] at hroot
           | elemSpines _ _ => simp [SepFact.sites] at hroot
           | locs => simp [SepFact.sites] at hroot
         · exact ih hB e he
@@ -138,6 +156,7 @@ def factSepsWith (am : Std.HashMap Nat (List Nat)) : IndexFact → List SepFact
   | .spineApart a p b q => [.spines (a, p) (b, q)]
   | .apart a p b q => [.arrays (a, p) (b, q)]
   | .elemSpineApart a p b q => [.elemSpines (a, p) (b, q)]
+  | .bufferApart a p b q => [.buffers (a, p) (b, q)]
   | .guarded g [] t B => if t.isPositive then (factSepsWith am B).filter fun e => match e.sites with
     | some (a, b) => (HeapLinks.aliasesOf am g).contains a.1 || (HeapLinks.aliasesOf am g).contains b.1
     | none => false
@@ -145,7 +164,7 @@ def factSepsWith (am : Std.HashMap Nat (List Nat)) : IndexFact → List SepFact
   | _ => []
 
 theorem factSepsWith_eq (ls : HeapLinks.Links) : ∀ F, factSepsWith (HeapLinks.aliasesMap ls) F = factSeps ls F
-  | .spineApart .. | .apart .. | .elemSpineApart .. => rfl
+  | .spineApart .. | .apart .. | .elemSpineApart .. | .bufferApart .. => rfl
   | .guarded g [] t B => by
     simp only [factSepsWith, factSeps, factSepsWith_eq ls B, HeapLinks.aliasesOf_eq_aliases]
   | .guarded _ (_ :: _) _ _ => rfl
@@ -220,7 +239,7 @@ theorem knowledgeQuery_spines (k : Knowledge) {e : SepFact} (he : e ∈ knowledg
   | arrays a b =>
     simpa [SepEvidence.byFact, arraySite_of_spineSite hx, arraySite_of_spineSite hy, knowledgeEvidence,
       SepFact.sites] using hm
-  | elemSpines _ _ => simp [SepFact.sites] at hm
+  | elemSpines _ _ | buffers _ _ => simp [SepFact.sites] at hm
   | locs _ _ _ _ => simp [SepFact.sites] at hm
 
 /-! ## Guarded separation queries and survival -/
@@ -233,6 +252,7 @@ def factSepsUnder (ls : HeapLinks.Links) (gs : List (Nat × GuardTag)) : IndexFa
   | .spineApart a p b q => [.spines (a, p) (b, q)]
   | .apart a p b q => [.arrays (a, p) (b, q)]
   | .elemSpineApart a p b q => [.elemSpines (a, p) (b, q)]
+  | .bufferApart a p b q => [.buffers (a, p) (b, q)]
   | .guarded g [] t B =>
     if gs.contains (g, t) then factSepsUnder ls gs B
     else if t.isPositive then (factSepsUnder ls gs B).filter fun e => match e.sites with
@@ -278,6 +298,17 @@ theorem factSepsUnder_holds {ls : HeapLinks.Links} {gs : List (Nat × GuardTag)}
     obtain ⟨e', he', hne⟩ := hcel c hcm
     rw [hel] at he'; cases he'
     exact hne l l hul hse rfl
+  | bufferApart a p b q =>
+    intro hF e he
+    simp only [factSepsUnder, List.mem_singleton] at he
+    subst he
+    obtain ⟨u0, w0, ba0, bb0, hu0, hw0, hba0, hbb0, hne⟩ := hF
+    intro u w ba bb hu hw hba hbb
+    rw [hu0] at hu; cases hu
+    rw [hw0] at hw; cases hw
+    rw [hba0] at hba; cases hba
+    rw [hbb0] at hbb; cases hbb
+    exact hne
   | guarded g p tag B ih =>
     intro hF e he
     cases p with
@@ -312,6 +343,7 @@ theorem factSepsUnder_holds {ls : HeapLinks.Links} {gs : List (Nat × GuardTag)}
               rcases hroot with hr | hr
               · rw [tagAt hr hu] at hul; exact tag_array hpos htag hul
               · rw [tagAt hr hw] at hwl; exact tag_array hpos htag hwl
+            | buffers _ _ => simp [SepFact.sites] at hroot
             | elemSpines _ _ => simp [SepFact.sites] at hroot
             | locs => simp [SepFact.sites] at hroot
           · exact ih hB e he
@@ -326,6 +358,7 @@ def factSepsUnderWith (am : Std.HashMap Nat (List Nat)) (gs : List (Nat × Guard
   | .spineApart a p b q => [.spines (a, p) (b, q)]
   | .apart a p b q => [.arrays (a, p) (b, q)]
   | .elemSpineApart a p b q => [.elemSpines (a, p) (b, q)]
+  | .bufferApart a p b q => [.buffers (a, p) (b, q)]
   | .guarded g [] t B =>
     if gs.contains (g, t) then factSepsUnderWith am gs B
     else if t.isPositive then (factSepsUnderWith am gs B).filter fun e => match e.sites with
@@ -336,7 +369,7 @@ def factSepsUnderWith (am : Std.HashMap Nat (List Nat)) (gs : List (Nat × Guard
 
 theorem factSepsUnderWith_eq (ls : HeapLinks.Links) (gs : List (Nat × GuardTag)) :
     ∀ F, factSepsUnderWith (HeapLinks.aliasesMap ls) gs F = factSepsUnder ls gs F
-  | .spineApart .. | .apart .. | .elemSpineApart .. => rfl
+  | .spineApart .. | .apart .. | .elemSpineApart .. | .bufferApart .. => rfl
   | .guarded g [] t B => by
     simp only [factSepsUnderWith, factSepsUnder, factSepsUnderWith_eq ls gs B, HeapLinks.aliasesOf_eq_aliases]
   | .guarded _ (_ :: _) _ _ => rfl
@@ -453,10 +486,10 @@ theorem IndexFact.keepsUnder_sound {k : Knowledge} {c : ReadContext} {Φ : Footp
     intro gs hgs hkeep hF
     exact IndexFact.keeps_sound hkeep (knowledgeQueryUnder_sound hk hok hρ hgs) hp hc hF
 
-/-- Whether a fact has a separation leaf (`spineApart`, `apart`, `elemSpineApart`)
-under zero or more leading slot guards. -/
+/-- Whether a fact has a separation leaf (`spineApart`, `apart`, `elemSpineApart`,
+`bufferApart`) under zero or more leading slot guards. -/
 def _root_.Verification.HeapKnowledge.IndexFact.hasSepLeaf : IndexFact → Bool
-  | .spineApart .. | .apart .. | .elemSpineApart .. => true
+  | .spineApart .. | .apart .. | .elemSpineApart .. | .bufferApart .. => true
   | .guarded _ [] _ B => B.hasSepLeaf
   | _ => false
 
@@ -676,6 +709,7 @@ def Region.renameM (σ : Nat → Option Nat) : Region → Region
   | .all => .all
   | .spine x p => match σ x with | some y => .spine y p | none => .all
   | .elemSpines x p => match σ x with | some y => .elemSpines y p | none => .all
+  | .viewBuffer x p => match σ x with | some y => .viewBuffer y p | none => .cls .views
 
 theorem Region.mem_renameM {σ : Nat → Option Nat} {ρ env : Env} {h : Heap} {l : Nat}
     (hσ : ∀ i j, σ i = some j → ρ j = env i) (hl : l < h.length) :
@@ -683,6 +717,28 @@ theorem Region.mem_renameM {σ : Nat → Option Nat} {ρ env : Env} {h : Heap} {
   intro r
   cases r with
   | cls | all => intro hm; exact hm
+  | viewBuffer x p =>
+    intro hm
+    simp only [Region.renameM]
+    split
+    · rename_i y hy; simpa [Region.mem, hσ _ _ hy] using hm
+    · simp only [Region.mem] at hm ⊢
+      cases hr : HeapKnowledge.readPath h (env x) p with
+      | none => rw [hr] at hm; simp at hm
+      | some u =>
+        rw [hr] at hm
+        simp only [Option.bind_some] at hm
+        cases hb : HeapKnowledge.viewBufferOf h u with
+        | none => rw [hb] at hm; simp at hm
+        | some b =>
+          rw [hb] at hm
+          cases hlv : h[l]? with
+          | none => rw [hlv] at hm; cases hm
+          | some v =>
+            rw [hlv] at hm
+            cases v with
+            | viewSpine _ _ _ => simp [Selector.selects, contentsCategory, Selector.views, Selector.has]
+            | _ => cases hm
   | _ =>
     intro hm
     simp only [Region.renameM]

@@ -96,7 +96,7 @@
 import { join } from "node:path";
 import type { CallEffect, GuardTag, IndexFact, LinearTerm, SourceTypeParameter, TypeDefinition, TypeTerm } from "./declaration-types.mts";
 import { resolutionSlots, resolvableSlots } from "./type-term.mts";
-import { emptyFootprint, emptyEffect, footprintEffect, frameEffect, ordinaryEffect, viewWriteFrame } from "./type-graph.mts";
+import { emptyFootprint, emptyEffect, footprintEffect, frameEffect, ordinaryEffect, viewBufferWriteFrame } from "./type-graph.mts";
 import { buffer, viewKinds, views, canvasContext, canvasGetters, canvasSetters, domSetters, dateTimeFormat, privateArrayBuffer, privateDataView, segmentData, segmenter, segments } from "./library-types.mts";
 import { moduleLocation } from "./url-strings.mts";
 import { checkTrust, signatureEffects, throwBound, withinB, type BuiltinTrust } from "./builtin-trust.mts";
@@ -886,11 +886,12 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
       const le = (form: [LinearTerm, number][], bound: number): IndexFact => ({ linear: { fact: { le: { form, bound } } } });
       const index: IndexFact[] = [{ int: { slot: 2 } }, le([[value(2), -1]], 0),
         le([[value(2), 1], [{ kind: "view", slot: 1, path: [] }, -1]], -1), { int: { slot: 3 } }];
+      const byteWriteFrame = viewBufferWriteFrame(1);
       return { typeParams: [], type: { k: "intersection", span, parts: [
         { ...fn([views, atom("number"), atom("number")], atom("number")),
-          effect: frameEffect(viewWriteFrame, { elementWrite: "assign" }) },
+          effect: frameEffect(byteWriteFrame, { elementWrite: "assign" }) },
         ...viewKinds.map(({ type, range, write }): TypeTerm => ({ ...fn([type, atom("number"), atom("number")], atom("number")),
-          effect: frameEffect(viewWriteFrame, { elementWrite: write, pre: [...index,
+          effect: frameEffect(byteWriteFrame, { elementWrite: write, pre: [...index,
             ...(range === null ? [] : [le([[value(3), -1]], -range[0]), le([[value(3), 1]], range[1])])] }) })),
       ] } };
     },

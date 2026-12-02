@@ -7663,6 +7663,7 @@ function regionPosition(r: Region): number | null {
   if ("pathCells" in r) return r.pathCells.x;
   if ("spine" in r) return r.spine.x;
   if ("elemSpines" in r) return r.elemSpines.x;
+  if ("viewBuffer" in r) return r.viewBuffer.x;
   const unhandled: never = r;
   return unhandled;
 }

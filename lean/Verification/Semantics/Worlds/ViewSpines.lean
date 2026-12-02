@@ -21,17 +21,17 @@ more (`HeapOk.view_cell_stored`). The host's total conversion of a written
 number into that range is `ViewFormat.conv` (`ViewFormat.conv_stored`). -/
 namespace Verification
 
-theorem viewSpineCtr_adm (k : Nat) (f : ViewFormat) (N : Nat) : CtrAdm (viewSpineCtr k f N) := by
+theorem viewSpineCtr_adm (k : Nat) (f : ViewFormat) (N buf : Nat) : CtrAdm (viewSpineCtr k f N buf) := by
   refine ⟨fun j _ U U' hx v hv => ?_, fun _ _ _ v hv => ?_⟩
   · obtain ⟨cs, rfl, hn, hc⟩ := hv
     exact ⟨cs, rfl, hn, fun c hc' => (hc c hc').mono hx⟩
   · obtain ⟨cs, rfl, -, -⟩ := hv; rfl
 
 /-- **The canonical contract admits every replacement**: every view spine
-of the format and length whose cells are cells of the format, the old
+of the format, buffer and length whose cells are cells of the format, the old
 vector, a reordering, or one of fresh cells alike. -/
-theorem viewSpineCtr_admits {k j : Nat} (hj : j < k) (U : WorldT j) {f : ViewFormat} {cs : List Nat}
-    (hcs : ∀ c ∈ cs, ViewCell U f c) : viewSpineCtr k f cs.length j hj U (.viewSpine f cs) :=
+theorem viewSpineCtr_admits {k j : Nat} (hj : j < k) (U : WorldT j) {f : ViewFormat} {buf : Nat} {cs : List Nat}
+    (hcs : ∀ c ∈ cs, ViewCell U f c) : viewSpineCtr k f cs.length buf j hj U (.viewSpine f buf cs) :=
   ⟨cs, rfl, rfl, hcs⟩
 
 /-- The contract of a cell of format `f`. -/
@@ -43,23 +43,23 @@ theorem viewCellCtr_adm (k : Nat) (f : ViewFormat) : CtrAdm (viewCellCtr k f) :=
 /-- **A typed array's allocation keeps a view world** where its view spine
 gets the canonical contract and its own fields no view-spine role: the
 note's (W2) for an allocated typed array. -/
-theorem ViewWorld.typedArray {k : Nat} {W : WorldT k} (hW : ViewWorld W) (f : ViewFormat) (N : Nat)
-    (rs : List Role) (ccs : List (Ctr k)) (hrs : ∀ r ∈ rs, ∀ f N, r ≠ .spine (.view f N)) :
-    ViewWorld (Verification.appendWs (Verification.appendWs W [(.spine (.view f N), viewSpineCtr k f N)])
+theorem ViewWorld.typedArray {k : Nat} {W : WorldT k} (hW : ViewWorld W) (f : ViewFormat) (N buf : Nat)
+    (rs : List Role) (ccs : List (Ctr k)) (hrs : ∀ r ∈ rs, ∀ f N buf, r ≠ .spine (.view f N buf)) :
+    ViewWorld (Verification.appendWs (Verification.appendWs W [(.spine (.view f N buf), viewSpineCtr k f N buf)])
       (Kinds.objectEntries rs ccs)) := by
   refine ViewWorld.appendWs (ViewWorld.appendWs hW ?_) ?_
-  · intro e he f' N' hef j hj U v
+  · intro e he f' N' buf' hef j hj U v
     simp only [List.mem_singleton] at he
     subst he
     simp only [Role.spine.injEq, SpineForm.view.injEq] at hef
-    obtain ⟨rfl, rfl⟩ := hef
+    obtain ⟨rfl, rfl, rfl⟩ := hef
     exact Iff.rfl
-  · intro e he f' N' hef
+  · intro e he f' N' buf' hef
     have hmem : e.1 ∈ rs ++ [Role.identity] := by
       have := List.of_mem_zip he
       exact this.1
     rcases List.mem_append.mp hmem with h | h
-    · exact absurd hef (hrs _ h f' N')
+    · exact absurd hef (hrs _ h f' N' buf')
     · simp only [List.mem_singleton] at h; rw [h] at hef; cases hef
 
 /-- **The cells of a view spine hold numbers of its format** on a
@@ -67,7 +67,7 @@ well-formed heap of an admissible world, at level 2 or more: the spine meets its
 canonical contract, which makes each listed cell one whose contract admits
 exactly those numbers, and the cell meets its contract. -/
 theorem HeapOk.view_cell_stored {n : Nat} {W : WorldT (n + 2)} {h : Heap} (hok : HeapOk (n + 2) W h)
-    (hW : WorldAdm W) {s : Nat} {f : ViewFormat} {cs : List Nat} (hs : h[s]? = some (.viewSpine f cs))
+    (hW : WorldAdm W) {s : Nat} {f : ViewFormat} {buf : Nat} {cs : List Nat} (hs : h[s]? = some (.viewSpine f buf cs))
     {c : Nat} (hc : c ∈ cs) {u : Val} (hu : h[c]? = some u) : f.Stored u := by
   have hlen : s < (entries W).length := by
     have := (List.getElem?_eq_some_iff.mp hs).1
@@ -79,10 +79,10 @@ theorem HeapOk.view_cell_stored {n : Nat} {W : WorldT (n + 2)} {h : Heap} (hok :
   | spine sf =>
     cases sf with
     | array => obtain ⟨_, he⟩ := hcat; cases he
-    | view f' N =>
+    | view f' N buf' =>
       obtain ⟨cs', he, -⟩ := hcat
       cases he
-      obtain ⟨d, hd, hiff⟩ := hW.view s f N hr
+      obtain ⟨d, hd, hiff⟩ := hW.view s f N buf hr
       obtain ⟨v, hv, hall⟩ := hok.1.2 s d hd
       rw [hs] at hv; cases hv
       obtain ⟨cs'', he, -, hcells⟩ := (hiff (n + 1) (by omega) _ _).mp (hall (n + 1) (by omega))
@@ -98,26 +98,26 @@ theorem HeapOk.view_cell_stored {n : Nat} {W : WorldT (n + 2)} {h : Heap} (hok :
 spine gets the canonical contract and its own fields admissible contracts of
 no view-spine role: the note's (W2) for an allocated typed array, as a
 native constructor's, `subarray`'s or `Buffer`'s contract must allocate it. -/
-theorem WorldAdm.typedArray {k : Nat} {W : WorldT k} (hW : WorldAdm W) (f : ViewFormat) (N : Nat)
-    (rs : List Role) (ccs : List (Ctr k)) (hrs : ∀ r ∈ rs, ∀ f N, r ≠ .spine (.view f N))
+theorem WorldAdm.typedArray {k : Nat} {W : WorldT k} (hW : WorldAdm W) (f : ViewFormat) (N buf : Nat)
+    (rs : List Role) (ccs : List (Ctr k)) (hrs : ∀ r ∈ rs, ∀ f N buf, r ≠ .spine (.view f N buf))
     (hccs : ∀ c ∈ ccs, CtrAdm c) :
-    WorldAdm (Verification.appendWs (Verification.appendWs W [(.spine (.view f N), viewSpineCtr k f N)])
+    WorldAdm (Verification.appendWs (Verification.appendWs W [(.spine (.view f N buf), viewSpineCtr k f N buf)])
       (Kinds.objectEntries rs ccs)) := by
-  have h₁ : WorldAdm (Verification.appendWs W [(.spine (.view f N), viewSpineCtr k f N)]) :=
-    WorldAdm_appendWs hW (fun e he => by simp only [List.mem_singleton] at he; subst he; exact viewSpineCtr_adm k f N)
-      (fun e he f' N' hef => by
+  have h₁ : WorldAdm (Verification.appendWs W [(.spine (.view f N buf), viewSpineCtr k f N buf)]) :=
+    WorldAdm_appendWs hW (fun e he => by simp only [List.mem_singleton] at he; subst he; exact viewSpineCtr_adm k f N buf)
+      (fun e he f' N' buf' hef => by
         simp only [List.mem_singleton] at he; subst he
         simp only [Role.spine.injEq, SpineForm.view.injEq] at hef
-        obtain ⟨rfl, rfl⟩ := hef
+        obtain ⟨rfl, rfl, rfl⟩ := hef
         exact fun _ _ _ _ => Iff.rfl)
-  refine ⟨(WorldAdm_appendWs h₁ (fun e he => ?_) (fun e he f' N' hef => ?_)).ctr, hW.view.typedArray f N rs ccs hrs⟩
+  refine ⟨(WorldAdm_appendWs h₁ (fun e he => ?_) (fun e he f' N' buf' hef => ?_)).ctr, hW.view.typedArray f N buf rs ccs hrs⟩
   · have hmem : e.2 ∈ ccs ++ [Kinds.idCtr] := (List.of_mem_zip he).2
     rcases List.mem_append.mp hmem with h | h
     · exact hccs _ h
     · simp only [List.mem_singleton] at h; rw [h]; exact Kinds.idCtr_adm
   · have hmem : e.1 ∈ rs ++ [Role.identity] := (List.of_mem_zip he).1
     rcases List.mem_append.mp hmem with h | h
-    · exact absurd hef (hrs _ h f' N')
+    · exact absurd hef (hrs _ h f' N' buf')
     · simp only [List.mem_singleton] at h; rw [h] at hef; cases hef
 
 end Verification

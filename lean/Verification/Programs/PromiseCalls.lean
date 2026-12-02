@@ -494,7 +494,7 @@ theorem sameValue_comm (u v : Tm) : sameValue u v = sameValue v u := by
   exact Bool.eq_iff_iff.mpr ⟨one, one⟩
 
 private theorem nonprim_value {a : Tm} (hv : isVal a = true) (hp : isPrim a = false) :
-    (∃ fs c i, a = .objAt fs c i) ∨ (∃ l, a = .arr l) ∨ ∃ f cs, a = .viewSpine f cs := by
+    (∃ fs c i, a = .objAt fs c i) ∨ (∃ l, a = .arr l) ∨ ∃ f b cs, a = .viewSpine f b cs := by
   cases a <;> simp_all [isVal, isPrim]
 
 /-- (E3) Strict equality is symmetric. -/
@@ -508,8 +508,8 @@ theorem strictEquals_comm (a b : Tm) : strictEquals a b = strictEquals b a := by
     · rename_i hv hp
       simp only [Bool.not_eq_true', Bool.not_eq_false, Bool.and_eq_true, Bool.or_eq_true, not_or,
         Bool.not_eq_true] at hv hp
-      rcases nonprim_value hv.1 hp.1 with ⟨fs, c, i, rfl⟩ | ⟨l, rfl⟩ | ⟨f, cs, rfl⟩ <;>
-      rcases nonprim_value hv.2 hp.2 with ⟨fs', c', j, rfl⟩ | ⟨l', rfl⟩ | ⟨f', cs', rfl⟩ <;>
+      rcases nonprim_value hv.1 hp.1 with ⟨fs, c, i, rfl⟩ | ⟨l, rfl⟩ | ⟨f, b, cs, rfl⟩ <;>
+      rcases nonprim_value hv.2 hp.2 with ⟨fs', c', j, rfl⟩ | ⟨l', rfl⟩ | ⟨f', b', cs', rfl⟩ <;>
       first | rfl | exact congrArg some (Bool.eq_iff_iff.mpr ⟨fun h => beq_iff_eq.mpr (beq_iff_eq.mp h).symm,
         fun h => beq_iff_eq.mpr (beq_iff_eq.mp h).symm⟩)
 
@@ -5599,7 +5599,7 @@ theorem every_written_prefix {ρ : Env} {h h' : Heap} {b i x s : Nat} {st0 st1 :
 open HeapKnowledge in
 private theorem nonView_readPath {n : Nat} {W : WorldT n} {h h' : Heap}
     (hok : HeapOk n W h)
-    (hnv : ∀ (l : Nat) (u : Val), h[l]? = some u → (∀ f cs, u ≠ Tm.viewSpine f cs) → h'[l]? = some u) :
+    (hnv : ∀ (l : Nat) (u : Val), h[l]? = some u → (∀ f b cs, u ≠ Tm.viewSpine f b cs) → h'[l]? = some u) :
     ∀ {p : List String} {v w : Val}, RefsOk W v → readPath h v p = some w → readPath h' v p = some w
   | [], _, _, _, hr => hr
   | f :: q, v, w, hv, hr => by
@@ -5623,12 +5623,12 @@ private theorem nonView_readPath {n : Nat} {W : WorldT n} {h h' : Heap}
             | some r => exact ⟨r, rfl⟩
           obtain ⟨u', hu', hsh⟩ := hok.2 l r hrw
           rw [hu] at hu'; cases hu'
-          have hne : ∀ fmt cs, u ≠ Tm.viewSpine fmt cs := by
-            intro fmt cs heq; subst heq
+          have hne : ∀ fmt b cs, u ≠ Tm.viewSpine fmt b cs := by
+            intro fmt b cs heq; subst heq
             cases r with
             | spine sf => cases sf with
               | array => obtain ⟨_, h⟩ := hsh.1; cases h
-              | view _ _ => rw [hrw] at hsr; exact hsr
+              | view _ _ _ => rw [hrw] at hsr; exact hsr
             | _ => simp [Shape, Cat, isSourceVal] at hsh
           rw [hnv l u hu hne]
           exact nonView_readPath hok hnv hsh.2 hr
@@ -5637,7 +5637,7 @@ private theorem nonView_readPath {n : Nat} {W : WorldT n} {h h' : Heap}
 open HeapKnowledge in
 private theorem nonView_readGuard {n : Nat} {W : WorldT n} {h h' : Heap}
     (hok : HeapOk n W h)
-    (hnv : ∀ (l : Nat) (u : Val), h[l]? = some u → (∀ f cs, u ≠ Tm.viewSpine f cs) → h'[l]? = some u) :
+    (hnv : ∀ (l : Nat) (u : Val), h[l]? = some u → (∀ f b cs, u ≠ Tm.viewSpine f b cs) → h'[l]? = some u) :
     ∀ {p : List String} {v w : Val}, RefsOk W v → readGuard h v p = some w → readGuard h' v p = some w
   | [], _, _, _, hr => hr
   | f :: q, v, w, hv, hr => by
@@ -5667,12 +5667,12 @@ private theorem nonView_readGuard {n : Nat} {W : WorldT n} {h h' : Heap}
             | some r => exact ⟨r, rfl⟩
           obtain ⟨u', hu', hsh⟩ := hok.2 l r hrw
           rw [hu] at hu'; cases hu'
-          have hne : ∀ fmt cs, u ≠ Tm.viewSpine fmt cs := by
-            intro fmt cs heq; subst heq
+          have hne : ∀ fmt b cs, u ≠ Tm.viewSpine fmt b cs := by
+            intro fmt b cs heq; subst heq
             cases r with
             | spine sf => cases sf with
               | array => obtain ⟨_, h⟩ := hsh.1; cases h
-              | view _ _ => rw [hrw] at hsr; exact hsr
+              | view _ _ _ => rw [hrw] at hsr; exact hsr
             | _ => simp [Shape, Cat, isSourceVal] at hsh
           rw [hnv l u hu hne]
           exact nonView_readGuard hok hnv hsh.2 hr
@@ -5681,7 +5681,7 @@ private theorem nonView_readGuard {n : Nat} {W : WorldT n} {h h' : Heap}
 open HeapKnowledge in
 private theorem nonView_termValue {n : Nat} {W : WorldT n} {ρ : Env} {h h' : Heap}
     (hok : HeapOk n W h) (hρ : RootsOk W ρ)
-    (hnv : ∀ (l : Nat) (u : Val), h[l]? = some u → (∀ f cs, u ≠ Tm.viewSpine f cs) → h'[l]? = some u)
+    (hnv : ∀ (l : Nat) (u : Val), h[l]? = some u → (∀ f b cs, u ≠ Tm.viewSpine f b cs) → h'[l]? = some u)
     {t : Term} {z : Int} (ht : termValue ε ρ h t = some z) :
     termValue ε ρ h' t = some z := by
   obtain ⟨kd, s, p, ent⟩ := t
@@ -5696,7 +5696,7 @@ private theorem nonView_termValue {n : Nat} {W : WorldT n} {ρ : Env} {h h' : He
     | value | strLength | view | bitMask _ => exact hkv
     | length =>
       obtain ⟨st, ls, hsp, hls, rfl, hmax⟩ := lengthOf_spine hkv
-      exact lengthOf_of_spine hsp (hnv st (.arr ls) hls fun _ _ h => by cases h) hmax
+      exact lengthOf_of_spine hsp (hnv st (.arr ls) hls fun _ _ _ h => by cases h) hmax
 
 open HeapKnowledge in
 omit [DecidableEq ι] in
@@ -5747,8 +5747,8 @@ private theorem exactPre_view_spine {ek : CallEffects.ElementKind} {b i x : Nat}
   have hsel := RefsOk.view_selects hrv h
   have hmem : Ref.view sto f Nn (fs.lookup arraySpineKey).isNone ∈ refs (.viewAt fs oid sto f Nn) := by
     simp [refs]
-  have hrole : roleAt W sto = some (.spine (.view f Nn)) := (hrv _ hmem).2
-  obtain ⟨u, hu, hsh⟩ := hok.2 sto (.spine (.view f Nn)) hrole
+  obtain ⟨buf, hrole⟩ := (hrv _ hmem).2
+  obtain ⟨u, hu, hsh⟩ := hok.2 sto (.spine (.view f Nn buf)) hrole
   obtain ⟨cs, rfl, -⟩ := hsh.1
   exact ⟨sto, cs, by rw [hvb]; exact hsel.1, by simp [hu, spineEntries]⟩
 
@@ -5854,7 +5854,7 @@ private theorem arrayPath_spine_kept {G : NormalGraph ι} {Γ : List (Ty ι)}
     {x st : Nat} {p : List String} {w : Val} {ls : List (Option Nat)}
     {ρ : Env} {nw : Nat} {W : WorldT (nw + 1)} {h h' : Heap}
     (he : EnvOk G Γ ρ (nw + 1) W) (hok : HeapOk (nw + 1) W h) (hρ : RootsOk W ρ)
-    (hnv : ∀ (l : Nat) (u : Val), h[l]? = some u → (∀ f cs, u ≠ Tm.viewSpine f cs) → h'[l]? = some u)
+    (hnv : ∀ (l : Nat) (u : Val), h[l]? = some u → (∀ f b cs, u ≠ Tm.viewSpine f b cs) → h'[l]? = some u)
     (hap : HeapExpressionRules.arrayPathOf G Γ x p = true)
     (hrp : readPath h (ρ x) p = some w) (hel : elementsOf w = some st)
     (hls : h[st]?.bind spineEntries = some ls) :
@@ -5888,8 +5888,8 @@ private theorem arrayPath_spine_kept {G : NormalGraph ι} {Γ : List (Ty ι)}
           | _ => simp [readPath] at h0
       exact step (hρ x) hrp
   obtain ⟨u, hu, hspu⟩ := Option.bind_eq_some_iff.mp hls
-  have hne_view : ∀ f cs, u ≠ Tm.viewSpine f cs := by
-    intro f cs heq; subst heq
+  have hne_view : ∀ f b cs, u ≠ Tm.viewSpine f b cs := by
+    intro f b cs heq; subst heq
     cases w with
     | objAt fs cd oid =>
       simp only [Footprints.spineOf, Footprints.fieldsOf] at hsp
@@ -5907,7 +5907,7 @@ private theorem arrayPath_spine_kept {G : NormalGraph ι} {Γ : List (Ty ι)}
             obtain ⟨u', hu', hsh⟩ := hok.2 st (.spine .array) hro
             rw [hu] at hu'; cases hu'
             obtain ⟨_, h, -⟩ := hsh.1
-          | view _ _ => simp [SlotRole] at hsr
+          | view _ _ _ => simp [SlotRole] at hsr
         | _ => simp [SlotRole] at hsr
     | _ => simp [Footprints.spineOf, Footprints.fieldsOf] at hsp
   exact ⟨hrp', by rw [hnv st u hu hne_view]; exact hspu⟩
@@ -5917,7 +5917,7 @@ private theorem every_parallel_view_written {G : NormalGraph ι} {Γ : List (Ty 
     {k : Knowledge} {b i x s : Nat} {p : List String} {start stop : IndexBound} {body : List BodyClause}
     {ρ : Env} {nw : Nat} {W : WorldT (nw + 1)} {h h' : Heap} {ek : CallEffects.ElementKind}
     (he : EnvOk G Γ ρ (nw + 1) W) (hk : Holds k ε ρ h) (hok : HeapOk (nw + 1) W h) (hρ : RootsOk W ρ)
-    (hnv : ∀ (l : Nat) (u : Val), h[l]? = some u → (∀ f cs, u ≠ Tm.viewSpine f cs) → h'[l]? = some u)
+    (hnv : ∀ (l : Nat) (u : Val), h[l]? = some u → (∀ f b cs, u ≠ Tm.viewSpine f b cs) → h'[l]? = some u)
     (hx : CallEffects.ExactWrite ek [ρ b, ρ i, ρ x] h h' ∧ CallEffects.ExactPre ek [ρ b, ρ i, ρ x])
     (hchk : everyParallelViewWritten G Γ k b i x { fact := .every s p start stop body } = true)
     (hF : (IndexFact.every s p start stop body).HoldsAt ε ρ h) :
@@ -5947,7 +5947,7 @@ private theorem every_parallel_view_written {G : NormalGraph ι} {Γ : List (Ty 
     obtain ⟨hrole, -⟩ := hok.entries_cells hls0 hmem
     obtain ⟨u', hu', hsh⟩ := hok.2 l0 _ hrole
     rw [hu] at hu'; cases hu'
-    exact hnv l0 u hu fun _ _ heq => by subst heq; simp [Shape, Cat, isSourceVal] at hsh
+    exact hnv l0 u hu fun _ _ _ heq => by subst heq; simp [Shape, Cat, isSourceVal] at hsh
   have hiEval : (IndexBound.ofTerm (.value i)).eval ε ρ h = some (i0 : Int) := by
     simp [IndexBound.ofTerm, IndexBound.eval, termValue_value, hki]
   refine ⟨w, st_s, ls_s, m0, n, hw', hel_s, hls_s', hbound _ _ hm0, hbound _ _ hn, fun j hlo hj B hB => ?_⟩
@@ -6228,7 +6228,7 @@ theorem writeKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect} 
     obtain ⟨ek, hw⟩ := Option.isSome_iff_exists.mp hse.2
     have hx := exactWriteOf_exact hw hq
     have hc : writeChanges.Holds h h' := statesViewGrowth_changes hse.1 hq
-    have hnv : ∀ l (u : Val), h[l]? = some u → (∀ f cs, u ≠ Tm.viewSpine f cs) → h'[l]? = some u :=
+    have hnv : ∀ l (u : Val), h[l]? = some u → (∀ f b cs, u ≠ Tm.viewSpine f b cs) → h'[l]? = some u :=
       CallEffects.Effect.callPost_nonView_kept (List.contains_iff_mem.mp hse.1) hq
     simp only [ExpressionEffects.actualsOf, instantiate, instantiateArgs, Nat.not_lt_zero, ite_false,
       Nat.sub_zero] at hx
@@ -7034,6 +7034,129 @@ private theorem freshCallApart_holds {stable : Nat → String → Bool} {G : Nor
         exact ⟨v, ρ s, rfl, rfl, hapartOf (p := []) rfl (hρ s) hsp hsup⟩
       · cases hm
 
+/-- Whether slot `s` in `Γ` has a plain typed-array view type: every clause of
+its expansion is a `.view`. -/
+@[nospecialize] def viewSlot (G : NormalGraph ι) (Γ : List (Ty ι)) (s : Nat) : Bool :=
+  match Γ[s]? with
+  | some A => G.plainTy A && (expand G A).all fun | .view _ _ => true | _ => false
+  | none => false
+
+omit [DecidableEq ι] in
+private theorem viewSlot_descriptor {G : NormalGraph ι} {Γ : List (Ty ι)} {s : Nat}
+    {ρ : Env} {n : Nat} {W : WorldT n}
+    (hv : viewSlot G Γ s = true) (he : EnvOk G Γ ρ n W) :
+    ∃ fs oid st f m, ρ s = .viewAt fs oid st f m := by
+  unfold viewSlot at hv
+  cases hA : Γ[s]? with
+  | none => rw [hA] at hv; cases hv
+  | some A =>
+    rw [hA] at hv
+    simp only [Bool.and_eq_true, List.all_eq_true] at hv
+    obtain ⟨c, hc, hsem, -⟩ := (expand_sem G A hv.1 n W (ρ s)).mp (he.2 s A hA)
+    have hvc := hv.2 c hc
+    cases c with
+    | view f ms =>
+      obtain ⟨⟨fs, oid, st, m, h⟩, -⟩ := hsem
+      exact ⟨fs, oid, st, f, m, h⟩
+    | _ => simp at hvc
+
+/-- Buffer separations a call stating a fresh view buffer
+(`ExitSchema.freshBufferResult`) establishes: its result's backing buffer lies
+at or past the pre-call heap's end, so it is apart from every bare typed-array
+view slot in `Γ` and every view-typed path `(s, p)` in `IndexWrites.indexPaths`
+whose path read and buffer are respected by the call's frame. -/
+def freshCallBufferApart (stable : Nat → String → Bool) (G : NormalGraph ι) (Γ : List (Ty ι))
+    (eff : Effect) (t : Tm) (k0 : HeapKnowledge.Knowledge) : List HeapKnowledge.IndexAtom :=
+  if !eff.schema.normal.freshBufferResult then [] else
+  let q := Footprints.knowledgeQuery k0
+  let F := callerFrame eff t
+  let fieldPaths := (IndexWrites.indexPaths Γ.length k0).filterMap fun (s, p) =>
+    if HeapKnowledge.termDefined k0.indices (.now .view s p) &&
+        (p.isEmpty || Footprints.respects q (Footprints.pathReads (.ofFirst stable) s .keep [] p) F) &&
+        Footprints.respects q [(.viewBuffer s p, .grow)] F then
+      some { fact := .bufferApart 0 [] (s + 1) p }
+    else none
+  let bareViews := ((List.range Γ.length).filter (viewSlot G Γ)).filterMap fun s =>
+    if Footprints.respects q [(.viewBuffer s [], .grow)] F then
+      some { fact := .bufferApart 0 [] (s + 1) [] }
+    else none
+  fieldPaths ++ bareViews
+
+omit [DecidableEq ι] in
+private theorem freshCallBufferApart_holds {stable : Nat → String → Bool} {G : NormalGraph ι} {Γ : List (Ty ι)}
+    {eff : Effect} {t : Tm} {k0 : HeapKnowledge.Knowledge} {ρ : Env} {h h' : Heap} {v : Tm}
+    {nw : Nat} {W : WorldT (nw + 4)} (he : EnvOk G Γ ρ (nw + 4) W) (hk0 : HeapKnowledge.Holds k0 ε ρ h)
+    (hok : HeapOk (nw + 4) W h) (hρ : RootsOk W ρ)
+    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
+    (hstable : HeapKnowledge.FirstKept stable ρ h h') :
+    HeapKnowledge.IndexHolds ε (freshCallBufferApart stable G Γ eff t k0) (push v ρ) h' := by
+  unfold freshCallBufferApart
+  split
+  · exact HeapKnowledge.indexHolds_nil _ _
+  · rename_i hfb
+    have hfb' : eff.schema.normal.freshBufferResult = true := by simpa using hfb
+    obtain ⟨bu, hbu, hbuGe⟩ := CallEffects.Effect.callPost_freshBuffer hfb' hq
+    have hqSound := Footprints.knowledgeQuery_sound hk0 hok hρ
+    have hpost := callerFrame_post (CallEffects.Effect.callPost_within hq)
+    have hbufApartOf : ∀ {s : Nat} {p : List String} {fs : List (PropKey × Nat)} {oid st : Nat} {f : ViewFormat} {m : Nat},
+        HeapKnowledge.readPath h (ρ s) p = some (.viewAt fs oid st f m) →
+        HeapKnowledge.readPath h' (ρ s) p = some (.viewAt fs oid st f m) →
+        RefsOk W (.viewAt fs oid st f m) →
+        Footprints.Supported [(.viewBuffer s p, .grow)] ρ h h' →
+        HeapKnowledge.PathBuffersApart h' v [] (ρ s) p := by
+      intro s p fs oid st f m hw hw' hrb hsup
+      have hmemRef : Ref.view st f m (fs.lookup arraySpineKey).isNone ∈ refs (.viewAt fs oid st f m) := by
+        simp [refs]
+      obtain ⟨bw, hrole⟩ := (hrb _ hmemRef).2
+      obtain ⟨u, hu, ⟨cs, rfl, -⟩, -⟩ := hok.2 st (.spine (.view f m bw)) hrole
+      have hbwLt : bw < h.length := hok.view_buf_lt hu
+      have hmemReg : (Footprints.Region.viewBuffer s p).mem ρ h st = true := by
+        simp [Footprints.Region.mem, hw, HeapKnowledge.viewBufferOf, HeapKnowledge.descriptorSpine, hu]
+      obtain ⟨u', hu', hgrow⟩ := hsup _ (List.mem_singleton_self _) st _ hmemReg hu
+      have hbw' : HeapKnowledge.viewBufferOf h' (.viewAt fs oid st f m) = some bw := by
+        rcases hgrow with rfl | ⟨_, _, heq, -⟩ | hsc | ⟨f', b', cs0, cs', heq, rfl, -⟩
+        · simp [HeapKnowledge.viewBufferOf, HeapKnowledge.descriptorSpine, hu']
+        · cases heq
+        · exact absurd hsc.2.1 (by simp [Footprints.isArr])
+        · cases heq; simp [HeapKnowledge.viewBufferOf, HeapKnowledge.descriptorSpine, hu']
+      exact ⟨v, .viewAt fs oid st f m, bu, bw, rfl, hw', hbu, hbw', by omega⟩
+    intro a ha _
+    rcases List.mem_append.mp ha with ha | ha
+    · obtain ⟨⟨s, p⟩, -, hm⟩ := List.mem_filterMap.mp ha
+      dsimp only at hm
+      split at hm
+      · rename_i hcond
+        simp only [Option.some.injEq] at hm; subst hm
+        simp only [Bool.and_eq_true] at hcond
+        obtain ⟨⟨hdef, hpath⟩, hbufResp⟩ := hcond
+        obtain ⟨z, hz⟩ := Option.isSome_iff_exists.mp (HeapKnowledge.termDefined_sound hk0.2.2.2.2.2 hdef)
+        simp only [HeapKnowledge.termValue, HeapKnowledge.termAt, Bool.false_eq_true, ite_false,
+          Option.bind_eq_some_iff] at hz
+        obtain ⟨w, hw, hviewW⟩ := hz
+        obtain ⟨fs, oid, st, f, m, rfl, -⟩ := HeapKnowledge.viewLengthOf_inv hviewW
+        have hw' : HeapKnowledge.readPath h' (ρ s) p = some (.viewAt fs oid st f m) := by
+          rcases Bool.or_eq_true_iff.mp hpath with hp | hr
+          · have hp' : p = [] := List.isEmpty_iff.mp hp
+            subst hp'; simpa [HeapKnowledge.readPath] using hw
+          · have hsup := Footprints.respect_sound hr hqSound hpost
+            exact Footprints.pathReads_sound (Footprints.ReadContext.ofFirst_holds hstable) p []
+              hsup (Footprints.keeps_keep _) rfl rfl hw
+        have hrb := IndexWrites.refsOk_readPath_extend hok [] (hρ s) (by simpa using hw)
+        exact hbufApartOf hw hw' hrb (Footprints.respect_sound hbufResp hqSound hpost)
+      · cases hm
+    · obtain ⟨s, hs, hm⟩ := List.mem_filterMap.mp ha
+      split at hm
+      · rename_i hresp
+        simp only [Option.some.injEq] at hm; subst hm
+        have hV : viewSlot G Γ s = true := (List.mem_filter.mp hs).2
+        obtain ⟨fs, oid, st, f, m, hvs⟩ := viewSlot_descriptor hV he
+        have hw : HeapKnowledge.readPath h (ρ s) [] = some (.viewAt fs oid st f m) := by
+          simp [HeapKnowledge.readPath, hvs]
+        have hw' : HeapKnowledge.readPath h' (ρ s) [] = some (.viewAt fs oid st f m) := by
+          simp [HeapKnowledge.readPath, hvs]
+        exact hbufApartOf hw hw' (hvs ▸ hρ s) (Footprints.respect_sound hresp hqSound hpost)
+      · cases hm
+
 /-- Element witnesses for each slot argument appended by `i.push(x_0, ..., x_{k-1})`:
 `i[i.length - (k - m)] === x_m` in the post-call environment (slots shifted by 1). -/
 def pushElemAt (i total : Nat) : Nat → List Tm → List HeapKnowledge.IndexAtom
@@ -7516,6 +7639,7 @@ def withEnsures (stable : Nat → String → Bool) (G : NormalGraph ι) (Γ : Li
              indices := k.indices ++ ensuresAtoms eff t ++ effectKept G Γ stable (HeapExpressionRules.arrayPathOf G Γ) eff t k0 ++ appendKept G Γ eff t k0 ++
         writeKept G Γ eff t k0 ++ linearAppendKept G Γ eff t k0 ++ ensuresComposed stable eff t k0 ++
         freshCallSpineApart stable G Γ eff t k0 ++ freshCallApart stable G Γ eff t k0 ++
+        freshCallBufferApart stable G Γ eff t k0 ++
         pushElemAtoms G Γ eff t k0 ++ shallowCopyKept G Γ eff t k0 }
 
 theorem withEnsures_holds {stable : Nat → String → Bool} {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect} {t : Tm} {k0 k : HeapKnowledge.Knowledge} {ρ : Env} {h h' : Heap} {v : Tm}
@@ -7545,16 +7669,18 @@ theorem withEnsures_holds {stable : Nat → String → Bool} {G : NormalGraph ι
                 · rcases List.mem_append.mp ha with ha | ha
                   · rcases List.mem_append.mp ha with ha | ha
                     · rcases List.mem_append.mp ha with ha | ha
-                      · exact hk.2.2.2.2.2 a ha hc
-                      · exact ensuresAtoms_holds (fun F hF he => (HeapKnowledge.IndexFact.holdsAt_entry he _).mp
-                        (CallEffects.Effect.callPost_ensures hF hq)) a ha hc
-                    · exact effectKept_holds he hk0 hok hρ hq hstable (HeapExpressionRules.arrayPathOf_sound he hok hρ) a ha hc
-                  · exact appendKept_holds hv he hk0 hok hρ hq a ha hc
-                · exact writeKept_holds he hk0 hok hρ hq a ha hc
-              · exact linearAppendKept_holds hv he hk0 hok hρ hq a ha hc
-            · exact ensuresComposed_holds hk0 hok hρ hq hstable a ha hc
-          · exact freshCallSpineApart_holds hk0 hok hρ hq hstable a ha hc
-        · exact freshCallApart_holds he hk0 hok hρ hq hstable a ha hc
+                      · rcases List.mem_append.mp ha with ha | ha
+                        · exact hk.2.2.2.2.2 a ha hc
+                        · exact ensuresAtoms_holds (fun F hF he => (HeapKnowledge.IndexFact.holdsAt_entry he _).mp
+                          (CallEffects.Effect.callPost_ensures hF hq)) a ha hc
+                      · exact effectKept_holds he hk0 hok hρ hq hstable (HeapExpressionRules.arrayPathOf_sound he hok hρ) a ha hc
+                    · exact appendKept_holds hv he hk0 hok hρ hq a ha hc
+                  · exact writeKept_holds he hk0 hok hρ hq a ha hc
+                · exact linearAppendKept_holds hv he hk0 hok hρ hq a ha hc
+              · exact ensuresComposed_holds hk0 hok hρ hq hstable a ha hc
+            · exact freshCallSpineApart_holds hk0 hok hρ hq hstable a ha hc
+          · exact freshCallApart_holds he hk0 hok hρ hq hstable a ha hc
+        · exact freshCallBufferApart_holds he hk0 hok hρ hq hstable a ha hc
       · exact pushElemAtoms_holds hv he hk0 hok hq a ha hc
     · exact shallowCopyKept_holds he hk0 hok hρ hcat hq a ha hc⟩
 
@@ -7682,7 +7808,7 @@ applies to: at the sequent `j`, a call checked as `selected_sound` or as
     if isCallTerm j.term && decide (claim p = j) && (ExpressionEffects.selectedOperands p && checkTreeUsing G images p codes sums ||
         requiresTree G images k codes sums p) then
       match ExpressionEffects.selectedEffect p with
-      | some eff => if eff.schema.normal.facts.isEmpty && !eff.schema.normal.freshResult && !eff.schema.normal.freshRegionResult && !eff.schema.normal.shallowCopyResult && (effectKept G j.context
+      | some eff => if eff.schema.normal.facts.isEmpty && !eff.schema.normal.freshResult && !eff.schema.normal.freshRegionResult && !eff.schema.normal.freshBufferResult && !eff.schema.normal.shallowCopyResult && (effectKept G j.context
           (HeapExpressionRules.stableFirst G j.context) (HeapExpressionRules.arrayPathOf G j.context) eff j.term k).isEmpty && (appendKept G j.context eff j.term k).isEmpty &&
           (writeKept G j.context eff j.term k).isEmpty &&
           (linearAppendKept G j.context eff j.term k).isEmpty && (pushElemAtoms G j.context eff j.term k).isEmpty && (frameCells (HeapExpressionRules.stableFirst G j.context) eff j.term k).isEmpty && (frameLinks (HeapExpressionRules.stableFirst G j.context) eff j.term k).isEmpty && (sameLinks eff j.term).isEmpty then none else some eff
@@ -7699,7 +7825,7 @@ def ensuresCallFast (G : NormalGraph ι) (images : InstanceImageCheck G) (j : Se
   match e with
   | .ordinary p =>
     match ExpressionEffects.selectedEffect p with
-    | some eff => if eff.schema.normal.facts.isEmpty && !eff.schema.normal.freshResult && !eff.schema.normal.freshRegionResult && !eff.schema.normal.shallowCopyResult && (effectKept G j.context
+    | some eff => if eff.schema.normal.facts.isEmpty && !eff.schema.normal.freshResult && !eff.schema.normal.freshRegionResult && !eff.schema.normal.freshBufferResult && !eff.schema.normal.shallowCopyResult && (effectKept G j.context
           (HeapExpressionRules.stableFirst G j.context) (HeapExpressionRules.arrayPathOf G j.context) eff j.term k).isEmpty && (appendKept G j.context eff j.term k).isEmpty &&
           (writeKept G j.context eff j.term k).isEmpty &&
           (linearAppendKept G j.context eff j.term k).isEmpty && (pushElemAtoms G j.context eff j.term k).isEmpty && (frameCells (HeapExpressionRules.stableFirst G j.context) eff j.term k).isEmpty && (frameLinks (HeapExpressionRules.stableFirst G j.context) eff j.term k).isEmpty && (sameLinks eff j.term).isEmpty then none
@@ -8483,7 +8609,7 @@ lists at most once. -/
         let fLinks := frameLinks stable eff j.term k
         let sLinks := sameLinks eff j.term
         if eff.schema.normal.facts.isEmpty && !eff.schema.normal.freshResult &&
-            !eff.schema.normal.freshRegionResult && !eff.schema.normal.shallowCopyResult &&
+            !eff.schema.normal.freshRegionResult && !eff.schema.normal.freshBufferResult && !eff.schema.normal.shallowCopyResult &&
             eKept.isEmpty && aKept.isEmpty && wKept.isEmpty && lKept.isEmpty &&
             pElems.isEmpty && fCells.isEmpty && fLinks.isEmpty && sLinks.isEmpty then
           baseRes
@@ -8498,6 +8624,7 @@ lists at most once. -/
                   ensuresComposed stable eff j.term k ++
                   freshCallSpineApart stable G j.context eff j.term k ++
                   freshCallApart stable G j.context eff j.term k ++
+                  freshCallBufferApart stable G j.context eff j.term k ++
                   pElems ++ shallowCopyKept G j.context eff j.term k }
             if statesExtension eff && statesAppend eff then
               withGrown eff out' (IndexWrites.grownRegions G j.context k j.term)
@@ -8579,7 +8706,7 @@ theorem ordinaryStepFused_eq {G : NormalGraph ι} {images : InstanceImageCheck G
             (ExpressionEffects.selectedOperands p && checkTreeUsing G images p codes sums ||
              requiresTree G images k codes sums p) then
           if eff.schema.normal.facts.isEmpty && !eff.schema.normal.freshResult &&
-              !eff.schema.normal.freshRegionResult && !eff.schema.normal.shallowCopyResult &&
+              !eff.schema.normal.freshRegionResult && !eff.schema.normal.freshBufferResult && !eff.schema.normal.shallowCopyResult &&
               (effectKept G j.context (HeapExpressionRules.stableFirst G j.context)
                 (HeapExpressionRules.arrayPathOf G j.context) eff j.term k).isEmpty &&
               (appendKept G j.context eff j.term k).isEmpty &&

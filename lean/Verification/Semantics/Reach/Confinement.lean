@@ -244,7 +244,8 @@ private theorem leaves_lt_of_refsOkN {n : Nat} {W : WorldT n} {h : Heap}
         subst hnx
         have hsr := hx _ (by simp [refs] : Ref.view s' f len (fs.lookup arraySpineKey).isNone ∈
           refs (.objAt fs (.view s' f len) oid)) (by simp)
-        exact lt_role hsr.2
+        obtain ⟨buf, hrole⟩ := hsr.2
+        exact lt_role hrole
       all_goals simp [HeapKnowledge.descriptorSpine] at hnx
     all_goals simp [HeapKnowledge.descriptorSpine] at hnx
   | cell i =>
@@ -264,7 +265,7 @@ private theorem leaves_lt_of_refsOkN {n : Nat} {W : WorldT n} {h : Heap}
           have hr : Ref.elem l ∈ refs (.arr ls) := by
             simp only [refs, spineRefs, List.mem_filterMap]; exact ⟨some l, hm₀, rfl⟩
           exact lt_role (hx _ hr (by simp))
-    case viewSpine f cs =>
+    case viewSpine f b cs =>
       simp only [spineEntries] at hnx
       cases hi : (cs.map some)[i]? with
       | none => rw [hi] at hnx; cases hnx
@@ -275,8 +276,8 @@ private theorem leaves_lt_of_refsOkN {n : Nat} {W : WorldT n} {h : Heap}
         | some m₀ =>
           cases hnx
           have hm₀ : l ∈ cs := by simpa using List.mem_of_getElem? hi
-          have hr : Ref.elem l ∈ refs (.viewSpine f cs) := by
-            simp only [refs, List.mem_map]; exact ⟨l, hm₀, rfl⟩
+          have hr : Ref.elem l ∈ refs (.viewSpine f b cs) := by
+            simp only [refs, List.mem_cons, List.mem_map]; exact .inr ⟨l, hm₀, rfl⟩
           exact lt_role (hx _ hr (by simp))
     all_goals simp [spineEntries] at hnx
 
@@ -475,6 +476,10 @@ theorem regionSub_mem {ρ : Env} {h : Heap} {r R : Region} {loc : Nat}
     cases R with
     | elemSpines y p' => simp only [regionSub, beq_iff_eq] at hsub; cases hsub; exact hm
     | _ => simp only [regionSub, beq_iff_eq] at hsub; cases hsub
+  | viewBuffer x p =>
+    cases R with
+    | viewBuffer y p' => simp only [regionSub, beq_iff_eq] at hsub; cases hsub; exact hm
+    | _ => simp only [regionSub, beq_iff_eq] at hsub; cases hsub
   | all =>
     cases R with
     | all => exact hm
@@ -507,7 +512,7 @@ under `ClosedOut` and `HoldersCoverB` every location it selects lies outside `Pr
 def outsideRegion (width : Nat) (holders : List Nat) : Region → Bool
   | .field x _ | .path x _ _ | .spine x _ | .cells x | .pathCells x _ | .elemSpines x _ =>
       x < width && !holders.contains x
-  | .fields _ | .pathFields _ _ | .cls _ | .all => false
+  | .fields _ | .pathFields _ _ | .cls _ | .all | .viewBuffer _ _ => false
 
 /-- A frame support specification kept at a framed node: either an explicit
 `.keep` footprint (e.g. `confinedFootprint` of owned slots) or every region
@@ -671,7 +676,7 @@ theorem outsideRegion_not_priv {h : Heap} {ρ : Env} {width : Nat} {holders : Li
           simp only [beq_iff_eq] at hce
           have hlt : cl < h.length := (List.getElem?_eq_some_iff.mp he).1
           exact noPriv_lookup (hcl cl hlt hnpc e he) hce
-  | fields _ | pathFields _ _ | cls _ | all => simp [outsideRegion] at hout
+  | fields _ | pathFields _ _ | cls _ | all | viewBuffer _ _ => simp [outsideRegion] at hout
 
 /-- When every allocated location outside `Priv` keeps its contents from `h` to `h'`,
 `FrameSpec.outside width holders` is `Supported`. -/
@@ -1251,7 +1256,8 @@ theorem steps_writeAt_val_confined {n k : Nat} {W : WorldT n} {h h' : Heap} {f :
                     subst hd
                     have hsr := hobj _ (by simp [refs] :
                       Ref.view s' fmt len (fs'.lookup arraySpineKey).isNone ∈ refs (.objAt fs' (.view s' fmt len) oid'))
-                    exact hne_spine hsr.2
+                    obtain ⟨buf, hrole⟩ := hsr.2
+                    exact hne_spine hrole
                   | _ => simp [HeapKnowledge.descriptorSpine] at hd
                 | _ => simp [HeapKnowledge.descriptorSpine] at hd
               simp [entriesAt, List.getElem?_set_ne (Ne.symm hs_ne)]

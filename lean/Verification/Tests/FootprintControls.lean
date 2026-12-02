@@ -153,6 +153,18 @@ private theorem g_categories : ClassOk intrinsicClasses fieldK g := by
           subst hl'
           cases p <;> simp [hfk, g, HeapKnowledge.readPath, spineCells, fieldsOf, entriesAt, HeapKnowledge.descriptorSpine] at hm
       · simp [Region.mem, HeapKnowledge.readPath, fieldK, hx] at hm
+  | viewBuffer x p =>
+    simp only [Region.mem] at hm
+    cases hr : HeapKnowledge.readPath g (fieldK x) p with
+    | none => rw [hr] at hm; simp at hm
+    | some v =>
+      rw [hr] at hm
+      simp only [Option.bind_some] at hm
+      cases hb : HeapKnowledge.viewBufferOf g v with
+      | none => rw [hb] at hm; simp at hm
+      | some b =>
+        rw [hb] at hm
+        simp [g] at hm
 
 private theorem noLinks_ok (ρ₀ : Env) (a : Heap) : RebaseOk noLinks fieldK ρ₀ a g where
   link := by intro _ _ _ h; simp [noLinks] at h

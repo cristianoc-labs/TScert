@@ -632,6 +632,7 @@ def regionJ : Region → Json
   | .pathCells x p => tagged "pathCells" (obj ["x", "fields"] [natJ x, strsJ p])
   | .spine x p => tagged "spine" (obj ["x", "fields"] [natJ x, strsJ p])
   | .elemSpines x p => tagged "elemSpines" (obj ["x", "fields"] [natJ x, strsJ p])
+  | .viewBuffer x p => tagged "viewBuffer" (obj ["x", "fields"] [natJ x, strsJ p])
 
 def regionOf (j : Json) : Except String Region := do
   let (k, v) ← tagOf j
@@ -662,6 +663,9 @@ def regionOf (j : Json) : Except String Region := do
   | "elemSpines" => do
     let [x, p] ← fields v ["x", "fields"] | throw "elemSpines"
     pure (.elemSpines (← under "x" (natOf x)) (← under "fields" (listOf strOf p)))
+  | "viewBuffer" => do
+    let [x, p] ← fields v ["x", "fields"] | throw "viewBuffer"
+    pure (.viewBuffer (← under "x" (natOf x)) (← under "fields" (listOf strOf p)))
   | _ => throw "no region"
 
 theorem regionOf_regionJ (r : Region) : regionOf (regionJ r) = .ok r := by
@@ -1036,6 +1040,8 @@ def factJ : IndexFact → Json
       (obj ["slot", "path", "other", "otherPath"] [natJ a, strsJ p, natJ b, strsJ q])
   | .elemSpineApart a p b q => tagged "elemSpineApart"
       (obj ["slot", "path", "other", "otherPath"] [natJ a, strsJ p, natJ b, strsJ q])
+  | .bufferApart a p b q => tagged "bufferApart"
+      (obj ["slot", "path", "other", "otherPath"] [natJ a, strsJ p, natJ b, strsJ q])
   | .same a b => tagged "same" (obj ["slot", "other"] [natJ a, natJ b])
 
 def factOf : Nat → Json → Except String IndexFact
@@ -1094,6 +1100,10 @@ def factOf : Nat → Json → Except String IndexFact
     | "elemSpineApart" => do
       let [a, p, b, q] ← fields v ["slot", "path", "other", "otherPath"] | throw "elemSpineApart"
       pure (.elemSpineApart (← under "slot" (natOf a)) (← under "path" (listOf strOf p)) (← under "other" (natOf b))
+        (← under "otherPath" (listOf strOf q)))
+    | "bufferApart" => do
+      let [a, p, b, q] ← fields v ["slot", "path", "other", "otherPath"] | throw "bufferApart"
+      pure (.bufferApart (← under "slot" (natOf a)) (← under "path" (listOf strOf p)) (← under "other" (natOf b))
         (← under "otherPath" (listOf strOf q)))
     | "same" => do
       let [a, b] ← fields v ["slot", "other"] | throw "same"
@@ -1162,6 +1172,7 @@ def postJ : OperationPostF WitnessSeq → Json
   | .freshSpine x => tagged "freshSpine" (obj ["x"] [natJ x])
   | .freshObject x => tagged "freshObject" (obj ["x"] [natJ x])
   | .freshRegion x => tagged "freshRegion" (obj ["x"] [natJ x])
+  | .freshBuffer x => tagged "freshBuffer" (obj ["x"] [natJ x])
   | .elementsWhen x v y R => tagged "elementsWhen"
       (obj ["x", "value", "y", "predicate"] [natJ x, litJ v, natJ y, predJ R])
   | .spineExtends x => tagged "spineExtends" (obj ["x"] [natJ x])
@@ -1202,6 +1213,9 @@ def postOf (n : Nat) (j : Json) : Except String (OperationPostF WitnessSeq) := d
   | "freshRegion" => do
     let [x] ← fields v ["x"] | throw "freshRegion"
     pure (.freshRegion (← under "x" (natOf x)))
+  | "freshBuffer" => do
+    let [x] ← fields v ["x"] | throw "freshBuffer"
+    pure (.freshBuffer (← under "x" (natOf x)))
   | "elementsWhen" => do
     let [x, a, y, R] ← fields v ["x", "value", "y", "predicate"] | throw "elementsWhen"
     pure (.elementsWhen (← under "x" (natOf x)) (← under "value" (litOf a)) (← under "y" (natOf y))

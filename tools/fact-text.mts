@@ -170,6 +170,10 @@ export function indexFact(f: IndexFact, name: Namer): string | null {
     const a = f.elemSpineApart;
     return `elemSpineApart(${pathText(a.slot, a.path, name)}, ${pathText(a.other, a.otherPath, name)})`;
   }
+  if (f.bufferApart !== undefined) {
+    const a = f.bufferApart;
+    return `bufferApart(${pathText(a.slot, a.path, name)}, ${pathText(a.other, a.otherPath, name)})`;
+  }
   if (f.atIndex !== undefined) {
     const e = f.atIndex;
     const array = pathText(e.slot, e.path, name);

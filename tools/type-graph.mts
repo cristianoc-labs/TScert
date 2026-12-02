@@ -86,6 +86,7 @@ export type EffectOptions = {
   readonly fresh?: boolean;
   readonly freshObject?: boolean;
   readonly freshRegion?: boolean;
+  readonly freshBuffer?: boolean;
   readonly receiverSpine?: boolean;
   readonly receiverFields?: boolean;
   readonly receiverGrows?: boolean;
@@ -134,6 +135,13 @@ export const topFrame: Frame = classFrame(topFootprint);
 export const viewWriteFrame: Frame = [
   { region: { cls: valuesClass }, change: "keep" }, { region: { cls: arraysClass }, change: "keep" },
   { region: { cls: viewsClass }, change: "grow" }];
+/** **The frame of a write through a typed array at position `x`**, scoped to
+ * views sharing `x`'s backing buffer (`Region.viewBuffer`). */
+export function viewBufferWriteFrame(x: number): Modifies<{}, Frame> {
+  return [
+    { region: { cls: valuesClass }, change: "keep" }, { region: { cls: arraysClass }, change: "keep" },
+    { region: { viewBuffer: { x, fields: [] } }, change: "grow" }];
+}
 /** **The frame of an extension of the receiver's spine** (the note
  * *Tolerant frames*, Push, within its `{x.spine: grow}`): the receiver's
  * spine (`[]` slot) at `extend`, every other location kept; the frame the
@@ -207,6 +215,7 @@ export function frameEffect(stated: Frame, options?: EffectOptions): Modifies<{}
     ...(options?.fresh ? [operation({ freshSpine: { x: 0 } })] : []),
     ...(options?.freshObject ? [operation({ freshObject: { x: 0 } })] : []),
     ...(options?.freshRegion ? [operation({ freshRegion: { x: 0 } })] : []),
+    ...(options?.freshBuffer ? [operation({ freshBuffer: { x: 0 } })] : []),
     ...(elements === null ? [] : [operation({ elementsWhen: { x: 0, value: "true", y: 1, predicate: elements } })]),
     ...(options?.ensures ?? []).map(f => factPost("after", 0, f)),
     ...(options?.receiverGrows ? [{ transition: { effect: [receiverSpineEntry] } }, operation({ spineExtends: { x: 0 } }),
@@ -431,6 +440,10 @@ export function indexFactText(f: IndexFact): Modifies<{}, string> {
     const a = f.elemSpineApart;
     return `{"elemSpineApart":{"other":${JSON.stringify(a.other)},"otherPath":${stringsText(a.otherPath)},"path":${stringsText(a.path)},"slot":${JSON.stringify(a.slot)}}}`;
   }
+  if (f.bufferApart !== undefined) {
+    const a = f.bufferApart;
+    return `{"bufferApart":{"other":${JSON.stringify(a.other)},"otherPath":${stringsText(a.otherPath)},"path":${stringsText(a.path)},"slot":${JSON.stringify(a.slot)}}}`;
+  }
   return `{"length":{"array":${JSON.stringify(f.length.array)},"length":${JSON.stringify(f.length.length)}}}`;
 }
 function regionText(r: Region): Modifies<{}, string> {
@@ -443,7 +456,8 @@ function regionText(r: Region): Modifies<{}, string> {
   if (r.pathFields !== undefined) return `{"pathFields":{"fields":${stringsText(r.pathFields.fields)},"x":${JSON.stringify(r.pathFields.x)}}}`;
   if (r.pathCells !== undefined) return `{"pathCells":{"fields":${stringsText(r.pathCells.fields)},"x":${JSON.stringify(r.pathCells.x)}}}`;
   if (r.spine !== undefined) return `{"spine":{"fields":${stringsText(r.spine.fields)},"x":${JSON.stringify(r.spine.x)}}}`;
-  return `{"elemSpines":{"fields":${stringsText(r.elemSpines.fields)},"x":${JSON.stringify(r.elemSpines.x)}}}`;
+  if (r.elemSpines !== undefined) return `{"elemSpines":{"fields":${stringsText(r.elemSpines.fields)},"x":${JSON.stringify(r.elemSpines.x)}}}`;
+  return `{"viewBuffer":{"fields":${stringsText(r.viewBuffer.fields)},"x":${JSON.stringify(r.viewBuffer.x)}}}`;
 }
 function frameText(frame: Frame): Modifies<{}, string> {
   let out = "[";
@@ -481,6 +495,7 @@ function operationPostText(p: OperationPost): Modifies<{}, string> {
   if (p.freshSpine !== undefined) return `{"freshSpine":{"x":${JSON.stringify(p.freshSpine.x)}}}`;
   if (p.freshObject !== undefined) return `{"freshObject":{"x":${JSON.stringify(p.freshObject.x)}}}`;
   if (p.freshRegion !== undefined) return `{"freshRegion":{"x":${JSON.stringify(p.freshRegion.x)}}}`;
+  if (p.freshBuffer !== undefined) return `{"freshBuffer":{"x":${JSON.stringify(p.freshBuffer.x)}}}`;
   if (p.elementsWhen !== undefined) {
     const e = p.elementsWhen;
     return `{"elementsWhen":{"predicate":${stringsText(e.predicate)},"value":${literalText(e.value)},"x":${JSON.stringify(e.x)},"y":${JSON.stringify(e.y)}}}`;
@@ -582,7 +597,8 @@ const grammar: { readonly [name: string]: Shape } = {
     cls: ref("selector"), path: record({ x: "nat", fields: strings, key: ref("keyOf") }),
     pathFields: record({ x: "nat", fields: strings }), pathCells: record({ x: "nat", fields: strings }),
     spine: record({ x: "nat", fields: strings }),
-    elemSpines: record({ x: "nat", fields: strings }) }, ["all"]),
+    elemSpines: record({ x: "nat", fields: strings }),
+    viewBuffer: record({ x: "nat", fields: strings }) }, ["all"]),
   frame: list(record({ region: ref("region"), change: names(["keep", "init", "scalar", "extend", "grow", "any"]) })),
   path: record({ root: "nat", fields: strings }),
   literal: union({ num: record({ bits: "bits" }), str: record({ value: "string" }),
@@ -620,7 +636,8 @@ const grammar: { readonly [name: string]: Shape } = {
     apart: record({ slot: "nat", path: strings, other: "nat", otherPath: strings }),
     same: record({ slot: "nat", other: "nat" }),
     spineApart: record({ slot: "nat", path: strings, other: "nat", otherPath: strings }),
-    elemSpineApart: record({ slot: "nat", path: strings, other: "nat", otherPath: strings }) }),
+    elemSpineApart: record({ slot: "nat", path: strings, other: "nat", otherPath: strings }),
+    bufferApart: record({ slot: "nat", path: strings, other: "nat", otherPath: strings }) }),
   kinds: list(names(elementKindOrder)),
   post: union({
     arith: record({ op: names(["add", "sub", "mul", "div", "pow", "xor", "rem", "bitAnd", "bitOr", "shl", "shr", "ushr",
@@ -630,7 +647,7 @@ const grammar: { readonly [name: string]: Shape } = {
     lengthsKept: record({ x: "nat", exit: "nat" }), boundedWrite: record({ x: "nat", i: "nat", exit: "nat" }),
     push: record({ x: "nat", exit: "nat", args: ref("seq") }),
     fact: record({ phase: names(["before", "after"]), lift: "nat", fact: ref("fact") }),
-    freshSpine: record({ x: "nat" }), freshObject: record({ x: "nat" }), freshRegion: record({ x: "nat" }),
+    freshSpine: record({ x: "nat" }), freshObject: record({ x: "nat" }), freshRegion: record({ x: "nat" }), freshBuffer: record({ x: "nat" }),
     elementsWhen: record({ x: "nat", value: ref("literal"), y: "nat", predicate: ref("kinds") }),
     spineExtends: record({ x: "nat" }),
     shallowCopy: record({ x: "nat", exit: "nat" }),
@@ -822,6 +839,10 @@ function decodeRegion(v: JsonRead): Modifies<{}, Region | undefined> {
   if (isJsonObject(v.elemSpines) && typeof v.elemSpines.x === "number") {
     const fields = decodeStrings(v.elemSpines.fields);
     return fields !== undefined ? { elemSpines: { x: v.elemSpines.x, fields } } : undefined;
+  }
+  if (isJsonObject(v.viewBuffer) && typeof v.viewBuffer.x === "number") {
+    const fields = decodeStrings(v.viewBuffer.fields);
+    return fields !== undefined ? { viewBuffer: { x: v.viewBuffer.x, fields } } : undefined;
   }
   return undefined;
 }
@@ -1174,6 +1195,14 @@ function decodeIndexFact(v: JsonRead): Modifies<{}, IndexFact | undefined> {
       return path !== undefined && otherPath !== undefined ? { elemSpineApart: { slot, path, other, otherPath } } : undefined;
     }
   }
+  const ba = v.bufferApart;
+  if (isJsonObject(ba)) {
+    const slot = ba.slot, other = ba.other;
+    if (typeof slot === "number" && typeof other === "number") {
+      const path = decodeStrings(ba.path), otherPath = decodeStrings(ba.otherPath);
+      return path !== undefined && otherPath !== undefined ? { bufferApart: { slot, path, other, otherPath } } : undefined;
+    }
+  }
   return undefined;
 }
 function decodeArith(v: JsonRead): Modifies<{}, Arith | undefined> {
@@ -1215,6 +1244,7 @@ function decodeOperationPost(v: JsonRead): Modifies<{}, OperationPost | undefine
   if (isJsonObject(v.freshSpine) && typeof v.freshSpine.x === "number") return { freshSpine: { x: v.freshSpine.x } };
   if (isJsonObject(v.freshObject) && typeof v.freshObject.x === "number") return { freshObject: { x: v.freshObject.x } };
   if (isJsonObject(v.freshRegion) && typeof v.freshRegion.x === "number") return { freshRegion: { x: v.freshRegion.x } };
+  if (isJsonObject(v.freshBuffer) && typeof v.freshBuffer.x === "number") return { freshBuffer: { x: v.freshBuffer.x } };
   if (isJsonObject(v.elementsWhen) && typeof v.elementsWhen.x === "number" && typeof v.elementsWhen.y === "number") {
     const value = decodeLiteral(v.elementsWhen.value), predicate = decodeElementKinds(v.elementsWhen.predicate);
     return value !== undefined && predicate !== undefined ? { elementsWhen: { x: v.elementsWhen.x, value, y: v.elementsWhen.y, predicate } } : undefined;

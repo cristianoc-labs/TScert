@@ -679,7 +679,7 @@ theorem aliasWorld_roleAt {n l : Nat} {r : Role} (hl : roleAt (aliasWorld n) l =
   · exact .inr (.inr ⟨rfl, hl.symm⟩)
 
 theorem aliasWorld_adm (n : Nat) : WorldAdm (aliasWorld n) := by
-  refine ⟨fun l c hl => ?_, fun l f N hr => ?_⟩
+  refine ⟨fun l c hl => ?_, fun l f N buf hr => ?_⟩
   · rcases aliasWorld_lookup hl with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩
     · exact res_ctrAdm (listT_adm _) spineF_valOnly
     · exact res_ctrAdm srcF_adm srcF_valOnly

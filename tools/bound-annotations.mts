@@ -766,6 +766,7 @@ export function indexFactPositions(f: IndexFact): Modifies<{ values: "any"; spin
   }
   if (f.spineApart !== undefined) return [f.spineApart.slot, f.spineApart.other];
   if (f.elemSpineApart !== undefined) return [f.elemSpineApart.slot, f.elemSpineApart.other];
+  if (f.bufferApart !== undefined) return [f.bufferApart.slot, f.bufferApart.other];
   if (f.apart !== undefined) return [f.apart.slot, f.apart.other];
   if (f.same !== undefined) return [f.same.slot, f.same.other];
   if (f.linear !== undefined) {

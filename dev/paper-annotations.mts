@@ -3335,8 +3335,12 @@ function remapIndexFact(f: IndexFact, map: (s: number) => number | null): IndexF
     const s = map(f.spineApart.slot); const o = map(f.spineApart.other);
     return s === null || o === null ? null : { spineApart: { ...f.spineApart, slot: s, other: o } };
   }
-  const s = map(f.elemSpineApart.slot); const o = map(f.elemSpineApart.other);
-  return s === null || o === null ? null : { elemSpineApart: { ...f.elemSpineApart, slot: s, other: o } };
+  if (f.elemSpineApart !== undefined) {
+    const s = map(f.elemSpineApart.slot); const o = map(f.elemSpineApart.other);
+    return s === null || o === null ? null : { elemSpineApart: { ...f.elemSpineApart, slot: s, other: o } };
+  }
+  const s = map(f.bufferApart.slot); const o = map(f.bufferApart.other);
+  return s === null || o === null ? null : { bufferApart: { ...f.bufferApart, slot: s, other: o } };
 }
 
 type ParsedCallbackPre = {

@@ -135,7 +135,8 @@ def Atom.isPathFact : Atom → Bool
 obligation (`Store.skipApart`), these atoms are never queried and are omitted
 from the store. -/
 def Atom.isApart : Atom → Bool
-  | .sep _ | .index ⟨.apart .., _, _⟩ | .index ⟨.spineApart .., _, _⟩ | .index ⟨.elemSpineApart .., _, _⟩ => true
+  | .sep _ | .index ⟨.apart .., _, _⟩ | .index ⟨.spineApart .., _, _⟩ | .index ⟨.elemSpineApart .., _, _⟩
+  | .index ⟨.bufferApart .., _, _⟩ => true
   | _ => false
 
 /-- Whether a term can mutate an existing heap location (a write, element
@@ -1928,7 +1929,7 @@ def startIdentities : HeapKnowledge.IndexFact → List (List HeapKnowledge.Index
   | .guarded (s + 1) p tag B =>
     (startIdentities B).map fun (c, r) => (c ++ (c.getLast?.map (.guarded s p tag ·)).toList, r)
   | .index _ | .length _ _ | .bound _ _ _ | .int _ | .pastSafe _ | .element _ _ _ | .fieldRead _ _ _ | .apart _ _ _ _
-  | .spineApart _ _ _ _ | .elemSpineApart _ _ _ _ | .same _ _ => []
+  | .spineApart _ _ _ _ | .elemSpineApart _ _ _ _ | .bufferApart _ _ _ _ | .same _ _ => []
 
 /-- The start's identity facts (`startIdentities`) for the postcondition
 `ens`: of each statement list, the first the entry facts entail
@@ -2469,7 +2470,7 @@ intermediate slot lists (except for rare `every`/`atIndex` bodies). -/
 def pushFactSlots (acc : Std.HashSet Nat × List Nat) : HeapKnowledge.IndexFact → Std.HashSet Nat × List Nat
   | .index k | .int k | .pastSafe k => pushSeen acc k
   | .length x n | .bound x n _ | .fieldRead x n _ | .apart x _ n _ | .spineApart x _ n _
-  | .elemSpineApart x _ n _ | .same x n => pushSeen (pushSeen acc x) n
+  | .elemSpineApart x _ n _ | .bufferApart x _ n _ | .same x n => pushSeen (pushSeen acc x) n
   | .linear F => pushLinearSlots acc F
   | .either A B => pushFactSlots (pushFactSlots acc A) B
   | .guarded s _ _ B => pushFactSlots (pushSeen acc s) B

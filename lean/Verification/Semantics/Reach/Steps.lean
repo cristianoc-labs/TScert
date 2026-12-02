@@ -316,7 +316,7 @@ theorem mem_vals_self {u : Val} (hu : ¬ Inert ofC u) : u ∈ vals ofC rl true n
   cases u
   case objAt fs cc i => rw [vals_objAt]; exact List.mem_cons_self
   case arr ls => simp [vals]
-  case viewSpine f cs => simp [vals]
+  case viewSpine f b cs => simp [vals]
   all_goals exact (hu ⟨fun a => by cases a <;> rfl, rfl⟩).elim
 
 theorem vals_makeAt {o : Bool} {cc : CallCode} {ns : List PropKey} {xs : List Tm} {u : Val}
@@ -747,7 +747,7 @@ theorem vals_codeReach {v x : Val} {o : Bool} (hv : isVal v = true) (hx : x ∈ 
       · exact .refl _
       · exact .step hx (.refl _)
   case arr ls => cases o <;> simp [vals] at hx; subst hx; exact .refl _
-  case viewSpine f cs => cases o <;> simp [vals] at hx; subst hx; exact .refl _
+  case viewSpine f b cs => cases o <;> simp [vals] at hx; subst hx; exact .refl _
   all_goals simp [isVal, vals] at hv hx
 
 /-- **A good value holds only good values.** -/
@@ -792,12 +792,7 @@ theorem noRefs_cover {v x : Val} {o : Bool} (hv : isVal v = true) (hr : refs v =
             simp only [refs, spineRefs, List.mem_filterMap]; exact ⟨some m, List.mem_of_getElem? hi, rfl⟩
           rw [hr] at this; cases this
     all_goals rfl
-  case viewSpine f cs =>
-    cases o <;> simp [vals] at hx
-    subst hx
-    have hcs : cs = [] := by simpa [refs] using hr
-    subst hcs
-    exact GV.inert ⟨fun a => by cases a <;> simp [Reach.next, spineEntries, HeapKnowledge.descriptorSpine, fieldsOf], rfl⟩
+  case viewSpine f b cs => simp [refs] at hr
   all_goals first | (simp [vals] at hx; done) | (simp [isVal] at hv)
 
 theorem raises_vals {t v : Tm} (hr : Raises t v) : ∀ {o : Bool} {x : Val}, x ∈ vals ofC rl o nk v → x ∈ vals ofC rl o nk t := by

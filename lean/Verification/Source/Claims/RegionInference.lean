@@ -437,14 +437,56 @@ def freshApartAt (r : SourceElaboration.SourceRequest σ ι) (force : Bool := fa
     let cands := (ps.map (fun (a, b) => HeapKnowledge.Candidate.index { fact := .apart a [] b [] }) ++
       pathCands ++ elemCands ++ guardedApart).eraseDups
     if cands.isEmpty then none else some (h, cands)
+
+/-- **View-buffer separations at a unit's loop heads**: pairs of typed-array
+view slots whose backing buffers are separated by a call or construction
+stating `ExitSchema.freshBufferResult`, carried forward to loop heads as
+`IndexFact.bufferApart` candidates. -/
+def freshBufferApartAt (r : SourceElaboration.SourceRequest σ ι) :
+    List (Nat × List HeapKnowledge.Candidate) := Id.run do
+  let G := RequestJson.graph r.toRequest
+  let P := r.program
+  let ctxOf := fun (l : Nat) => ((r.claims[l]?).map (·.context)).getD []
+  let width := fun (l : Nat) => (ctxOf l).length
+  let heads := (SinglePass.loopHeads P.toArray r.start).1
+  let A := P.toArray
+  let statesFreshBuffer : PositiveNormalization.Clause (List ι) → Bool
+    | .arrs L V | .callable _ _ L V _ =>
+      L.any (·.effect.schema.normal.freshBufferResult) || V.any (·.effect.schema.normal.freshBufferResult)
+    | .ctors S V .. =>
+      S.any (·.effect.schema.normal.freshBufferResult) || V.any (·.effect.schema.normal.freshBufferResult)
+    | _ => false
+  let calleeStatesFreshBuffer (l f : Nat) : Bool :=
+    ((ctxOf l)[f]?).any fun F => (PositiveRules.expand G F).any statesFreshBuffer
+  let isFreshBufferCall (l : Nat) : Bool := match A[l]? with
+    | some node => match node.expression with
+      | .invoke (.var f) _ _ | .construct (.var f) _ => calleeStatesFreshBuffer l f
+      | _ => false
+    | none => false
+  if !(List.range A.size).any isFreshBufferCall then return []
+  let allocates := fun (l : Nat) =>
+    if !isFreshBufferCall l then [] else
+    let Γ := ctxOf l
+    ((List.range Γ.length).filter (PromiseCalls.viewSlot G Γ)).map fun y => (0, y + 1, l)
+  let table := carryForward P r.start width allocates false
+  return r.cuts.filterMap fun h => do
+    guard (heads.getD h false)
+    let Γ := ctxOf h
+    let ps : List (Nat × Nat) := match table.getD h none with
+      | some ps => (ps.filter fun (a, b, _) =>
+          a != b && PromiseCalls.viewSlot G Γ a && PromiseCalls.viewSlot G Γ b).map
+          fun (a, b, _) => (a, b)
+      | none => []
+    let cands := (ps.eraseDups).map fun (a, b) => HeapKnowledge.Candidate.index { fact := .bufferApart a [] b [] }
+    if cands.isEmpty then none else some (h, cands)
 end
 
 /-- The plans with the loop heads of each unit of `group` proposed the region
-separations its allocations state (`freshApartAt`), beside its other
-candidates. -/
+separations its allocations state (`freshApartAt`, `freshBufferApartAt`),
+beside its other candidates. -/
 def FilePlans.withFreshApart (f : FilePlans) (force : Bool := false) (group : List Nat) : FilePlans :=
   { f with plans := f.plans.zipIdx.map fun (p, i) => if !group.contains i then p else p.map (FunctionPlan.mapRequest fun r =>
-      let extra := freshApartAt r force
+      let extra := freshApartAt r force ++ freshBufferApartAt r
       if extra.isEmpty then r else
       let cands := extra.foldl (fun (cs : List (Nat × List HeapKnowledge.Candidate)) (l, as) =>
         if cs.any (·.1 == l) then cs.map fun (l', bs) => if l' == l then (l', bs ++ as.filter (!bs.contains ·)) else (l', bs)

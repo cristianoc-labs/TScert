@@ -110,7 +110,7 @@ theorem HeapOk.categories {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W 
         | array =>
           obtain ⟨ls, rfl⟩ := hc; simp [SlotRole] at hs
           simp [hs, Selector.selects, Selector.arrays, Selector.has, contentsCategory]
-        | view N => simp [SlotRole] at hs
+        | view N _ => simp [SlotRole] at hs
       | field | cell =>
         simp only [SlotRole] at hs
         obtain ⟨rfl, hs⟩ := hs
@@ -126,7 +126,7 @@ theorem HeapOk.categories {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W 
     have hr := HeapOk.contents_refs hok hv
     have hin : Ref.view s f n (fs.lookup arraySpineKey).isNone ∈ refs (.viewAt fs i s f n) := by
       simp [refs]
-    have hrole : roleAt W s = some (.spine (.view f n)) := (hr _ hin).2
+    obtain ⟨buf, hrole⟩ := (hr _ hin).2
     obtain ⟨u', hu', hc, -⟩ := hok.2 s _ hrole
     rw [hu] at hu'; cases hu'
     obtain ⟨cs, rfl, -⟩ := hc
@@ -254,6 +254,7 @@ def rebase (ev : RebaseEvidence) : Region → List Region
     | some (x, q) => [.spine x q]
     | none => [.cls .spines]
   | .elemSpines _ _ => [.cls .arrays]
+  | .viewBuffer _ _ => [.cls .views]
 
 def rebaseAll (ev : RebaseEvidence) (Ψ : Footprint) : Footprint :=
   Ψ.flatMap fun e => (rebase ev e.1).map (·, e.2)
@@ -385,6 +386,8 @@ theorem rebase_sound {Φp ρ₀ σ h₀ h ev l} (hp : Post Φp ρ₀ h₀ h) (hk
       · rename_i v hv; rw [hk.path he hv]; exact hm
       · cases hm
   | elemSpines s p =>
+    simpa [rebase, Region.cats] using cats_back hp hk.categories hl hm
+  | viewBuffer s p =>
     simpa [rebase, Region.cats] using cats_back hp hk.categories hl hm
 
 /-- **Composition at the step's positions.** An entry frame so far, a step's

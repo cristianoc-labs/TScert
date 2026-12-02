@@ -253,6 +253,13 @@ theorem Effect.callPost_freshRegion (hf : e.schema.normal.freshRegionResult = tr
   obtain ⟨pad, -, -, s, s', rfl, rfl, -, hH⟩ := Effect.callPost_holds hp
   exact hH (.operation (.freshRegion 0)) (by simpa [ExitSchema.freshRegionResult] using hf)
 
+/-- **A fresh result view buffer**, where the normal exit states one
+(`ExitSchema.freshBufferResult`). -/
+theorem Effect.callPost_freshBuffer (hf : e.schema.normal.freshBufferResult = true)
+    (hp : e.callPost r args before after v) : Footprints.FreshBufferAt before.length after v := by
+  obtain ⟨pad, -, -, s, s', rfl, rfl, -, hH⟩ := Effect.callPost_holds hp
+  exact hH (.operation (.freshBuffer 0)) (by simpa [ExitSchema.freshBufferResult] using hf)
+
 /-- **A shallow copy of the receiver**, where the normal exit states one
 (`ExitSchema.shallowCopyResult`). -/
 theorem Effect.callPost_shallowCopy (hs : e.schema.normal.shallowCopyResult = true)
@@ -366,7 +373,7 @@ cell, and object field untouched (`Kinds.ViewWrite.keep`). -/
 theorem Effect.callPost_nonView_kept
     (hg : (.transition [(.cls .views, .grow)] : FormulaSchema) ∈ e.schema.normal.ensures)
     (hp : e.callPost r args before after v) :
-    ∀ (l : Nat) (u : Val), before[l]? = some u → (∀ f cs, u ≠ Tm.viewSpine f cs) → after[l]? = some u := by
+    ∀ (l : Nat) (u : Val), before[l]? = some u → (∀ f b cs, u ≠ Tm.viewSpine f b cs) → after[l]? = some u := by
   obtain ⟨pad, -, -, s, s', rfl, rfl, -, hH⟩ := Effect.callPost_holds hp
   have hF := hH _ hg
   have hw : Kinds.ViewWrite s.W s.h s'.W s'.h :=
@@ -383,12 +390,12 @@ theorem Effect.callPost_nonView_kept
       have hlen : (roles s.W).length = (entries s.W).length := by simp [roles]
       exact absurd (List.getElem?_eq_none_iff.mp hget) (by omega)
     | some r => exact ⟨r, rfl⟩
-  have hkeq := hw.keep l r hr fun f N heq => by
+  have hkeq := hw.keep l r hr fun f N buf heq => by
     subst heq
-    obtain ⟨u', hu', hsh⟩ := s.ok.2 l (.spine (.view f N)) hr
+    obtain ⟨u', hu', hsh⟩ := s.ok.2 l (.spine (.view f N buf)) hr
     rw [hu] at hu'; cases hu'
     obtain ⟨cs, rfl, -⟩ := hsh.1
-    exact hnv f cs rfl
+    exact hnv f buf cs rfl
   rw [hkeq, hu]
 
 /-- **An exact element write**, where the normal exit states View-Write at

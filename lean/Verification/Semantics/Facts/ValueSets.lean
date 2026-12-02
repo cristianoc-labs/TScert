@@ -1015,7 +1015,7 @@ theorem ValueSet.answers_sound {V : ValueSet} {t : Tag} {q : Bool} {v : Tm} (h :
     rcases ha with e | e
     · simp_all
     · rw [← e]; cases t <;> rfl
-  | viewSpine f cs =>
+  | viewSpine f b cs =>
     simp only [mem] at hv; left
     rcases ha with e | e
     · simp_all

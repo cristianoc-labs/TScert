@@ -48,7 +48,7 @@ theorem apartGrow_supports (x y : Nat) :
         simp [Footprints.Region.mem, Footprints.spineOf_lookup hsx]
       obtain ⟨vx, hvx, hkx⟩ := hs (.field x arraySpineKey, .grow)
         (by simp [apartGrowSupport]) sx _ hmx hxs
-      rcases hkx with rfl | ⟨ls, ls', heq, rfl, -, hnew, -⟩ | hsc | ⟨f, cs, cs', hvw, -⟩
+      rcases hkx with rfl | ⟨ls, ls', heq, rfl, -, hnew, -⟩ | hsc | ⟨f, b, cs, cs', hvw, -⟩
       · exact ⟨some sx, xs, .inr ⟨sx, rfl, hsx, hvx⟩, fun l hl => .inl hl⟩
       · cases heq
         refine ⟨some sx, ls', .inr ⟨sx, rfl, hsx, hvx⟩, fun l hl => ?_⟩

@@ -160,8 +160,8 @@ theorem Closed.at_value {c : Closed} {v : Val} (hv : isArr v = false) : c.at v =
 
 @[simp] theorem Closed.at_arr (c : Closed) (ls : List (Option Nat)) : c.at (.arr ls) = c.array := rfl
 
-@[simp] theorem Closed.at_viewSpine (c : Closed) (f : ViewFormat) (cs : List Nat) :
-    c.at (.viewSpine f cs) = c.view := rfl
+@[simp] theorem Closed.at_viewSpine (c : Closed) (f : ViewFormat) (buf : Nat) (cs : List Nat) :
+    c.at (.viewSpine f buf cs) = c.view := rfl
 
 /-- On a closed footprint stating one change for both spines, the change on
 contents is the value's or the spine's, by whether they are a spine. -/
@@ -362,8 +362,8 @@ theorem closed_order_exact (a b : Closed) :
         | exact (s2 (by decide) (by decide)).elim
         | exact (s3 (by decide) (by decide)).elim
   · -- a view spine listing a fresh cell, or replaced by an array's spine
-    have w1 := refute (.viewSpine .uint8 [0]) (.viewSpine .uint8 [1])
-    have w2 := refute (.viewSpine .uint8 [0]) (.arr [])
+    have w1 := refute (.viewSpine .uint8 0 [0]) (.viewSpine .uint8 0 [1])
+    have w2 := refute (.viewSpine .uint8 0 [0]) (.arr [])
     simp only [Closed.at_viewSpine] at w1 w2
     cases ha : a.view <;> cases hb : b.view <;> rw [ha, hb] at w1 w2 <;>
       simp only [Change.onView, Change.le, Change.rank] <;> first
@@ -871,6 +871,16 @@ def FreshObjectAt (b : Nat) (v : Tm) : Prop :=
 after a heap of length `b`. -/
 def FreshRegionAt (b : Nat) (h : Heap) (v : Tm) : Prop :=
   ∃ s ls, spineOf v = some s ∧ b ≤ s ∧ h[s]? = some (.arr ls) ∧ ∀ l, some l ∈ ls → b ≤ l
+
+/-- A typed-array view whose backing buffer was allocated at or after a heap
+of length `b`. -/
+def FreshBufferAt (b : Nat) (h : Heap) (v : Tm) : Prop :=
+  ∃ buf, HeapKnowledge.viewBufferOf h v = some buf ∧ b ≤ buf
+
+theorem FreshBufferAt.lower {b b' : Nat} {h : Heap} {v : Tm} (hb : b ≤ b')
+    (hf : FreshBufferAt b' h v) : FreshBufferAt b h v := by
+  obtain ⟨buf, hbuf, hle⟩ := hf
+  exact ⟨buf, hbuf, Nat.le_trans hb hle⟩
 
 theorem FreshObjectAt.lower {b b' : Nat} {v : Tm} (hb : b ≤ b') (h : FreshObjectAt b' v) :
     FreshObjectAt b v :=
