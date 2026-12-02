@@ -220,13 +220,16 @@ async function checkPretextFile(root: string, project: string, file: string, int
   count(result, into);
   if (result.units === null || result.units === undefined)
     return `the file is refused: ${result.status} ${result.phase}: ${"detail" in result ? result.detail.split("\n")[0] : ""}`;
-  const record: [string, string][] = [];
+  const record = new Map<string, string>();
   for (const u of result.units) {
     const line = u.status === "verified" ? verifiedMark :
       (u.detail.split("\n").find((l) => l !== "" && !l.startsWith("obligation-diagnostic: ")) ?? u.status).slice(0, 300);
-    for (const m of u.members.map(memberName)) record.push([m, line]);
+    for (const m of u.members.map(memberName)) {
+      const prev = record.get(m);
+      if (prev === undefined || (prev === verifiedMark && line !== verifiedMark)) record.set(m, line);
+    }
   }
-  return Object.fromEntries(record.sort(([a], [b]) => a.localeCompare(b)));
+  return Object.fromEntries([...record].sort(([a], [b]) => a.localeCompare(b)));
 }
 
 const args = process.argv.slice(2);

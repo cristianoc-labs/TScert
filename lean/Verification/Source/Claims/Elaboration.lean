@@ -150,6 +150,29 @@ def overloadSlot (arrows : List Json) : Except String Json := do
     let extra := conjuncts first ++ rest.flatMap fun atom => alone atom :: conjuncts atom
     return Json.mkObj [("top", toJson false), ("atoms", toJson [(alone first).setObjVal! "and" (toJson extra)])]
 
+/-- Function declarations in one module. Overload order distinguishes the
+several obligations of one function. The initializer is either the whole
+(or residual coupled) initialization (`initialization`) or an individual
+top-level initialization statement (`initStmt index`).
+The physical spelling is a lookup for consumers of the worker wire. -/
+inductive UnitRef where
+  | initialization
+  | initStmt (index : Nat)
+  | declaration (name : String) (overload : Nat)
+  deriving BEq, Hashable, ToJson, FromJson, Inhabited, Repr
+
+/-- Whether a `UnitRef` identifies an initialization unit (monolithic/residual
+or per-statement). -/
+def UnitRef.isInit : UnitRef → Bool
+  | .initialization | .initStmt _ => true
+  | .declaration _ _ => false
+
+/-- The wire spelling of an initialization `UnitRef`. -/
+def UnitRef.initWire : UnitRef → String
+  | .initialization => "init"
+  | .initStmt k => s!"init:{k}"
+  | .declaration n _ => n
+
 /-- What a file's units share: its document and claims read once (the
 equations, the module environment, the generic instances, the
 initialization's claims and order), and its units, each a function or the
@@ -191,12 +214,19 @@ structure Front where
   /-- The ghost tag of the frames of the code at each place of the file
   (`ComponentTag`): none at every place. -/
   componentAt : Span → ComponentTag
+  /-- Top-level bindings supplied from upstream initialization units via
+  `BindingInterface` (`BindingEnvironment.install`), distinct from the
+  bindings declared by this unit's own `init` (`moduleConstants`). -/
+  incomingConstants : List (SourceElaboration.ModuleValue Tree) := []
+  /-- The identity of this front's initialization unit (`.initialization` for
+  whole/residual init, or `.initStmt k` for a single statement unit). -/
+  initRef : UnitRef := .initialization
 
 /-- A unit's identity on the wire: a function's name and its name's start,
-or `init` for the module's initialization. -/
+or `init` / `init:k` for a module initialization unit. -/
 def Front.unitId (fr : Front) (i : Nat) : String :=
   match fr.units[i]? with
-  | some (_, _, some _) => "init"
+  | some (_, _, some _) => fr.initRef.initWire
   | some (f, _, none) => s!"{f.name}@{f.namePos.1}"
   | none => ""
 
@@ -213,20 +243,12 @@ def Front.isInitialization (fr : Front) (i : Nat) : Bool :=
 digits of its `sourceSha256`. -/
 def fileItem (ast : Json) : String := ((ast.getObjValAs? String "sourceSha256").toOption.getD "").take 12 |>.toString
 
-/-- Function declarations in one module. Overload order distinguishes the
-several obligations of one function. The initializer has its own identity.
-The physical spelling is a lookup for consumers of the worker wire. -/
-inductive UnitRef where
-  | initialization
-  | declaration (name : String) (overload : Nat)
-  deriving BEq, Hashable, ToJson, FromJson, Inhabited, Repr
-
 def Front.unitReferences (fr : Front) : Array UnitRef := Id.run do
   let mut counts : Std.HashMap String Nat := {}
   let mut refs := #[]
   for (fn, _, init) in fr.units do
     let i := counts.getD fn.name 0
-    refs := refs.push (if init.isSome then .initialization else .declaration fn.name i)
+    refs := refs.push (if init.isSome then fr.initRef else .declaration fn.name i)
     counts := counts.insert fn.name (i+1)
   return refs
 
@@ -519,7 +541,7 @@ def fileFrontFrom (ast : Json) (prepared : Thunk (Except String Prepared))
   return Front.indexed ⟨ast, d, functionJsons, init, generics, unitBinders, initBinders, classNames, freshConstructors,
     moduleFunctions, moduleConstants, classSelves, units, qualified.map (·.1), initOrder,
     SourceElaboration.ownedModuleCells init (all.map (·.1.body)) (← Fragment.decodeOmittedMentions ast),
-    #[], #[], imported, values, fun _ => none⟩
+    #[], #[], imported, values, fun _ => none, [], .initialization⟩
 
 def fileFront (ast claims : Json) (fileKey : String)
     (budget : PositiveCertificates.SearchBudget := {})
@@ -570,12 +592,13 @@ def elaborateMember {ω : Type} (fr : Front) (T : EquationStore.State)
     (schemeEffects : ω → List (Span × CallEffects.Effect) := fun _ => []) :
     Except String (EquationStore.State × FunctionPlan EquationStore.State Tree) := do
   let ⟨ast, d, functionJsons, init, generics, unitBinders, initBinders, classNames, freshConstructors,
-    moduleFunctions, moduleConstants, classSelves, _, _, initOrder, moduleOwned, _, _, _, values, componentAt⟩ := fr
+    moduleFunctions, moduleConstants, classSelves, _, _, initOrder, moduleOwned, _, _, _, values, componentAt,
+    incomingConstants, _⟩ := fr
   let (f, tps, initClaims) := u
   if let (some _, some reason) := (initClaims, initOrder) then throw reason
   let d := { d with types := T }
-  let module := if initClaims.isSome then moduleFunctions ++ classSelves
-    else moduleFunctions ++ moduleConstants
+  let module := if initClaims.isSome then moduleFunctions ++ classSelves ++ incomingConstants
+    else moduleFunctions ++ moduleConstants ++ incomingConstants
   let mut c ← match initClaims with
     | some c => pure c
     | none => match d.functions.find? (fun c => c.name == f.name && c.namePos == f.namePos) with

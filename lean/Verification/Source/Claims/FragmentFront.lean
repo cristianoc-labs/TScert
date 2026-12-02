@@ -523,7 +523,7 @@ with its annotation, a cell at its computed storage contract. -/
 @[expose] def Front.withInitTypes (fr : Front) (force : List String := []) : Front := Id.run do
   if fr.init.isEmpty then return fr
   let some (f, _, some c) := fr.units.find? (·.2.2.isSome) | return fr
-  let module := fr.moduleFunctions ++ fr.classSelves
+  let module := fr.moduleFunctions ++ fr.classSelves ++ fr.incomingConstants
   -- Its generic closures (a generic class's methods among them) claimed at
   -- the schemes their annotations state, as scheme rows, before the walk
   -- types the values holding them (`elaborateMember`'s order, the producer's

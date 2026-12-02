@@ -43,7 +43,7 @@ import { close as closeParser, initOmission, openText } from "../tools/fragment-
 import { scanFamilySelection } from "../tools/declaration-graph.mts";
 import { releaseDeclarationSession } from "../tools/declaration-session.mts";
 import { syntax as ts, childrenOf, isTypeAlias } from "../tools/syntax.mts";
-import { checkApart, RunFailure, invocationLog, memberName, stepTimeoutMs, type CheckProgress,
+import { checkApart, isInitUnitId, RunFailure, invocationLog, memberName, stepTimeoutMs, type CheckProgress,
   type FamilySelectionWire, type UnitResult } from "../pipeline/verify-source.mts";
 import { readInvocationLog, startEviction, storeSetting, type AttemptRecord, type Cpu }
   from "../pipeline/stages.mts";
@@ -400,10 +400,13 @@ function ownResult(runs: ReadonlyMap<string, FileRun>, file: string, name: strin
   const omitted = run.omitted.find((o) => o.name === name || (name === initOmission && o.name.startsWith(`${initOmission}@`)));
   if (omitted) return { unit: name, own: omitted.refusal, depends: [] };
   if (run.front) return { unit: name, own: run.front, depends: [] };
-  const u = run.units.find((x) => x.unit === name || x.members.some((mem) => memberName(mem) === name));
+  const matchingUnits = run.units.filter((x) => x.unit === name || x.members.some((mem) => memberName(mem) === name));
+  const u = name === initOmission
+    ? (matchingUnits.find((x) => x.status !== "verified") ?? matchingUnits[0])
+    : matchingUnits[0];
   const modelNames = name === initOmission ? new Set(run.model.map((x) => x.name)) : null;
   const promotedInitUnits = modelNames
-    ? run.units.filter((x) => !x.members.some((mem) => mem === "init" || modelNames.has(memberName(mem))))
+    ? run.units.filter((x) => !x.members.some((mem) => isInitUnitId(mem) || modelNames.has(memberName(mem))))
     : [];
   const promotedDeps = promotedInitUnits.flatMap((p) => p.members.map((m) => nodeKey(file, memberName(m))));
   if (!u && name === initOmission && !run.initCode) {
@@ -428,7 +431,11 @@ function ownResult(runs: ReadonlyMap<string, FileRun>, file: string, name: strin
       return nodeKey(targetFile, initOmission);
     return nodeKey(targetFile, targetName);
   };
-  const depends = u.depends.map(toNode);
+  const selfNode = nodeKey(file, name);
+  const rawDepends = name === initOmission
+    ? [...new Set(matchingUnits.flatMap((x) => x.depends.map(toNode)))].filter((d) => d !== selfNode)
+    : u.depends.map(toNode);
+  const depends = [...rawDepends];
   if (promotedDeps.length > 0) depends.push(...promotedDeps);
   return { unit: u.unit, own: { status: u.status, phase: u.phase, detail: u.detail }, depends };
 }
@@ -574,7 +581,7 @@ export async function runFile(root: string, project: string, models: (file: stri
       edges: censusEdges(models, m, name) }));
   const done = (front: OwnResult | null, units: UnitResult[]): FileRun =>
     ({ file: m.file, sourceSha256: sha256(m.text), rounds, front, units, invocations, model,
-      initCode: m.hasInit && (front !== null || !select.includes(initOmission) || units.some((u) => u.members.includes("init"))),
+      initCode: m.hasInit && (front !== null || !select.includes(initOmission) || units.some((u) => u.members.some(isInitUnitId))),
       omitted: [...omitted].map(([name, refusal]) => ({ name, refusal })) });
   for (;;) {
     let outcome: OwnResult & { units: UnitResult[] | null };

@@ -110,8 +110,11 @@ private def pointControl (names : Std.HashMap Nat SourcePoint) (control : String
 
 /-- Number the lexical endpoints in ascending source order so every span and
 containment order (`SourcePoint`'s `<`) matches the file's byte offsets, while
-remaining invariant to shifts outside the slice. -/
-private def nameExecutableSites (ast : Json) (controls : List String) : Json × Sites × List String := Id.run do
+remaining invariant to shifts outside the slice. Extra binding stubs share the
+same site table so annotation diagnostics remap back to exact physical spans. -/
+private def nameExecutableSitesWith (ast : Json) (controls : List String)
+    (bindingStubs : List (String × Span × Option Json)) :
+    Json × Sites × List String × List (String × Span × Option Json) := Id.run do
   let functions := (ast.getObjValAs? (Array Json) "functions").toOption.getD #[]
   let doc := ast.getObjValD "declarations"
   let rows := fun k => (doc.getObjValAs? (Array Json) k).toOption.getD #[]
@@ -122,6 +125,11 @@ private def nameExecutableSites (ast : Json) (controls : List String) : Json × 
   offsets := collect init offsets
   for row in rows "roots" ++ rows "values" do
     offsets := collect (row.getObjValD "binding") offsets
+  for (_, (a, b), annot) in bindingStubs do
+    if let (.offset p1, .offset p2) := (a, b) then
+      offsets := collectEndpoints offsets (p1, p2)
+    if let some ty := annot then
+      offsets := collect ty offsets
   let mut names : Std.HashMap Nat SourcePoint := {}
   let mut sites : Sites := {}
   let sorted := offsets.toArray.qsort (· < ·)
@@ -132,13 +140,22 @@ private def nameExecutableSites (ast : Json) (controls : List String) : Json × 
   let point := fun n => names.getD n (SourcePoint.offset n)
   let range := fun (span : Nat × Nat) =>
     if span == (0,0) then toJson span else toJson (point span.1, point span.2)
+  let mapSpan : Span → Span := fun (a, b) => match a, b with
+    | .offset p1, .offset p2 => if (p1, p2) == (0, 0) then (a, b) else (point p1, point p2)
+    | _, _ => (a, b)
   let name := fun j => Id.run (mapSites (pure ∘ range) {} j)
   let mut doc := doc
   for k in ["roots", "values"] do
     doc := doc.setObjVal! k (.arr ((rows k).map fun v =>
       v.setObjVal! "binding" (name (v.getObjValD "binding"))))
+  let stubs' := bindingStubs.map fun (n, sp, annot) => (n, mapSpan sp, annot.map name)
   return (ast.setObjVal! "functions" (.arr (functions.map name))
-    |>.setObjVal! "init" (name init) |>.setObjVal! "declarations" doc, sites, controls.map (pointControl names))
+    |>.setObjVal! "init" (name init) |>.setObjVal! "declarations" doc, sites,
+    controls.map (pointControl names), stubs')
+
+private def nameExecutableSites (ast : Json) (controls : List String) : Json × Sites × List String :=
+  let (ast, sites, controls, _) := nameExecutableSitesWith ast controls []
+  (ast, sites, controls)
 
 /-- The Fragment, effect and equation-row encodings of symbol keys and literals. -/
 private partial def symbolEdits [Monad m] (number : Nat → m Nat) (j : Json) : m (Option Json) := do
@@ -413,7 +430,7 @@ def UnitNames.ofFront (fr : Front) : UnitNames := Id.run do
   let references := fr.unitReferences
   let mut names : UnitNames := ⟨references, {}, {}⟩
   for ((fn, _, init), ref) in fr.units.zip references.toList do
-    let wire := if init.isSome then "init" else s!"{fn.name}@{fn.namePos.1}"
+    let wire := if init.isSome then fr.initRef.initWire else s!"{fn.name}@{fn.namePos.1}"
     names := { names with wire := names.wire.insert ref wire, fromWire := names.fromWire.insert wire ref }
   return names
 
@@ -512,10 +529,11 @@ def bindingEnvironment (fr : Front) (reads : List String) : Option BindingEnviro
     (toJson (roots, heads.map fun d => (toJson d.body, toJson d.defaults))))
   return ⟨roots.map (fun (n,c,A) => (n,c,A.map (treeRename (queue.1.getD · 0)))), heads, origins⟩
 
-/-- Rebuild the binding types in an independently lowered group. Nominal
-heads resolve in that group's declarations. Structural heads share the
-same template equality as equation compaction. -/
-def BindingEnvironment.install (env : BindingEnvironment) (fr : Front) : Except String Front := do
+/-- Compute the extended equation store and installed incoming binding slots for
+`BindingEnvironment.install`. -/
+private def BindingEnvironment.installCore (env : BindingEnvironment) (fr : Front)
+    (stubs : List (String × Span × Option Json)) :
+    Except String (EquationStore.State × List (SourceElaboration.ModuleValue Tree)) := do
   let T := fr.d.types
   let decl := fun (i : Nat) => env.origins[i]?.join.bind fun id => do
     let [j] := T.identities.getD id [] | none
@@ -570,19 +588,53 @@ def BindingEnvironment.install (env : BindingEnvironment) (fr : Front) : Except 
           expected.body == actual.body && expected.defaults == actual.defaults do
         throw "binding template differs in the reader"
   let T := {T with heads := installed, keys, nullary := nullaryOf installed, nullary_eq := rfl}
+  let ownBound := fr.init.flatMap Fragment.Stmt.bound
   let slots ← env.slots.mapM fun (n,kind,A) => do
-    let some binder := fr.init.findSome? (fun stmt => match stmt with
-      | .constants _ bs | .mutables _ bs => bs.find? (·.name == n)
-      | _ => none) | throw "missing initialization binding"
+    if ownBound.contains n then
+      throw s!"incoming binding '{n}' shadows this unit's own initialization binding"
+    let (namePos, annotOpt) ← match stubs.find? (·.1 == n) with
+      | some (_, pos, annot) => pure (pos, annot)
+      | none =>
+        let some binder := fr.init.findSome? (fun stmt => match stmt with
+          | .constants _ bs | .mutables _ bs => bs.find? (·.name == n)
+          | _ => none) | throw "missing initialization binding"
+        pure (binder.namePos, binder.annot)
     let A := normUnion (A.map (treeRename translate))
     let slot ← match kind with
       | .written => do
-        let some annot := binder.annot | throw "missing written binding type"
+        let some annot := annotOpt | throw "missing written binding type"
         pure (SourceElaboration.ModuleType.written annot)
       | .cell => pure (.cell (.ok A))
-      | .claimed => pure (.claimed (.ok A) binder.annot)
-    return (n, binder.namePos, Except.ok slot)
-  return { fr with d := {fr.d with types := T}, moduleConstants := slots, init := [] }
+      | .claimed => pure (.claimed (.ok A) annotOpt)
+    return (n, namePos, Except.ok slot)
+  return (T, slots)
+
+/-- Rebuild the binding types in an independently lowered group. Nominal
+heads resolve in that group's declarations. Structural heads share the
+same template equality as equation compaction. Incoming bindings are installed
+into `fr.incomingConstants` while preserving `fr.init` and `fr.moduleConstants`
+so both function SCCs and per-statement initialization units consume upstream
+`BindingInterface`s through one mechanism. -/
+def BindingEnvironment.install (env : BindingEnvironment) (fr : Front)
+    (stubs : List (String × Span × Option Json) := []) : Except String Front := do
+  let (T, slots) ← env.installCore fr stubs
+  return { fr with d := {fr.d with types := T}, incomingConstants := slots }
+
+/-- Installing incoming binding interfaces preserves the unit's own
+initialization statements, unit list, own `moduleConstants`, initialization
+order obligation, and `initRef`, updating only `d.types` and `incomingConstants`
+(proved). -/
+theorem BindingEnvironment.install_preserves_unit
+    {env : BindingEnvironment} {fr fr' : Front} {stubs : List (String × Span × Option Json)}
+    (h : env.install fr stubs = .ok fr') :
+    ∃ T' slots', fr' = { fr with d := { fr.d with types := T' }, incomingConstants := slots' } := by
+  unfold BindingEnvironment.install at h
+  cases hc : env.installCore fr stubs with
+  | error e => simp [hc, Bind.bind, Except.bind] at h
+  | ok p =>
+    rcases p with ⟨T', slots'⟩
+    simp only [hc, Bind.bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+    exact ⟨T', slots', h.symm⟩
 
 /-- Combine several single-binding environments into one `BindingEnvironment`
 by offsetting each environment's local head indices. -/
@@ -859,22 +911,21 @@ partial def canonicalJson : Json → Json
   | .obj kvs => Json.mkObj (kvs.toList.map fun (k, v) => (k, canonicalJson v))
   | j => j
 
-/-- Normalize a unit's sliced AST to relative self-module coordinates, keeping
-canonical symbol numbers intact so `RowTable`s and `BindingEnvironment`s remain
-interoperable across SCC units. -/
+/-- Normalize a unit's sliced AST and incoming binding stubs to relative
+self-module coordinates, keeping canonical symbol numbers intact so
+`RowTable`s and `BindingEnvironment`s remain interoperable across SCC units. -/
 def normalizeUnitAst (ast : Json) (decls : DeclarationSites) (force : List String)
-    (hasBindings : Bool) (missing : MissingReads) (selfName : String := "self.ts") :
-    Json × Sites × List String × MissingReads := Id.run do
+    (missing : MissingReads) (bindingStubs : List (String × Span × Option Json) := [])
+    (selfName : String := "self.ts") :
+    Json × Sites × List String × MissingReads × List (String × Span × Option Json) := Id.run do
   let replace := fun (doc : Json) (k : String) =>
     doc.setObjVal! k (.arr (((doc.getObjValAs? (Array Json) k).toOption.getD #[]).map fun row =>
       decls.rows.getD row row))
   let doc := ["values", "definitions", "roots", "applications"].foldl replace (ast.getObjValD "declarations")
   let ast := replace ast "functions"
-  let ast := if hasBindings then
-      ast.setObjVal! "init" (Id.run (mapSites (pure ∘ toJson) decls.rows (ast.getObjValD "init")))
-    else replace ast "init"
+  let ast := replace ast "init"
   let ast := ast.setObjVal! "declarations" doc
-  let (ast, sites, force) := nameExecutableSites ast force
+  let (ast, sites, force, stubs) := nameExecutableSitesWith ast force bindingStubs
   let functions := (ast.getObjValAs? (List Json) "functions").toOption.getD []
   let ordered := functions.mergeSort fun a b =>
     (a.getObjValAs? String "name").toOption.getD "" ≤ (b.getObjValAs? String "name").toOption.getD ""
@@ -884,7 +935,8 @@ def normalizeUnitAst (ast : Json) (decls : DeclarationSites) (force : List Strin
   let definitions := (missing.definitions.map fun id => canonicalJson (decls.rows.getD id id)).mergeSort (fun a b => a.compress ≤ b.compress)
   let names := fun (ns : List String) => (ns.map fun n => decls.localNames.getD n n).mergeSort
   let missing := { missing with definitions, roots := names missing.roots, values := names missing.values }
-  return (ast, sites, force, missing)
+  let stubs := stubs.map fun (n, sp, annot) => (n, sp, annot.map canonicalJson)
+  return (ast, sites, force, missing, stubs)
 
 def Slice.relative (s : Slice) (decls : DeclarationSites) : Except String (Slice × Sites) := do
   let replace := fun (doc : Json) (k : String) =>

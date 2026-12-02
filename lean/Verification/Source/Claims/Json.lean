@@ -116,9 +116,9 @@ def footprintRefusal {σ ι : Type} [Labels ι] [StoreView σ ι] (name : String
 /-! ### A file's units, checked each on its own over one front -/
 
 /-- A unit member's name as a selection names it: a function's name, or
-`:init` for the module's initialization. -/
+`:init` for the module's initialization (monolithic or per-statement). -/
 def memberName (member : String) : String :=
-  if member == "init" then ":init" else (member.splitOn "@").headD member
+  if member == "init" || member.startsWith "init:" then ":init" else (member.splitOn "@").headD member
 
 /-- The units of a file a selection names: each group with a member it
 names, or every group. -/

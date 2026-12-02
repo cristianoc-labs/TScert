@@ -288,8 +288,8 @@ def Front.captureNames (fr : Front) (j : Nat) : List String :=
   match fr.units[j]? with
   | none => []
   | some (fn, _, initClaims) =>
-    let base := if initClaims.isSome then fr.moduleFunctions ++ fr.classSelves
-      else fr.moduleFunctions ++ fr.moduleConstants
+    let base := if initClaims.isSome then fr.moduleFunctions ++ fr.classSelves ++ fr.incomingConstants
+      else fr.moduleFunctions ++ fr.moduleConstants ++ fr.incomingConstants
     let generic := (fr.generics.filter fun g => !(initClaims.isSome && fr.classNames.contains g.name)).filter fun g =>
       (fn.body.flatMap Fragment.Stmt.callees).any (·.2.2.1 == g.name) || (Fragment.stmtsFreeNames fn.body).contains g.name
     let mentioned := moduleReadNames fn.body
