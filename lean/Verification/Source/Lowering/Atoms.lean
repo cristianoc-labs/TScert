@@ -504,6 +504,108 @@ which the test reads and which `cont`'s mappings drop. -/
     let tested ← memberAt fc (held ⟨"",some a.span⟩ :: scope) (A₀ :: Γ) e 0 fun k => cont (k+1)
     operand a tested
 
+/-- Maximum element or chunk count lowered into a single flat spine before
+hierarchical chunking splits a homogeneous array literal into `O(B log_B K)`
+live slots (`arrayChunkSize`). -/
+def arrayChunkSize : Nat := 16
+
+/-- Partition a list into consecutive non-empty chunks of at most `size` elements. -/
+def groupChunks {α : Type} (size : Nat) (xs : List α) : List (List α) := Id.run do
+  if size == 0 then return if xs.isEmpty then [] else [xs]
+  let mut out : Array (List α) := #[]
+  let mut cur : Array α := #[]
+  for x in xs do
+    cur := cur.push x
+    if cur.size == size then
+      out := out.push cur.toList
+      cur := #[]
+  if !cur.isEmpty then out := out.push cur.toList
+  return out.toList
+
+private inductive AtomArrayChunk where
+  | leaf (elems : List (Fragment.Expr × Ty Tree × Bool))
+  | node (children : List AtomArrayChunk)
+  deriving Nonempty
+
+private partial def buildAtomArrayChunkTree (size : Nat)
+    (elems : List (Fragment.Expr × Ty Tree × Bool)) : AtomArrayChunk :=
+  let rec lift (trees : List AtomArrayChunk) : AtomArrayChunk :=
+    if trees.length ≤ size then .node trees
+    else lift ((groupChunks size trees).map .node)
+  lift ((groupChunks size elems).map .leaf)
+
+/-- Compile a homogeneous array literal of more than `arrayChunkSize` elements
+by evaluating chunks of at most `arrayChunkSize` elements into intermediate
+dense spine temporaries `segS`, dropping each chunk's slots immediately, and
+recursively assembling the final spine `S` and array object `A` via `.arrParts`.
+Preserves exact left-to-right evaluation order while bounding live slots to
+`O(B log_B K)`. -/
+@[nospecialize] private partial def compileChunkedArrayAtom
+    (compile : List (ScopeBinding Tree) → List (Ty Tree) → Fragment.Expr → Target → Compiler Target)
+    (e : Fragment.Expr) (S E A : Ty Tree) (elems : List (Fragment.Expr × Ty Tree × Bool))
+    (scope : List (ScopeBinding Tree)) (Γ : List (Ty Tree)) (next : Target) : Compiler Target := do
+  let segSLabel ← lower (SourceTypes.use (.list ⟨[], [], some E, false, .dense⟩ []))
+  recordHints [segSLabel]
+  let segS : Ty Tree := [segSLabel]
+  let tree := buildAtomArrayChunkTree arrayChunkSize elems
+  let rec go (chunk : AtomArrayChunk) (isRoot : Bool)
+      (sc : List (ScopeBinding Tree)) (ctx : List (Ty Tree)) (cont : Target) : Compiler Target := do
+    let G := SourceTypes.graph (← table)
+    match chunk with
+    | .leaf items =>
+      let n := items.length
+      let As := items.map (·.2.1)
+      let temporaries := (items.map fun (a, _, _) => held ⟨"", some a.span⟩).reverse
+      let K := As.reverse ++ ctx
+      let parts ← (List.range n).mapM fun i => do
+        let some (arg, Ai, isSpread) := items[i]? | throw "internal chunked array element mismatch"
+        let v := DirectProof.var K (n - 1 - i) Ai
+        if isSpread then
+          match PositiveRules.expand G Ai with
+          | [.list ..] => pure (true, v)
+          | _ => pure (true, ← locatedRead arg.span (arraySpineAt G K (n - 1 - i)))
+        else pure (false, DirectProof.cast K E v)
+      let spinePlan := DirectProof.node K
+        (.arrLit (parts.map fun (s, p) => if s then .spread p.term else p.term))
+        segS (.arrParts E (parts.map (·.1))) (parts.map (·.2))
+      let drop : Target := ⟨cont.label, some ((cont.mapping.getD (List.range (ctx.length + 1))).map
+        (fun i => if i == 0 then 0 else i + n))⟩
+      let spine ← emitPlanned e.span spinePlan (.bind drop) K segS (scope := temporaries ++ sc)
+      items.attach.zipIdx.reverse.foldlM (fun nxt (⟨(arg, _, _), _⟩, i) =>
+        compile
+          ((items.take i |>.map fun (a, _, _) => held ⟨"", some a.span⟩).reverse ++ sc)
+          ((As.take i).reverse ++ ctx) arg nxt) spine
+    | .node children =>
+      let m := children.length
+      let segScope := List.replicate m (held ⟨"", some e.span⟩)
+      let K := List.replicate m segS ++ ctx
+      let targetS := if isRoot then S else segS
+      let spinePlan := DirectProof.node K
+        (.arrLit ((List.range m).map fun i => .spread (.var (m - 1 - i))))
+        targetS (.arrParts E (List.replicate m true))
+        ((List.range m).map fun i => DirectProof.var K (m - 1 - i) segS)
+      let drop : Target := ⟨cont.label, some ((cont.mapping.getD (List.range (ctx.length + 1))).map
+        (fun i => if i == 0 then 0 else i + m))⟩
+      let assembled ← if isRoot then do
+          let makeScope := held ⟨"", some e.span⟩ :: segScope ++ sc
+          let proto ← prototypeSlot makeScope
+          let H := S :: K
+          let some P := H[proto]? | throw "internal prototype slot mismatch"
+          let O ← arrayObject S
+          let objectPlan := DirectProof.node H (arrayTerm proto) O .alloc
+            [DirectProof.var H 0 S, DirectProof.var H proto P]
+          let makeDrop : Target := ⟨cont.label, some ((cont.mapping.getD (List.range (ctx.length + 1))).map
+            (fun i => if i == 0 then 0 else i + m + 1))⟩
+          let make ← emitPlanned e.span objectPlan (.bind makeDrop) H A (scope := makeScope)
+          emitPlanned e.span spinePlan (.bind make) K S (scope := segScope ++ sc)
+        else
+          emitPlanned e.span spinePlan (.bind drop) K segS (scope := segScope ++ sc)
+      children.attach.zipIdx.reverse.foldlM (fun nxt (⟨child, _⟩, i) =>
+        go child false
+          (List.replicate i (held ⟨"", some e.span⟩) ++ sc)
+          (List.replicate i segS ++ ctx) nxt) assembled
+  go tree true scope Γ next
+
 /-- Each expression leaves its result in slot zero and preserves the original
 slots after it. Anonymous temporary slots cannot be named by source identifiers.
 Mappings discard only the temporaries introduced by this expression. -/
@@ -967,6 +1069,10 @@ Mappings discard only the temporaries introduced by this expression. -/
       return ← emitPlanned e.span (DirectProof.letE Γ spine object) (.bind next) Γ A (scope := scope)
     let As ← elems.mapM (exprType fc)
     let n := As.length
+    if n > arrayChunkSize then
+      if let [.list ⟨[], [], some E, _, _⟩ []] := PositiveRules.expand G S then
+        let items := (elems.zip As).zipIdx.map fun ((arg, Ai), i) => (arg, Ai, spreads.contains i)
+        return ← compileChunkedArrayAtom (compileAtom recursive fc) e S E A items scope Γ next
     let temporaries := (elems.map fun a => held ⟨"",some a.span⟩).reverse
     let drop := ⟨next.label, some ((next.mapping.getD (List.range (Γ.length+1))).map
       (fun i => if i == 0 then 0 else i+n+1))⟩

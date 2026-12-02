@@ -525,6 +525,11 @@ def withExecutionWitness (name witness : String) (action : Compiler α) : Compil
   scopeState (·.executionWitnesses) (fun s => { s with executionWitnesses := (name,witness)::s.executionWitnesses })
     (fun saved after => { after with executionWitnesses := saved }) action
 
+/-- Replace the active witness list for the duration of `action`. -/
+def withExecutionWitnesses (witnesses : List (String × String)) (action : Compiler α) : Compiler α :=
+  scopeState (·.executionWitnesses) (fun s => { s with executionWitnesses := witnesses })
+    (fun saved after => { after with executionWitnesses := saved }) action
+
 /-- A saved binding's computed type is visible for its continuation. -/
 def withExecutionType (name : String) (A : Ty Tree) (action : Compiler α) : Compiler α :=
   scopeState (·.executionTypes) (fun s => { s with executionTypes := (name,A)::s.executionTypes })
