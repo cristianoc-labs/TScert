@@ -2026,12 +2026,19 @@ def regionalHeaderChecked (c : PointClaim ι) (deriv : Option (ProgramCertificat
   | none, some p => decide ((ProgramCertificates.claim p).context = c.context ∧ (ProgramCertificates.claim p).type = c.type)
   | _, _ => true
 
+/-- Whether any slot of `Γ` is uninhabited, either directly or after refining
+`Γ` by the integer and nullish-exclusion facts `as` (`PromiseCalls.intRefine`). -/
+def emptyContextAt (G : NormalGraph ι) (Γ : List (Ty ι)) (as : List HeapKnowledge.IndexAtom) : Bool :=
+  Γ.any (ExpressionEffects.emptyType G ·) ||
+    (!as.isEmpty && (PromiseCalls.intRefine G Γ as).any (ExpressionEffects.emptyType G ·))
+
 /-- **A node's step within a footprint bound** (`GraphCode.nodeChecked`),
 at a node outside the region from which no normal return is possible: the
 step within `Φ` (`ExpressionEffects.check`, `writeWithin`, `initWriteWithin`,
 the step's derivation `deriv` within it at the fresh receivers `F`
 (`selectedWithinAt`), claimed at the node's term and context and its tree
-accepted, an empty type); its throw within `Φ` where a live handler
+accepted, an empty type, or a context slot empty directly or under
+`PromiseCalls.intRefine`); its throw within `Φ` where a live handler
 catches it, and, where none does, within the exceptional bound `Ψ` with
 `Φ` within `Ψ` (the escaping throw completes a run whose prefix is within
 `Φ`), unless `Ψ` is `⊤`; a return under a fresh result (`ret`) returning a
@@ -2048,12 +2055,12 @@ def footprintCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes :
     ExpressionEffects.denseWriteWithin G c.context stepK B node.expression
   let within := ExpressionEffects.check G c.context node.expression || writes Φ ||
     (GraphCode.selectedWithinAt Φ F deriv && derivChecked.get) || ExpressionEffects.emptyType G c.type ||
-    c.context.any (ExpressionEffects.emptyType G ·)
+    emptyContextAt G c.context stepK.indices
   -- A throw within a bound: a call's throw by its signature's exceptional
   -- exit (`GraphCode.selectedThrowsWithinAt`).
   let throwsAt := fun (B : Footprints.Closed) => ExpressionEffects.check G c.context node.expression || writes B ||
     (GraphCode.selectedThrowsWithinAt B F deriv && derivChecked.get) ||
-    c.context.any (ExpressionEffects.emptyType G ·)
+    emptyContextAt G c.context stepK.indices
   -- A throw a live handler catches continues within the normal bound; one
   -- that escapes completes the run exceptionally, its prefix within the
   -- normal bound, so within the exceptional bound where that is not `⊤`
@@ -2075,15 +2082,15 @@ def stepGrades (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Cod
     ExpressionEffects.denseWriteGrades G c.context stepK node.expression
   let selected := GraphCode.selectedGrades F deriv
   let inspection := ExpressionEffects.check G c.context node.expression
-  let emptyContext := c.context.any (ExpressionEffects.emptyType G ·)
+  let emptyContext : Thunk Bool := Thunk.mk fun _ => emptyContextAt G c.context stepK.indices
   let selectedT := GraphCode.selectedThrowGrades F deriv
   let checked : Thunk (List Footprints.Closed) := Thunk.mk fun _ =>
     if selected.isEmpty then [] else if stepDerivChecked G images codes sums c node stepK deriv then selected else []
   let checkedT : Thunk (List Footprints.Closed) := Thunk.mk fun _ =>
     if selectedT.isEmpty then [] else if stepDerivChecked G images codes sums c node stepK deriv then selectedT else []
-  { within := if inspection || ExpressionEffects.emptyType G c.type || emptyContext then [⟨.keep, .keep, .keep⟩]
+  { within := if inspection || ExpressionEffects.emptyType G c.type || emptyContext.get then [⟨.keep, .keep, .keep⟩]
       else writes ++ checked.get
-    throws := if inspection || emptyContext then [⟨.keep, .keep, .keep⟩]
+    throws := if inspection || emptyContext.get then [⟨.keep, .keep, .keep⟩]
       else writes ++ checkedT.get
     scope := ProgramCertificates.checkScope c.context.length node.expression }
 
@@ -2118,7 +2125,7 @@ theorem footprintCheck_eq_admits (G : NormalGraph ι) (images : InstanceImageChe
     Footprints.Closed.empty_le
   generalize ExpressionEffects.check G c.context node.expression = a
   generalize ExpressionEffects.emptyType G c.type = b
-  generalize c.context.any (ExpressionEffects.emptyType G ·) = d
+  generalize emptyContextAt G c.context stepK.indices = d
   generalize stepDerivChecked G images codes sums c node stepK deriv = dc
   generalize GraphCode.selectedGrades F deriv = sel
   generalize GraphCode.selectedThrowGrades F deriv = selT
@@ -2151,13 +2158,13 @@ def stepCertificate (G : NormalGraph ι) (images : InstanceImageCheck G) (codes 
       fun g => ({ frame := g.fp, ensures := [] } : CallEffects.ExitSpec)
   let selected := selectedSummaries deriv
   let inspection := ExpressionEffects.check G c.context node.expression
-  let emptyContext := c.context.any (ExpressionEffects.emptyType G ·)
+  let emptyContext : Thunk Bool := Thunk.mk fun _ => emptyContextAt G c.context stepK.indices
   let checked : Thunk (List (CallEffects.Exits CallEffects.ExitSpec)) := Thunk.mk fun _ =>
     if selected.isEmpty then [] else if stepDerivChecked G images codes sums c node stepK deriv then selected else []
   let keepsAll : CallEffects.ExitSpec := { frame := [], ensures := [] }
-  { normal := if inspection || ExpressionEffects.emptyType G c.type || emptyContext then [keepsAll]
+  { normal := if inspection || ExpressionEffects.emptyType G c.type || emptyContext.get then [keepsAll]
       else writes ++ checked.get.map (·.normal)
-    exceptional := if inspection || emptyContext then [keepsAll]
+    exceptional := if inspection || emptyContext.get then [keepsAll]
       else writes ++ checked.get.map (·.exceptional)
     fresh := GraphCode.freshPositions F (ProgramCertificates.claim deriv).term
     scope := ProgramCertificates.checkScope c.context.length node.expression }
@@ -2200,7 +2207,8 @@ theorem stepCertificate_grades (G : NormalGraph ι) (images : InstanceImageCheck
           x.frame) = gs := by
     intro gs
     simp only [List.map_map, Function.comp_def, Footprints.Footprint.boundBelow_fp, List.map_id']
-  simp only [stepCertificate, stepGrades, StepCertificate.grades, Thunk.get]
+  have tg : ∀ {α : Type} (f : Unit → α), (Thunk.mk f).get = f () := fun _ => rfl
+  simp only [stepCertificate, stepGrades, StepCertificate.grades, tg]
   generalize stepDerivChecked G images codes sums c node stepK deriv = dc
   congr 1
   · split

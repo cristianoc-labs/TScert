@@ -5439,4 +5439,5 @@ export const cases: Case[] = [
   positive("class-generic-method-nullable", "a class with a generic method and a mutable nullable field initialized to `null`: `withinM` falls back to `probeFreeze` with `Equations.renaming` when comparing distinct prototype and instance scheme members"),
   negative("invalid-class-generic-method-nullable", "a class with a generic method and a mutable nullable field aliased through `pick(b)` and cleared to `null` cannot keep `b.current` narrowed to `number` (under Node `broken()` returns `null`)",
     /source expression obligation at \[\d+,\d+\): evidence search failed: no derivation of its return-contract claim/),
+  positive("refined-empty-context-footprint", "an unreachable branch inside a pure filter callback where `PromiseCalls.intRefine` refines a slot to empty discharges `footprintCheck` via `emptyContextAt`"),
 ];
