@@ -34,6 +34,9 @@ try {
   const version = fieldOf(manifest, "version");
   const name = fieldOf(manifest, "name");
   const license = fieldOf(manifest, "license");
+  const repository = fieldOf(manifest, "repository");
+  const homepage = fieldOf(manifest, "homepage");
+  const bugs = fieldOf(manifest, "bugs");
   if (typeof version !== "string" || typeof name !== "string" || typeof license !== "string") {
     throw Error("The CLI package must specify its version, name, and license");
   }
@@ -64,7 +67,11 @@ try {
       : `TScert native binaries for ${suffix}`;
     writeFileSync(join(target, "package.json"), JSON.stringify({
       name: platformName, version, description,
-      license, os: [os], cpu: [cpu], files: nativeFiles,
+      license,
+      ...(repository !== undefined ? { repository } : {}),
+      ...(homepage !== undefined ? { homepage } : {}),
+      ...(bugs !== undefined ? { bugs } : {}),
+      os: [os], cpu: [cpu], files: nativeFiles,
     }, null, 2) + "\n");
     optionalDependencies[platformName] = version;
   }
