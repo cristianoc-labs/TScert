@@ -298,7 +298,7 @@ theorem spineRead_sound {c : ReadContext} {x : Nat} {p : List String} {δ : Chan
     · simp only [Change.Holds] at hk
       subst hk
       exact ⟨ls, hv', LengthGrows.refl ls, fun _ => rfl⟩
-    · rcases hk with rfl | ⟨ls₁, ls', h₁, rfl, -, -, hg⟩ | hsc | ⟨_, _, _, he, -⟩
+    · rcases hk with rfl | ⟨ls₁, ls', h₁, rfl, -, -, hg⟩ | hsc | ⟨_, _, _, _, he, -⟩
       · exact ⟨ls, hv', LengthGrows.refl ls, fun _ => rfl⟩
       · cases h₁; exact ⟨ls', hv', hg, fun h => by cases h⟩
       · exact absurd hsc.2.1 (by simp [isArr])
@@ -582,6 +582,12 @@ two path reads, the second array's spine, and its element cells. -/
 def elemSpineApartSupport (c : ReadContext) (a : Nat) (p : List String) (b : Nat) (q : List String) : Footprint :=
   pathReads c a .keep [] p ++ pathReads c b .keep [] q ++ [(.spine b q, .keep), (.pathCells b q, .keep)]
 
+/-- The support of a view-buffer separation `bufferApart a p b q`: the two path
+reads and each view's buffer at `grow` (a view-spine grow step preserves the
+backing buffer id). -/
+def bufferApartSupport (c : ReadContext) (a : Nat) (p : List String) (b : Nat) (q : List String) : Footprint :=
+  pathReads c a .keep [] p ++ pathReads c b .keep [] q ++ [(.viewBuffer a p, .grow), (.viewBuffer b q, .grow)]
+
 /-- **Finite evidence of an index fact's support**: the form of the fact
 the support is computed for, and, for a disjunction and a guarded fact, the
 supports of the parts with their evidence. -/
@@ -596,6 +602,7 @@ inductive FactSupport where
   | spineApart
   | apart
   | elemSpineApart
+  | bufferApart
   | element
   | fieldRead
   | every
@@ -615,6 +622,7 @@ def FactSupport.check (c : ReadContext) : IndexFact → Footprint → FactSuppor
   | .spineApart a p b q, S, .spineApart => S == pathReads c a .keep [] p ++ pathReads c b .keep [] q
   | .apart a p b q, S, .apart => S == apartSupport c a p b q
   | .elemSpineApart a p b q, S, .elemSpineApart => S == elemSpineApartSupport c a p b q
+  | .bufferApart a p b q, S, .bufferApart => S == bufferApartSupport c a p b q
   | .element _ x idx, S, .element => S == elementSupport c x idx
   | .fieldRead _ o fld, S, .fieldRead => S == pathReads c o .keep [] [fld]
   | .every s p start stop body, S, .every =>
@@ -783,6 +791,45 @@ theorem FactSupport.check_sound (c : ReadContext) :
     simp only [Change.Holds] at hk
     rw [hk] at he'
     exact ⟨e, he', hne⟩
+  | bufferApart a p b q =>
+    intro S ev hS
+    cases ev <;> simp only [FactSupport.check, beq_iff_eq, Bool.false_eq_true] at hS
+    subst hS
+    refine Supports.intro fun ρ h h' hc hF hs => ?_
+    obtain ⟨u, w, ba, bb, hu, hw, hba, hbb, hne⟩ := hF
+    have h12 := supported_left hs
+    have hbufs := supported_right hs
+    have hu' := pathReads_sound hc p [] (supported_left h12) (keeps_keep u) rfl rfl hu
+    have hw' := pathReads_sound hc q [] (supported_right h12) (keeps_keep w) rfl rfl hw
+    have keptBuf : ∀ {x : Nat} {px : List String} {v : Val} {bv : Nat},
+        readPath h (ρ x) px = some v → viewBufferOf h v = some bv →
+        Supported [(.viewBuffer x px, .grow)] ρ h h' → viewBufferOf h' v = some bv := by
+      intro x px v bv hv hbv hsv
+      simp only [viewBufferOf] at hbv ⊢
+      cases hd : descriptorSpine v with
+      | none => rw [hd] at hbv; cases hbv
+      | some st =>
+        rw [hd] at hbv
+        simp only at hbv ⊢
+        cases hst : h[st]? with
+        | none => rw [hst] at hbv; cases hbv
+        | some sv =>
+          rw [hst] at hbv
+          cases sv with
+          | viewSpine fmt bv' cs =>
+            simp only [Option.some.injEq] at hbv; subst hbv
+            have hmem : (Region.viewBuffer x px).mem ρ h st = true := by
+              simp [Region.mem, hv, viewBufferOf, hd, hst]
+            obtain ⟨sv', hsv', hk⟩ := hsv (.viewBuffer x px, .grow) (List.mem_singleton_self _) st _ hmem hst
+            rcases hk with rfl | ⟨_, _, he, -⟩ | hsc | ⟨f', b', cs0, cs', he, rfl, -⟩
+            · simp [hsv']
+            · cases he
+            · exact absurd hsc.2.1 (by simp [isArr])
+            · cases he; simp [hsv']
+          | _ => cases hbv
+    have hba' := keptBuf hu hba (supported_sub hbufs (by simp))
+    have hbb' := keptBuf hw hbb (supported_sub hbufs (by simp))
+    exact ⟨u, w, ba, bb, hu', hw', hba', hbb', hne⟩
   | element v x idx =>
     intro S ev hS
     cases ev <;> simp only [FactSupport.check, beq_iff_eq, Bool.false_eq_true] at hS
@@ -1150,6 +1197,7 @@ def _root_.Verification.HeapKnowledge.IndexFact.produceSupport (c : ReadContext)
   | .spineApart a p b q => some (pathReads c a .keep [] p ++ pathReads c b .keep [] q, .spineApart)
   | .apart a p b q => some (apartSupport c a p b q, .apart)
   | .elemSpineApart a p b q => some (elemSpineApartSupport c a p b q, .elemSpineApart)
+  | .bufferApart a p b q => some (bufferApartSupport c a p b q, .bufferApart)
   | .every s p start stop body =>
     if body.all BodyClause.supported then some (everySupport c s p start stop body, .every) else none
   | .atIndex s p idx guard body =>

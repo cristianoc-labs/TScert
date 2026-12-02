@@ -717,7 +717,7 @@ def fact : IndexFact → List IndexFact
     if P.readsAbsent F then [falsum]
     else if k.entrySlots.isEmpty then (F.mapM P.slot).toList else []
   | F@(.index _) | F@(.length _ _) | F@(.bound _ _ _) | F@(.int _) | F@(.pastSafe _)
-  | F@(.fieldRead _ _ _) | F@(.apart _ _ _ _) | F@(.spineApart _ _ _ _) | F@(.elemSpineApart _ _ _ _) | F@(.same _ _) =>
+  | F@(.fieldRead _ _ _) | F@(.apart _ _ _ _) | F@(.spineApart _ _ _ _) | F@(.elemSpineApart _ _ _ _) | F@(.bufferApart _ _ _ _) | F@(.same _ _) =>
     if P.readsAbsent F then [falsum] else (F.mapM P.slot).toList
 
 end Composer

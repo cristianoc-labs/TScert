@@ -298,7 +298,7 @@ theorem indexed_sound {k : Knowledge} {a : Nat} {ρ h} (hc : indexed k a = true)
   | bound _ _ _ => rw [hfact] at hf; cases hf
   | int _ => rw [hfact] at hf; cases hf
   | linear _ => rw [hfact] at hf; cases hf
-  | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | same _ _ => rw [hfact] at hf; cases hf
+  | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ => rw [hfact] at hf; cases hf
 
 /-- The arrays whose spine's length a slot of `n`'s class holds, by unconditional ats. -/
 def lengthsOf (k : Knowledge) (n : Nat) : List Nat :=
@@ -331,7 +331,7 @@ theorem lengthsOf_sound {k : Knowledge} {n x : Nat} {ρ h} (hx : x ∈ lengthsOf
     | bound _ _ _ => rw [hfact] at hm; cases hm
     | int _ => rw [hfact] at hm; cases hm
     | linear _ => rw [hfact] at hm; cases hm
-    | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | same _ _ => rw [hfact] at hm; cases hm
+    | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ => rw [hfact] at hm; cases hm
   · cases hm
 
 /-- The arrays a slot of `s`'s class was read from as their spine: read links
@@ -2879,7 +2879,7 @@ theorem boundAtom_sound {k : Knowledge} {a i : Nat} {strict : Bool} {ρ h} (hc :
   | length _ _ => rw [hfact] at hf; cases hf
   | int _ => rw [hfact] at hf; cases hf
   | linear _ => rw [hfact] at hf; cases hf
-  | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | same _ _ => rw [hfact] at hf; cases hf
+  | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ => rw [hfact] at hf; cases hf
 
 /-- Whether the linear facts bound a slot `i` by the length of the spine of an
 array of `a`'s class (`HeapKnowledge.lengthBound`). -/
@@ -3814,14 +3814,13 @@ theorem refsOk_elements_elem_lt {n : Nat} {W : WorldT n} {h : Heap} (hh : HeapOk
         simp only [Option.some.injEq] at hel; subst hel
         have hmem : Ref.view st' fm m (fs.lookup arraySpineKey).isNone ∈ refs (.objAt fs (.view st' fm m) oid) := by
           simp [refs]
-        have hrw : roleAt W st' = some (.spine (.view fm m)) :=
-          (hv (.view st' fm m (fs.lookup arraySpineKey).isNone) hmem).2
-        obtain ⟨u, hu, ⟨cs, rfl, -⟩, hrefs⟩ := hh.2 st' (.spine (.view fm m)) hrw
+        obtain ⟨buf, hrw⟩ := (hv (.view st' fm m (fs.lookup arraySpineKey).isNone) hmem).2
+        obtain ⟨u, hu, ⟨cs, rfl, -⟩, hrefs⟩ := hh.2 st' (.spine (.view fm m buf)) hrw
         refine ⟨(List.getElem?_eq_some_iff.mp hu).1, cs.map some, by simp [hu, spineEntries], fun c hc => ?_⟩
         obtain ⟨c', hc', heq⟩ := List.mem_map.mp hc
         cases heq
         have hrc : roleAt W c = some .elem := hrefs (.elem c) (by
-          simp only [refs, List.mem_map]; exact ⟨c, hc', rfl⟩)
+          simp only [refs, List.mem_cons, List.mem_map]; exact .inr ⟨c, hc', rfl⟩)
         obtain ⟨e, he, _, hrefsE⟩ := hh.2 c .elem hrc
         exact ⟨e, (List.getElem?_eq_some_iff.mp he).1, he, hrefsE⟩
       | _ => simp at hel
@@ -4124,6 +4123,8 @@ def writeAtoms (_G : NormalGraph ι) (_Γ : List (Ty ι)) (k : Knowledge) (a : N
       px.all (· != "[]") && py.all (· != "[]") &&
       q (.field a arraySpineKey) (.path y py arraySpineKey) &&
       q (.cells a) (.pathCells y py)
+    | .bufferApart _ px _ py =>
+      px.all (· != "[]") && py.all (· != "[]")
     | .guarded _ [] _ (.apart x px y py) =>
       px.all (· != "[]") && py.all (· != "[]") &&
       (readsPath k.links x px a || readsPath k.links y py a)
@@ -4297,7 +4298,7 @@ theorem writeAtoms_after [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι
         exact Footprints.knowledgeQuery_sound hk hh hρ _ _ _ hstLt hqsp
           (spine_mem hspA.1) (by simp only [Footprints.Region.mem, hwy]; simpa using Footprints.spineOf_lookup hspw)
       | none =>
-        have hview : ∃ fm m, roleAt W st = some (.spine (.view fm m)) := by
+        have hview : ∃ fm m buf, roleAt W st = some (.spine (.view fm m buf)) := by
           cases w with
           | objAt fs cd oid =>
             simp only [Footprints.spineOf, Footprints.fieldsOf] at hspw
@@ -4305,10 +4306,11 @@ theorem writeAtoms_after [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι
             cases cd with
             | view st' fm m =>
               simp only [Option.some.injEq] at hel; subst hel
-              exact ⟨fm, m, (hvw (.view st' fm m (fs.lookup arraySpineKey).isNone) (by simp [refs])).2⟩
+              obtain ⟨buf, hrv⟩ := (hvw (.view st' fm m (fs.lookup arraySpineKey).isNone) (by simp [refs])).2
+              exact ⟨fm, m, buf, hrv⟩
             | _ => simp at hel
           | _ => simp [elementsOf] at hel
-        obtain ⟨fm, m, hrv⟩ := hview
+        obtain ⟨fm, m, buf, hrv⟩ := hview
         rw [hroleT] at hrv; cases hrv
     have hneW : written ≠ some st := fun hwl => by
       have h1 := (hroleC st (hw.cell st hwl)).1
@@ -4349,11 +4351,11 @@ theorem writeAtoms_after [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι
             cases cd with
             | view st' fm m =>
               simp only [Option.some.injEq] at hel; subst hel
-              have hrw := (hvw (.view st' fm m (fs.lookup arraySpineKey).isNone) (by simp [refs])).2
-              obtain ⟨u1, hu1, ⟨cs, rfl, -⟩, hrefs1⟩ := hh.2 st' (.spine (.view fm m)) hrw
+              obtain ⟨buf, hrw⟩ := (hvw (.view st' fm m (fs.lookup arraySpineKey).isNone) (by simp [refs])).2
+              obtain ⟨u1, hu1, ⟨cs, rfl, -⟩, hrefs1⟩ := hh.2 st' (.spine (.view fm m buf)) hrw
               rw [hu1] at hls; simp [spineEntries] at hls; subst hls
               obtain ⟨c', hc', heq'⟩ := List.mem_map.mp hc; cases heq'
-              exact hrefs1 (.elem c) (by simp only [refs, List.mem_map]; exact ⟨c, hc', rfl⟩)
+              exact hrefs1 (.elem c) (by simp only [refs, List.mem_cons, List.mem_map]; exact .inr ⟨c, hc', rfl⟩)
             | _ => simp at hel
           | _ => simp [elementsOf] at hel
       rw [hroleT] at hrc; cases hrc
@@ -4364,6 +4366,34 @@ theorem writeAtoms_after [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι
         exact Footprints.elementsOf_entries_sub hel (by simp [Footprints.entriesAt, hls, hc])
       exact Footprints.knowledgeQuery_sound hk hh hρ _ _ _ hclt hqc hm1 hm2
     exact ⟨e, by rw [hw.kept c hclt hcNeT hcNeW]; exact he, hne⟩
+  case bufferApart x px y py =>
+    rw [hfact] at hsel hat
+    show PathBuffersApart h' (ρ x) px (ρ y) py
+    simp only [Bool.and_eq_true] at hsel
+    obtain ⟨hpx, hpy⟩ := hsel
+    obtain ⟨u, w, ba, bb, hux, hwy, hba, hbb, hne⟩ := hat
+    obtain ⟨hux', hvu⟩ := hpath hpx (hρ x) hux
+    obtain ⟨hwy', hvw⟩ := hpath hpy (hρ y) hwy
+    have hvbKept : ∀ {v : Val} {bv : Nat}, RefsOk W v → viewBufferOf h v = some bv → viewBufferOf h' v = some bv := by
+      intro v bv hrv hbv
+      cases v with
+      | objAt fs cd oid =>
+        cases cd with
+        | view st fm m =>
+          simp only [viewBufferOf, descriptorSpine] at hbv ⊢
+          cases hst : h[st]? with
+          | none => rw [hst] at hbv; cases hbv
+          | some sv =>
+            rw [hst] at hbv
+            obtain ⟨buf, hrv'⟩ := (hrv (.view st fm m (fs.lookup arraySpineKey).isNone) (by simp [refs])).2
+            have hneT : st ≠ target := fun heq => by subst heq; rw [hroleT] at hrv'; cases hrv'
+            have hneW : written ≠ some st := fun hwl => by
+              have h1 := (hroleC st (hw.cell st hwl)).1; rw [hrv'] at h1; cases h1
+            have hlt : st < h.length := (List.getElem?_eq_some_iff.mp hst).1
+            rw [hw.kept st hlt hneT hneW, hst]; exact hbv
+        | _ => simp [viewBufferOf, descriptorSpine] at hbv
+      | _ => simp [viewBufferOf, descriptorSpine] at hbv
+    exact ⟨u, w, ba, bb, hux', hwy', hvbKept hvu hba, hvbKept hvw hbb, hne⟩
   case guarded g p tag B =>
     rw [hfact] at hsel hat
     cases p with
@@ -5575,7 +5605,7 @@ structure ElementWriteHeap {n : Nat} (W : WorldT n) (h h' : Heap)
   otherCell : ∀ j l, j ≠ idx → ls[j]? = some (some l) → h'[l]? = h[l]?
   keptOther : ∀ l, l < h.length → l ≠ target → roleAt W l ≠ some .elem → h'[l]? = h[l]?
   writtenCell : ∀ l, l < h.length → l ≠ target → h'[l]? ≠ h[l]? → some l ∈ ls
-  viewCellKept : ∀ st f N wu ls2 l, roleAt W st = some (.spine (.view f N)) →
+  viewCellKept : ∀ st f N buf wu ls2 l, roleAt W st = some (.spine (.view f N buf)) →
     h[st]? = some wu → spineEntries wu = some ls2 → some l ∈ ls2 → (∀ b, val ≠ .num b) → h'[l]? = h[l]?
 
 /-- An element write in bounds (`idx < ls.length`): it keeps the spine's length. -/
@@ -5788,7 +5818,7 @@ private theorem InBoundsWriteHeap.valTerm_kept {n : Nat} {W : WorldT n} {h h' : 
 private theorem elementsOf_role {n : Nat} {W : WorldT n} {u : Val} {st : Nat}
     (hu : RefsOk W u) (he : elementsOf u = some st) :
     (Footprints.spineOf u = some st ∧ roleAt W st = some (.spine .array)) ∨
-    (∃ f N, roleAt W st = some (.spine (.view f N))) := by
+    (∃ f N buf, roleAt W st = some (.spine (.view f N buf))) := by
   cases u with
   | objAt fs cd oid =>
     simp only [elementsOf] at he
@@ -5803,7 +5833,7 @@ private theorem elementsOf_role {n : Nat} {W : WorldT n} {u : Val} {st : Nat}
       | some r =>
         rw [hr] at hsr
         cases r with
-        | spine k => cases k with | array => rfl | view _ _ => cases hsr
+        | spine k => cases k with | array => rfl | view _ _ _ => cases hsr
         | field _ => exact absurd rfl hsr.2
         | cell _ => exact absurd rfl hsr.2
         | elem => cases hsr
@@ -5815,7 +5845,8 @@ private theorem elementsOf_role {n : Nat} {W : WorldT n} {u : Val} {st : Nat}
         simp only [Option.some.injEq] at he; subst he
         have hv : RefOk W (.view s' f N (fs.lookup arraySpineKey).isNone) :=
           hu (.view s' f N (fs.lookup arraySpineKey).isNone) (by simp [refs])
-        exact .inr ⟨f, N, hv.2⟩
+        obtain ⟨buf, hrole⟩ := hv.2
+        exact .inr ⟨f, N, buf, hrole⟩
       | absent | bound _ _ _ | graph _ _ _ _ _ _ _ _ => simp at he
   | _ => simp [elementsOf] at he
 
@@ -5828,7 +5859,7 @@ private theorem spineEntries_elem_role {n : Nat} {W : WorldT n} {h : Heap} (hh :
     | arr xs =>
       simp only [spineEntries, Option.some.injEq] at hs; subst hs
       exact (RefsOk_arr_iff.mp hu) l hl
-    | viewSpine fm cs =>
+    | viewSpine fm b cs =>
       simp only [spineEntries, Option.some.injEq] at hs; subst hs
       obtain ⟨l', hl', heq⟩ := List.mem_map.mp hl
       cases heq
@@ -5917,7 +5948,7 @@ private theorem ElementWriteHeap.apart_spine_kept {n : Nat} {W : WorldT n} {k : 
     (hdisj : ((Footprints.knowledgeQuery k).disjoint (.cells a) (.pathCells s p) = true ∧
         (Footprints.knowledgeQuery k).disjoint (.field a arraySpineKey) (.path s p arraySpineKey) = true) ∨
       ((∀ b, val ≠ .num b) ∧ ∀ u st, readPath h (ρ s) p = some u → RefsOk W u → elementsOf u = some st →
-        ∃ f N, roleAt W st = some (.spine (.view f N))))
+        ∃ f N buf, roleAt W st = some (.spine (.view f N buf))))
     {u : Val} {st : Nat} {ls2 : List (Option Nat)}
     (hrp : readPath h (ρ s) p = some u) (he : elementsOf u = some st)
     (hls2 : h[st]?.bind spineEntries = some ls2) :
@@ -5931,14 +5962,14 @@ private theorem ElementWriteHeap.apart_spine_kept {n : Nat} {W : WorldT n} {k : 
   have hstlt : st < h.length := (List.getElem?_eq_some_iff.mp hwu).1
   rcases hdisj with hdisj | ⟨hnonNum, hview⟩
   · have hstRole_ne : st ≠ target ∧ roleAt W st ≠ some .elem ∧ ∃ r, roleAt W st = some r := by
-      rcases elementsOf_role hu he with ⟨hsp, hsr⟩ | ⟨f, N, hsr⟩
+      rcases elementsOf_role hu he with ⟨hsp, hsr⟩ | ⟨f, N, buf, hsr⟩
       · refine ⟨?_, by rw [hsr]; decide, ⟨.spine .array, hsr⟩⟩
         intro heq; subst heq
         have hm1 : (Footprints.Region.field a arraySpineKey).mem ρ h st = true := spine_mem hsa
         have hm2 : (Footprints.Region.path s p arraySpineKey).mem ρ h st = true := by
           simpa [Footprints.Region.mem, hrp, Footprints.spineOf] using hsp
         exact hq _ _ st hstlt hdisj.2 hm1 hm2
-      · refine ⟨?_, ?_, ⟨.spine (.view f N), hsr⟩⟩
+      · refine ⟨?_, ?_, ⟨.spine (.view f N buf), hsr⟩⟩
         · intro heq; rw [heq, hw.targetRole] at hsr; cases hsr
         · rw [hsr]; simp
     obtain ⟨hstNe, hstNeElem, r_st, hr_st⟩ := hstRole_ne
@@ -5957,12 +5988,12 @@ private theorem ElementWriteHeap.apart_spine_kept {n : Nat} {W : WorldT n} {k : 
         exact absurd (hq _ _ l hllt hdisj.1 hm1 hm2) False.elim
     · obtain ⟨hlRole, _⟩ := spineEntries_elem_role hh hwuRef hspu hl
       exact refsOk_of_heap hh hlRole hv
-  · obtain ⟨f, N, hsr⟩ := hview u st hrp hu he
+  · obtain ⟨f, N, buf, hsr⟩ := hview u st hrp hu he
     have hstNe : st ≠ target := fun heq => by rw [heq, hw.targetRole] at hsr; cases hsr
     have hstNeElem : roleAt W st ≠ some .elem := by rw [hsr]; simp
     have hst' : h'[st]? = some wu := by rw [hw.keptOther st hstlt hstNe hstNeElem]; exact hwu
     have hwuRef : RefsOk W wu := refsOk_of_heap hh hsr hwu
-    refine ⟨by rw [hst']; exact hspu, fun l hl => hw.viewCellKept st f N wu ls2 l hsr hwu hspu hl hnonNum,
+    refine ⟨by rw [hst']; exact hspu, fun l hl => hw.viewCellKept st f N buf wu ls2 l hsr hwu hspu hl hnonNum,
       fun l v hl hv => refsOk_of_heap hh (spineEntries_elem_role hh hwuRef hspu hl).1 hv⟩
 
 /-- Whether a body clause over a root array of role `rootRole` can be framed
@@ -6051,7 +6082,7 @@ private theorem unwrapGuarded_holds {links : HeapLinks.Links} {gs : List (Nat ×
   | .bound _ _ _, _, hu, _ | .int _, _, hu, _ | .pastSafe _, _, hu, _ | .linear _, _, hu, _
   | .either _ _, _, hu, _ | .element _ _ _, _, hu, _ | .fieldRead _ _ _, _, hu, _
   | .every _ _ _ _ _, _, hu, _ | .atIndex _ _ _ _ _, _, hu, _ | .apart _ _ _ _, _, hu, _
-  | .spineApart _ _ _ _, _, hu, _ | .elemSpineApart _ _ _ _, _, hu, _ | .same _ _, _, hu, _ => by simp [unwrapGuarded] at hu
+  | .spineApart _ _ _ _, _, hu, _ | .elemSpineApart _ _ _ _, _, hu, _ | .bufferApart _ _ _ _, _, hu, _ | .same _ _, _, hu, _ => by simp [unwrapGuarded] at hu
 
 private theorem atomsUnderGuards_holds {k : Knowledge} {gs : List (Nat × GuardTag)} {ρ : Env} {h : Heap}
     (hk : Holds k ε ρ h) (hgs : ∀ g ∈ gs, ¬ g.2.holds (ρ g.1)) :
@@ -6647,7 +6678,7 @@ private theorem writtenLinearClause_holds {n : Nat} {W : WorldT n}
     (hw : InBoundsWriteHeap W h h' target ls ls' idx (ρ v))
     (hisView : ∀ s' p', isView s' p' = true → (∀ b, ρ v ≠ .num b) ∧
       ∀ u st, readPath h (ρ s') p' = some u → RefsOk W u → elementsOf u = some st →
-        ∃ f N, roleAt W st = some (.spine (.view f N)))
+        ∃ f N buf, roleAt W st = some (.spine (.view f N buf)))
     (hK : K.Holds (termValuation ε ρ h)) (hk : Holds k ε ρ h) (has : IndexHolds ε as ρ h)
     (hh : HeapOk n W h) (hρ : RootsOk W ρ)
     (hsa : Footprints.spineOf (ρ a) = some target)
@@ -6802,7 +6833,7 @@ private theorem writtenBodyClause_holds {n : Nat} {W : WorldT n}
     (hw : InBoundsWriteHeap W h h' target ls ls' idx (ρ v))
     (hisView : ∀ s' p', isView s' p' = true → (∀ b, ρ v ≠ .num b) ∧
       ∀ u st, readPath h (ρ s') p' = some u → RefsOk W u → elementsOf u = some st →
-        ∃ f N, roleAt W st = some (.spine (.view f N)))
+        ∃ f N buf, roleAt W st = some (.spine (.view f N buf)))
     (hvals : ∀ s R, vals s = some R → R.mem (ρ s) = true)
     (hK : K.Holds (termValuation ε ρ h)) (hk : Holds k ε ρ h)
     (hh : HeapOk n W h) (hρ : RootsOk W ρ)
@@ -7871,7 +7902,7 @@ private theorem everyOverwrittenList_holds {n : Nat} {W : WorldT n}
     (hib : inBounds = true → InBoundsWriteHeap W h h' target ls ls' idx (ρ v))
     (hisView : ∀ s' p', isView s' p' = true → (∀ b, ρ v ≠ .num b) ∧
       ∀ u st, readPath h (ρ s') p' = some u → RefsOk W u → elementsOf u = some st →
-        ∃ f N, roleAt W st = some (.spine (.view f N)))
+        ∃ f N buf, roleAt W st = some (.spine (.view f N buf)))
     (hvals : ∀ x R, vals x = some R → R.mem (ρ x) = true)
     (hK : K.Holds (termValuation ε ρ h)) (hk : Holds k ε ρ h)
     (hh : HeapOk n W h) (hρ : RootsOk W ρ)
@@ -8198,7 +8229,7 @@ theorem boundedOverwrite_sound [DecidableEq ι] {G : NormalGraph ι} {images : I
             HeapExpressionRules.viewPathOf G j.context s' p') = true →
             (∀ b0, ρ v ≠ .num b0) ∧
             ∀ u st2, readPath h (ρ s') p' = some u → RefsOk W u → elementsOf u = some st2 →
-              ∃ f N, roleAt W st2 = some (.spine (.view f N)) := by
+              ∃ f N buf, roleAt W st2 = some (.spine (.view f N buf)) := by
           intro s' p' hvp
           simp only [Bool.and_eq_true, Bool.or_eq_true] at hvp
           obtain ⟨hnn, hvp⟩ := hvp
@@ -8254,13 +8285,13 @@ theorem boundedOverwrite_sound [DecidableEq ι] {G : NormalGraph ι} {images : I
                 · subst hlc; exact List.mem_of_getElem? hlsIdx
                 · exfalso; apply hdiff
                   rw [List.getElem?_set_ne (Ne.symm hneS), List.getElem?_set_ne (Ne.symm hlc)]
-              viewCellKept := fun st2 f2 N2 wu ls2 l2 hsr2 hwu hspu hl2 hnonNum => by
+              viewCellKept := fun st2 f2 N2 buf2 wu ls2 l2 hsr2 hwu hspu hl2 hnonNum => by
                 have hwuRef := refsOk_of_heap hh hsr2 hwu
                 obtain ⟨hlRole, _⟩ := spineEntries_elem_role hh hwuRef hspu hl2
                 have hneS : l2 ≠ s := fun heq => by rw [heq, hsrole] at hlRole; cases hlRole
                 have hneC : l2 ≠ cell := by
                   intro heq; subst heq
-                  obtain ⟨c_st, hlc_st, hcan⟩ := hw.view st2 f2 N2 hsr2
+                  obtain ⟨c_st, hlc_st, hcan⟩ := hw.view st2 f2 N2 buf2 hsr2
                   obtain ⟨wu', hwu', hwc_st⟩ := hh.1.2 st2 c_st hlc_st
                   rw [hwu] at hwu'; cases hwu'
                   obtain ⟨cs, rfl, _, hvc⟩ := (hcan p (by omega) _ wu).mp (hwc_st p (by omega))
@@ -8332,7 +8363,7 @@ theorem boundedOverwrite_sound [DecidableEq ι] {G : NormalGraph ι} {images : I
                 writtenCell := fun l hllt hneS hdiff => by
                   exfalso; apply hdiff
                   rw [List.getElem?_set_ne (Ne.symm hneS), List.getElem?_append_left hllt]
-                viewCellKept := fun st2 f2 N2 wu ls2 l2 hsr2 hwu hspu hl2 _ => by
+                viewCellKept := fun st2 f2 N2 _ wu ls2 l2 hsr2 hwu hspu hl2 _ => by
                   have hwuRef := refsOk_of_heap hh hsr2 hwu
                   obtain ⟨hlRole, hllt⟩ := spineEntries_elem_role hh hwuRef hspu hl2
                   have hneS : l2 ≠ s := fun heq => by rw [heq, hsrole] at hlRole; cases hlRole
@@ -8495,7 +8526,7 @@ theorem viewSpine_denseAppend {n : Nat} {W : WorldT n} {h h' : Heap} {target fre
       cases he
       have hmem : Ref.view st f m (fs.lookup arraySpineKey).isNone ∈ refs (.objAt fs (.view st f m) oid) := by
         simp [refs]
-      have hvr : roleAt W st = some (.spine (.view f m)) := (hw _ hmem).2
+      obtain ⟨buf, hvr⟩ := (hw _ hmem).2
       have hne : st ≠ target := fun heq => by subst heq; rw [htarg] at hvr; cases hvr
       have hlt : st < h.length := by
         have hstlt := roleAt_lt hvr
@@ -8625,7 +8656,7 @@ private theorem peelSlotGuards_wrap :
   | .index _, _, _, h | .length _ _, _, _, h | .bound _ _ _, _, _, h | .int _, _, _, h
   | .pastSafe _, _, _, h | .linear _, _, _, h | .either _ _, _, _, h | .element _ _ _, _, _, h
   | .fieldRead _ _ _, _, _, h | .every _ _ _ _ _, _, _, h | .atIndex _ _ _ _ _, _, _, h
-  | .apart _ _ _ _, _, _, h | .spineApart _ _ _ _, _, _, h | .elemSpineApart _ _ _ _, _, _, h | .same _ _, _, _, h => by
+  | .apart _ _ _ _, _, _, h | .spineApart _ _ _ _, _, _, h | .elemSpineApart _ _ _ _, _, _, h | .bufferApart _ _ _ _, _, _, h | .same _ _, _, _, h => by
     simp [peelSlotGuards] at h; obtain ⟨rfl, rfl⟩ := h; rfl
 
 private theorem wrapSlotGuards_elim {gs : List (Nat × GuardTag)} {F G : IndexFact}
@@ -9736,7 +9767,7 @@ private theorem factKeptByDenseAppend_holds [DecidableEq ι] {G : NormalGraph ι
   | .atIndex _ (_ :: _) _ _ _, _, _, hkept, _ => by simp [factKeptByDenseAppend] at hkept
   | .index _, _, _, hkept, _ | .length _ _, _, _, hkept, _ | .bound _ _ _, _, _, hkept, _ | .int _, _, _, hkept, _
   | .pastSafe _, _, _, hkept, _ | .fieldRead _ _ _, _, _, hkept, _
-  | .apart _ _ _ _, _, _, hkept, _ | .spineApart _ _ _ _, _, _, hkept, _ | .elemSpineApart _ _ _ _, _, _, hkept, _
+  | .apart _ _ _ _, _, _, hkept, _ | .spineApart _ _ _ _, _, _, hkept, _ | .elemSpineApart _ _ _ _, _, _, hkept, _ | .bufferApart _ _ _ _, _, _, hkept, _
   | .same _ _, _, _, hkept, _ => by
     simp [factKeptByDenseAppend] at hkept
 

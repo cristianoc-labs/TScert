@@ -371,7 +371,7 @@ theorem arr_alloc_rule_below {Q : Fam} {As : List Fam} (hA : ∀ A ∈ As, Adm A
       rw [trunc_trunc]
       exact hv (A, v) (List.mem_iff_getElem?.mpr ⟨i, List.getElem?_zip_eq_some.mpr ⟨hAi, hv'⟩⟩) j (by omega)
     refine ⟨href, Or.inr ⟨appendWs W₀ es, h ++ vs, .arr (elemSlots h.length vs.length),
-      WExt_appendWs _ _, WorldAdm_appendWs_plain (WorldAdm_trunc _ hadm) hcadm (fun e he f N => by
+      WExt_appendWs _ _, WorldAdm_appendWs_plain (WorldAdm_trunc _ hadm) hcadm (fun e he f N buf => by
         rw [show e.1 = Role.elem from by
           have := (List.of_mem_zip he).1; simp only [List.mem_map] at this; obtain ⟨_, _, h⟩ := this; exact h.symm]
         exact fun h => by cases h),

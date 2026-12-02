@@ -350,8 +350,8 @@ theorem _root_.Verification.StorageRole.concrete_cat {s : StorageRole} {k : Prop
 
 /-- **A recorded role is no view spine.** -/
 theorem _root_.Verification.StorageRole.concrete_plain {s : StorageRole} {k : PropKey} {v : Val} {r : Role}
-    (h : s.concrete k v = some r) : ∀ f N, r ≠ .spine (.view f N) := by
-  intro f N hr; subst hr
+    (h : s.concrete k v = some r) : ∀ f N buf, r ≠ .spine (.view f N buf) := by
+  intro f N buf hr; subst hr
   unfold StorageRole.concrete at h
   split at h
   · split at h <;> cases h
@@ -452,8 +452,8 @@ theorem concreteRoles_spec : ∀ {ss : List StorageRole} {ks : List PropKey} {vs
 
 /-- **Recorded roles are no view spines.** -/
 theorem concreteRoles_plain {ss : List StorageRole} {ks : List PropKey} {vs : List Val} {rs : List Role}
-    (h : concreteRoles ss ks vs = some rs) : ∀ r ∈ rs, ∀ f N, r ≠ .spine (.view f N) := by
-  intro r hr f N
+    (h : concreteRoles ss ks vs = some rs) : ∀ r ∈ rs, ∀ f N buf, r ≠ .spine (.view f N buf) := by
+  intro r hr f N buf
   obtain ⟨hl, hkl, hrl, hall⟩ := concreteRoles_spec h
   obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hr
   obtain ⟨s, hs⟩ : ∃ s, ss[i]? = some s := ⟨ss[i], List.getElem?_eq_getElem (by omega)⟩
@@ -461,7 +461,7 @@ theorem concreteRoles_plain {ss : List StorageRole} {ks : List PropKey} {vs : Li
   obtain ⟨v, hv⟩ : ∃ v, vs[i]? = some v := ⟨vs[i], List.getElem?_eq_getElem (by omega)⟩
   obtain ⟨r', hr', hc⟩ := hall i s k v hs hk hv
   rw [List.getElem?_eq_getElem hi] at hr'; cases hr'
-  exact StorageRole.concrete_plain hc f N
+  exact StorageRole.concrete_plain hc f N buf
 
 /-- Contents each of its tag's category determine the recorded roles. -/
 theorem concreteRoles_of_holds : ∀ {ss : List StorageRole} {ks : List PropKey} {vs : List Val},

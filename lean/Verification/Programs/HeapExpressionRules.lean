@@ -1814,7 +1814,7 @@ theorem clauseChanges_alters {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {c 
   case arr ls =>
     simp only [valueShape] at hsh
     cases c <;> simp_all [clauseChanges, Changes.alters, clauseArr, shape]
-  case viewSpine f cs =>
+  case viewSpine f b cs =>
     simp only [valueShape] at hsh
     cases c <;> simp_all [shape]
   all_goals simp [Changes.alters]
@@ -2027,7 +2027,7 @@ theorem clauseViewOrNonObj_sound [DecidableEq ι] {G : NormalGraph ι} {c : Posi
     {n W w st} (hc : clauseViewOrNonObj c = true)
     (hsem : PositiveNormalization.semWithArgs (builtinExc G (builtinValues G)) (meaning G) (argMeaning G) c n W w)
     (hr : RefsOk W w) (he : HeapKnowledge.elementsOf w = some st) :
-    ∃ f N, roleAt W st = some (.spine (.view f N)) := by
+    ∃ f N buf, roleAt W st = some (.spine (.view f N buf)) := by
   cases c with
   | nul => rw [hsem] at he; simp [HeapKnowledge.elementsOf] at he
   | undef => rw [hsem] at he; simp [HeapKnowledge.elementsOf] at he
@@ -2053,7 +2053,8 @@ theorem clauseViewOrNonObj_sound [DecidableEq ι] {G : NormalGraph ι} {c : Posi
     have hnone : fs.lookup arraySpineKey = none := Option.isNone_iff_eq_none.mp hv.1
     simp only [HeapKnowledge.elementsOf, hnone, Option.some.injEq] at he
     subst he
-    exact ⟨f, m, hv.2⟩
+    obtain ⟨buf, hrole⟩ := hv.2
+    exact ⟨f, m, buf, hrole⟩
   | _ => simp [clauseViewOrNonObj] at hc
 
 /-- Whether a type's every well-formed member with `elementsOf w = some st` holds
@@ -2064,7 +2065,7 @@ a typed-array view spine. -/
 theorem tyViewOrNonObj_sound [DecidableEq ι] {G : NormalGraph ι} {A : Ty ι} {n W w st}
     (ht : tyViewOrNonObj G A = true) (hm : meaning G A n W w)
     (hr : RefsOk W w) (he : HeapKnowledge.elementsOf w = some st) :
-    ∃ f N, roleAt W st = some (.spine (.view f N)) := by
+    ∃ f N buf, roleAt W st = some (.spine (.view f N buf)) := by
   simp only [tyViewOrNonObj, Bool.and_eq_true, List.all_eq_true] at ht
   obtain ⟨c, hc, hsem, -⟩ := (expand_sem G A ht.1 n W w).mp hm
   exact clauseViewOrNonObj_sound (ht.2 c hc) hsem hr he
@@ -2844,7 +2845,7 @@ theorem viewPathOf_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι
     (he : EnvOk G Γ ρ (n + 1) W) (hh : HeapOk (n + 1) W h) :
     ∀ x p w st, viewPathOf G Γ x p = true → HeapKnowledge.readPath h (ρ x) p = some w →
       RefsOk W w → HeapKnowledge.elementsOf w = some st →
-      ∃ f N, roleAt W st = some (.spine (.view f N)) := by
+      ∃ f N buf, roleAt W st = some (.spine (.view f N buf)) := by
   intro x p w st ha hr hwr hel
   simp only [viewPathOf, Bool.and_eq_true, decide_eq_true_eq] at ha
   obtain ⟨hp, ha⟩ := ha
@@ -2855,8 +2856,8 @@ theorem viewPathOf_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι
     obtain ⟨B, hB, hwB⟩ := pathTys_sound he hh (by omega) hT hr
     have hwr' : RefsOk (trunc (n + 1 - p.length) (Nat.sub_le (n + 1) p.length) W) w :=
       RefsOk_trunc (Nat.sub_le (n + 1) p.length) hwr
-    obtain ⟨f, N, hrole⟩ := tyViewOrNonObj_sound (ha B hB) hwB hwr' hel
-    exact ⟨f, N, by simpa using hrole⟩
+    obtain ⟨f, N, buf, hrole⟩ := tyViewOrNonObj_sound (ha B hB) hwB hwr' hel
+    exact ⟨f, N, buf, by simpa using hrole⟩
 
 /-- Whether a clause excludes every number value. -/
 def clauseNonNumber {α : Type} : PositiveNormalization.Clause α → Bool

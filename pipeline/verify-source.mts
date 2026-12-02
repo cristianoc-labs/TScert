@@ -1227,6 +1227,7 @@ function factOf(f: StatedFact): IndexFact {
   if (f.apart !== undefined) return { apart: { ...f.apart, path: [...f.apart.path], otherPath: [...f.apart.otherPath] } };
   if (f.spineApart !== undefined) return { spineApart: { ...f.spineApart, path: [...f.spineApart.path], otherPath: [...f.spineApart.otherPath] } };
   if (f.elemSpineApart !== undefined) return { elemSpineApart: { ...f.elemSpineApart, path: [...f.elemSpineApart.path], otherPath: [...f.elemSpineApart.otherPath] } };
+  if (f.bufferApart !== undefined) return { bufferApart: { ...f.bufferApart, path: [...f.bufferApart.path], otherPath: [...f.bufferApart.otherPath] } };
   // (the others hold positions and flags alone)
   return f;
 }
@@ -1249,6 +1250,7 @@ function regionText(r: Region): string {
   if (r.pathFields !== undefined) return `${pathText(r.pathFields.x, r.pathFields.fields)}.*`;
   if (r.pathCells !== undefined) return `${pathText(r.pathCells.x, r.pathCells.fields)}[*]`;
   if (r.elemSpines !== undefined) return `${pathText(r.elemSpines.x, r.elemSpines.fields)}[*] spines`;
+  if (r.viewBuffer !== undefined) return `${pathText(r.viewBuffer.x, r.viewBuffer.fields)} buffer`;
   return `${pathText(r.spine.x, r.spine.fields)} spine`;
 }
 

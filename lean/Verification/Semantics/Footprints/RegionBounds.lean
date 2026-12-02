@@ -45,6 +45,9 @@ def KindSet.elems : KindSet := ⟨false, false, true, false, false, false⟩
 /-- Array spines and view spines. -/
 def KindSet.spines : KindSet := ⟨false, false, false, true, true, false⟩
 
+/-- View spines only. -/
+def KindSet.viewSpine : KindSet := ⟨false, false, false, false, true, false⟩
+
 /-- The location kinds of the categories a selector names. -/
 def Selector.kinds (c : Selector) : KindSet := KindSet.ofCategories c.has
 
@@ -64,6 +67,7 @@ def Region.bound : Region → KindSet
   | .all => KindSet.all
   | .spine _ _ => KindSet.spines
   | .elemSpines _ _ => KindSet.arraySpine
+  | .viewBuffer _ _ => KindSet.viewSpine
 
 /-! ## Valid references along paths -/
 
@@ -177,7 +181,7 @@ theorem spine_bound {n : Nat} {W : WorldT n} {v : Val} (hv : RefsOk W v) {l : Na
         cases hm
         have hmem : Ref.view l f m (fs.lookup arraySpineKey).isNone ∈ refs (.objAt fs (.view l f m) i) := by
           simp [refs]
-        have hr : roleAt W l = some (.spine (.view f m)) := (hv _ hmem).2
+        obtain ⟨buf, hr⟩ := (hv _ hmem).2
         exact ⟨_, hr, rfl⟩
       | _ => simp at hm
   | _ => simp [elementsOf] at hm
@@ -247,6 +251,25 @@ theorem Region.bound_sound {n : Nat} {W : WorldT n} {h : Heap} {ρ : Env}
           simpa [Region.bound, slotBound] using field_bound (k := arraySpineKey) (hok.refs_at hu) ho
         · cases ho
     · cases hm
+  | .viewBuffer _ _, l, _, hm => by
+    simp only [Region.mem] at hm
+    split at hm
+    · split at hm
+      · rename_i b f b' cs hv
+        have hlt : l < (entries W).length := by
+          have := (List.getElem?_eq_some_iff.mp hv).1; have := hok.1.1; simp at this; omega
+        obtain ⟨role, hr⟩ := roleAt_some hlt
+        obtain ⟨u, hu, hcat, -⟩ := hok.2 l role hr
+        rw [hv] at hu; cases hu
+        refine ⟨role, hr, ?_⟩
+        cases role with
+        | spine sf =>
+          cases sf with
+          | array => obtain ⟨_, he⟩ := hcat; cases he
+          | view => rfl
+        | field | cell | elem | identity => simp [Cat, isSourceVal] at hcat
+      · cases hm
+    · cases hm
 
 /-- Every location kind in a region's bound has a category the region's
 `Region.cats` admits. -/
@@ -268,6 +291,8 @@ theorem Region.bound_cats (r : Region) (k : Kind) (hb : r.bound.contains k = tru
     cases k <;> simp [Region.bound, KindSet.contains, KindSet.spines] at hb <;> rfl
   | elemSpines _ _ =>
     cases k <;> simp [Region.bound, KindSet.contains, KindSet.arraySpine] at hb <;> rfl
+  | viewBuffer _ _ =>
+    cases k <;> simp [Region.bound, KindSet.contains, KindSet.viewSpine] at hb <;> rfl
   | cls c => simpa [Region.bound, Region.cats, Selector.kinds] using hb
   | all => exact Selector.has_all _
 
@@ -377,7 +402,7 @@ theorem Region.key_sound {n : Nat} {W : WorldT n} {h : Heap} {ρ : Env}
       · cases hm
   | .fields _, _, _, hk, _ | .cells _, _, _, hk, _ | .cls _, _, _, hk, _ | .all, _, _, hk, _
   | .pathFields _ _, _, _, hk, _ | .pathCells _ _, _, _, hk, _ | .spine _ _, _, _, hk, _
-  | .elemSpines _ _, _, _, hk, _ => by
+  | .elemSpines _ _, _, _, hk, _ | .viewBuffer _ _, _, _, hk, _ => by
     simp [Region.key?] at hk
 
 /-- **Regions at different keys**: both fix a key, and the keys differ. -/

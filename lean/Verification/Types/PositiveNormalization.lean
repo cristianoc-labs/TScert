@@ -188,11 +188,11 @@ theorem ValueSort.source_iff {n : Nat} {W : WorldT n} {v : Val} :
 `V` and `S` are disjoint (`ValueSort.disjoint`). -/
 theorem topT_iff_sort {n : Nat} {W : WorldT n} {v : Val} :
     topT n W v ↔ (ValueSort.source.Holds v ∨ ValueSort.spine.Holds v) ∨
-      ∃ f cs, v = .viewSpine f cs := by
+      ∃ f b cs, v = .viewSpine f b cs := by
   constructor
   · rintro ⟨hv, hs⟩
     cases v <;> simp_all [isVal, isSourceVal, ValueSort.Holds]
-  · rintro ((⟨hv, hs⟩ | ⟨⟨ls, rfl⟩, hs⟩) | ⟨f, cs, rfl⟩)
+  · rintro ((⟨hv, hs⟩ | ⟨⟨ls, rfl⟩, hs⟩) | ⟨f, b, cs, rfl⟩)
     · exact ⟨sourceVal_isVal hv, hs⟩
     · exact ⟨rfl, hs⟩
     · exact ⟨rfl, trivial⟩

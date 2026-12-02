@@ -52,6 +52,15 @@ def descriptorSpine : Val → Option Nat
   | .objAt _ (.view s _ _) _ => some s
   | _ => none
 
+/-- The backing-buffer identifier of a typed array, read from its view spine in
+the heap. -/
+def viewBufferOf (h : Heap) (v : Val) : Option Nat :=
+  match descriptorSpine v with
+  | some s => match h[s]? with
+    | some (.viewSpine _ buf _) => some buf
+    | _ => none
+  | none => none
+
 end Verification.HeapKnowledge
 
 namespace Verification.Footprints
@@ -133,7 +142,7 @@ typed array): a view spine replaced by a view spine of the same format and
 length, every cell it newly lists fresh against the starting heap's length
 `b`. It has no hole before or after, so it keeps every dense prefix. -/
 def ViewStep (b : Nat) (v v' : Val) : Prop :=
-  ∃ f cs cs', v = .viewSpine f cs ∧ v' = .viewSpine f cs' ∧ cs'.length = cs.length ∧
+  ∃ f buf cs cs', v = .viewSpine f buf cs ∧ v' = .viewSpine f buf cs' ∧ cs'.length = cs.length ∧
     ∀ c ∈ cs', c ∈ cs ∨ b ≤ c
 
 /-- An array spine's extension at its end (what `push` does): the old spine
@@ -225,11 +234,11 @@ theorem Change.Holds.lower {δ : Change} {b b' v v'} (hb : b ≤ b')
   | keep | init | scalar | any => exact h
   | extend => exact h.imp id (Or.imp id (ExtendStep.lower hb))
   | grow =>
-    rcases h with h | ⟨ls, ls', rfl, rfl, hd, hl, hg⟩ | h | ⟨f, cs, cs', rfl, rfl, hn, hc⟩
+    rcases h with h | ⟨ls, ls', rfl, rfl, hd, hl, hg⟩ | h | ⟨f, buf, cs, cs', rfl, rfl, hn, hc⟩
     · exact .inl h
     · exact .inr (.inl ⟨ls, ls', rfl, rfl, hd, fun l hm => (hl l hm).imp id (Nat.le_trans hb), hg⟩)
     · exact .inr (.inr (.inl h))
-    · exact .inr (.inr (.inr ⟨f, cs, cs', rfl, rfl, hn, fun c hm => (hc c hm).imp id (Nat.le_trans hb)⟩))
+    · exact .inr (.inr (.inr ⟨f, buf, cs, cs', rfl, rfl, hn, fun c hm => (hc c hm).imp id (Nat.le_trans hb)⟩))
 
 private theorem InitStep.trans {v v' v'' : Val} (h₁ : InitStep v v') (h₂ : v'' = v' ∨ InitStep v' v'') :
     InitStep v v'' := by
@@ -273,9 +282,9 @@ theorem Change.Holds.trans {δ : Change} {b b' v v' v''} (hb : b ≤ b')
         · exact hm₁ l hl
         · exact Nat.le_trans hb (hm₂ l hl)
   | grow =>
-    rcases h₁ with rfl | ⟨ls, ls', rfl, rfl, hd₁, hl₁, hg₁⟩ | h₁ | ⟨f, cs, cs', rfl, rfl, hn₁, hc₁⟩
+    rcases h₁ with rfl | ⟨ls, ls', rfl, rfl, hd₁, hl₁, hg₁⟩ | h₁ | ⟨f, buf, cs, cs', rfl, rfl, hn₁, hc₁⟩
     · exact h₂.lower hb
-    · rcases h₂ with rfl | ⟨ms, ls'', hms, rfl, hd₂, hl₂, hg₂⟩ | h₂ | ⟨_, _, _, he, -⟩
+    · rcases h₂ with rfl | ⟨ms, ls'', hms, rfl, hd₂, hl₂, hg₂⟩ | h₂ | ⟨_, _, _, _, he, -⟩
       · exact .inr (.inl ⟨ls, ls', rfl, rfl, hd₁, hl₁, hg₁⟩)
       · cases hms
         refine .inr (.inl ⟨ls, ls'', rfl, rfl, fun n h => hd₂ n (hd₁ n h), fun l hm => ?_, hg₁.trans hg₂⟩)
@@ -284,17 +293,17 @@ theorem Change.Holds.trans {δ : Change} {b b' v v' v''} (hb : b ≤ b')
         · exact .inr (Nat.le_trans hb hle)
       · exact absurd h₂.2.1 (by simp [isArr])
       · cases he
-    · rcases h₂ with rfl | ⟨ms, ls'', hms, rfl, -, -, -⟩ | h₂ | ⟨_, _, _, he, -⟩
+    · rcases h₂ with rfl | ⟨ms, ls'', hms, rfl, -, -, -⟩ | h₂ | ⟨_, _, _, _, he, -⟩
       · exact .inr (.inr (.inl h₁))
       · subst hms; exact absurd h₁.2.2 (by simp [isArr])
       · exact .inr (.inr (.inl (h₁.trans (.inr h₂))))
       · subst he; exact absurd h₁.2.2 (by simp [isArr])
-    · rcases h₂ with rfl | ⟨_, _, he, -⟩ | h₂ | ⟨g, ds, cs'', he, rfl, hn₂, hc₂⟩
-      · exact .inr (.inr (.inr ⟨f, cs, cs', rfl, rfl, hn₁, hc₁⟩))
+    · rcases h₂ with rfl | ⟨_, _, he, -⟩ | h₂ | ⟨g, buf', ds, cs'', he, rfl, hn₂, hc₂⟩
+      · exact .inr (.inr (.inr ⟨f, buf, cs, cs', rfl, rfl, hn₁, hc₁⟩))
       · cases he
       · exact absurd h₂.2.1 (by simp [isArr])
       · cases he
-        refine .inr (.inr (.inr ⟨f, cs, cs'', rfl, rfl, hn₂.trans hn₁, fun c hm => ?_⟩))
+        refine .inr (.inr (.inr ⟨f, buf, cs, cs'', rfl, rfl, hn₂.trans hn₁, fun c hm => ?_⟩))
         rcases hc₂ c hm with hm' | hle
         · exact hc₁ c hm'
         · exact .inr (Nat.le_trans hb hle)
@@ -554,7 +563,7 @@ theorem Change.Holds.same_category {δ : Change} {b v v'} (hδ : δ ≠ .any)
     · exact scalar_class h
     · rfl
   | grow =>
-    rcases h with rfl | ⟨_, _, rfl, rfl, _, _⟩ | h | ⟨_, _, _, rfl, rfl, _⟩
+    rcases h with rfl | ⟨_, _, rfl, rfl, _, _⟩ | h | ⟨_, _, _, _, rfl, rfl, _⟩
     · rfl
     · rfl
     · exact scalar_class h
@@ -568,7 +577,7 @@ theorem Change.Holds.same_class {δ : Change} {b v v'} (hδ : δ ≠ .any)
 /-- On contents that are no spine, `grow` is `scalar`. -/
 theorem Change.Holds.grow_value {b v v'} (h : Change.grow.Holds b v v') (hv : isArr v = false) :
     Change.scalar.Holds b v v' := by
-  rcases h with h | ⟨_, _, rfl, _, _, _⟩ | h | ⟨_, _, _, rfl, _⟩
+  rcases h with h | ⟨_, _, rfl, _, _, _⟩ | h | ⟨_, _, _, _, rfl, _⟩
   · exact .inl h
   · simp [isArr] at hv
   · exact .inr h
@@ -633,8 +642,8 @@ theorem Change.Holds.extend_entry {δ : Change} {b ls v'} (hδ : δ.le .extend =
   exact ⟨ls ++ more, rfl, List.getElem?_append_left hi⟩
 
 /-- A change within `extend` keeps a view spine. -/
-theorem Change.Holds.extend_view {δ : Change} {b f cs v'} (hδ : δ.le .extend = true)
-    (h : δ.Holds b (.viewSpine f cs) v') : v' = .viewSpine f cs := by
+theorem Change.Holds.extend_view {δ : Change} {b f buf cs v'} (hδ : δ.le .extend = true)
+    (h : δ.Holds b (.viewSpine f buf cs) v') : v' = .viewSpine f buf cs := by
   rcases h.mono hδ with h | hs | ⟨_, _, he, -⟩
   · exact h
   · exact absurd hs.2.1 (by simp [isArr])
@@ -725,6 +734,9 @@ inductive Region where
   the path reads from `x`: for every present element cell listed by `x.p`'s
   spine, the spine location (`HeapKnowledge.elementsOf`) of the value it holds. -/
   | elemSpines (x : Nat) (p : List String)
+  /-- Every view spine backed by the same buffer as the typed array the path
+  reads from `x`: a failed read or non-view selects nothing. -/
+  | viewBuffer (x : Nat) (p : List String)
   deriving DecidableEq, Repr
 
 def Region.mem (ρ : Env) (h : Heap) : Region → Nat → Bool
@@ -753,6 +765,11 @@ def Region.mem (ρ : Env) (h : Heap) : Region → Nat → Bool
         | some u => (fieldsOf u).lookup arraySpineKey == some l
         | none => false
       | none => false
+    | none => false
+  | .viewBuffer x p, l => match (HeapKnowledge.readPath h (ρ x) p).bind (HeapKnowledge.viewBufferOf h) with
+    | some b => match h[l]? with
+      | some (.viewSpine _ b' _) => b' == b
+      | _ => false
     | none => false
 
 @[simp] theorem Region.mem_path_nil (ρ : Env) (h : Heap) (x : Nat) (k : PropKey) (l : Nat) :
@@ -838,6 +855,7 @@ def Region.cats : Region → Selector
   | .fields _ | .pathFields _ _ | .cells _ | .pathCells _ _ => .values
   | .spine _ _ => .spines
   | .elemSpines _ _ => .arrays
+  | .viewBuffer _ _ => .views
   | .cls S => S
   | .all => .all
 
@@ -1013,6 +1031,7 @@ theorem Region.sub_mem {cl : ClassEvidence} {r s : Region} {ρ h l}
     case pathCells.cls c => exact byCl c hs
     case spine.cls c => exact byCl c hs
     case elemSpines.cls c => exact byCl c hs
+    case viewBuffer.cls c => exact byCl c hs
 
 /-- Every entry of `Φ` lies in an entry of `Ψ` with at least its change. -/
 def Footprint.le (cl : ClassEvidence) (Φ Ψ : Footprint) : Bool :=
@@ -1069,7 +1088,7 @@ theorem CellsFrom.of_change {δ : Change} {h₀ h : Heap} {v : Val} {s : Nat} {w
   refine CellsFrom.of_lists hs hd fun ls' hls' m hm hm₀ => ?_
   rw [hw'] at hls'
   simp only [Option.bind_some] at hls'
-  rcases hg with rfl | ⟨ls, ls'', rfl, rfl, -, hl, -⟩ | hsc | ⟨f, cs, cs', rfl, rfl, -, hl⟩
+  rcases hg with rfl | ⟨ls, ls'', rfl, rfl, -, hl, -⟩ | hsc | ⟨f, b, cs, cs', rfl, rfl, -, hl⟩
   · exact ⟨ls', by rw [hw]; exact hls', hm⟩
   · cases hls'
     rcases hl m hm with hm' | hle
@@ -1170,7 +1189,7 @@ def extendStepB (b : Nat) : Val → Val → Bool
 
 /-- A view spine's step, decided (`ViewStep`). -/
 def viewStepB (b : Nat) : Val → Val → Bool
-  | .viewSpine f cs, .viewSpine f' cs' => f' == f && cs'.length == cs.length &&
+  | .viewSpine f buf cs, .viewSpine f' buf' cs' => f' == f && buf' == buf && cs'.length == cs.length &&
       cs'.all fun c => cs.contains c || decide (b ≤ c)
   | _, _ => false
 
@@ -1217,12 +1236,12 @@ theorem extendStepB_iff (b : Nat) (v v' : Val) : extendStepB b v v' = true ↔ E
 theorem viewStepB_iff (b : Nat) (v v' : Val) : viewStepB b v v' = true ↔ ViewStep b v v' := by
   unfold viewStepB ViewStep
   cases v <;> cases v' <;> simp
-  rename_i f cs f' cs'
+  rename_i f buf cs f' buf' cs'
   constructor
-  · rintro ⟨⟨rfl, hn⟩, hall⟩
-    exact ⟨f', cs, ⟨rfl, rfl⟩, cs', ⟨rfl, rfl⟩, hn, fun c hc => by simpa using hall c hc⟩
-  · rintro ⟨g, ds, ⟨rfl, rfl⟩, ds', ⟨rfl, rfl⟩, hn, hall⟩
-    exact ⟨⟨rfl, hn⟩, fun c hc => by simpa using hall c hc⟩
+  · rintro ⟨⟨⟨rfl, rfl⟩, hn⟩, hall⟩
+    exact ⟨f', buf', cs, ⟨rfl, rfl, rfl⟩, cs', ⟨rfl, rfl, rfl⟩, hn, fun c hc => by simpa using hall c hc⟩
+  · rintro ⟨g, b0, ds, ⟨rfl, rfl, rfl⟩, ds', ⟨rfl, rfl, rfl⟩, hn, hall⟩
+    exact ⟨⟨⟨rfl, rfl⟩, hn⟩, fun c hc => by simpa using hall c hc⟩
 
 def Change.holdsB : Change → Nat → Val → Val → Bool
   | .keep, _, v, v' => v' == v

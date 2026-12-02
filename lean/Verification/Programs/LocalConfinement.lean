@@ -319,13 +319,13 @@ private theorem spineCells_role_elem {n : Nat} {W : WorldT n} {h : Heap} {v : Va
       have hr : Ref.elem c ∈ refs (.arr ls) := by
         simp only [refs, spineRefs, List.mem_filterMap]; exact ⟨some c, hm, rfl⟩
       exact hoku _ hr
-    | view fmt len =>
+    | view fmt len buf =>
       obtain ⟨cs, rfl, -⟩ := hcat
       simp only [spineEntries, Option.getD_some, List.mem_map, Option.some.injEq] at hm
       obtain ⟨c', hc', hcc⟩ := hm
       subst hcc
-      have hr : Ref.elem c' ∈ refs (.viewSpine fmt cs) := by
-        simp only [refs, List.mem_map]; exact ⟨c', hc', rfl⟩
+      have hr : Ref.elem c' ∈ refs (.viewSpine fmt buf cs) := by
+        simp only [refs, List.mem_cons, List.mem_map]; exact .inr ⟨c', hc', rfl⟩
       exact hoku _ hr
   simp only [spineCells, List.mem_append] at hc
   rcases hc with hc | hc
@@ -359,7 +359,8 @@ private theorem spineCells_role_elem {n : Nat} {W : WorldT n} {h : Heap} {v : Va
           subst hd
           have hsr := hv _ (by simp [refs] :
             Ref.view s' fmt len (fs.lookup arraySpineKey).isNone ∈ refs (.objAt fs (.view s' fmt len) oid))
-          exact from_spine ⟨.view fmt len, hsr.2⟩ hc
+          obtain ⟨buf, hsr2⟩ := hsr.2
+          exact from_spine ⟨.view fmt len buf, hsr2⟩ hc
         | _ => simp [HeapKnowledge.descriptorSpine] at hd
       | _ => simp [HeapKnowledge.descriptorSpine] at hd
 
@@ -443,7 +444,7 @@ theorem frameConfined_sound {n n' : Nat} {W : WorldT n} {W' : WorldT n'} {Φ : F
     simp only [entriesAt, hv', Option.bind_some] at hc'
     rcases hsame_or_grow with rfl | hgrow
     · exact .inl (hold loc (by simp only [entriesAt, hv, Option.bind_some]; exact hc'))
-    · rcases hgrow with rfl | ⟨ls, ls', rfl, rfl, -, hnew, -⟩ | ⟨_, _, ha'⟩ | ⟨f, cs, cs', rfl, rfl, -, hnew⟩
+    · rcases hgrow with rfl | ⟨ls, ls', rfl, rfl, -, hnew, -⟩ | ⟨_, _, ha'⟩ | ⟨f, b, cs, cs', rfl, rfl, -, hnew⟩
       · exact .inl (hold loc (by simp only [entriesAt, hv, Option.bind_some]; exact hc'))
       · simp only [spineEntries, Option.getD_some] at hc'
         rcases hnew loc hc' with hold' | hge
@@ -491,7 +492,8 @@ theorem frameConfined_sound {n n' : Nat} {W : WorldT n} {W' : WorldT n'} {Φ : F
           subst hd
           have hsr := (hρ x) _ (by rw [hvx]; simp [refs] :
             Ref.view s' fmt len (fs.lookup arraySpineKey).isNone ∈ refs (ρ x))
-          exact spine_kept hsr.2 (fun c hc => (hoa x hx).2 c (by
+          obtain ⟨buf, hsr2⟩ := hsr.2
+          exact spine_kept hsr2 (fun c hc => (hoa x hx).2 c (by
             simp only [spineCells, hvx, HeapKnowledge.descriptorSpine, List.mem_append]; exact .inr hc)) hl
         | _ => simp [HeapKnowledge.descriptorSpine] at hd
       all_goals (rw [hvx] at hd; simp [HeapKnowledge.descriptorSpine] at hd)
@@ -1041,7 +1043,8 @@ private theorem elemWriteKeep_sound {G : NormalGraph ι} {ctx : List (Ty ι)}
                               simp only [hrz, HeapKnowledge.descriptorSpine, Option.some.injEq] at hm
                               have hsr := (hρ_ok z) _ (by rw [hrz]; simp [refs] :
                                 Ref.view s' fmt len (fs.lookup arraySpineKey).isNone ∈ refs (ρ z))
-                              rw [← hm, hsr.2] at hce; cases hce
+                              obtain ⟨buf, hsr2⟩ := hsr.2
+                              rw [← hm, hsr2] at hce; cases hce
                             | _ => simp [hrz, HeapKnowledge.descriptorSpine] at hm
                           | _ => simp [hrz, HeapKnowledge.descriptorSpine] at hm) hl)))
               · cases hst2 with
@@ -1104,7 +1107,8 @@ private theorem elemWriteKeep_sound {G : NormalGraph ι} {ctx : List (Ty ι)}
                               simp only [hrz, HeapKnowledge.descriptorSpine, Option.some.injEq] at hm
                               have hsr := (hρ_ok z) _ (by rw [hrz]; simp [refs] :
                                 Ref.view s' fmt len (fs.lookup arraySpineKey).isNone ∈ refs (ρ z))
-                              have hltW := roleAt_lt hsr.2
+                              obtain ⟨buf, hsr2⟩ := hsr.2
+                              have hltW := roleAt_lt hsr2
                               omega
                             | _ => simp [hrz, HeapKnowledge.descriptorSpine] at hm
                           | _ => simp [hrz, HeapKnowledge.descriptorSpine] at hm)

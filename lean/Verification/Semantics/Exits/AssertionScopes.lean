@@ -31,6 +31,7 @@ def Region.rename (σ : Nat → Nat) : Region → Region
   | .pathCells x p => .pathCells (σ x) p
   | .spine x p => .spine (σ x) p
   | .elemSpines x p => .elemSpines (σ x) p
+  | .viewBuffer x p => .viewBuffer (σ x) p
 
 theorem Region.mem_rename (σ : Nat → Nat) (ρ : Env) (h : Heap) (l : Nat) :
     ∀ r : Region, (r.rename σ).mem ρ h l = r.mem (fun i => ρ (σ i)) h l := by
@@ -50,7 +51,7 @@ def Path.var (x : Nat) : Path := ⟨x, []⟩
 
 /-- The slots a region reads its roots at. -/
 def regionRoots : Region → List Nat
-  | .field x _ | .fields x | .cells x | .path x _ _ | .pathFields x _ | .pathCells x _ | .spine x _ | .elemSpines x _ => [x]
+  | .field x _ | .fields x | .cells x | .path x _ _ | .pathFields x _ | .pathCells x _ | .spine x _ | .elemSpines x _ | .viewBuffer x _ => [x]
   | .cls _ | .all => []
 
 /-- An effect reading runtime slots below `n` alone. -/
@@ -694,7 +695,7 @@ def OperationPostF.scoped (sc : Scope) : OperationPost → Bool
   | .boundedWrite x i x' => decide (x < sc.before) && decide (i < sc.before) && decide (x' < sc.after)
   | .push x x' args => decide (x < sc.before) && decide (x' < sc.after) && args.all (Witness.scoped sc.before)
   | .fact p l F => F.slots.all (fun i => decide (i + l < sc.count p)) && F.entrySlots.all (fun i => decide (i < sc.before))
-  | .freshSpine x | .freshObject x | .freshRegion x => decide (x < sc.after)
+  | .freshSpine x | .freshObject x | .freshRegion x | .freshBuffer x => decide (x < sc.after)
   | .elementsWhen x _ y _ => decide (x < sc.after) && decide (y < sc.after)
   | .spineExtends x => decide (x < sc.before)
   | .viewWrite x i v _ => decide (x < sc.before) && decide (i < sc.before) && decide (v < sc.before)

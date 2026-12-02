@@ -1932,6 +1932,38 @@ theorem PathSpinesApart.extend {h : Heap} {x y : Val} {p q : List String} (vs : 
   obtain ⟨u, w, hu, hw, hne⟩ := ha
   exact ⟨u, w, readPath_extend vs hu, readPath_extend vs hw, hne⟩
 
+theorem viewBufferOf_extend {h : Heap} {v : Val} {b : Nat} (vs : List Val)
+    (hb : viewBufferOf h v = some b) : viewBufferOf (h ++ vs) v = some b := by
+  simp only [viewBufferOf] at hb ⊢
+  cases hd : descriptorSpine v with
+  | none => rw [hd] at hb; cases hb
+  | some s =>
+    rw [hd] at hb
+    simp only at hb ⊢
+    cases hs : h[s]? with
+    | none => rw [hs] at hb; cases hb
+    | some u =>
+      rw [hs] at hb
+      rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp hs).1, hs]
+      exact hb
+
+/-- The values two paths read are typed-array views backed by different
+buffers (`IndexFact.bufferApart`). -/
+def PathBuffersApart (h : Heap) (x : Val) (p : List String) (y : Val) (q : List String) : Prop :=
+  ∃ u w ba bb, readPath h x p = some u ∧ readPath h y q = some w ∧
+    viewBufferOf h u = some ba ∧ viewBufferOf h w = some bb ∧ ba ≠ bb
+
+theorem PathBuffersApart.symm {h : Heap} {x y : Val} {p q : List String}
+    (ha : PathBuffersApart h x p y q) : PathBuffersApart h y q x p := by
+  obtain ⟨u, w, ba, bb, hu, hw, hba, hbb, hne⟩ := ha
+  exact ⟨w, u, bb, ba, hw, hu, hbb, hba, hne.symm⟩
+
+theorem PathBuffersApart.extend {h : Heap} {x y : Val} {p q : List String} (vs : List Val)
+    (ha : PathBuffersApart h x p y q) : PathBuffersApart (h ++ vs) x p y q := by
+  obtain ⟨u, w, ba, bb, hu, hw, hba, hbb, hne⟩ := ha
+  exact ⟨u, w, ba, bb, readPath_extend vs hu, readPath_extend vs hw,
+    viewBufferOf_extend vs hba, viewBufferOf_extend vs hbb, hne⟩
+
 /-- The array spine of path `(x, p)` is distinct from the array spine of every
 element currently stored in path `(y, q)`. -/
 def PathElemSpinesApart (h : Heap) (x : Val) (p : List String) (y : Val) (q : List String) : Prop :=
@@ -2261,6 +2293,7 @@ inductive IndexFact where
   | apart (slot : Nat) (path : List String) (other : Nat) (otherPath : List String)
   | spineApart (slot : Nat) (path : List String) (other : Nat) (otherPath : List String)
   | elemSpineApart (slot : Nat) (path : List String) (other : Nat) (otherPath : List String)
+  | bufferApart (slot : Nat) (path : List String) (other : Nat) (otherPath : List String)
   | same (slot other : Nat)
   deriving DecidableEq, Repr, Hashable
 
@@ -2283,6 +2316,7 @@ def slots : IndexFact → List Nat
   | .apart a _ b _ => [a, b]
   | .spineApart a _ b _ => [a, b]
   | .elemSpineApart a _ b _ => [a, b]
+  | .bufferApart a _ b _ => [a, b]
   | .same a b => [a, b]
 
 /-- The slots of the entry environment a fact reads, by its entry terms. -/
@@ -2345,6 +2379,7 @@ def mapM (f : Nat → Option Nat) : IndexFact → Option IndexFact
   | .apart a p b q => do pure (.apart (← f a) p (← f b) q)
   | .spineApart a p b q => do pure (.spineApart (← f a) p (← f b) q)
   | .elemSpineApart a p b q => do pure (.elemSpineApart (← f a) p (← f b) q)
+  | .bufferApart a p b q => do pure (.bufferApart (← f a) p (← f b) q)
   | .same a b => do pure (.same (← f a) (← f b))
 
 /-- The fact with each slot renamed. -/
@@ -2377,6 +2412,7 @@ def HoldsAt (ε : EntryState) : IndexFact → Env → Heap → Prop
   | .apart a p b q, ρ, h => PathRegionsApart h (ρ a) p (ρ b) q
   | .spineApart a p b q, ρ, h => PathSpinesApart h (ρ a) p (ρ b) q
   | .elemSpineApart a p b q, ρ, h => PathElemSpinesApart h (ρ a) p (ρ b) q
+  | .bufferApart a p b q, ρ, h => PathBuffersApart h (ρ a) p (ρ b) q
   | .same a b, ρ, _ => ρ a = ρ b
 
 
@@ -2446,6 +2482,10 @@ theorem holdsAt_mapM {F F' : IndexFact} {f : Nat → Option Nat} {ρ ρ' : Env} 
     obtain ⟨a', ha, b', hb, rfl⟩ := hm
     simp only [HoldsAt, hf a (by simp [slots]) a' ha, hf b (by simp [slots]) b' hb]
   | elemSpineApart a p b q =>
+    simp only [mapM, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hm
+    obtain ⟨a', ha, b', hb, rfl⟩ := hm
+    simp only [HoldsAt, hf a (by simp [slots]) a' ha, hf b (by simp [slots]) b' hb]
+  | bufferApart a p b q =>
     simp only [mapM, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hm
     obtain ⟨a', ha, b', hb, rfl⟩ := hm
     simp only [HoldsAt, hf a (by simp [slots]) a' ha, hf b (by simp [slots]) b' hb]
@@ -2769,7 +2809,7 @@ def defines : IndexFact → List Term
   | .every _ _ start stop _ => start.terms ++ stop.terms
   | .atIndex _ _ idx _ _ => idx.terms.map (·.1)
   | .index _ | .bound _ _ _ | .pastSafe _ | .either _ _ | .guarded _ _ _ _ | .fieldRead _ _ _ | .apart _ _ _ _
-  | .spineApart _ _ _ _ | .elemSpineApart _ _ _ _ | .same _ _ => []
+  | .spineApart _ _ _ _ | .elemSpineApart _ _ _ _ | .bufferApart _ _ _ _ | .same _ _ => []
 
 /-- **A fact that holds defines its terms** (proved, by every form): each
 term `defines` names denotes an integer wherever the fact holds. -/
@@ -2812,7 +2852,7 @@ theorem defines_holds {F : IndexFact} {ρ : Env} {h : Heap} (hF : F.HoldsAt ε �
     obtain ⟨w, sto, ls, i, -, -, -, hi, -⟩ := hF
     obtain ⟨q, hq, rfl⟩ := List.mem_map.mp ht
     exact IndexShift.eval_defines hi q hq
-  | index _ | bound _ _ _ | pastSafe _ | either _ _ | guarded _ _ _ _ | fieldRead _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | same _ _ =>
+  | index _ | bound _ _ _ | pastSafe _ | either _ _ | guarded _ _ _ _ | fieldRead _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ =>
     simp [defines] at ht
 
 /-- A total renaming renames every fact. -/
@@ -2848,6 +2888,7 @@ theorem mapM_total (f : Nat → Nat) : ∀ F : IndexFact, ∃ G, F.mapM (some �
   | .apart a p b q => ⟨_, rfl⟩
   | .spineApart a p b q => ⟨_, rfl⟩
   | .elemSpineApart a p b q => ⟨_, rfl⟩
+  | .bufferApart a p b q => ⟨_, rfl⟩
   | .same a b => ⟨_, rfl⟩
 
 /-- A fact reads its slots' values alone. -/
@@ -2867,6 +2908,7 @@ theorem holdsAt_extend {F : IndexFact} {ρ : Env} {h : Heap} (vs : List Val) (hF
     exact ⟨u, w, readPath_extend vs hu, readPath_extend vs hw, regionsApart_extend vs hr⟩
   | spineApart a p b q => exact PathSpinesApart.extend vs hF
   | elemSpineApart a p b q => exact PathElemSpinesApart.extend vs hF
+  | bufferApart a p b q => exact PathBuffersApart.extend vs hF
   | same _ _ => exact hF
   | guarded s p t B ih =>
     obtain ⟨v, hv, hor⟩ := hF
@@ -2929,6 +2971,9 @@ theorem holdsAt_congr {F : IndexFact} {ρ ρ' : Env} {h : Heap} (hs : ∀ s ∈ 
     simp only [slots, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hs
     simp only [HoldsAt, hs.1, hs.2]
   | elemSpineApart a p b q =>
+    simp only [slots, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hs
+    simp only [HoldsAt, hs.1, hs.2]
+  | bufferApart a p b q =>
     simp only [slots, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hs
     simp only [HoldsAt, hs.1, hs.2]
   | same a b =>
@@ -3245,6 +3290,7 @@ theorem holdsAt_mapEntry {F F' : IndexFact} {g : Nat → Option Nat} {ε' : Entr
   | apart a p b q => cases hm; exact Iff.rfl
   | spineApart a p b q => cases hm; exact Iff.rfl
   | elemSpineApart a p b q => cases hm; exact Iff.rfl
+  | bufferApart a p b q => cases hm; exact Iff.rfl
   | same a b => cases hm; exact Iff.rfl
 
 /-- **A change of frame**: the fact with its current slots renamed by `f`
@@ -3548,7 +3594,7 @@ theorem ofClosed_holds {Φ : Footprints.Closed} {h h' : Heap} (hp : Φ.Holds h h
     have hat : Φ.at (.arr ls) = Φ.array := by
       rw [Footprints.Closed.at_category]; rfl
     rw [hat] at hc
-    rcases hc.mono hg with rfl | ⟨ls₁, ls', h₁, rfl, -, -, hlen⟩ | hsc | ⟨_, _, _, he, -⟩
+    rcases hc.mono hg with rfl | ⟨ls₁, ls', h₁, rfl, -, -, hlen⟩ | hsc | ⟨_, _, _, _, he, -⟩
     · exact ⟨ls, hv', Nat.le_refl _, id⟩
     · cases h₁; exact ⟨ls', hv', hlen.1, hlen.2⟩
     · exact absurd hsc.2.1 (by simp [Footprints.isArr])
@@ -4047,7 +4093,7 @@ def keptBy (c : Changes) (first : Nat → String → Bool) : IndexFact → Bool
   | .either A B => A.keptBy c first && B.keptBy c first
   | .guarded s p _ B => guardKept first s p && B.keptBy c first
   | .fieldRead _ o fld => guardKept first o [fld]
-  | .element .. | .every .. | .atIndex .. | .elemSpineApart .. => false
+  | .element .. | .every .. | .atIndex .. | .elemSpineApart .. | .bufferApart .. => false
   | .apart a p b q => c.spine == .keep && guardKept first a p && guardKept first b q
   | .spineApart a p b q => guardKept first a p && guardKept first b q
   | .same .. => true
@@ -4091,6 +4137,7 @@ theorem holdsAt_kept {c : Changes} {first : Nat → String → Bool} {F : IndexF
     obtain ⟨u, w, hu, hw, hne⟩ := hF
     exact ⟨u, w, readPath_guardKept hf hk.1 hu, readPath_guardKept hf hk.2 hw, hne⟩
   | elemSpineApart _ _ _ _ => simp [keptBy] at hk
+  | bufferApart _ _ _ _ => simp [keptBy] at hk
   | same _ _ => exact hF
   | guarded s p t B ih =>
     simp only [keptBy, Bool.and_eq_true] at hk
@@ -4220,6 +4267,7 @@ theorem holdsAt_keptWith {c : Changes} {first : Nat → String → Bool} {F : In
   | apart _ _ _ _ => exact holdsAt_kept hc hf (by simpa [keptWith] using hk) hF
   | spineApart _ _ _ _ => exact holdsAt_kept hc hf (by simpa [keptWith] using hk) hF
   | elemSpineApart _ _ _ _ => exact holdsAt_kept hc hf (by simpa [keptWith] using hk) hF
+  | bufferApart _ _ _ _ => exact holdsAt_kept hc hf (by simpa [keptWith] using hk) hF
   | same _ _ => exact holdsAt_kept hc hf (by simpa [keptWith] using hk) hF
 
 end IndexFact

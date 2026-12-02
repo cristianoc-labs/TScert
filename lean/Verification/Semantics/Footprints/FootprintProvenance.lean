@@ -80,7 +80,7 @@ theorem dense_class {x n ρ h l} (hd : Dense x n ρ h)
 an array spine keeping every dense prefix, its length growing. -/
 theorem grow_arr {b : Nat} {ls : List (Option Nat)} {v' : Val} (hh : Change.grow.Holds b (.arr ls) v') :
     ∃ ls', v' = .arr ls' ∧ (∀ n, DensePrefix n ls → DensePrefix n ls') ∧ LengthGrows ls ls' := by
-  rcases hh with rfl | ⟨ls₁, ls', h₁, rfl, hd, -, hl⟩ | hi | ⟨_, _, _, he, -⟩
+  rcases hh with rfl | ⟨ls₁, ls', h₁, rfl, hd, -, hl⟩ | hi | ⟨_, _, _, _, he, -⟩
   · exact ⟨ls, rfl, fun _ h => h, LengthGrows.refl ls⟩
   · cases h₁; exact ⟨ls', rfl, hd, hl⟩
   · exact absurd hi.2.1 (by simp [isArr])

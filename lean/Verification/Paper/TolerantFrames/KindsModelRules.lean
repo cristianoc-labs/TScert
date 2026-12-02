@@ -84,17 +84,17 @@ theorem roleWorld_ext {k : Nat} (rs tail : List Role) :
 length 1, their two element cells, an array's spine and its element
 cell. -/
 def overlapRoles : List Role :=
-  [.spine (.view .uint8 1), .spine (.view .uint8 1), .elem, .elem, .spine .array, .elem]
+  [.spine (.view .uint8 1 0), .spine (.view .uint8 1 0), .elem, .elem, .spine .array, .elem]
 
 /-- Two typed arrays over the same bytes (view spines at 0 and 1) and an
 array (spine at 4). -/
 def overlapBefore : Heap :=
-  [.viewSpine .uint8 [2], .viewSpine .uint8 [3], .num 0, .num 0, .arr [some 5], .num 0]
+  [.viewSpine .uint8 0 [2], .viewSpine .uint8 0 [3], .num 0, .num 0, .arr [some 5], .num 0]
 
 /-- After a write of `oneBits` at index 0 through the first typed array: both
 view spines list fresh cells holding the written value. -/
 def overlapAfter : Heap :=
-  [.viewSpine .uint8 [6], .viewSpine .uint8 [7], .num 0, .num 0, .arr [some 5], .num 0, .num oneBits,
+  [.viewSpine .uint8 0 [6], .viewSpine .uint8 0 [7], .num 0, .num 0, .arr [some 5], .num 0, .num oneBits,
     .num oneBits]
 
 /-- The designated typed array: its descriptor names the view spine at 0. -/
@@ -107,7 +107,7 @@ theorem overlapBefore_ok (n : Nat) : HeapOk n (roleWorld overlapRoles) overlapBe
     refine ⟨_, rfl, ?_, ?_⟩ <;>
     first
       | exact RefsOk_arr_iff.mpr (fun c hc => by simp at hc; subst hc; simp [overlapRoles])
-      | (intro r hm; simp only [refs, List.mem_map] at hm; obtain ⟨c, hc, rfl⟩ := hm; simp at hc; subst hc; simp [RefOk, overlapRoles])
+      | (intro r hm; simp only [refs, List.mem_cons, List.mem_map] at hm; rcases hm with rfl | ⟨c, hc, rfl⟩; simp [RefOk, roleWorld, entries_ofEntries, overlapRoles]; simp at hc; subst hc; simp [RefOk, overlapRoles])
       | exact fun _ hm => by simp [refs] at hm
       | simp [Cat, isSourceVal]
 
@@ -119,7 +119,7 @@ theorem overlapAfter_ok (n : Nat) :
     refine ⟨_, rfl, ?_, ?_⟩ <;>
     first
       | exact RefsOk_arr_iff.mpr (fun c hc => by simp at hc; subst hc; simp [overlapRoles])
-      | (intro r hm; simp only [refs, List.mem_map] at hm; obtain ⟨c, hc, rfl⟩ := hm; simp at hc; subst hc; simp [RefOk, overlapRoles])
+      | (intro r hm; simp only [refs, List.mem_cons, List.mem_map] at hm; rcases hm with rfl | ⟨c, hc, rfl⟩; simp [RefOk, roleWorld, entries_ofEntries, overlapRoles]; simp at hc; subst hc; simp [RefOk, overlapRoles])
       | exact fun _ hm => by simp [refs] at hm
       | simp [Cat, isSourceVal]
 
@@ -132,8 +132,8 @@ theorem conv_oneBits : ViewFormat.conv .uint8 oneBits = oneBits := by
 /-- **The write of `1` at index 0 through a `Uint8Array` of length 1**
 whose view spine at `s` lists the cell `c` before and the cell `c'`, holding
 `1`, after: the exact write and the facts its precondition gives. -/
-theorem exactWrite_one {i s c c' : Nat} {before after : Heap}
-    (hb : before[s]? = some (.viewSpine .uint8 [c])) (ha : after[s]? = some (.viewSpine .uint8 [c']))
+theorem exactWrite_one {i s b c c' : Nat} {before after : Heap}
+    (hb : before[s]? = some (.viewSpine .uint8 b [c])) (ha : after[s]? = some (.viewSpine .uint8 b [c']))
     (hc' : after[c']? = some (.num oneBits)) :
     CallEffects.ExactWrite .uint8 [.viewAt [] i s .uint8 1, .num 0, .num oneBits] before after ∧
       CallEffects.ExactPre .uint8 [.viewAt [] i s .uint8 1, .num 0, .num oneBits] := by
@@ -171,15 +171,15 @@ theorem viewWrite_overlap (n : Nat) :
       roleAt (roleWorld (k := n) overlapRoles) 4 = some (.spine .array) ∧
       overlapAfter[4]? = overlapBefore[4]? := by
   refine ⟨overlapBefore_ok n, ⟨⟨Nat.le_refl n, by rw [trunc_id]; exact roleWorld_ext _ _,
-    overlapAfter_ok n, fun l r hr hne => ?_, fun l f N cs cs' hr hl hl' c hc => ?_⟩, fun _ hk => ?_, fun hk => by cases hk⟩,
+    overlapAfter_ok n, fun l r hr hne => ?_, fun l f N buf cs cs' hr hl hl' c hc => ?_⟩, fun _ hk => ?_, fun hk => by cases hk⟩,
     by simp [overlapAfter, overlapBefore], by simp [overlapAfter, overlapBefore],
     by simp [overlapRoles], rfl⟩
   · rw [roleAt_roleWorld] at hr
     rcases l with _ | _ | _ | _ | _ | _ | l <;> simp [overlapRoles] at hr <;> subst hr <;>
-      first | rfl | exact absurd rfl (hne .uint8 1)
+      first | rfl | exact absurd rfl (hne .uint8 1 0)
   · rw [roleAt_roleWorld] at hr
     rcases l with _ | _ | _ | _ | _ | _ | l <;> simp [overlapRoles] at hr <;>
-      simp [overlapAfter] at hl' <;> obtain ⟨-, rfl⟩ := hl' <;> simp at hc <;> subst hc <;>
+      simp [overlapAfter] at hl' <;> obtain ⟨-, -, rfl⟩ := hl' <;> simp at hc <;> subst hc <;>
       exact .inr (by simp [overlapBefore])
   · cases hk
     exact exactWrite_one (i := 8) (by rfl) (by rfl) (by rfl)
@@ -197,7 +197,7 @@ spine and every other location. -/
 
 /-- The roles and contracts of the initial host world, by location. -/
 def hostEntries {k : Nat} : List (Role × Ctr k) :=
-  [(.spine (.view .uint8 1), viewSpineCtr k .uint8 1), (.elem, viewCellCtr k .uint8), (.identity, idCtr),
+  [(.spine (.view .uint8 1 0), viewSpineCtr k .uint8 1 0), (.elem, viewCellCtr k .uint8), (.identity, idCtr),
    (.spine .array, anyCtr), (.elem, anyCtr), (.identity, idCtr), (.field "p", anyCtr), (.identity, idCtr)]
 
 def hostWorld {k : Nat} : WorldT k := ofEntries hostEntries
@@ -206,12 +206,12 @@ def hostWorld {k : Nat} : WorldT k := ofEntries hostEntries
 def hostWorld' {k : Nat} : WorldT k := ofEntries (hostEntries ++ [(.elem, viewCellCtr k .uint8)])
 
 def hostBefore : Heap :=
-  [.viewSpine .uint8 [1], .num 0, .nul, .arr [some 4], .num 0, .nul, .str "x", .nul]
+  [.viewSpine .uint8 0 [1], .num 0, .nul, .arr [some 4], .num 0, .nul, .str "x", .nul]
 
 /-- After writing `1` at index 0 through the typed array: its view spine
 lists a fresh cell holding the value. -/
 def hostAfter : Heap :=
-  [.viewSpine .uint8 [8], .num 0, .nul, .arr [some 4], .num 0, .nul, .str "x", .nul, .num oneBits]
+  [.viewSpine .uint8 0 [8], .num 0, .nul, .arr [some 4], .num 0, .nul, .str "x", .nul, .num oneBits]
 
 /-- The typed array: its descriptor names its view spine at 0, its format
 and its length 1. -/
@@ -255,7 +255,7 @@ theorem stored_uint8_one : ViewFormat.Stored .uint8 (.num oneBits) :=
 where its cell's entry is a cell of the format. -/
 theorem viewSpine_one {k j : Nat} (hj : j < k) {es : List (Role × Ctr k)} {c : Nat}
     (he : es[c]? = some (.elem, viewCellCtr k .uint8)) :
-    viewSpineCtr k .uint8 1 j hj (trunc j (Nat.le_of_lt hj) (ofEntries es)) (.viewSpine .uint8 [c]) := by
+    viewSpineCtr k .uint8 1 0 j hj (trunc j (Nat.le_of_lt hj) (ofEntries es)) (.viewSpine .uint8 0 [c]) := by
   refine ⟨[c], rfl, rfl, fun c' hc => ?_⟩
   simp only [List.mem_singleton] at hc; subst hc
   have hl : lookup (ofEntries es) c' = some (viewCellCtr k .uint8) := by simp [lookup, toList, he]
@@ -278,7 +278,7 @@ theorem hostBefore_ok (n : Nat) : HeapOk n (hostWorld (k := n)) hostBefore := by
       refine ⟨_, rfl, ?_, ?_⟩ <;>
       first
         | exact RefsOk_arr_iff.mpr (fun c hc => by simp at hc; subst hc; simp [hostWorld, hostEntries])
-        | (intro r hm; simp only [refs, List.mem_map] at hm; obtain ⟨c, hc, rfl⟩ := hm; simp at hc; subst hc; simp [RefOk, hostWorld, hostEntries])
+        | (intro r hm; simp only [refs, List.mem_cons, List.mem_map] at hm; rcases hm with rfl | ⟨c, hc, rfl⟩; simp [RefOk, hostWorld, hostEntries]; simp at hc; subst hc; simp [RefOk, hostWorld, hostEntries])
         | exact fun _ hm => by simp [refs] at hm
         | simp [Cat, isSourceVal]
 
@@ -296,7 +296,7 @@ theorem hostAfter_ok (n : Nat) : HeapOk n (hostWorld' (k := n)) hostAfter := by
       refine ⟨_, rfl, ?_, ?_⟩ <;>
       first
         | exact RefsOk_arr_iff.mpr (fun c hc => by simp at hc; subst hc; simp [hostWorld', hostEntries])
-        | (intro r hm; simp only [refs, List.mem_map] at hm; obtain ⟨c, hc, rfl⟩ := hm; simp at hc; subst hc; simp [RefOk, hostWorld', hostEntries])
+        | (intro r hm; simp only [refs, List.mem_cons, List.mem_map] at hm; rcases hm with rfl | ⟨c, hc, rfl⟩; simp [RefOk, hostWorld', hostEntries]; simp at hc; subst hc; simp [RefOk, hostWorld', hostEntries])
         | exact fun _ hm => by simp [refs] at hm
         | simp [Cat, isSourceVal]
 
@@ -332,14 +332,14 @@ theorem host_viewWrite (n : Nat) :
     ViewWriteOf (.exact .uint8) [hostView, .num 0, .num oneBits] (hostWorld (k := n)) hostBefore
       (hostWorld' (k := n)) hostAfter ∧ hostAfter[0]? ≠ hostBefore[0]? ∧ hostAfter[3]? = hostBefore[3]? := by
   refine ⟨⟨⟨Nat.le_refl n, by rw [trunc_id]; exact ⟨[(.elem, viewCellCtr n .uint8)], by simp [hostWorld, hostWorld']⟩,
-    hostAfter_ok n, fun l r hr hne => ?_, fun l f N cs cs' hr hl hl' c hc => ?_⟩, fun _ hk => ?_, fun hk => by cases hk⟩,
+    hostAfter_ok n, fun l r hr hne => ?_, fun l f N buf cs cs' hr hl hl' c hc => ?_⟩, fun _ hk => ?_, fun hk => by cases hk⟩,
     by simp [hostAfter, hostBefore], rfl⟩
   · simp only [hostWorld, roleAt_ofEntries] at hr
     rcases l with _ | _ | _ | _ | _ | _ | _ | _ | l <;> simp [hostEntries] at hr <;> subst hr <;>
-      first | rfl | exact absurd rfl (hne .uint8 1)
+      first | rfl | exact absurd rfl (hne .uint8 1 0)
   · simp only [hostWorld, roleAt_ofEntries] at hr
     rcases l with _ | _ | _ | _ | _ | _ | _ | _ | l <;> simp [hostEntries] at hr <;>
-      simp [hostAfter] at hl' <;> obtain ⟨-, rfl⟩ := hl' <;> simp at hc <;> subst hc <;>
+      simp [hostAfter] at hl' <;> obtain ⟨-, -, rfl⟩ := hl' <;> simp at hc <;> subst hc <;>
       exact .inr (by simp [hostBefore])
   · cases hk
     exact exactWrite_one (i := 2) (by rfl) (by rfl) (by rfl)
@@ -373,13 +373,13 @@ def familiesEnv : Env := fun i =>
   | 5 => hostClosure | 6 => hostBound | _ => .undef
 
 theorem familiesWorld_adm {k : Nat} : WorldAdm (familiesWorld (k := k)) := by
-  refine ⟨fun l c hc => ?_, fun l f N hr => ?_⟩
+  refine ⟨fun l c hc => ?_, fun l f N buf hr => ?_⟩
   · simp only [lookup, toList, familiesWorld, entries_ofEntries, List.getElem?_map, Option.map_eq_some_iff] at hc
     obtain ⟨e, he, rfl⟩ := hc
     rcases l with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | l <;>
       simp [familiesEntries, hostEntries] at he <;> subst he <;>
       first
-        | exact viewSpineCtr_adm k .uint8 1
+        | exact viewSpineCtr_adm k .uint8 1 0
         | exact viewCellCtr_adm k .uint8
         | exact ⟨fun _ _ _ _ _ _ hv => hv, fun _ _ _ _ hv => hv⟩
         | exact idCtr_adm
@@ -387,7 +387,7 @@ theorem familiesWorld_adm {k : Nat} : WorldAdm (familiesWorld (k := k)) := by
   · simp only [familiesWorld, roleAt_ofEntries] at hr
     rcases l with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | l <;>
       simp [familiesEntries, hostEntries] at hr
-    obtain ⟨rfl, rfl⟩ := hr
+    obtain ⟨rfl, rfl, rfl⟩ := hr
     exact ⟨_, by simp [lookup, toList, familiesWorld, familiesEntries, hostEntries], fun _ _ _ _ => Iff.rfl⟩
 
 theorem familiesWorld_ext {k : Nat} : WExt (hostWorld (k := k)) (familiesWorld (k := k)) :=
@@ -477,7 +477,7 @@ theorem families_state (n : Nat) :
       first
         | exact RefsOk_arr_iff.mpr (fun c hc => by simp at hc; subst hc; simp [familiesWorld, familiesEntries, hostEntries])
         | exact hobj
-        | (intro r hm; simp only [refs, List.mem_map] at hm; obtain ⟨c, hc, rfl⟩ := hm; simp at hc; subst hc; simp [RefOk, familiesWorld, familiesEntries, hostEntries])
+        | (intro r hm; simp only [refs, List.mem_cons, List.mem_map] at hm; rcases hm with rfl | ⟨c, hc, rfl⟩; simp [RefOk, familiesWorld, familiesEntries, hostEntries]; simp at hc; subst hc; simp [RefOk, familiesWorld, familiesEntries, hostEntries])
         | exact fun _ hm => by simp [refs] at hm
         | simp [Cat, isSourceVal, hostObject]
 
@@ -500,7 +500,7 @@ theorem empty_state (n : Nat) :
     HeapOk n (ofEntries [] : WorldT n) [] ∧ WorldAdm (ofEntries [] : WorldT n) ∧
       RootsOk (ofEntries [] : WorldT n) (fun _ => .undef) := by
   refine ⟨⟨entries_meets rfl fun i e v he _ => by simp at he, fun l r hr => by simp at hr⟩,
-    ⟨fun l c hc => by simp [lookup, toList] at hc, fun l f N hr => by simp at hr⟩, fun _ => RefsOk_undef⟩
+    ⟨fun l c hc => by simp [lookup, toList] at hc, fun l f N buf hr => by simp at hr⟩, fun _ => RefsOk_undef⟩
 
 open AllocationWorlds in
 /-- **A declared object allocated from a well-formed state** (`allocation_safe`

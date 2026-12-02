@@ -272,7 +272,7 @@ inductive Tm where
   and its tag tells it from an array's spine by its contents alone. A typed
   array's descriptor names the location holding it (`CallCode.view`). An
   internal machine value: no source term has one. -/
-  | viewSpine (format : ViewFormat) (cells : List Nat)
+  | viewSpine (format : ViewFormat) (buf : Nat) (cells : List Nat)
   /-- Allocate one location per initializer, in order, as a spine. -/
   | arrLit (inits : List Tm)
   /-- The element a numeric index names in a spine: `undefined` at a hole or
@@ -1131,8 +1131,8 @@ def tmDecEq (a b : Tm) : Decidable (a = b) := by
     exact decidable_of_iff (a0 = b0 ∧ a1 = b1 ∧ a2 = b2) (by simp only [Tm.arith.injEq])
   case arr.arr a0 b0 =>
     exact decidable_of_iff (a0 = b0) (by simp only [Tm.arr.injEq])
-  case viewSpine.viewSpine a0 a1 b0 b1 =>
-    exact decidable_of_iff (a0 = b0 ∧ a1 = b1) (by simp only [Tm.viewSpine.injEq])
+  case viewSpine.viewSpine a0 a1 a2 b0 b1 b2 =>
+    exact decidable_of_iff (a0 = b0 ∧ a1 = b1 ∧ a2 = b2) (by simp only [Tm.viewSpine.injEq])
   case arrLit.arrLit a0 b0 =>
     haveI : Decidable (a0 = b0) := argsDecEq a0 b0
     exact decidable_of_iff (a0 = b0) (by simp only [Tm.arrLit.injEq])
@@ -1332,7 +1332,7 @@ theorem owned_of_nodup {flds : List (PropKey × Nat)} (hnd : (flds.map Prod.snd)
     (ite : ∀ c a b, P c → P a → P b → P (.ite c a b))
     (arith : ∀ op a b, P a → P b → P (.arith op a b))
     (arr : ∀ ls, P (.arr ls))
-    (viewSpine : ∀ f cs, P (.viewSpine f cs))
+    (viewSpine : ∀ f buf cs, P (.viewSpine f buf cs))
     (arrLit : ∀ inits, (∀ a ∈ inits, P a) → P (.arrLit inits))
     (elemAt : ∀ a i, P a → P i → P (.elemAt a i))
     (setElem : ∀ a i v, P a → P i → P v → P (.setElem a i v))
@@ -1614,7 +1614,7 @@ def subst (j : Nat) (a : Tm) : Tm → Tm
   | .ite c x y => .ite (subst j a c) (subst j a x) (subst j a y)
   | .arith op x y => .arith op (subst j a x) (subst j a y)
   | .arr ls => .arr ls
-  | .viewSpine f cs => .viewSpine f cs
+  | .viewSpine f buf cs => .viewSpine f buf cs
   | .arrLit xs => .arrLit (substArgs j a xs)
   | .elemAt x y => .elemAt (subst j a x) (subst j a y)
   | .setElem x y z => .setElem (subst j a x) (subst j a y) (subst j a z)

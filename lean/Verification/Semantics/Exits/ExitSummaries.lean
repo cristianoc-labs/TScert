@@ -222,6 +222,11 @@ the result's spine and every present element cell were allocated during the
 call (`freshRegion 0`). -/
 def ExitSchema.freshRegionResult (q : ExitSchema) : Bool := decide (FormulaF.operation (.freshRegion 0) ∈ q.ensures)
 
+/-- **Whether an exit states a fresh backing buffer**: its postcondition that
+the result typed-array view's backing buffer was allocated during the call
+(`freshBuffer 0`). -/
+def ExitSchema.freshBufferResult (q : ExitSchema) : Bool := decide (FormulaF.operation (.freshBuffer 0) ∈ q.ensures)
+
 /-- **Whether an exit states a shallow copy of its receiver**: its
 postcondition `shallowCopy 0 0`. -/
 def ExitSchema.shallowCopyResult (q : ExitSchema) : Bool := decide (FormulaF.operation (.shallowCopy 0 0) ∈ q.ensures)

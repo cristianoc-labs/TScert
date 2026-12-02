@@ -131,7 +131,7 @@ def vals (rl : Realm) (o nk : Bool) : Tm → List Val
   | .ite x a b => vals rl o nk x ++ vals rl o nk a ++ vals rl o nk b
   | .arith _ a b => vals rl o nk a ++ vals rl o nk b
   | .arr ls => if o then [.arr ls] else []
-  | .viewSpine f cs => if o then [.viewSpine f cs] else []
+  | .viewSpine f b cs => if o then [.viewSpine f b cs] else []
   | .arrLit xs => valsArgs rl o nk xs
   | .elemAt a i => vals rl o nk a ++ vals rl o nk i
   | .setElem a i v => vals rl o nk a ++ vals rl o nk i ++ vals rl o nk v
@@ -353,7 +353,8 @@ theorem next_lt {s : IndexedHeap} {v : Val} {a : Label} {l : Nat} (hv : RefsOkN 
         rw [← hn]
         have := hv _ (by simp [refs] : Ref.view s' f n (fs.lookup arraySpineKey).isNone ∈ refs (.objAt fs (.view s' f n) i))
           (by simp)
-        exact lt_of_role this.2
+        obtain ⟨buf, hrole⟩ := this.2
+        exact lt_of_role hrole
       all_goals simp [HeapKnowledge.descriptorSpine] at hn
     all_goals simp [HeapKnowledge.descriptorSpine] at hn
   | cell i =>
@@ -373,7 +374,7 @@ theorem next_lt {s : IndexedHeap} {v : Val} {a : Label} {l : Nat} (hv : RefsOkN 
         simp only [refs, spineRefs, List.mem_filterMap]
         exact ⟨some l, hm, rfl⟩
       exact lt_of_role (hv _ this (by simp))
-    case viewSpine f cs =>
+    case viewSpine f b cs =>
       simp only [spineEntries] at hn
       have hm : l ∈ cs := by
         cases hi : (cs.map some)[i]? with
@@ -383,9 +384,9 @@ theorem next_lt {s : IndexedHeap} {v : Val} {a : Label} {l : Nat} (hv : RefsOkN 
           simp only [Option.join_some] at hn
           subst hn
           simpa using List.mem_of_getElem? hi
-      have : Ref.elem l ∈ refs (.viewSpine f cs) := by
-        simp only [refs, List.mem_map]
-        exact ⟨l, hm, rfl⟩
+      have : Ref.elem l ∈ refs (.viewSpine f b cs) := by
+        simp only [refs, List.mem_cons, List.mem_map]
+        exact .inr ⟨l, hm, rfl⟩
       exact lt_of_role (hv _ this (by simp))
     all_goals simp [spineEntries] at hn
 

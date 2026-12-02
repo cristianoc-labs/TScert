@@ -319,7 +319,7 @@ theorem callback_writeback {n : Nat} {U : WorldT n} {h : Heap} (hok : HeapOk n U
   have hx : WExt U U' := WExt_appendWs U es
   have hlenU : h.length = (entries U).length := by simpa using hok.1.1
   have hadm' : WorldAdm U' := WorldAdm_appendWs_plain hadm (fun e he => by
-    obtain ⟨c, hc, rfl⟩ := List.mem_map.mp he; exact hcadm c hc) (fun e he f N => by
+    obtain ⟨c, hc, rfl⟩ := List.mem_map.mp he; exact hcadm c hc) (fun e he f N buf => by
     obtain ⟨c, -, rfl⟩ := List.mem_map.mp he; exact fun h => by cases h)
   have hok' : HeapOk n U' (h ++ vs) := HeapOk_appendWs hok hadm (fun e he => by
       obtain ⟨c, hc, rfl⟩ := List.mem_map.mp he; exact hcadm c hc) (by simp [es, hlen])

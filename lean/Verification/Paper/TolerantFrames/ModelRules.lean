@@ -205,7 +205,7 @@ def apartWorld : WorldT 1 :=
     (.identity, anyCtr)]
 
 theorem apartWorld_adm : WorldAdm apartWorld := by
-  refine ⟨fun l c hl => ?_, fun l f N hr => ?_⟩
+  refine ⟨fun l c hl => ?_, fun l f N buf hr => ?_⟩
   · simp only [lookup, apartWorld, toList, entries_ofEntries] at hl
     rcases l with _ | _ | _ | _ | _ | l <;> simp at hl <;> subst hl <;>
       exact ⟨fun _ _ _ _ _ _ hv => hv, fun _ _ _ _ hv => hv⟩

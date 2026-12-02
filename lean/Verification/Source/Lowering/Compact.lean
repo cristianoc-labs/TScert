@@ -150,7 +150,7 @@ private def tmMentioned (d : Nat) : Tm → List Nat
   | .invoke f r args => tmMentioned d f ++ tmMentioned d r ++ tmMentionedList d args
   | .construct f args => tmMentioned d f ++ tmMentionedList d args
   | .letE a b => tmMentioned d a ++ tmMentioned (d + 1) b
-  | .nul | .undef | .tru | .fls | .num _ | .str _ | .bigint _ | .sym _ | .arr _ | .viewSpine _ _ => []
+  | .nul | .undef | .tru | .fls | .num _ | .str _ | .bigint _ | .sym _ | .arr _ | .viewSpine _ _ _ => []
   | .objAt _ call _ => callMentioned d call
   | .makeAt call _ inits => callMentioned d call ++ tmMentionedList d inits
   | .readAt _ a | .test _ a | .lenOf a | .spread a | .throw a => tmMentioned d a
@@ -180,7 +180,7 @@ private def tmRemap (d : Nat) (ren : Std.HashMap Nat Nat) : Tm → Tm
   | .construct f args => .construct (tmRemap d ren f) (tmRemapList d ren args)
   | .letE a b => .letE (tmRemap d ren a) (tmRemap (d + 1) ren b)
   | t@(.nul) | t@(.undef) | t@(.tru) | t@(.fls) | t@(.num _) | t@(.str _) | t@(.bigint _)
-  | t@(.sym _) | t@(.arr _) | t@(.viewSpine _ _) => t
+  | t@(.sym _) | t@(.arr _) | t@(.viewSpine _ _ _) => t
   | .objAt fs call id => .objAt fs (callRemap d ren call) id
   | .makeAt call ns inits => .makeAt (callRemap d ren call) ns (tmRemapList d ren inits)
   | .readAt fld a => .readAt fld (tmRemap d ren a)

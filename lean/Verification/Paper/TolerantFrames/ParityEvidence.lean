@@ -943,7 +943,7 @@ private theorem readPath_init {η : Env} {s s' : IndexedHeap} (hS : SupportedBy 
                 simp only [readPath, Option.some.injEq] at h; subst h
                 cases k <;> simp [kindValue, intValue, lengthOf, viewLengthOf, strLengthOf, bitMaskOf, spineOf, fieldsOf] at hk
               | cons g p => simp [readPath] at h
-            | viewSpine _ _ =>
+            | viewSpine _ _ _ =>
               cases p with
               | nil =>
                 simp only [readPath, Option.some.injEq] at h; subst h
