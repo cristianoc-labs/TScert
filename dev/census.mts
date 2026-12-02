@@ -10,11 +10,14 @@
 // Each run writes a census record (STAGE-STORE.md, "Census records"): per file
 // its rounds, its units' results, its omitted units and the ordered references
 // to its stage invocations, and the directory's statement inventory.
-// `--shard i/n` checks every n-th file from the i-th, so n processes split a
-// census and share the stage store; a later run replays what an earlier one
-// computed.
-//   node dev/census.mts [--source-root checkout] [--dir tools] [--files a.mts,…] [--functions f,…] [--shard i/n]
+// `--shard i/n` splits the files into n dependency-clustered, load-balanced
+// shards so n processes split a census and share the stage store; `--wave 1`
+// and `--wave 2` separate leaf/mid-layer files from top-level aggregators so
+// Wave 2 replays Wave 1's unit store entries. Within any run, files wait for
+// in-shard local dependencies before starting.
+//   node dev/census.mts [--source-root checkout] [--dir tools] [--files a.mts,…] [--functions f,…] [--wave 1|2] [--shard i/n]
 //       [--out dir] [--record file]
+//   node dev/census.mts plan [--source-root checkout] [--dir tools] [--shards n]
 //   node dev/census.mts report <record.json[,shard.json…]> [--per-function]
 //   node dev/census.mts report <before.json[,…]> <after.json[,…]>
 //   node dev/census.mts coverage <record.json[,…]> [--per-function] [--sources checkout|commit]
@@ -618,12 +621,219 @@ export async function runFile(root: string, project: string, models: (file: stri
   }
 }
 
+/** Measured incremental per-file CPU seconds on the pinned `tools/` corpus
+ * (deduplicated across shared unit entries, PR #453 census baseline). Unknown
+ * files fall back to a size-based estimate so the planner stays general. */
+const predictedCpuHints: Readonly<Record<string, number>> = {
+  "declaration-graph.mts": 1160,
+  "library-modules.mts": 1124,
+  "fragment-expressions.mts": 683,
+  "fragment-parse.mts": 574,
+  "fragment-classes.mts": 502,
+  "written-applications.mts": 471,
+  "fragment-statements.mts": 369,
+  "type-term.mts": 301,
+  "fragment-support.mts": 240,
+  "computed-types.mts": 226,
+  "library-globals.mts": 197,
+  "array-prototype.mts": 190,
+  "family-activation.mts": 96,
+  "syntax.mts": 95,
+  "unchecked.mts": 94,
+  "bound-annotations.mts": 83,
+  "type-probe.mts": 75,
+  "declaration-session.mts": 68,
+  "compiler-channel.mts": 64,
+  "namespace-members.mts": 43,
+  "shadow-contracts.mts": 41,
+  "diagnostic.mts": 40,
+  "named-record.mts": 35,
+  "fragment-parts.mts": 35,
+  "intrinsics.mts": 34,
+  "host-families.mts": 33,
+  "type-graph.mts": 27,
+  "library-types.mts": 25,
+  "claim-text.mts": 19,
+  "compiler-api.mts": 19,
+  "guard-closure.mts": 18,
+  "regexp.mts": 16,
+  "diagnostic-view.mts": 16,
+  "fragment-guards.mts": 15,
+  "files.mts": 12,
+  "fact-text.mts": 12,
+  "calculus.mts": 12,
+};
+
+function predictedWeight(m: SourceModel, directory: string): number {
+  if (isTrustedExtern(directory, m.file)) return 1;
+  const hinted = predictedCpuHints[m.file];
+  if (hinted !== undefined) return hinted;
+  return Math.max(2, m.functions.size * 3 + (m.hasInit ? 5 : 0));
+}
+
+/** Deterministic topological ordering (dependencies before dependents),
+ * breaking any cycle in lexicographic order. */
+function topoOrder(files: readonly string[], depsOf: ReadonlyMap<string, readonly string[]>): string[] {
+  const present = new Set(files);
+  const state = new Map<string, 1 | 2>();
+  const out: string[] = [];
+  const visit = (f: string): void => {
+    if (state.has(f)) return;
+    state.set(f, 1);
+    for (const d of depsOf.get(f) ?? []) if (present.has(d)) visit(d);
+    state.set(f, 2);
+    out.push(f);
+  };
+  for (const f of [...files].sort()) visit(f);
+  return out;
+}
+
+/** Partition a directory's files into Wave 1 (balanced, dependency-clustered
+ * shards) and Wave 2 (top-level aggregators whose transitive import closure
+ * covers at least a third of the directory, run after Wave 1 so they replay
+ * Wave 1's unit store entries). */
+function planShards(
+  all: readonly string[],
+  models: (file: string) => SourceModel,
+  directory: string,
+  shardCount: number,
+  splitWaves: boolean,
+): { wave1: string[][]; wave2: string[]; weights: Map<string, number> } {
+  const allSet = new Set(all);
+  const directDeps = new Map<string, string[]>();
+  const weights = new Map<string, number>();
+  for (const f of all) {
+    const m = models(f);
+    directDeps.set(f, m.loads.filter((d) => d !== f && allSet.has(d)).sort());
+    weights.set(f, predictedWeight(m, directory));
+  }
+  const transDeps = new Map<string, Set<string>>();
+  const reach = (f: string): Set<string> => {
+    const cached = transDeps.get(f);
+    if (cached !== undefined) return cached;
+    const seen = new Set<string>();
+    const stack = [...(directDeps.get(f) ?? [])];
+    while (stack.length > 0) {
+      const next = stack.pop();
+      if (next === undefined || seen.has(next)) continue;
+      seen.add(next);
+      for (const d of directDeps.get(next) ?? []) if (!seen.has(d)) stack.push(d);
+    }
+    transDeps.set(f, seen);
+    return seen;
+  };
+  for (const f of all) reach(f);
+
+  const aggregatorThreshold = Math.max(20, Math.floor(all.length * 0.4));
+  const wave2Set = new Set<string>(
+    splitWaves ? all.filter((f) => (transDeps.get(f)?.size ?? 0) >= aggregatorThreshold) : [],
+  );
+  // Keep every aggregator's dependents in Wave 2 as well so Wave 1 never pulls
+  // an aggregator in as an imported module.
+  if (wave2Set.size > 0) {
+    for (const f of all) {
+      const deps = transDeps.get(f);
+      if (deps !== undefined && [...wave2Set].some((a) => deps.has(a))) wave2Set.add(f);
+    }
+  }
+  const wave2 = topoOrder([...wave2Set], directDeps);
+  const pool = all.filter((f) => !wave2Set.has(f));
+  const poolSet = new Set(pool);
+
+  // Cluster consumers with heavy Wave-1 producers so expensive modules such as
+  // `library-modules.mts` execute once instead of across multiple shards.
+  const parent = new Map<string, string>(pool.map((f) => [f, f]));
+  const find = (x: string): string => {
+    let r = x;
+    while (parent.get(r) !== r) r = parent.get(r) ?? r;
+    let cur = x;
+    while (cur !== r) {
+      const next = parent.get(cur) ?? r;
+      parent.set(cur, r);
+      cur = next;
+    }
+    return r;
+  };
+  const unite = (a: string, b: string): void => {
+    const ra = find(a), rb = find(b);
+    if (ra !== rb) parent.set(rb, ra);
+  };
+  for (const f of pool) {
+    const fw = weights.get(f) ?? 0;
+    const poolDeps = [...(transDeps.get(f) ?? [])].filter((d) => poolSet.has(d));
+    // Any consumer of a very heavy producer (>= 400s) co-locates with it.
+    const heavy = poolDeps.filter((d) => (weights.get(d) ?? 0) >= 400)
+      .sort((a, b) => (weights.get(b) ?? 0) - (weights.get(a) ?? 0) || a.localeCompare(b));
+    if (heavy[0] !== undefined && fw < 400) {
+      unite(heavy[0], f);
+      continue;
+    }
+    // Small consumers (< 80s) co-locate with their heaviest medium-heavy direct
+    // dependency (>= 150s) to maximize unit-store replay.
+    if (fw < 80) {
+      const med = (directDeps.get(f) ?? []).filter((d) => poolSet.has(d) && (weights.get(d) ?? 0) >= 150)
+        .sort((a, b) => (weights.get(b) ?? 0) - (weights.get(a) ?? 0) || a.localeCompare(b));
+      if (med[0] !== undefined) unite(med[0], f);
+    }
+  }
+
+  const clusterMap = new Map<string, string[]>();
+  for (const f of pool) {
+    const root = find(f);
+    const list = clusterMap.get(root) ?? [];
+    list.push(f);
+    clusterMap.set(root, list);
+  }
+  const clusters = [...clusterMap.values()].map((members) => {
+    const ordered = topoOrder(members, directDeps);
+    const weight = ordered.reduce((s, f) => s + (weights.get(f) ?? 0), 0);
+    const deps = new Set<string>();
+    for (const f of ordered) for (const d of transDeps.get(f) ?? []) if (poolSet.has(d)) deps.add(d);
+    return { members: ordered, weight, deps };
+  }).sort((a, b) => b.weight - a.weight || (a.members[0] ?? "").localeCompare(b.members[0] ?? ""));
+
+  const n = Math.max(1, shardCount);
+  const bins: { files: string[]; weight: number; present: Set<string> }[] =
+    Array.from({ length: n }, () => ({ files: [], weight: 0, present: new Set<string>() }));
+  for (const c of clusters) {
+    // Pick the lightest bin; among bins within 10% of the minimum load, prefer
+    // the one sharing the most dependencies with this cluster.
+    let minW = Infinity;
+    for (const b of bins) if (b.weight < minW) minW = b.weight;
+    const slack = Math.max(30, minW * 0.1);
+    let best = bins[0];
+    if (best === undefined) continue;
+    let bestOverlap = -1;
+    let bestWeight = Infinity;
+    for (const b of bins) {
+      if (b.weight > minW + slack) continue;
+      let overlap = 0;
+      for (const d of c.deps) if (b.present.has(d)) overlap += weights.get(d) ?? 1;
+      if (overlap > bestOverlap || (overlap === bestOverlap && b.weight < bestWeight)) {
+        best = b;
+        bestOverlap = overlap;
+        bestWeight = b.weight;
+      }
+    }
+    for (const f of c.members) {
+      best.files.push(f);
+      best.present.add(f);
+    }
+    best.weight += c.weight;
+  }
+  const wave1 = bins.map((b) => topoOrder(b.files, directDeps));
+  return { wave1, wave2, weights };
+}
+
 async function census(args: string[]): Promise<void> {
   startEviction();
   const sourceRoot = resolve(option(args, "--source-root") ?? repository);
   const directory = option(args, "--dir") ?? "tools";
   const files = option(args, "--files")?.split(",") ?? null;
   const functions = option(args, "--functions")?.split(",") ?? null;
+  const waveText = option(args, "--wave");
+  const wave: 1 | 2 | null = waveText === null ? null : waveText === "1" ? 1 : waveText === "2" ? 2 : null;
+  if (waveText !== null && wave === null) throw Error(`--wave takes 1 or 2: ${waveText}`);
   const shardText = option(args, "--shard");
   const shard = shardText === null ? null : /^(\d+)\/(\d+)$/.exec(shardText);
   if (shardText !== null && (!shard || Number(shard[1]) < 1 || Number(shard[1]) > Number(shard[2])))
@@ -669,7 +879,27 @@ async function census(args: string[]): Promise<void> {
   } finally {
     releaseDeclarationSession();
   }
-  const chosen = all.filter((f, i) => (!files || files.includes(f)) && (!shardPart || i % shardPart[1] === shardPart[0] - 1));
+  let chosen: string[];
+  if (files !== null) {
+    chosen = all.filter((f) => files.includes(f));
+    if (shardPart !== null) {
+      const plan = planShards(chosen, models, directory, shardPart[1], false);
+      chosen = plan.wave1[shardPart[0] - 1] ?? [];
+    }
+  } else if (wave === 1) {
+    const plan = planShards(all, models, directory, shardPart ? shardPart[1] : 1, true);
+    chosen = shardPart ? (plan.wave1[shardPart[0] - 1] ?? []) : plan.wave1.flat();
+  } else if (wave === 2) {
+    const plan = planShards(all, models, directory, 1, true);
+    chosen = shardPart
+      ? plan.wave2.filter((_, i) => i % shardPart[1] === shardPart[0] - 1)
+      : plan.wave2;
+  } else if (shardPart !== null) {
+    const plan = planShards(all, models, directory, shardPart[1], false);
+    chosen = plan.wave1[shardPart[0] - 1] ?? [];
+  } else {
+    chosen = all;
+  }
   const want = new Map<string, Set<string>>();
   const add = (file: string, name: string): boolean => {
     const set = want.get(file) ?? new Set<string>();
@@ -761,63 +991,89 @@ async function census(args: string[]): Promise<void> {
     }, 60_000);
     let finished = 0, roundVerified = 0, roundRejected = 0;
     try {
-      await Promise.all(due.map(async ([file, names]) => {
-        const select = checked(file, names);
-        const known = omissions.get(file) ?? new Map<string, OwnResult>();
-        omissions.set(file, known);
-        const counts = { verified: 0, refused: 0, timedOut: 0, failed: 0, lastDone: 0 };
-        const onProgress: CheckProgress = (event) => {
-          if (event.kind === "note") {
-            active.set(file, { message: event.message, at: performance.now() });
-            if (event.emit) process.stderr.write(`    ${file}: ${event.message}\n`);
-            return;
+      // Run files in intra-shard topological order: each file awaits any
+      // in-shard dependency so shared imported SCCs populate the stage store
+      // once and replay instead of racing. Independent files run concurrently.
+      const dueFiles = new Set(due.map(([file]) => file));
+      const directInDue = new Map<string, string[]>();
+      for (const [file] of due) {
+        directInDue.set(file, models(file).loads.filter((d) => d !== file && dueFiles.has(d)));
+      }
+      const rank = new Map<string, number>(topoOrder([...dueFiles], directInDue).map((f, i) => [f, i]));
+      const dueByFile = new Map<string, Set<string>>(due);
+      const inFlight = new Map<string, Promise<void>>();
+      const scheduleFile = (file: string, names: Set<string>): Promise<void> => {
+        const existing = inFlight.get(file);
+        if (existing !== undefined) return existing;
+        const p = (async (): Promise<void> => {
+          const myRank = rank.get(file) ?? 0;
+          const prereqs = (directInDue.get(file) ?? []).filter((d) => (rank.get(d) ?? 0) < myRank);
+          if (prereqs.length > 0) {
+            await Promise.all(prereqs.map((d) => {
+              const depNames = dueByFile.get(d);
+              return depNames !== undefined ? scheduleFile(d, depNames) : Promise.resolve();
+            }));
           }
-          if (event.kind === "stage") {
-            active.set(file, { message: event.state === "started" ? event.stage : `${event.stage} done`, at: performance.now() });
-            return;
-          }
-          const name = memberName(event.unit);
-          if (event.state === "started") {
-            active.set(file, { message: `checking ${name}`, at: performance.now() });
-            return;
-          }
-          if (event.done <= counts.lastDone) {
-            counts.verified = 0;
-            counts.refused = 0;
-            counts.timedOut = 0;
-            counts.failed = 0;
-          }
-          counts.lastDone = event.done;
-          if (event.verdict === "verified") counts.verified++;
-          else if (event.verdict === "refused") counts.refused++;
-          else if (event.verdict === "timed-out") counts.timedOut++;
-          else if (event.verdict === "failed") counts.failed++;
-          const label = event.verdict === "verified" ? "verified "
-            : event.verdict === "refused" ? "REFUSED  "
-            : event.verdict === "timed-out" ? "TIMED-OUT"
-            : event.verdict === "failed" ? "FAILED   "
-            : "done     ";
-          const timing = event.execution === "replayed" ? "cached"
-            : event.execution === "timeout-replayed" ? "cached timeout"
-            : `${(event.elapsedMs / 1000).toFixed(2)}s`;
-          const step = event.total === null ? `[${event.done}]` : `[${event.done}/${event.total}]`;
-          const parts = [`${counts.verified} verified`, `${counts.refused} refused`];
-          if (counts.timedOut > 0) parts.push(`${counts.timedOut} timed-out`);
-          if (counts.failed > 0) parts.push(`${counts.failed} failed`);
-          if (event.total !== null) parts.push(`${Math.max(0, event.total - event.done)} left`);
-          active.set(file, { message: `${label.trim()} ${name}`, at: performance.now() });
-          process.stderr.write(`    ${file} ${step} ${label} ${name} (${timing}) · ${parts.join(", ")}\n`);
-        };
-        const run = await runFile(root, project, models, models(file), select, known, onProgress, familySelection);
-        active.delete(file);
-        runs.set(file, run);
-        const fnCounts = fileFunctionCounts(run, known, functions);
-        roundVerified += fnCounts.verified;
-        roundRejected += fnCounts.rejected + fnCounts.omitted;
-        const filesLeft = due.length - ++finished;
-        const overall = due.length > 1 ? ` · total: ${roundVerified} verified, ${roundRejected} rejected, ${filesLeft} files left` : "";
-        process.stderr.write(`  [${finished}/${due.length}] ${file}: ${progress(run, known, functions)}${overall}\n`);
-      }));
+          const select = checked(file, names);
+          const known = omissions.get(file) ?? new Map<string, OwnResult>();
+          omissions.set(file, known);
+          const counts = { verified: 0, refused: 0, timedOut: 0, failed: 0, lastDone: 0 };
+          const onProgress: CheckProgress = (event) => {
+            if (event.kind === "note") {
+              active.set(file, { message: event.message, at: performance.now() });
+              if (event.emit) process.stderr.write(`    ${file}: ${event.message}\n`);
+              return;
+            }
+            if (event.kind === "stage") {
+              active.set(file, { message: event.state === "started" ? event.stage : `${event.stage} done`, at: performance.now() });
+              return;
+            }
+            const name = memberName(event.unit);
+            if (event.state === "started") {
+              active.set(file, { message: `checking ${name}`, at: performance.now() });
+              return;
+            }
+            if (event.done <= counts.lastDone) {
+              counts.verified = 0;
+              counts.refused = 0;
+              counts.timedOut = 0;
+              counts.failed = 0;
+            }
+            counts.lastDone = event.done;
+            if (event.verdict === "verified") counts.verified++;
+            else if (event.verdict === "refused") counts.refused++;
+            else if (event.verdict === "timed-out") counts.timedOut++;
+            else if (event.verdict === "failed") counts.failed++;
+            const label = event.verdict === "verified" ? "verified "
+              : event.verdict === "refused" ? "REFUSED  "
+              : event.verdict === "timed-out" ? "TIMED-OUT"
+              : event.verdict === "failed" ? "FAILED   "
+              : "done     ";
+            const timing = event.execution === "replayed" ? "cached"
+              : event.execution === "timeout-replayed" ? "cached timeout"
+              : `${(event.elapsedMs / 1000).toFixed(2)}s`;
+            const step = event.total === null ? `[${event.done}]` : `[${event.done}/${event.total}]`;
+            const parts = [`${counts.verified} verified`, `${counts.refused} refused`];
+            if (counts.timedOut > 0) parts.push(`${counts.timedOut} timed-out`);
+            if (counts.failed > 0) parts.push(`${counts.failed} failed`);
+            if (event.total !== null) parts.push(`${Math.max(0, event.total - event.done)} left`);
+            active.set(file, { message: `${label.trim()} ${name}`, at: performance.now() });
+            process.stderr.write(`    ${file} ${step} ${label} ${name} (${timing}) · ${parts.join(", ")}\n`);
+          };
+          const run = await runFile(root, project, models, models(file), select, known, onProgress, familySelection);
+          active.delete(file);
+          runs.set(file, run);
+          const fnCounts = fileFunctionCounts(run, known, functions);
+          roundVerified += fnCounts.verified;
+          roundRejected += fnCounts.rejected + fnCounts.omitted;
+          const filesLeft = due.length - ++finished;
+          const overall = due.length > 1 ? ` · total: ${roundVerified} verified, ${roundRejected} rejected, ${filesLeft} files left` : "";
+          process.stderr.write(`  [${finished}/${due.length}] ${file}: ${progress(run, known, functions)}${overall}\n`);
+        })();
+        inFlight.set(file, p);
+        return p;
+      };
+      await Promise.all(due.map(([file, names]) => scheduleFile(file, names)));
     } finally {
       clearInterval(heartbeat);
     }
@@ -1340,7 +1596,31 @@ function refusals(c: Census, record: string): {
 if (import.meta.filename === resolve(process.argv[1] ?? "")) {
   const args = process.argv.slice(2);
   try {
-    if (args[0] === "refusals" && args[1] !== undefined && args.length === 2)
+    if (args[0] === "plan") {
+      const rest = args.slice(1);
+      const sourceRoot = resolve(option(rest, "--source-root") ?? repository);
+      const directory = option(rest, "--dir") ?? "tools";
+      const shardsText = option(rest, "--shards") ?? "6";
+      const shards = Number(shardsText);
+      if (!Number.isSafeInteger(shards) || shards < 1) throw Error(`--shards takes a positive integer: ${shardsText}`);
+      const root = join(sourceRoot, directory);
+      const all = readdirSync(root).filter((f) => f.endsWith(".mts")).sort();
+      const cache = new Map<string, SourceModel>();
+      const models = (file: string): SourceModel => {
+        const known = cache.get(file);
+        if (known) return known;
+        const m = sourceModel(root, file);
+        cache.set(file, m);
+        return m;
+      };
+      const plan = planShards(all, models, directory, shards, true);
+      for (const [i, list] of plan.wave1.entries()) {
+        const sum = list.reduce((s, f) => s + (plan.weights.get(f) ?? 0), 0);
+        process.stdout.write(`wave 1 shard ${i + 1}/${shards} (${sum}s pred, ${list.length} files): ${list.join(", ")}\n`);
+      }
+      const w2Sum = plan.wave2.reduce((s, f) => s + (plan.weights.get(f) ?? 0), 0);
+      process.stdout.write(`wave 2 (${w2Sum}s pred, ${plan.wave2.length} files): ${plan.wave2.join(", ")}\n`);
+    } else if (args[0] === "refusals" && args[1] !== undefined && args.length === 2)
       process.stdout.write(JSON.stringify(refusals(readCensus(args[1]), args[1]), null, 1) + "\n");
     else if (args[0] === "merge" && args[1] !== undefined && args[2] !== undefined && args.length === 3)
       writeFileSync(args[1], JSON.stringify(mergeRecords(args[2]), null, 1) + "\n");

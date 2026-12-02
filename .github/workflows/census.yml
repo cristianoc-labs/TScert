@@ -36,7 +36,7 @@ env:
   TSCERT_STEP_LIMIT: "1800"
   TSCERT_STAGE_MEMORY: "4"
   TSCERT_STORE_BUDGET: "3G"
-  CENSUS_SHARDS: "8"
+  CENSUS_SHARDS: "6"
 
 jobs:
   build:
@@ -74,11 +74,13 @@ jobs:
   shard:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
+    env:
+      TSCERT_STAGE_STORE: "${{ runner.temp }}/census-store"
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v5
 
@@ -113,16 +115,21 @@ jobs:
           git fetch --no-tags --depth=1 origin "$CENSUS_CORPUS"
           git worktree add --detach "$RUNNER_TEMP/census-corpus" "$CENSUS_CORPUS"
 
-      - name: Census shard ${{ matrix.shard }}/${{ env.CENSUS_SHARDS }}
+      - name: Wave 1 shard ${{ matrix.shard }}/${{ env.CENSUS_SHARDS }}
         run: |
           CENSUS="$RUNNER_TEMP/census"
-          mkdir -p "$CENSUS"
+          mkdir -p "$CENSUS" "$TSCERT_STAGE_STORE"
           # Progress shows in the step's log as the shard runs.
           set -o pipefail
           node dev/census.mts --source-root "$RUNNER_TEMP/census-corpus" --dir tools \
-            --shard "${{ matrix.shard }}/${{ env.CENSUS_SHARDS }}" \
+            --wave 1 --shard "${{ matrix.shard }}/${{ env.CENSUS_SHARDS }}" \
             --out "$CENSUS/tools" --record "$CENSUS/shard-${{ matrix.shard }}.json" 2>&1 \
             | tee "$CENSUS/run.log"
+          if [ -d "$TSCERT_STAGE_STORE/entries/unit" ]; then
+            tar -czf "$CENSUS/unit-store-${{ matrix.shard }}.tar.gz" -C "$TSCERT_STAGE_STORE" entries/unit
+          else
+            tar -czf "$CENSUS/unit-store-${{ matrix.shard }}.tar.gz" -T /dev/null
+          fi
 
       - uses: actions/upload-artifact@v6
         with:
@@ -131,8 +138,88 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - uses: actions/upload-artifact@v6
+        with:
+          name: census-unit-store-${{ matrix.shard }}
+          path: ${{ runner.temp }}/census/unit-store-${{ matrix.shard }}.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  # Wave 2 checks top-level aggregator modules (`declaration-graph.mts`,
+  # `fragment-parse.mts`) in topological order after seeding the stage store
+  # with every Wave 1 shard's content-addressed `"unit"` entries.
+  wave2:
+    needs: [build, shard]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      TSCERT_STAGE_STORE: "${{ runner.temp }}/census-store"
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install the node dependencies
+        run: make setup
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: verifier-linux-x64
+          path: lean/.lake/build/bin
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: stage-runner-linux-x64
+          path: pipeline/runner/_build
+
+      - name: Restore executable bits
+        run: chmod +x lean/.lake/build/bin/verifier pipeline/runner/_build/stage-runner
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: census-unit-store-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/unit-stores
+
+      - name: Seed unit store from Wave 1
+        run: |
+          mkdir -p "$TSCERT_STAGE_STORE"
+          for archive in "$RUNNER_TEMP"/unit-stores/unit-store-*.tar.gz; do
+            [ -f "$archive" ] && tar -xzf "$archive" -C "$TSCERT_STAGE_STORE" --skip-old-files 2>/dev/null || true
+          done
+          echo "seeded unit entries: $(find "$TSCERT_STAGE_STORE/entries/unit" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)"
+
+      - name: Prepare the pinned corpus
+        run: |
+          git fetch --no-tags --depth=1 origin "$CENSUS_CORPUS"
+          git worktree add --detach "$RUNNER_TEMP/census-corpus" "$CENSUS_CORPUS"
+
+      - name: Wave 2 aggregators
+        run: |
+          CENSUS="$RUNNER_TEMP/census"
+          mkdir -p "$CENSUS"
+          set -o pipefail
+          node dev/census.mts --source-root "$RUNNER_TEMP/census-corpus" --dir tools \
+            --wave 2 --out "$CENSUS/tools" --record "$CENSUS/shard-wave2.json" 2>&1 \
+            | tee "$CENSUS/run.log"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: census-shard-wave2
+          path: ${{ runner.temp }}/census/shard-wave2.json
+          if-no-files-found: error
+          retention-days: 1
+
   report:
-    needs: shard
+    needs: [shard, wave2]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
