@@ -532,9 +532,8 @@ run walked its graph with no bound. Also returns the proposals dropped
 during settling (`SettledDrops`). -/
 def settledInterface (f : FilePlans) (fuel : Nat) (i : Nat) : Option Established × SettledDrops :=
   let f := openAt f i
-  let group := f.fr.group i
-  let given := some (f.computedGiven {} false false none group)
-  let f := f.withFreshApart false group
+  let given := some (f.computedGiven {} false false none [i])
+  let f := f.withFreshApart false [i]
   let candidates : List (Nat × List HeapKnowledge.Candidate) := match f.plans[i]? with
     | some (.ok (.graph _ _ r)) => r.candidates
     | _ => []

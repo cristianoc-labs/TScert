@@ -683,25 +683,34 @@ def plansOnFront (ast claims : Json) (fr : Front) (frInit : Thunk Front)
     | none => fr.init.flatMap stmtNames
   let initReads := Std.HashSet.ofList consumers
   let initWith (sis : List StandIn) : StateM (List (TypedInitialization fr force)) Front := do
-    let affects := sis.any fun s => initReads.contains s.name &&
-      fr.d.functions.any fun c => c.name == s.name &&
-        (c.footprint, c.onThrow, c.resultFootprint, c.returnAlias, c.fresh) != (s.footprint, s.onThrow, s.resultFootprint, s.returnAlias, s.fresh)
     if sis.isEmpty then return frInit.get
-    if !affects then return frInit.get.withStandIns sis
-    if let some entry := (← get).find? (·.inputs == sis) then return entry.typed
+    let effective : List StandIn := (fr.d.functions.map (·.name)).eraseDups.filterMap fun nm =>
+      if !initReads.contains nm then none else
+      match sis.find? (·.name == nm) with
+      | some s =>
+        if fr.d.functions.any fun c => c.name == nm &&
+            (c.footprint, c.onThrow, c.resultFootprint, c.returnAlias, c.fresh) !=
+            (s.footprint, s.onThrow, s.resultFootprint, s.returnAlias, s.fresh)
+        then some s else none
+      | none => none
+    if effective.isEmpty then return frInit.get.withStandIns sis
+    let remaining := sis.filter fun s => !effective.any (·.name == s.name)
+    if let some entry := (← get).find? (·.inputs == effective) then
+      return if remaining.isEmpty then entry.typed else entry.typed.withStandIns remaining
     let typed := SinglePass.work "prepare: initialization typing" s!"{fileItem ast}#init" fun _ =>
-      (fr.withStandIns sis).withInitTypes force
-    modify (⟨sis, typed, rfl⟩ :: ·)
-    return typed
+      (fr.withStandIns effective).withInitTypes force
+    modify (⟨effective, typed, rfl⟩ :: ·)
+    return if remaining.isEmpty then typed else typed.withStandIns remaining
   let wantedOf (fr : Front) (names : Option (List String)) : List Nat :=
     let selected := (fr.selected names).flatMap fr.group
     if closure then (selected ++ selected.flatMap fr.reach).eraseDups.flatMap fr.group |>.eraseDups else selected
   -- A function's member planned with the functions `sis` names at their
   -- footprints, as the plans below are: the proposals' runs read it.
+  -- Skip `:init`, which `PassProposals` never settles.
   let planOf (sis : List StandIn) (name : String) : StateM (List (TypedInitialization fr force)) (Except String FilePlans) := do
     let fr' ← initWith sis
     return SinglePass.work "propose: member plans" (fr.nameItem name) fun _ => (do
-    let members := (fr'.selected (some [name])).flatMap fr'.group
+    let members := ((fr'.selected (some [name])).flatMap fr'.group).filter (!fr'.isInitialization ·)
     let (T, plans) := fr'.elaborateSome (members.foldl (·.insert ·) {}) (some (retypeFromFragment force))
       (some (instancesFromWalk force)) (some (writtenSchemes force)) Synthesis.Walk.schemeEffects
     let F ← EquationStore.freeze T
