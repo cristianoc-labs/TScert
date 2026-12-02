@@ -75,8 +75,6 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    env:
-      TSCERT_STAGE_STORE: "${{ runner.temp }}/census-store"
     strategy:
       fail-fast: false
       matrix:
@@ -117,6 +115,7 @@ jobs:
 
       - name: Wave 1 shard ${{ matrix.shard }}/${{ env.CENSUS_SHARDS }}
         run: |
+          export TSCERT_STAGE_STORE="$RUNNER_TEMP/census-store"
           CENSUS="$RUNNER_TEMP/census"
           mkdir -p "$CENSUS" "$TSCERT_STAGE_STORE"
           # Progress shows in the step's log as the shard runs.
@@ -152,8 +151,6 @@ jobs:
     needs: [build, shard]
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    env:
-      TSCERT_STAGE_STORE: "${{ runner.temp }}/census-store"
     steps:
       - uses: actions/checkout@v5
 
@@ -191,6 +188,7 @@ jobs:
 
       - name: Seed unit store from Wave 1
         run: |
+          export TSCERT_STAGE_STORE="$RUNNER_TEMP/census-store"
           mkdir -p "$TSCERT_STAGE_STORE"
           for archive in "$RUNNER_TEMP"/unit-stores/unit-store-*.tar.gz; do
             [ -f "$archive" ] && tar -xzf "$archive" -C "$TSCERT_STAGE_STORE" --skip-old-files 2>/dev/null || true
@@ -204,6 +202,7 @@ jobs:
 
       - name: Wave 2 aggregators
         run: |
+          export TSCERT_STAGE_STORE="$RUNNER_TEMP/census-store"
           CENSUS="$RUNNER_TEMP/census"
           mkdir -p "$CENSUS"
           set -o pipefail
