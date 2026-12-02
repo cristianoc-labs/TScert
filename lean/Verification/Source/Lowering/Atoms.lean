@@ -509,6 +509,176 @@ hierarchical chunking splits a homogeneous array literal into `O(B log_B K)`
 live slots (`arrayChunkSize`). -/
 def arrayChunkSize : Nat := 16
 
+/-- Direct proof plan for a primitive literal claimed at `A`: reuses `A`'s own
+singleton or family label where present so widened literals never bloat the
+equation store with unnecessary singleton rows. -/
+@[nospecialize] def literalPlan (Γ : List (Ty Tree)) (v : Claim.Val) (A : Ty Tree) :
+    Compiler (DirectProof.Plan Tree) := do
+  let t ← SourceTypes.value v
+  let G := SourceTypes.graph (← table)
+  let findLabel (pred : PositiveNormalization.Clause (Ty Tree) → Bool) : Option Tree :=
+    A.find? fun l => G.plain l && match G l with | [c] => pred c | _ => false
+  let (B, r) ← match t with
+    | .nul => pure ([Labels.nul], ProgramCertificates.Rule.nul)
+    | .undef => pure ([Labels.undef], ProgramCertificates.Rule.undef)
+    | .tru => pure ([Labels.tru], ProgramCertificates.Rule.truLit)
+    | .fls => pure ([Labels.fls], ProgramCertificates.Rule.flsLit)
+    | .num b =>
+      if let some l := findLabel fun c => match c with | .numLit b' => b' == b | _ => false then
+        pure ([l], ProgramCertificates.Rule.numLit)
+      else if let some l := findLabel fun c => match c with | .num => true | _ => false then
+        pure ([l], ProgramCertificates.Rule.num)
+      else if (PositiveRules.expand G A).any fun c => match c with | .num => true | _ => false then
+        pure ([← lower (SourceTypes.use .num)], ProgramCertificates.Rule.num)
+      else pure ([← lower (SourceTypes.use (.numLit b))], ProgramCertificates.Rule.numLit)
+    | .str s =>
+      if let some l := findLabel fun c => match c with | .strLit s' => s' == s | _ => false then
+        pure ([l], ProgramCertificates.Rule.strLit)
+      else if let some l := findLabel fun c => match c with | .str => true | _ => false then
+        pure ([l], ProgramCertificates.Rule.str)
+      else if (PositiveRules.expand G A).any fun c => match c with | .str => true | _ => false then
+        pure ([← lower (SourceTypes.use .str)], ProgramCertificates.Rule.str)
+      else pure ([← lower (SourceTypes.use (.strLit s))], ProgramCertificates.Rule.strLit)
+    | .bigint n =>
+      if let some l := findLabel fun c => match c with | .bigintLit n' => n' == n | _ => false then
+        pure ([l], ProgramCertificates.Rule.bigintLit)
+      else if let some l := findLabel fun c => match c with | .bigint => true | _ => false then
+        pure ([l], ProgramCertificates.Rule.bigint)
+      else if (PositiveRules.expand G A).any fun c => match c with | .bigint => true | _ => false then
+        pure ([← lower (SourceTypes.use .bigint)], ProgramCertificates.Rule.bigint)
+      else pure ([← lower (SourceTypes.use (.bigintLit n))], ProgramCertificates.Rule.bigintLit)
+    | _ => throw "unsupported literal"
+  pure (DirectProof.node Γ t B r)
+
+/-- Whether `A` expands to a single record or dictionary clause matching an
+ordinary object allocation with keys `ns` (`HasTyUsing.alloc` / `allocDict`). -/
+def allocShapeOk (G : PositiveGraphs.NormalGraph Tree) (ns : List PropKey) (A : Ty Tree) : Bool :=
+  if !decide ns.Nodup then false else
+  match PositiveRules.expand G A with
+  | [.refs B [] V [] [] ks st] =>
+    B.length + V.length == ns.length &&
+    ks.all (fun K => ns.all fun n => K.admits n) &&
+    V.all (fun v => st.contains v.1) && st.all (fun k => V.any (·.1 == k)) &&
+    (st.isEmpty || !ns.contains CallArguments.arraySpineField) &&
+    ns.all fun name => ((Stored.views B ++ V).lookup name).isSome
+  | [.dict B [] [] ix os [] [] cs] =>
+    B.length == ns.length && !ns.contains SourceTypes.protoField &&
+    ns.all (fun name => ((Stored.views B).lookup name).isSome) &&
+    let cs := withRole .field (PositiveNormalization.cellViews cs)
+    (ns.filterMap fun name => (Stored.views B).lookup name |>.map (name, StorageRole.field, ·)).all
+      (fun f => (ix ++ PositiveNormalization.cellViews cs).all fun y => !y.1.may f.1 || f.2.2 == y.2) &&
+    os.all fun o => !ns.contains o.key && cs.all fun y => !y.1.may o.key ||
+      o.type == y.2.2 || (G.plainTy y.2.2 && (PositiveRules.expand G y.2.2).isEmpty)
+  | _ => false
+
+/-- Direct proof plan for an ordinary object allocation `.makeAt .absent ns ps`
+claimed at `A`, returning `none` when `A` does not expand to a matching single
+record or dictionary clause. -/
+@[nospecialize] def allocPlan? (Γ : List (Ty Tree)) (ns : List PropKey)
+    (ps : List (DirectProof.Plan Tree)) (A : Ty Tree) : Compiler (Option (DirectProof.Plan Tree)) := do
+  if ps.length != ns.length || !decide ns.Nodup then return none
+  let G := SourceTypes.graph (← table)
+  if !allocShapeOk G ns A then return none
+  let clause? : Option (PositiveNormalization.Clause (Ty Tree) × List (Ty Tree)) ← match PositiveRules.expand G A with
+    | [.refs B [] V [] [] ks st] =>
+      let some all := ns.mapM fun name => ((Stored.views B ++ V).lookup name).map (name, ·) | pure none
+      let c := PositiveNormalization.Clause.refs (withRole .field (stablePart st false all)) []
+        (stablePart st true all) [] [] ks st
+      pure (some (c, all.map Prod.snd))
+    | [.dict B [] [] ix os [] [] cs] =>
+      let some B' := ns.mapM fun name => ((Stored.views B).lookup name).map (name, StorageRole.field, ·) | pure none
+      let cs' := withRole .field (PositiveNormalization.cellViews cs)
+      let c := PositiveNormalization.Clause.dict B' [] [] ix os [] [] cs'
+      pure (some (c, B'.map (·.2.2)))
+    | _ => pure none
+  let some (clause, fieldTys) := clause? | return none
+  let Ref ← lower (SourceTypes.use clause)
+  let casts := (ps.zip fieldTys).map fun (p, D) => DirectProof.cast Γ D p
+  return some (DirectProof.node Γ (.makeAt .absent ns (ps.map (·.term))) [Ref] .alloc casts)
+
+/-- Read-only check whether `e` is a pure structural expression tree (literals,
+optional immutable value bindings, unannotated casts, plain object literals,
+and small non-spread array literals) that `pureStructuralPlan?` can emit as a
+single `DirectProof.Plan` without introducing CFG nodes or interning rows. -/
+@[nospecialize] partial def canPlanPure (fc : SourceClaims.Function Tree)
+    (scope : List (ScopeBinding Tree)) (allowVars : Bool) (e : Fragment.Expr) : Compiler Bool := do
+  if (fc.exprCurrent.lookup e.span).isSome then return false
+  let some candidate := fc.exprs.lookup e.span | return false
+  let .ok A := SourceClaims.resolve (← table) candidate | return false
+  let G := SourceTypes.graph (← table)
+  match e with
+  | .lit _ v => return (SourceTypes.value v).isOk
+  | .var _ name =>
+    if !allowVars then return false
+    match resolve scope name with
+    | some (_, .value) => return true
+    | _ => return false
+  | .cast _ none a => canPlanPure fc scope allowVars a
+  | .alloc _ ns es =>
+    if es.length != ns.length || !allocShapeOk G ns A then return false
+    es.allM (canPlanPure fc scope allowVars)
+  | .arrayLit _ es [] =>
+    if es.length > arrayChunkSize then return false
+    if (prototypeSlot scope).toOption.isNone then return false
+    let some S := spineOf G A | return false
+    let [.list T []] := PositiveRules.expand G S | return false
+    if !(List.range es.length).all fun i => (ProgramTyping.positionTy T i).isSome then return false
+    es.allM (canPlanPure fc scope allowVars)
+  | _ => return false
+
+/-- Build a single `DirectProof.Plan` for a pure structural expression tree `e`
+in context `(scope, Γ)` (producing a term satisfying `Purity.inspectTerm`).
+Returns `none` if any sub-expression falls outside the pure structural fragment. -/
+@[nospecialize] partial def pureStructuralPlan? (fc : SourceClaims.Function Tree)
+    (scope : List (ScopeBinding Tree)) (Γ : List (Ty Tree)) (allowVars : Bool)
+    (e : Fragment.Expr) : Compiler (Option (DirectProof.Plan Tree)) := do
+  if (fc.exprCurrent.lookup e.span).isSome then return none
+  let some candidate := fc.exprs.lookup e.span | return none
+  let .ok A := SourceClaims.resolve (← table) candidate | return none
+  let G := SourceTypes.graph (← table)
+  match e with
+  | .lit _ v =>
+    let p ← literalPlan Γ v A
+    return some (DirectProof.cast Γ A p)
+  | .var _ name =>
+    if !allowVars then return none
+    match resolve scope name with
+    | some (i, .value) =>
+      let some T := Γ[i]? | return none
+      return some (DirectProof.cast Γ A (DirectProof.var Γ i T))
+    | _ => return none
+  | .cast _ none a =>
+    let some p ← pureStructuralPlan? fc scope Γ allowVars a | return none
+    return some (DirectProof.cast Γ A p)
+  | .alloc _ ns es =>
+    if es.length != ns.length || !allocShapeOk G ns A then return none
+    let mut ps : Array (DirectProof.Plan Tree) := Array.mkEmpty es.length
+    for a in es do
+      let some p ← pureStructuralPlan? fc scope Γ allowVars a | return none
+      ps := ps.push p
+    let some obj ← allocPlan? Γ ns ps.toList A | return none
+    return some (DirectProof.cast Γ A obj)
+  | .arrayLit _ es [] =>
+    if es.length > arrayChunkSize then return none
+    let some proto := (prototypeSlot scope).toOption | return none
+    let some P := Γ[proto]? | return none
+    let some S := spineOf G A | return none
+    let [.list T []] := PositiveRules.expand G S | return none
+    let mut ps : Array (DirectProof.Plan Tree) := Array.mkEmpty es.length
+    let mut casts : Array (DirectProof.Plan Tree) := Array.mkEmpty es.length
+    for (a, i) in es.zipIdx do
+      let some D := ProgramTyping.positionTy T i | return none
+      let some p ← pureStructuralPlan? fc scope Γ allowVars a | return none
+      ps := ps.push p
+      casts := casts.push (DirectProof.cast Γ D p)
+    let spine := DirectProof.node Γ (.arrLit (ps.toList.map (·.term))) S .arrLit casts.toList
+    let O ← arrayObject S
+    let object := DirectProof.node Γ
+      (.makeAt .absent [SourceTypes.spineField, SourceTypes.protoField] [spine.term, .var proto])
+      O .alloc [spine, DirectProof.var Γ proto P]
+    return some (DirectProof.cast Γ A object)
+  | _ => return none
+
 /-- Partition a list into consecutive non-empty chunks of at most `size` elements. -/
 def groupChunks {α : Type} (size : Nat) (xs : List α) : List (List α) := Id.run do
   if size == 0 then return if xs.isEmpty then [] else [xs]
@@ -701,7 +871,9 @@ Mappings discard only the temporaries introduced by this expression. -/
     let write ← emitAt e.span (.writeAt valueField (.var (i+1)) (.var 0)) (.effect result) (C::Γ) [Labels.nul]
       "storage-contract" (scope := effects)
     compileAtom recursive fc scope Γ rhs write
-  | .lit _ v => emitAt e.span (← SourceTypes.value v) (.bind next) Γ A (scope := scope)
+  | .lit _ v =>
+    let plan ← literalPlan Γ v A
+    emitPlanned e.span plan (.bind next) Γ A (scope := scope)
   | .read _ fld a =>
     -- A nullish operand throws before the read; the read is of the others.
     -- An operand held in a slot is guarded in its slot, before it is read,
@@ -834,8 +1006,12 @@ Mappings discard only the temporaries introduced by this expression. -/
     let temporaries := (operands.map fun a => held ⟨"",some a.span⟩).reverse
     let drop := ⟨next.label, some ((next.mapping.getD (List.range (Γ.length+1))).map
       (fun i => if i == 0 then 0 else i+n))⟩
-    let make ← emitAt e.span (.makeAt .absent ns ((List.range n).map fun i => .var (n-1-i)))
-      (.bind drop) (As.reverse ++ Γ) A (scope := temporaries ++ scope)
+    let K := As.reverse ++ Γ
+    let varPlans := (List.range n).map fun i => DirectProof.var K (n - 1 - i) (As[i]?.getD [])
+    let make ← match ← allocPlan? K ns varPlans A with
+      | some plan => emitPlanned e.span plan (.bind drop) K A (scope := temporaries ++ scope)
+      | none => emitAt e.span (.makeAt .absent ns ((List.range n).map fun i => .var (n-1-i)))
+                  (.bind drop) K A (scope := temporaries ++ scope)
     operands.attach.zipIdx.reverse.foldlM (fun next (⟨arg,_⟩,i) =>
       compileAtom recursive fc
         ((operands.take i |>.map fun a => held ⟨"",some a.span⟩).reverse ++ scope)
