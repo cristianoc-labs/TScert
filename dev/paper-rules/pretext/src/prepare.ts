@@ -837,6 +837,7 @@ function measureAnalysisInto(
       case SOFT_HYPHEN:
       case ZERO_WIDTH_GLUE:
       case HARD_BREAK:
+      default:
         break
     }
     if (kind !== TEXT && kind !== SPACE && kind !== ZERO_WIDTH_BREAK) simpleKinds = false

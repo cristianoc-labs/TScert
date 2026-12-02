@@ -29,7 +29,7 @@ $(RUNNER): pipeline/runner/stage-runner.c
 build-lean: ## build the Lean verifier
 	cd lean && lake build --log-level=warning
 
-CLI_VERSION ?= 0.1.0-dev
+CLI_VERSION ?= 1.0.0-dev
 CLI_ARCHIVE = _build/npm/tscert-$(CLI_VERSION)-$(shell node -p 'process.platform + "-" + process.arch').tgz
 
 package-cli: build ## pack the CLI tarball for this platform (CLI_VERSION sets its version)

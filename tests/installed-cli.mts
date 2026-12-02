@@ -21,11 +21,21 @@ try {
   assert.equal(installed.status, 0);
 
   const bin = join(cwd, "node_modules/.bin/tscert");
+  const paperBin = join(cwd, "node_modules/.bin/tscert-paper");
   const help = spawnSync(bin, ["--help"], { cwd, encoding: "utf8" });
   if (help.error) throw help.error;
   assert.equal(help.status, 0, help.stderr);
-  assert.match(help.stdout, /Research preview/);
+  assert.match(help.stdout, /A verified result applies/);
   assert.match(help.stdout, /AGENT-GUIDE\.md/);
+  assert.match(help.stdout, /--paper/);
+  assert.match(help.stdout, /tscert-paper/);
+  for (const [cmd, args] of [[paperBin, ["--help"]], [bin, ["--paper", "--help"]]] as const) {
+    const pHelp = spawnSync(cmd, args, { cwd, encoding: "utf8" });
+    if (pHelp.error) throw pHelp.error;
+    assert.equal(pHelp.status, 0, pHelp.stderr);
+    assert.match(pHelp.stdout, /paperKeptFactsSurvive/);
+    assert.match(pHelp.stdout, /@cristianoc\/tscert\/paper/);
+  }
   const guide = readFileSync(join(cwd, "node_modules", "@cristianoc", "tscert", "AGENT-GUIDE.md"), "utf8");
   assert.match(guide, /^# TScert Agent Guide/m);
 
@@ -44,15 +54,23 @@ try {
   writeFileSync(join(cwd, "refused.ts"),
     "export function wrong(): number { return 'wrong'; }\n");
 
-  function run(args: string[], code: number, extraEnv: NodeJS.ProcessEnv = {}): string {
-    const result = spawnSync(bin, args, {
+  function runWith(command: string, args: string[], code: number, extraEnv: NodeJS.ProcessEnv = {}): string {
+    const result = spawnSync(command, args, {
       cwd, encoding: "utf8", env: {
-        ...process.env, TSCERT_STAGE_STORE: join(scratch, "stage-store"), TMPDIR: scratch, ...extraEnv,
+        ...process.env,
+        TSCERT_STAGE_STORE: join(scratch, "stage-store"),
+        XDG_CACHE_HOME: join(scratch, "cache"),
+        TMPDIR: scratch,
+        ...extraEnv,
       },
     });
     if (result.error) throw result.error;
     assert.equal(result.status, code, result.stderr || result.stdout);
     return result.stdout;
+  }
+
+  function run(args: string[], code: number, extraEnv: NodeJS.ProcessEnv = {}): string {
+    return runWith(bin, args, code, extraEnv);
   }
 
   for (const [source, status, code] of [["accepted.ts", "verified", 0], ["refused.ts", "unverified", 1]] as const) {
@@ -131,6 +149,80 @@ try {
   writeFileSync(join(cwd, "accepted.ts"), "export function count(): number { return 'wrong'; }\n");
   assert.deepEqual(batch(["accepted.ts", "refused.ts"], 1).map((r) => fieldOf(r, "status")), ["unverified", "unverified"]);
   console.log("installed tscert: ordered batch verdicts, warm replay and changed source");
+
+  // Paper-rules CLI (`tscert-paper` and `tscert --paper`) with `@cristianoc/tscert/paper`:
+  // bounded effect variables (`AtMost`), stated `Effects`, and nullish-coalescing alias resolution.
+  const paperDir = join(cwd, "paper-proj");
+  mkdirSync(paperDir);
+  writeFileSync(join(paperDir, "tsconfig.json"), JSON.stringify({
+    compilerOptions: {
+      strict: true,
+      target: "es2022",
+      module: "esnext",
+      moduleResolution: "bundler",
+      types: ["@cristianoc/tscert/paper"],
+    },
+    include: ["*.ts"],
+  }));
+  writeFileSync(join(paperDir, "paper-accepted.ts"), [
+    "type Visitor<E extends Footprint> = (v: number) => Modifies<E, void>;",
+    'export function walk<E extends AtMost<{ "xs[*]": "keep"; else: "any" }>>(xs: number[], onItem: Visitor<E>): number {',
+    "  let sum = 0;",
+    "  for (let i = 0; i < xs.length; i++) {",
+    "    onItem(xs[i]!);",
+    "    sum += xs[i]!;",
+    "  }",
+    "  return sum;",
+    "}",
+    "export function collect(xs: number[]): number[] {",
+    "  const out: number[] = [];",
+    '  walk<{ "out[*]": "extend" }>(xs, (v) => { out.push(v); });',
+    "  return out;",
+    "}",
+    'export function fillEnds(ends: Int32Array): Effects<{ "ends[*]": "grow"; "ends[#]": "any" }, number> {',
+    "  if (ends.length > 0) ends[0] = 1;",
+    "  return ends.length;",
+    "}",
+    "/** @requires safeInteger(n) && 0 <= n */",
+    'export function useNullish(ends: Int32Array | null, n: number): Effects<{ views: "grow" }, number> {',
+    "  const out = ends ?? new Int32Array(n);",
+    "  return fillEnds(out);",
+    "}",
+    "",
+  ].join("\n"));
+  writeFileSync(join(paperDir, "paper-refused.ts"), [
+    "type Visitor<E extends Footprint> = (v: number) => Modifies<E, void>;",
+    'export function walk<E extends AtMost<{ "xs[*]": "keep"; else: "any" }>>(xs: number[], onItem: Visitor<E>): number {',
+    "  let sum = 0;",
+    "  for (let i = 0; i < xs.length; i++) {",
+    "    onItem(xs[i]!);",
+    "    sum += xs[i]!;",
+    "  }",
+    "  return sum;",
+    "}",
+    "export function badMutate(xs: number[]): number {",
+    '  return walk<{ "xs[*]": "extend" }>(xs, (v) => { xs.push(v); });',
+    "}",
+    "",
+  ].join("\n"));
+
+  const paperAccPath = join("paper-proj", "paper-accepted.ts");
+  const paperRefPath = join("paper-proj", "paper-refused.ts");
+  const paperAccJson: unknown = JSON.parse(runWith(paperBin, [paperAccPath, "--project", "paper-proj", "--json"], 0));
+  assert.equal(fieldOf(paperAccJson, "status"), "accepted");
+  assert.equal(fieldOf(paperAccJson, "assumed"), "paperKeptFactsSurvive");
+  const viaFlagJson: unknown = JSON.parse(run(["--paper", paperAccPath, "--project", "paper-proj", "--json"], 0));
+  assert.equal(fieldOf(viaFlagJson, "status"), "accepted");
+  const paperRefJson: unknown = JSON.parse(runWith(paperBin, [paperRefPath, "--project", "paper-proj", "--json"], 1));
+  assert.equal(fieldOf(paperRefJson, "status"), "refused");
+  runWith(paperBin, ["--batch"], 2);
+  const paperBatchOut = run(["--paper", "--batch", paperAccPath, paperRefPath, "paper-proj/missing.ts", "--project", "paper-proj", "--json"], 1);
+  const paperBatchRows = paperBatchOut.trimEnd().split("\n").map((line): unknown => JSON.parse(line));
+  assert.deepEqual(paperBatchRows.map((r) => fieldOf(r, "status")), ["accepted", "refused", "error"]);
+  const paperBatchOkOut = runWith(paperBin, ["--batch", paperAccPath, "--project", "paper-proj", "--json"], 0);
+  const paperBatchOkRows = paperBatchOkOut.trimEnd().split("\n").map((line): unknown => JSON.parse(line));
+  assert.deepEqual(paperBatchOkRows.map((r) => fieldOf(r, "status")), ["accepted"]);
+  console.log("installed tscert-paper / tscert --paper: accepted, refused, and batch verdicts");
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

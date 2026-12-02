@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // ============================================================================
 // PROTOTYPE ONLY — SCHEDULED FOR DELETION UPON UNIFICATION
 // Disposable experimental paper-rules prototype (`docs/drafts/paper-rules-mode.md`).
@@ -6,9 +7,9 @@
 // mechanical annotation parsing plus proved CFG checks in `lean/Verification/`.
 // ============================================================================
 
-// The experimental prototype of docs/drafts/paper-rules-mode.md over one
-// source file: the ordinary check (`pipeline/verify-source.mts`), then the
-// paper's annotations (`dev/paper-annotations.mts`) and the pass with the
+// The experimental prototype of docs/drafts/paper-rules-mode.md over one or
+// more source files: the ordinary check (`pipeline/verify-source.mts`), then
+// the paper's annotations (`dev/paper-annotations.mts`) and the pass with the
 // rules' layer (`lean/PaperRulesPrototype.lean`, its soundness the axiom
 // `paperKeptFactsSurvive`) over the same parsed file. A caller whose written
 // instance fails its bound (rule Inst, decided by the annotations script) is
@@ -16,21 +17,38 @@
 // script refuses: one whose bound's regions its own steps may change (rule
 // Bound's second premise), whose callback's type it does not read, or one
 // referenced other than by a call some unit checks.
-//   node dev/paper-rules.mts file.ts [--project dir]
+//   tscert-paper [--batch] file.ts [more-files.ts ...] [--project dir] [--json]
+//   tscert --paper [--batch] file.ts [more-files.ts ...] [--project dir] [--json]
 //   node dev/paper-rules.mts --check dev/paper-rules/expected.json
-// The second form runs every file the expectations list, with their
+// The `--check` form runs every file the expectations list, with their
 // directory as the project, and fails on any verdict that differs.
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { cpus, homedir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { arch, cpus, homedir, platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { check, sourceKey, stepTimeoutMs } from "../pipeline/verify-source.mts";
 import { canonical, type Canonical } from "../pipeline/stage-execution.mts";
 import { tsconfigOf } from "../tools/declaration-graph.mts";
+import { close as closeParser } from "../tools/fragment-parse.mts";
 import { annotations } from "./paper-annotations.mts";
 
-const prototype = resolve(import.meta.dirname, "../lean/.lake/build/bin/paper-rules-prototype");
+const installed = import.meta.filename.endsWith(".mjs");
+function installedNativeDirectory(): string {
+  const bundled = resolve(import.meta.dirname, "../native");
+  if (existsSync(bundled)) return bundled;
+  const name = `@cristianoc/tscert-${platform()}-${arch()}`;
+  try {
+    return dirname(createRequire(import.meta.url).resolve(`${name}/package.json`));
+  } catch (error) {
+    throw Error(`TScert paper mode requires ${name}. Supported platforms: Linux x64 and macOS arm64. Install with optional dependencies enabled.`, { cause: error });
+  }
+}
+
+const prototype: string = installed
+  ? join(installedNativeDirectory(), "paper-rules-prototype")
+  : resolve(import.meta.dirname, "../lean/.lake/build/bin/paper-rules-prototype");
 let prototypeDigestCache: string | null = null;
 function prototypeDigest(): string {
   if (prototypeDigestCache === null) {
@@ -38,11 +56,12 @@ function prototypeDigest(): string {
   }
   return prototypeDigestCache;
 }
-const paperInterfaceCacheDir = join(homedir(), ".cache", "tscert", "paper-interfaces");
-const paperVerdictCacheDir = join(homedir(), ".cache", "tscert", "paper-verdicts");
+const cacheBase = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
+const paperInterfaceCacheDir = join(cacheBase, "tscert", "paper-interfaces");
+const paperVerdictCacheDir = join(cacheBase, "tscert", "paper-verdicts");
 
 function cacheDisabled(): boolean {
-  return process.env.TSCERT_NO_CACHE === "1";
+  return process.env.TSCERT_NO_CACHE === "1" || process.env.TSCERT_STAGE_STORE === "off";
 }
 
 function writeAtomic(targetPath: string, content: string): void {
@@ -61,9 +80,9 @@ function isVerdict(v: unknown): v is Verdict {
   return typeof v === "object" && v !== null && "unit" in v && typeof v.unit === "string";
 }
 
-/** A file's verdicts: the ordinary check's status, and each unit's verdict
-under the prototype, `accepted` or `refused`, with its text. */
-interface Run { ordinary: string; units: Map<string, { kind: "accepted" | "refused"; text: string }> }
+/** A file's verdicts: the ordinary check's status, any pre-pass error, and each
+unit's verdict under the prototype, `accepted` or `refused`, with its text. */
+interface Run { ordinary: string; error?: string; units: Map<string, { kind: "accepted" | "refused"; text: string }> }
 
 function isCanonical(v: unknown): v is Canonical {
   return v === null || typeof v === "string" || typeof v === "boolean" ||
@@ -279,7 +298,7 @@ async function resolvePaperInterfaces(
     }
   }
 
-  const baseDir = project !== undefined ? resolve(project) : process.cwd();
+  const baseDir = project !== undefined ? dirname(tsconfigOf(project)) : process.cwd();
   const byModule = new Map<string, { key: string; interface: Canonical }>();
   const verifiedExports = new Map<string, Set<string>>();
   const componentProjections: (readonly Canonical[] | undefined)[] = new Array<readonly Canonical[] | undefined>(components.length).fill(undefined);
@@ -476,6 +495,12 @@ async function run(file: string, project: string | undefined, quiet: boolean = f
   result.ordinary = ordinary.status;
   if (!quiet) process.stdout.write(`ordinary: ${ordinary.status}${detail}\n`);
   const artifacts = ordinary.artifacts;
+  if (!existsSync(join(artifacts, "fragment.json"))) {
+    result.error = "detail" in ordinary && typeof ordinary.detail === "string"
+      ? ordinary.detail
+      : `ordinary check ended with ${ordinary.status}`;
+    return result;
+  }
   const side = annotations(resolve(file));
   const tAnnot = Date.now();
   // The interfaces the ordinary check read: its imports' established module
@@ -594,18 +619,22 @@ function parseRunJson(text: string): Run {
     }
     units.set(name, { kind: entry.kind, text: entry.text });
   }
-  return { ordinary: raw.ordinary, units };
+  const errorVal = "error" in raw && typeof raw.error === "string" ? raw.error : undefined;
+  return errorVal === undefined ? { ordinary: raw.ordinary, units } : { ordinary: raw.ordinary, error: errorVal, units };
 }
 
-function runWorker(filePath: string, projectDir: string): Promise<Run> {
+function runWorker(filePath: string, projectDir: string | undefined): Promise<Run> {
   return new Promise((resolvePromise, rejectPromise) => {
+    const workerArgs = [import.meta.filename, "--worker", "--json", filePath,
+      ...(projectDir === undefined ? [] : ["--project", projectDir])];
     execFile(
       process.execPath,
-      [import.meta.filename, "--json", filePath, "--project", projectDir],
+      workerArgs,
       { maxBuffer: 64 * 1024 * 1024 },
       (err, stdout, stderr) => {
         if (err !== null) {
-          rejectPromise(new Error(`worker failed for ${filePath}: ${err.message}${stderr ? `\n${stderr}` : ""}`));
+          const detail = stderr.trim();
+          rejectPromise(new Error(`worker failed for ${filePath}: ${detail.length > 0 ? detail : err.message}`));
           return;
         }
         try {
@@ -681,30 +710,219 @@ async function checkAll(path: string): Promise<void> {
   if (failures > 0) process.exitCode = 1;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  const args = process.argv.slice(2);
+function runAccepted(res: Run): boolean {
+  if (res.error !== undefined || res.units.size === 0) return false;
+  for (const v of res.units.values()) {
+    if (v.kind !== "accepted") return false;
+  }
+  return true;
+}
+
+function formatRunJson(file: string, res: Run): Record<string, unknown> {
+  const unitsObj: Record<string, { kind: "accepted" | "refused"; text: string }> = {};
+  for (const [k, v] of res.units) unitsObj[k] = v;
+  const accepted = runAccepted(res);
+  const status = res.error !== undefined ? "error" : accepted ? "accepted" : "refused";
+  return {
+    source: file,
+    status,
+    ordinary: res.ordinary,
+    assumed: "paperKeptFactsSurvive",
+    ...(res.error === undefined ? {} : { detail: res.error }),
+    units: unitsObj,
+  };
+}
+
+/** Run the paper-rules CLI (`tscert-paper` / `tscert --paper`) over `rawArgs`. */
+export async function runPaperCli(rawArgs: readonly string[]): Promise<void> {
+  const args = [...rawArgs];
+  const usage = "tscert-paper [--batch] file.ts [more-files.ts ...] [--project tsconfig-or-directory] [--json]\n" +
+    "       tscert-paper --check expected.json";
+  if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
+    process.stdout.write(
+      `Usage: ${usage}\n\n` +
+      "Runs TScert's paper-rules mode (bounded effect variables `AtMost<P>`, confined\n" +
+      "`@state` via `Effects<P, T>` / `Join<E, P>`, and `@callbackRequires`).\n\n" +
+      "Options:\n" +
+      "  --project <dir>   TypeScript project directory or tsconfig.json\n" +
+      "  --batch           Verify multiple files (prints one JSON line per file with --json)\n" +
+      "  --json            Emit structured JSON verdicts\n" +
+      "  --check <file>    Verify every file in an expectations JSON manifest\n\n" +
+      "Exit codes: 0 = all units accepted under the paper's rules, 1 = refused/error, 2 = usage.\n" +
+      "Trust boundary: paper-mode acceptance rests on the `paperKeptFactsSurvive` axiom\n" +
+      "(separate from ordinary `tscert`'s proved `mode8Accepted_sound` verdict).\n" +
+      "Add `\"@cristianoc/tscert/paper\"` to `compilerOptions.types` for paper-mode declarations.\n",
+    );
+    return;
+  }
+  const workerIdx = args.indexOf("--worker");
+  const workerMode = workerIdx >= 0;
+  if (workerMode) args.splice(workerIdx, 1);
   const jsonIdx = args.indexOf("--json");
   const jsonMode = jsonIdx >= 0;
   if (jsonMode) args.splice(jsonIdx, 1);
+  const batchIdx = args.indexOf("--batch");
+  const batchMode = batchIdx >= 0;
+  if (batchMode) args.splice(batchIdx, 1);
   const checkAt = args.indexOf("--check");
+  const expectations = checkAt < 0 ? undefined : args.splice(checkAt, 2)[1];
   const at = args.indexOf("--project");
   const project = at < 0 ? undefined : args.splice(at, 2)[1];
-  const file = args[0];
-  const expectations = checkAt < 0 ? undefined : args[checkAt + 1];
-  if (expectations !== undefined) {
-    await checkAll(expectations);
-  } else if (file === undefined) {
-    process.stderr.write("usage: node dev/paper-rules.mts file.ts [--project dir]\n");
-    process.exitCode = 2;
-  } else {
-    readFileSync(file);
-    if (jsonMode) {
+
+  try {
+    if (expectations !== undefined) {
+      await checkAll(expectations);
+      return;
+    }
+    if (args.length === 0 || (!batchMode && args.length !== 1) || (at >= 0 && project === undefined)) {
+      process.stderr.write(`Usage: ${usage}\n`);
+      process.exitCode = 2;
+      return;
+    }
+    if (workerMode) {
+      const file = args[0];
+      if (file === undefined) {
+        process.exitCode = 2;
+        return;
+      }
+      readFileSync(file);
       const res = await run(file, project, true);
       const unitsObj: Record<string, { kind: "accepted" | "refused"; text: string }> = {};
       for (const [k, v] of res.units) unitsObj[k] = v;
-      process.stdout.write(`${JSON.stringify({ ordinary: res.ordinary, units: unitsObj })}\n`);
-    } else {
-      await run(file, project);
+      process.stdout.write(`${JSON.stringify({ ordinary: res.ordinary, ...(res.error === undefined ? {} : { error: res.error }), units: unitsObj })}\n`);
+      return;
     }
+    if (batchMode) {
+      const concurrency = Math.min(jobsLimit(), Math.max(1, args.length));
+      const results: (Run | undefined)[] = new Array<Run | undefined>(args.length).fill(undefined);
+      let nextPrint = 0;
+      let finishedCount = 0;
+      let acceptedFiles = 0;
+      let totalAccepted = 0;
+      let totalRefused = 0;
+      let allOk = true;
+      const reportProgress = (f: string, res: Run): void => {
+        finishedCount++;
+        let acc = 0;
+        let ref = 0;
+        for (const v of res.units.values()) {
+          if (v.kind === "accepted") acc++;
+          else ref++;
+        }
+        const status = res.error !== undefined ? "error" : runAccepted(res) ? "accepted" : "refused";
+        process.stderr.write(`[${finishedCount}/${args.length}] ${f}: ${status} (${acc}/${acc + ref})\n`);
+      };
+      const flush = (): void => {
+        while (nextPrint < args.length) {
+          const f = args[nextPrint];
+          const res = results[nextPrint];
+          if (res === undefined) break;
+          nextPrint++;
+          if (f === undefined) continue;
+          const ok = runAccepted(res);
+          if (ok) acceptedFiles++;
+          else allOk = false;
+          for (const v of res.units.values()) {
+            if (v.kind === "accepted") totalAccepted++;
+            else totalRefused++;
+          }
+          if (jsonMode) {
+            process.stdout.write(`${JSON.stringify(formatRunJson(f, res))}\n`);
+          } else {
+            process.stdout.write(`=== ${f}\n`);
+            process.stdout.write(`ordinary: ${res.ordinary}${res.error !== undefined ? `: ${res.error.split("\n")[0]?.slice(0, 160) ?? ""}` : ""}\n`);
+            for (const [name, v] of res.units) {
+              process.stdout.write(`prototype: ${name}: ${v.text}\n`);
+            }
+          }
+        }
+      };
+      if (concurrency <= 1 || args.length === 1) {
+        for (let i = 0; i < args.length; i++) {
+          const f = args[i];
+          if (f === undefined) continue;
+          let res: Run;
+          try {
+            readFileSync(f);
+            res = await run(f, project, true);
+          } catch (err) {
+            res = { ordinary: "error", error: err instanceof Error ? err.message : String(err), units: new Map() };
+          }
+          results[i] = res;
+          reportProgress(f, res);
+          flush();
+        }
+      } else {
+        let nextIdx = 0;
+        const worker = async (): Promise<void> => {
+          while (true) {
+            const idx = nextIdx++;
+            if (idx >= args.length) return;
+            const f = args[idx];
+            if (f === undefined) return;
+            let res: Run;
+            try {
+              readFileSync(f);
+              res = await runWorker(f, project);
+            } catch (err) {
+              res = { ordinary: "error", error: err instanceof Error ? err.message : String(err), units: new Map() };
+            }
+            results[idx] = res;
+            reportProgress(f, res);
+            flush();
+          }
+        };
+        const workers: Promise<void>[] = [];
+        for (let w = 0; w < concurrency; w++) workers.push(worker());
+        await Promise.all(workers);
+      }
+      flush();
+      if (!jsonMode) {
+        process.stdout.write(
+          `paper-rules: ${acceptedFiles}/${args.length} files accepted (${totalAccepted}/${totalAccepted + totalRefused} units${totalRefused > 0 ? `, ${totalRefused} refused` : ""})\n`,
+        );
+      }
+      if (!allOk) process.exitCode = 1;
+      return;
+    }
+    const file = args[0];
+    if (file === undefined) {
+      process.stderr.write(`Usage: ${usage}\n`);
+      process.exitCode = 2;
+      return;
+    }
+    try {
+      readFileSync(file);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      if (jsonMode) {
+        process.stdout.write(`${JSON.stringify({ source: file, status: "error", ordinary: "error", assumed: "paperKeptFactsSurvive", detail, units: {} }, null, 2)}\n`);
+      } else {
+        process.stderr.write(`${detail}\n`);
+      }
+      process.exitCode = 1;
+      return;
+    }
+    const res = await run(file, project, jsonMode);
+    if (jsonMode) {
+      process.stdout.write(`${JSON.stringify(formatRunJson(file, res), null, 2)}\n`);
+    } else if (res.error !== undefined) {
+      process.stderr.write(`${res.error}\n`);
+    }
+    if (!runAccepted(res)) process.exitCode = 1;
+  } finally {
+    closeParser();
   }
+}
+
+const isEntryPoint = (): boolean => {
+  try {
+    return process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(import.meta.filename);
+  } catch {
+    return false;
+  }
+};
+
+if (isEntryPoint()) {
+  await runPaperCli(process.argv.slice(2));
 }

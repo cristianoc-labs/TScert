@@ -632,6 +632,7 @@ export function getPreparationLanguage(profile: EngineProfile): string | null {
   if (measureState !== null && measureState.segments > MAX_CACHED_SEGMENTS) clearMeasurementCaches()
   let language = localeLanguage ?? null
   if (localeLanguage === undefined && typeof document !== 'undefined') {
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- documentElement can be null in non-HTML / partial documents (modeled as Element | null in TScert)
     const lang = document.documentElement?.lang
     if (typeof lang === 'string') language = lang
   }
@@ -1123,12 +1124,14 @@ function readEmojiWidth(font: string): Effects<{ fields: "any"; "@state": "any" 
   const span = document.createElement('span')
   const style = span.style
   // boundary check (host): validates DOM HTMLSpanElement.style is present on created span
+  // oxlint-disable-next-line typescript/no-unnecessary-condition -- non-HTML documents create elements without inline style (modeled as InlineStyle | undefined in TScert)
   if (style === undefined) failRange('missing inline style')
   style.cssText = 'all:initial!important;-webkit-locale:inherit!important;display:inline-block!important;visibility:hidden!important;position:absolute!important'
   style.setProperty('font', font, 'important')
   span.textContent = '\u{1F600}'
   let width = body === null ? NaN : readWidthIn(body, span)
   const root = document.documentElement
+  // oxlint-disable-next-line typescript/no-unnecessary-condition -- documentElement can be null in non-HTML / partial documents (modeled as Element | null in TScert)
   if (Number.isNaN(width) && root !== null) width = readWidthIn(root, span)
   return width
 }
@@ -1259,7 +1262,7 @@ export function getSegmentFit(
     ) return cached
   }
   const profile = getEngineProfile()
-  const ends = graphemeEnds !== null ? graphemeEnds : new Int32Array(seg.length)
+  const ends = graphemeEnds ?? new Int32Array(seg.length)
   const count = graphemeEnds !== null ? graphemeCount : findGraphemeEnds(profile.graphemeTable, seg, 0, seg.length, ends)
   if (count <= 1) return metrics.fit = { mode, advances: null, lineStartExtras: null }
   let advances: Dense<number[]>

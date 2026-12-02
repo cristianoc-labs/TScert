@@ -375,8 +375,6 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
   const paragraph: ParagraphItems = { items, starts, atomic, ownSegmentBreaks: !profile.transformsSegmentBreaksAcrossItems, sourceOffsets: null }
   const analysis = analyzeParagraph(source, profile, whiteSpace, wordBreak, language, paragraph)
   const offsets = analysis.sourceOffsets
-  const segSourceStarts = analysis.segmentSourceStarts
-  const segSourceEnds = analysis.segmentSourceEnds
   const count: SafeInt = analysis.flags.length
 
   // The paragraph's lists, which each item's measurement adds its segments to (measureAnalysis).
@@ -450,7 +448,10 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
    *  @invariant forall i in breakableFitAdvances: breakableFitAdvances[i] === null || 1 <= breakableFitAdvances[i].length */
   for (let from: SafeInt = 0; from < count;) {
     // The item this segment starts in, and the segments that start in it.
-    const offset = segSourceStarts[from]!
+    const segmentStart = analysis.starts[from]!
+    // invariant check (analysis-ensures): TextAnalysis does not carry forall k in starts: starts[k] < sourceOffsets.length
+    if (!(Number.isSafeInteger(segmentStart) && 0 <= segmentStart && segmentStart < offsets.length)) failRange('segment start outside the paragraph text')
+    const offset = offsets[segmentStart]!
     const index = findItemIndex(starts, itemSegments.length === 0 ? 0 : itemSegments.length - 1, offset, starts.length)
     const item = items[index]!
     padItemSegments(itemSegments, index, widths.length, null)
@@ -651,10 +652,12 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
       }
       const normalizedStart = analysis.starts[i]!
       const normalizedEnd = i + 1 < count ? analysis.starts[i + 1]! : analysis.normalized.length
-      const sourceEnd = segSourceEnds[i]!
+      // invariant check (analysis-ensures): TextAnalysis does not carry strict monotonicity of starts into sourceOffsets
+      if (!(Number.isSafeInteger(normalizedStart) && Number.isSafeInteger(normalizedEnd) && 0 <= normalizedStart && normalizedStart < normalizedEnd && normalizedEnd <= offsets.length)) failRange('segment outside the paragraph text')
+      const sourceEnd = offsets[normalizedEnd - 1]! + 1
       // Where the segment's text ends in the normalized text.
       let textEnd = normalizedEnd
-      const srcStart = segSourceStarts[i]! - starts[index]!
+      const srcStart = offsets[normalizedStart]! - starts[index]!
       sourceStarts.push(srcStart)
       if (sourceEnd > itemEnd) {
         // The Gecko analysis keeps the soft hyphens and bidi controls Firefox's text run drops with
@@ -833,12 +836,12 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
   const preparedSegments = norm.segments
   const clampedItemSegments = norm.itemSegments
 
+  const sourceUnits = hasSourceUnits ? materializeIndexedMap(sourceUnitsMap, flags.length) : null
+  const breakableLineStartExtras = hasBreakableLineStartExtras ? checkBreakableLineStartExtras(breakableFitAdvances, breakableLineStartExtrasMap, segmentCount) : null
   const segmentHyphenWidths = readsItemFonts && fontsDiffer ? buildSegmentNumbers(hyphenWidths, itemSegments, segmentItems) : null
   const segmentTabStopAdvances = readsItemFonts && fontsDiffer ? buildSegmentNumbers(tabStopAdvances, itemSegments, segmentItems) : null
   const segmentMinimumTabAdvances = readsItemFonts && fontsDiffer ? buildSegmentNumbers(minimumTabAdvances, itemSegments, segmentItems) : null
   const hyphenRooms = readsItemFonts && discretionaryHyphenContexts !== null && profile.unfitHyphenRetreat === 'reduced-width' ? getHyphenRooms(hyphenWidths, itemSegments, segmentItems) : null
-  const sourceUnits = hasSourceUnits ? materializeIndexedMap(sourceUnitsMap, flags.length) : null
-  const breakableLineStartExtras = hasBreakableLineStartExtras ? checkBreakableLineStartExtras(breakableFitAdvances, breakableLineStartExtrasMap, segmentCount) : null
   const paragraphLetterSpacing = spacingsDiffer || sharedSpacing === null ? 0 : sharedSpacing
   let emptyObjectSpaces: Dense<number[]> | null = null
   let emptyObjectReturns: Uint8Array | null = null
@@ -1136,41 +1139,7 @@ type AtomicMeasure = {
   textEnd: number
 }
 
-// REFACTOR (map-materialization): materialize and validate breakableLineStartExtrasMap after the main loop
-/** @requires safeInteger(segmentCount) && 0 <= segmentCount && breakableFitAdvances.length === segmentCount
- *  @ensures result.length === segmentCount
- *  @ensures forall k in breakableFitAdvances: breakableFitAdvances[k] === null || result[k] === null || breakableFitAdvances[k].length <= result[k].length */
-function checkBreakableLineStartExtras(
-  breakableFitAdvances: Dense<(number[] | null)[]>,
-  extras: Map<number, number[]>,
-  segmentCount: number,
-): Effects<{}, Dense<(number[] | null)[]>> {
-  const res: Dense<(number[] | null)[]> = new Array<number[] | null>(segmentCount).fill(null)
-  /** @invariant safeInteger(i) && safeInteger(segmentCount) && 0 <= i && i <= segmentCount && breakableFitAdvances.length === segmentCount && res.length === segmentCount && res !== breakableFitAdvances
-   *  @invariant forall k in breakableFitAdvances: breakableFitAdvances[k] === null || res[k] === null || breakableFitAdvances[k].length <= res[k].length */
-  for (let i = 0; i < segmentCount; i++) {
-    const fit = breakableFitAdvances[i] ?? null
-    const ext = extras.get(i) ?? null
-    if (fit !== null && ext !== null) {
-      // invariant check (map-value-invariant): Map<number, number[]> does not carry per-entry length invariant against breakableFitAdvances
-      if (fit.length > ext.length) failRange('breakable line-start extras shorter than fit advances')
-      res[i] = ext
-    } else {
-      res[i] = null
-    }
-  }
-  return res
-}
 
-// REFACTOR (map-materialization): materialize sourceUnitsMap after the main loop
-/** @requires safeInteger(count) && 0 <= count
- *  @ensures result.length === count */
-function materializeIndexedMap(map: Map<number, Dense<number[]>>, count: number): Effects<{}, Dense<(Dense<number[]> | null)[]>> {
-  const out: Dense<(Dense<number[]> | null)[]> = []
-  /** @invariant safeInteger(i) && safeInteger(count) && 0 <= i && i <= count && out.length === i */
-  for (let i = 0; i < count; i++) out.push(map.get(i) ?? null)
-  return out
-}
 
 /** @requires safeInteger(count) && count === analysis.flags.length && count <= analysis.starts.length && count === analysis.texts.length
  *  @ensures result.widths.length === count && result.segments.length === count
@@ -1282,6 +1251,7 @@ function measureAtomicItem(item: RichInlineItem, profile: EngineProfile, wordBre
   return { width, text, textStart, textEnd }
 }
 
+
 // REFACTOR (cfg-scaling): nested loops extracted from prepareRichInline to keep CFG verification under 60s
 /** @requires safeInteger(index) && safeInteger(limit) && 0 <= index && index < limit && limit <= starts.length
  *  @ensures safeInteger(result) && index <= result && result < limit */
@@ -1290,6 +1260,67 @@ function findItemIndex(starts: Dense<number[]>, index: number, offset: number, l
   /** @invariant safeInteger(i) && safeInteger(index) && safeInteger(limit) && 0 <= index && index <= i && i < limit && limit <= starts.length */
   while (i < limit - 1 && starts[i + 1]! <= offset) i++
   return i
+}
+
+/** @requires safeInteger(from) && safeInteger(count) && 0 <= from && from < count && count <= analysis.starts.length
+ *  @ensures safeInteger(result) && from < result && result <= count */
+function findItemEnd(analysis: TextAnalysis, offsets: Int32Array, from: number, count: number, itemEnd: number): Effects<{}, number> {
+  let to = from + 1
+  /** @invariant safeInteger(from) && safeInteger(to) && safeInteger(count) && 0 <= from && from < to && to <= count && count <= analysis.starts.length */
+  while (to < count) {
+    const start = analysis.starts[to]!
+    if (!(Number.isSafeInteger(start) && 0 <= start && start < offsets.length) || offsets[start]! >= itemEnd) break
+    to++
+  }
+  return to
+}
+
+// REFACTOR (map-materialization): materialize and validate breakableLineStartExtrasMap after the main loop
+/** @requires safeInteger(segmentCount) && 0 <= segmentCount && breakableFitAdvances.length === segmentCount
+ *  @ensures result.length === segmentCount
+ *  @ensures forall k in breakableFitAdvances: breakableFitAdvances[k] === null || result[k] === null || breakableFitAdvances[k].length <= result[k].length */
+function checkBreakableLineStartExtras(
+  breakableFitAdvances: Dense<(number[] | null)[]>,
+  extras: Map<number, number[]>,
+  segmentCount: number,
+): Effects<{}, Dense<(number[] | null)[]>> {
+  const res: Dense<(number[] | null)[]> = new Array<number[] | null>(segmentCount).fill(null)
+  /** @invariant safeInteger(i) && safeInteger(segmentCount) && 0 <= i && i <= segmentCount && breakableFitAdvances.length === segmentCount && res.length === segmentCount && res !== breakableFitAdvances
+   *  @invariant forall k in breakableFitAdvances: breakableFitAdvances[k] === null || res[k] === null || breakableFitAdvances[k].length <= res[k].length */
+  for (let i = 0; i < segmentCount; i++) {
+    const fit = breakableFitAdvances[i] ?? null
+    const ext = extras.get(i) ?? null
+    if (fit !== null && ext !== null) {
+      // invariant check (map-value-invariant): Map<number, number[]> does not carry per-entry length invariant against breakableFitAdvances
+      if (fit.length > ext.length) failRange('breakable line-start extras shorter than fit advances')
+      res[i] = ext
+    } else {
+      res[i] = null
+    }
+  }
+  return res
+}
+
+// REFACTOR (map-materialization): materialize sourceUnitsMap after the main loop
+/** @requires safeInteger(count) && 0 <= count
+ *  @ensures result.length === count */
+function materializeIndexedMap(map: Map<number, Dense<number[]>>, count: number): Effects<{}, Dense<(Dense<number[]> | null)[]>> {
+  const out: Dense<(Dense<number[]> | null)[]> = []
+  /** @invariant safeInteger(i) && safeInteger(count) && 0 <= i && i <= count && out.length === i */
+  for (let i = 0; i < count; i++) out.push(map.get(i) ?? null)
+  return out
+}
+
+/** @requires 1 <= advances.length
+ *  @ensures 1 <= result.length && result.length === advances.length */
+function adjustRichAdvances(advances: number[], spaced: boolean, holdsExtra: boolean, letterSpacing: number, extraWidth: number): Effects<{}, Dense<number[]>> {
+  const copy: Dense<number[]> = advances.slice()
+  if (spaced) {
+    /** @invariant safeInteger(g) && 0 <= g && copy.length === advances.length */
+    for (let g = 0; g < copy.length; g++) copy[g] = copy[g]! + letterSpacing
+  }
+  if (holdsExtra) copy[0] = copy[0]! + extraWidth
+  return copy
 }
 
 /** @invariant forall k in this.itemSegments: safeInteger(this.itemSegments[k]) && 0 <= this.itemSegments[k] && this.itemSegments[k] <= this.segments.length */
@@ -1324,18 +1355,6 @@ function padItemSegments(itemSegments: Dense<number[]>, index: number, value: nu
   return { itemSegments: out, segments: preparedSegments }
 }
 
-/** @requires safeInteger(from) && safeInteger(count) && 0 <= from && from < count && count <= analysis.starts.length
- *  @ensures safeInteger(result) && from < result && result <= count */
-function findItemEnd(analysis: TextAnalysis, offsets: Int32Array, from: number, count: number, itemEnd: number): Effects<{}, number> {
-  let to = from + 1
-  /** @invariant safeInteger(from) && safeInteger(to) && safeInteger(count) && 0 <= from && from < to && to <= count && count <= analysis.starts.length */
-  while (to < count) {
-    const start = analysis.starts[to]!
-    if (!(Number.isSafeInteger(start) && 0 <= start && start < offsets.length) || offsets[start]! >= itemEnd) break
-    to++
-  }
-  return to
-}
 
 /** @requires safeInteger(from) && safeInteger(to) && 0 <= from && from <= to && to <= flags.length
  *  @ensures safeInteger(result) && from <= result && result <= to */
@@ -1356,19 +1375,6 @@ function equalAdvances(width: number, spaces: number): Effects<{}, number[]> {
   return advances
 }
 
-/** @requires 1 <= advances.length
- *  @ensures 1 <= result.length && result.length === advances.length */
-function adjustRichAdvances(advances: number[], spaced: boolean, holdsExtra: boolean, letterSpacing: number, extraWidth: number): Effects<{}, Dense<number[]>> {
-  const len = advances.length
-  const copy: Dense<number[]> = []
-  let g = 0
-  /** @invariant safeInteger(g) && safeInteger(len) && 0 <= g && g <= len && len === advances.length && copy.length === g */
-  for (; g < len; g++) {
-    const v = advances[g]!
-    copy.push(v + (spaced ? letterSpacing : 0) + (holdsExtra && g === 0 ? extraWidth : 0))
-  }
-  return copy
-}
 
 function trimTextEnd(offsets: Int32Array, textEnd: number, itemEnd: number): Effects<{}, number> {
   let end = textEnd

@@ -146,22 +146,41 @@ top-level functions in `tools/` shallow-verify (census of `ae20a6c6`,
 
 ## Install the CLI
 
-Preview builds are published per pull request via `pkg.pr.new` (Linux x64 with
-Bubblewrap / unprivileged user namespaces, or Apple Silicon macOS) and as
-GitHub Actions tarballs (`tscert-linux-x64`, `tscert-darwin-arm64`). With the
-Node version pinned in [`.nvmrc`](.nvmrc):
+`@cristianoc/tscert` ships native binaries for Linux x64 (with Bubblewrap /
+unprivileged user namespaces) and Apple Silicon macOS (with the Node version
+pinned in [`.nvmrc`](.nvmrc)):
 
 ```sh
-npm install --save-dev 'https://pkg.pr.new/cristianoc/TScert/@cristianoc/tscert@COMMIT'
+npm install --save-dev @cristianoc/tscert
 npx tscert src/example.ts --project . --contracts
 npx tscert --batch src/first.ts src/second.ts --project .
 ```
 
-The CLI outputs JSON verdicts (one JSON line per file in `--batch` mode) and
-exits 0 only when all inputs verify. Projects writing TScert effect annotations
-add `"@cristianoc/tscert/effects"` to `compilerOptions.types`. Full CLI and
-`--contracts` / `--contracts=ts` output documentation lives in
-[REQUEST-PROTOCOL.md](docs/REQUEST-PROTOCOL.md) and
+Commit-pinned previews are also published per pull request via `pkg.pr.new` and
+as GitHub Actions tarballs (`tscert-linux-x64`, `tscert-darwin-arm64`).
+
+The ordinary CLI outputs JSON verdicts (one JSON line per file in `--batch`
+mode) and exits 0 only when all inputs verify. Projects writing ordinary effect
+annotations (`Modifies`, `Fresh`, `SafeInt`, `Dense`) add
+`"@cristianoc/tscert/effects"` to `compilerOptions.types`.
+
+### Paper-rules mode (bounded effect variables and Pretext)
+
+For codebases using bounded effect variables (`AtMost<P>`), confined module
+state (`Effects<P, T>`, `Join<E, P>`, `"@state"`), and `@callbackRequires`
+(including Pretext's line walkers across all 12 source modules), `@cristianoc/tscert`
+includes the paper-rules CLI (`tscert --paper` / `tscert-paper`) and type
+declarations (`"@cristianoc/tscert/paper"`):
+
+```sh
+npx tscert --paper src/file.ts --project .
+npx tscert-paper --batch src/a.ts src/b.ts --project . --json
+```
+
+Paper-mode verdicts stay separate from ordinary `tscert`'s proved
+`mode8Accepted_sound` verdict and name the prototype's `paperKeptFactsSurvive`
+axiom. Full CLI and `--contracts` / `--contracts=ts` output documentation lives
+in [REQUEST-PROTOCOL.md](docs/REQUEST-PROTOCOL.md) and
 [AGENT-GUIDE.md](docs/AGENT-GUIDE.md).
 
 ## Build and test from source

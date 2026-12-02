@@ -56,7 +56,9 @@ export function buildRangeText(
   const { segmentFlags } = prepared
   // A range kept from a longer text, such as one prepared again since, can end
   // past this one, up to segment Infinity: its text stops at this text's end.
-  const segmentCount = prepared.segments.length < segmentFlags.length ? prepared.segments.length : segmentFlags.length
+  // Use `widths.length` rather than `segmentFlags.length` so JSON-copied handles
+  // (where Uint8Array becomes a plain index object without `.length`) work identically.
+  const segmentCount = prepared.segments.length < prepared.widths.length ? prepared.segments.length : prepared.widths.length
   let text = ''
   if (Number.isSafeInteger(startSegmentIndex) && 0 <= startSegmentIndex) {
     /** @invariant safeInteger(i) && safeInteger(segmentCount) && 0 <= i && segmentCount <= prepared.segments.length && segmentCount <= segmentFlags.length */

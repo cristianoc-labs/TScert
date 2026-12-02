@@ -1,0 +1,170 @@
+# Build, verify, and publish versioned `@cristianoc/tscert` releases to npm
+# (Linux x64 + macOS arm64 native platform packages plus the CLI wrapper,
+# including both ordinary `tscert` and paper-rules `tscert --paper` / `tscert-paper`).
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Semver version to build/publish (e.g. 1.0.0)
+        required: true
+        type: string
+      dry_run:
+        description: Stage and smoke-test packages without publishing to npm or GitHub Releases
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      dry_run: ${{ steps.version.outputs.dry_run }}
+    steps:
+      - name: Resolve release version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            ver="${INPUT_VERSION#v}"
+            dry="${INPUT_DRY_RUN:-true}"
+          else
+            ver="${REF_NAME#v}"
+            dry="false"
+          fi
+          if ! printf '%s\n' "$ver" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "Invalid release version: $ver" >&2
+            exit 1
+          fi
+          printf 'version=%s\n' "$ver" >> "$GITHUB_OUTPUT"
+          printf 'dry_run=%s\n' "$dry" >> "$GITHUB_OUTPUT"
+
+  package-linux:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - uses: ./.github/actions/build-lean
+        with:
+          save-cache: "true"
+
+      - uses: ./.github/actions/package-cli
+        with:
+          platform: linux-x64
+          version: ${{ needs.resolve.outputs.version }}
+
+  package-macos:
+    needs: resolve
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - uses: ./.github/actions/build-lean
+        with:
+          save-cache: "true"
+
+      - uses: ./.github/actions/package-cli
+        with:
+          platform: darwin-arm64
+          version: ${{ needs.resolve.outputs.version }}
+
+  publish:
+    needs: [resolve, package-linux, package-macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          registry-url: "https://registry.npmjs.org"
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: tscert-*
+          path: _build/release-artifacts
+
+      - name: Stage CLI and platform packages
+        run: |
+          node dev/stage-preview-packages.mts \
+            _build/release-artifacts/tscert-linux-x64/*.tgz \
+            _build/release-artifacts/tscert-darwin-arm64/*.tgz \
+            _build/release-packages
+
+      - name: Smoke-test split platform install
+        run: |
+          mkdir -p _build/split-tarballs _build/split-consumer
+          (cd _build/release-packages/tscert-linux-x64 && npm pack --pack-destination "$PWD/../../split-tarballs" --loglevel=error)
+          (cd _build/release-packages/tscert && npm pack --pack-destination "$PWD/../../split-tarballs" --loglevel=error)
+          cd _build/split-consumer
+          printf '{"private":true}\n' > package.json
+          npm install --no-audit --no-fund --ignore-scripts \
+            ../split-tarballs/cristianoc-tscert-linux-x64-*.tgz \
+            ../split-tarballs/cristianoc-tscert-[0-9]*.tgz
+          ./node_modules/.bin/tscert --help
+          ./node_modules/.bin/tscert-paper --help
+          ./node_modules/.bin/tscert --paper --help
+
+      - name: Publish packages to npm
+        if: needs.resolve.outputs.dry_run != 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          for pkg in tscert-linux-x64 tscert-darwin-arm64 tscert; do
+            (cd "_build/release-packages/$pkg" && npm publish --access public --provenance)
+          done
+
+      - name: Create GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.resolve.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          gh release create "v$VERSION" \
+            _build/release-artifacts/tscert-linux-x64/*.tgz \
+            _build/release-artifacts/tscert-darwin-arm64/*.tgz \
+            --title "TScert v$VERSION" \
+            --generate-notes

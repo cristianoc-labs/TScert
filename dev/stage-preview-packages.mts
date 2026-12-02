@@ -51,16 +51,20 @@ try {
     const platformName = `${name}-${suffix}`;
     const target = join(output, `tscert-${suffix}`);
     mkdirSync(target);
-    for (const file of ["verifier", "stage-runner"]) {
+    const nativeFiles = ["verifier", "paper-rules-prototype", "stage-runner"];
+    for (const file of nativeFiles) {
       // Copy across filesystems and retain the executable mode from npm pack.
       const from = join(source, "native", file);
       const to = join(target, file);
       copyFileSync(from, to);
     }
     copyFileSync(join(source, "LICENSE"), join(target, "LICENSE"));
+    const description = version.includes("preview")
+      ? `TScert research preview binaries for ${suffix}`
+      : `TScert native binaries for ${suffix}`;
     writeFileSync(join(target, "package.json"), JSON.stringify({
-      name: platformName, version, description: `TScert research preview binaries for ${suffix}`,
-      license, os: [os], cpu: [cpu], files: ["verifier", "stage-runner"],
+      name: platformName, version, description,
+      license, os: [os], cpu: [cpu], files: nativeFiles,
     }, null, 2) + "\n");
     optionalDependencies[platformName] = version;
   }

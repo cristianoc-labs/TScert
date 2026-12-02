@@ -1,5 +1,5 @@
 name = "verification"
-defaultTargets = ["verifier", "Verification"]
+defaultTargets = ["verifier", "paper-rules-prototype", "Verification"]
 
 [[lean_lib]]
 name = "Verification"
