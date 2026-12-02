@@ -278,7 +278,31 @@ jobs:
 
       # A runner has 4 CPUs: a stage's limit three times the 60 s a
       # 12-core machine's stages are calibrated to, as the pipeline cases'.
-      - name: Pretext tier
+      - name: Pretext tier (ordinary verifier, 100% required)
         env:
           TSCERT_STEP_LIMIT: "180"
         run: make test-pretext PRETEXT=pretext
+
+      - name: Build paper-rules prototype
+        run: (cd lean && lake build paper-rules-prototype)
+
+      - name: Pretext paper-rules suite (100% required)
+        env:
+          TSCERT_STEP_LIMIT: "180"
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const exp = JSON.parse(fs.readFileSync("dev/paper-rules/pretext/expected.json", "utf8"));
+            const bad = [];
+            for (const [file, entry] of Object.entries(exp)) {
+              for (const [unit, verdict] of Object.entries(entry.units ?? {})) {
+                if (verdict !== "accepted") bad.push(`${file}#${unit}: ${verdict}`);
+              }
+            }
+            if (bad.length > 0) {
+              console.error("dev/paper-rules/pretext/expected.json is below 100% accepted:\n" + bad.join("\n"));
+              process.exit(1);
+            }
+          '
+          node dev/paper-rules.mts --check dev/paper-rules/pretext/expected.json
+          node dev/paper-rules.mts --check dev/paper-rules/expected.json
