@@ -553,13 +553,12 @@ equation store with unnecessary singleton rows. -/
 /-- Whether `A` expands to a single record or dictionary clause matching an
 ordinary object allocation with keys `ns` (`HasTyUsing.alloc` / `allocDict`). -/
 def allocShapeOk (G : PositiveGraphs.NormalGraph Tree) (ns : List PropKey) (A : Ty Tree) : Bool :=
-  if !decide ns.Nodup then false else
+  if !decide ns.Nodup || ns.contains CallArguments.arraySpineField || ns.contains hostKey then false else
   match PositiveRules.expand G A with
   | [.refs B [] V [] [] ks st] =>
     B.length + V.length == ns.length &&
     ks.all (fun K => ns.all fun n => K.admits n) &&
     V.all (fun v => st.contains v.1) && st.all (fun k => V.any (·.1 == k)) &&
-    (st.isEmpty || !ns.contains CallArguments.arraySpineField) &&
     ns.all fun name => ((Stored.views B ++ V).lookup name).isSome
   | [.dict B [] [] ix os [] [] cs] =>
     B.length == ns.length && !ns.contains SourceTypes.protoField &&
@@ -568,7 +567,8 @@ def allocShapeOk (G : PositiveGraphs.NormalGraph Tree) (ns : List PropKey) (A : 
     (ns.filterMap fun name => (Stored.views B).lookup name |>.map (name, StorageRole.field, ·)).all
       (fun f => (ix ++ PositiveNormalization.cellViews cs).all fun y => !y.1.may f.1 || f.2.2 == y.2) &&
     os.all fun o => !ns.contains o.key && cs.all fun y => !y.1.may o.key ||
-      o.type == y.2.2 || (G.plainTy y.2.2 && (PositiveRules.expand G y.2.2).isEmpty)
+      ((o.readonly || o.role == .field) &&
+        (o.type == y.2.2 || (G.plainTy y.2.2 && (PositiveRules.expand G y.2.2).isEmpty)))
   | _ => false
 
 /-- Direct proof plan for an ordinary object allocation `.makeAt .absent ns ps`
