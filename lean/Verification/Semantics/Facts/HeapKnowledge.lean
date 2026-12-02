@@ -3663,9 +3663,9 @@ theorem GuardLinearCache.build_valid {lt : Term → Term} {lg : Nat → List Str
 `lt` and `lg`: a linear fact as `linearEntailed` reads one; a guarded fact
 where unconditional atoms state guards of the same tag at paths restated alike,
 and the body follows from the atoms together with all those atoms' bodies; or
-where its guard's path, restated toward its end by `ld`, reads a slot alone,
-and its body follows; or where `tags` states the guard's path, or its
-restatement, reads the tag's value. -/
+where its guard's path is defined (restated by `ld` to a slot alone, or known
+to hold the complementary tag by `tags`), and its body follows; or where `tags`
+states the guard's path, or its restatement, reads the tag's value. -/
 def guardEntailsIn (lt : Term → Term) (lg ld : Nat → List String → Nat × List String)
     (tags : Nat → List String → GuardTag → Bool) (base : List IndexAtom → IndexFact → Bool)
     (K : Option GuardLinearCache) :
@@ -3686,23 +3686,24 @@ def guardEntailsIn (lt : Term → Term) (lg ld : Nat → List String → Nat × 
             Linear.entailsWith (bridgeFacts lt (linearRaw as)) (bridgeFacts lt (rangesRaw as)) F'
         | none => false
   | as, .guarded s p t B =>
+    let defGuard := (ld s p).2.isEmpty || tags s p t.complement || tags (ld s p).1 (ld s p).2 t.complement
     tags s p t || tags (ld s p).1 (ld s p).2 t ||
-    ((ld s p).2.isEmpty && match K.bind (·.uncondSet) with
+    (defGuard && match K.bind (·.uncondSet) with
       | some us => us.contains B
       | none => as.any (fun a => a.cond.isNone && a.fact == B)) ||
     match K.bind (·.sameMap) with
     | some sm =>
       match sm[(lg s p, t)]? with
-      | none => (ld s p).2.isEmpty && guardEntailsIn lt lg ld tags base K as B
+      | none => defGuard && guardEntailsIn lt lg ld tags base K as B
       | some entry =>
-        if entry.bodies.isEmpty then (ld s p).2.isEmpty && guardEntailsIn lt lg ld tags base K as B
+        if entry.bodies.isEmpty then defGuard && guardEntailsIn lt lg ld tags base K as B
         else
           entry.bodySet.contains B ||
           guardEntailsIn lt lg ld tags base (some { known := entry.known, defSet := entry.defSet }) (as ++ entry.bodies) B
     | none =>
       let same := sameGuardBodies lg as s p t
       match same with
-      | [] => (ld s p).2.isEmpty && guardEntailsIn lt lg ld tags base K as B
+      | [] => defGuard && guardEntailsIn lt lg ld tags base K as B
       | _ :: _ =>
         same.any (fun a => a.fact == B) ||
         let K' := K.map fun cache =>
@@ -3792,25 +3793,37 @@ theorem guardEntailsIn_sound {lt : Term → Term} {lg ld : Nat → List String �
         · cases hf
   | guarded s p t B ih =>
     intro K as hK hf ha
-    simp only [guardEntailsIn, Bool.or_eq_true, Bool.and_eq_true, List.isEmpty_iff] at hf
-    rcases hf with ((ht | htl) | ⟨hp, hmem⟩) | hrel
-    · obtain ⟨v, hv, htv⟩ := htags s p t ht
-      exact ⟨v, hv, .inl htv⟩
-    · obtain ⟨v, hv, htv⟩ := htags _ _ t htl
-      exact ⟨v, by rw [← hld s p]; exact hv, .inl htv⟩
-    · split at hmem
-      · rename_i us hus
-        cases hKe : K with
-        | none => rw [hKe] at hus; cases hus
-        | some cache =>
-          rw [hKe] at hus
-          have hB := (hK cache hKe).2.2.1 us hus B hmem
-          exact ⟨ρ (ld s p).1, by rw [← hld s p, hp]; rfl, .inr hB⟩
-      · obtain ⟨a, haa, hm⟩ := List.any_eq_true.mp hmem
-        simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, beq_iff_eq] at hm
-        have hat := ha a haa fun b hb => by rw [hm.1] at hb; cases hb
-        rw [hm.2] at hat
-        exact ⟨ρ (ld s p).1, by rw [← hld s p, hp]; rfl, .inr hat⟩
+    have hdef : ((ld s p).2.isEmpty || tags s p t.complement || tags (ld s p).1 (ld s p).2 t.complement) = true →
+        ∃ v, readGuard h (ρ s) p = some v := by
+      intro hd
+      simp only [Bool.or_eq_true, List.isEmpty_iff] at hd
+      rcases hd with (hp | hc) | hcl
+      · exact ⟨ρ (ld s p).1, by rw [← hld s p, hp]; rfl⟩
+      · obtain ⟨v, hv, _⟩ := htags s p t.complement hc; exact ⟨v, hv⟩
+      · obtain ⟨v, hv, _⟩ := htags _ _ t.complement hcl; exact ⟨v, by rw [← hld s p]; exact hv⟩
+    simp only [guardEntailsIn] at hf
+    rcases Bool.or_eq_true_iff.mp hf with hf | hrel
+    · rcases Bool.or_eq_true_iff.mp hf with ht | hmem
+      · rcases Bool.or_eq_true_iff.mp ht with ht | htl
+        · obtain ⟨v, hv, htv⟩ := htags s p t ht
+          exact ⟨v, hv, .inl htv⟩
+        · obtain ⟨v, hv, htv⟩ := htags _ _ t htl
+          exact ⟨v, by rw [← hld s p]; exact hv, .inl htv⟩
+      · rcases Bool.and_eq_true_iff.mp hmem with ⟨hp, hmem⟩
+        obtain ⟨v, hv⟩ := hdef hp
+        split at hmem
+        · rename_i us hus
+          cases hKe : K with
+          | none => rw [hKe] at hus; cases hus
+          | some cache =>
+            rw [hKe] at hus
+            have hB := (hK cache hKe).2.2.1 us hus B hmem
+            exact ⟨v, hv, .inr hB⟩
+        · obtain ⟨a, haa, hm⟩ := List.any_eq_true.mp hmem
+          simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, beq_iff_eq] at hm
+          have hat := ha a haa fun b hb => by rw [hm.1] at hb; cases hb
+          rw [hm.2] at hat
+          exact ⟨v, hv, .inr hat⟩
     · split at hrel
       · rename_i sm hsm
         cases hKe : K with
@@ -3819,13 +3832,15 @@ theorem guardEntailsIn_sound {lt : Term → Term} {lg ld : Nat → List String �
           rw [hKe] at hsm
           have hV := hK cache hKe
           split at hrel
-          · simp only [Bool.and_eq_true, List.isEmpty_iff] at hrel
-            exact ⟨ρ (ld s p).1, by rw [← hld s p, hrel.1]; rfl, .inr (ih K as hK hrel.2 ha)⟩
+          · rcases Bool.and_eq_true_iff.mp hrel with ⟨hd, hB⟩
+            obtain ⟨v, hv⟩ := hdef hd
+            exact ⟨v, hv, .inr (ih K as hK hB ha)⟩
           · rename_i entry hent
             have ⟨hmemAll, hentValid⟩ := hV.2.2.2 sm hsm (lg s p, t) entry hent
             split at hrel
-            · simp only [Bool.and_eq_true, List.isEmpty_iff] at hrel
-              exact ⟨ρ (ld s p).1, by rw [← hld s p, hrel.1]; rfl, .inr (ih K as hK hrel.2 ha)⟩
+            · rcases Bool.and_eq_true_iff.mp hrel with ⟨hd, hB⟩
+              obtain ⟨v, hv⟩ := hdef hd
+              exact ⟨v, hv, .inr (ih K as hK hB ha)⟩
             · rename_i hne
               cases hbd : entry.bodies with
               | nil => simp [hbd] at hne
@@ -3851,8 +3866,9 @@ theorem guardEntailsIn_sound {lt : Term → Term} {lg ld : Nat → List String �
       · generalize hsm : sameGuardBodies lg as s p t = same at hrel
         cases same with
         | nil =>
-          simp only [Bool.and_eq_true, List.isEmpty_iff] at hrel
-          exact ⟨ρ (ld s p).1, by rw [← hld s p, hrel.1]; rfl, .inr (ih K as hK hrel.2 ha)⟩
+          rcases Bool.and_eq_true_iff.mp hrel with ⟨hd, hB⟩
+          obtain ⟨v, hv⟩ := hdef hd
+          exact ⟨v, hv, .inr (ih K as hK hB ha)⟩
         | cons a0 as0 =>
           have hmem0 : a0 ∈ sameGuardBodies lg as s p t := by rw [hsm]; exact List.mem_cons_self
           obtain ⟨v, hv, _⟩ := sameGuardBodies_mem hlg ha hmem0

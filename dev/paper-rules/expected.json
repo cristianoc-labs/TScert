@@ -115,7 +115,7 @@
   "review-importer.ts": {
     "ordinary": "verified",
     "units": {
-      "init": "accepted"
+      "replaceAll": "accepted"
     }
   },
   "review2.ts": {
