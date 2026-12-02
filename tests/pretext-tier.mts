@@ -9,8 +9,9 @@
 //    capability extends;
 // 3. pretext's functions, each file of the checkout's `src/` checked unit
 //    by unit, against `pretext-tier-expected.json`'s record for the
-//    checkout's commit: a function verified there and not here fails the
-//    tier, one verified here and not there is reported as gained.
+//    checkout's commit: any unverified function or initialization, or any
+//    function recorded as verified there and not here, fails the tier; one
+//    verified here and not there is reported as gained.
 // `--update` records the selected files' functions for the checkout's commit.
 // Stages replay from the stage store; the summary counts the stage
 // invocations each part executed and replayed.
@@ -317,11 +318,16 @@ for (const [i, f] of selectedFiles.entries()) {
     }
     for (const [name, line] of Object.entries(r)) if (!(name in was)) (line === verifiedMark ? gained : changed).push(name);
   }
-  if (lost.length) failed = true;
+  const unverified: string[] = [];
+  for (const [name, line] of Object.entries(r)) {
+    if (line !== verifiedMark && !lost.includes(name)) unverified.push(name);
+  }
+  if (lost.length || (!update && unverified.length)) failed = true;
   const wasCount = was === undefined ? "" : ` (recorded ${verifiedIn(was).length} of ${functionsIn(was).length})`;
   const init = r[initOmission] === undefined ? "" : r[initOmission] === verifiedMark ? ", initialization verified" : ", initialization refused";
   out.push(`  ${f}: ${verifiedIn(r).length} of ${n} functions verified${wasCount}${init}`);
   for (const name of lost) out.push(`    LOST ${name}: ${r[name] ?? "no unit with this function"}`);
+  for (const name of unverified) out.push(`    UNVERIFIED ${name}: ${r[name]}`);
   for (const name of gained) out.push(`    gained ${name}`);
   for (const name of changed) out.push(`    refused ${was !== undefined && name in was ? "differently" : "(new)"} ${name}: ${r[name]}`);
 }

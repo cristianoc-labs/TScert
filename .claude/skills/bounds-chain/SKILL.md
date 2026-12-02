@@ -29,7 +29,7 @@ refusal.
 One branch on each side, kept in sync; GitHub holds the whole state, and a
 local checkout or worktree is only a copy of it.
 
-- **TScert**, `cristianoc/TScert`: the line `single-pass`. Work lands on it
+- **TScert**, `cristianoc/TScert`: `main`. Work lands on it
   through short-lived pull requests, each branch deleted when it merges.
   A chain's state, its sites left and their blockers, is its row of the
   [status table](../../../WORK.md#status).
@@ -82,7 +82,7 @@ git clone https://github.com/cristianoc/TScert.git ~/GitHub/TScert
 git clone https://github.com/chenglou/pretext.git ~/GitHub/pretext
 git -C ~/GitHub/pretext remote add fork https://github.com/cristianoc/pretext.git
 git -C ~/GitHub/pretext fetch fork
-git -C ~/GitHub/TScert worktree add -b <step> <dir>/tscert origin/single-pass
+git -C ~/GitHub/TScert worktree add -b <step> <dir>/tscert origin/main
 git -C ~/GitHub/pretext worktree add --detach <dir>/pretext fork/tscert-bounds
 ```
 
@@ -176,7 +176,7 @@ touches, the Lean module changed, `dev/check-functions.mts` for the pretext
 functions touched and their callers. All of pretext, every file with `*`,
 before a step's commit when its TScert rule could reach other files. At
 most 3 checks at once. No census, no `make test` or full `run-cases.mts`:
-CI's `test` job runs `make test` on the PR and again on `single-pass`. It gates no
+CI's `test` job runs `make test` on the PR and again on `main`. It gates no
 merge ([how a pull request lands](../../../CLAUDE.md#how-a-pull-request-lands)),
 so a step is reported as tested only with the `test` run it names.
 
@@ -195,21 +195,21 @@ branch stays linear on top of its parent.
   but not each other (two children of one branch) are separate pull
   requests on that parent, never one stack.
 - Before every push, check each pair:
-  `git merge-base --is-ancestor <parent> <child>`, from `origin/single-pass`
+  `git merge-base --is-ancestor <parent> <child>`, from `origin/main`
   upward. A pair that fails shows the parent's commits in the child's pull
   request.
 - When a parent moves, rebase each child onto it, from the bottom up:
   `git rebase --onto <parent> <parent's old head> <child>`, then push with
-  `--force-with-lease`. When the parent lands on `single-pass`, rebase the
-  child onto `origin/single-pass` the same way and
-  `gh pr edit <child PR> --base single-pass`.
+  `--force-with-lease`. When the parent lands on `main`, rebase the
+  child onto `origin/main` the same way and
+  `gh pr edit <child PR> --base main`.
 - A branch that already contains merge commits is replayed onto its base
   (`git rebase -X theirs <base>`), then one commit restores the tested
   tree (`git checkout <tested head> -- .`, removing files that tree lacks),
   so the landed tree is byte-identical to the one CI tested.
 - GitHub refuses to rebase-merge a pull request of more than about 100
   commits ("This branch can't be rebased"). Such a branch, already linear
-  on `single-pass`, lands by fast-forwarding `single-pass` once its checks
+  on `main`, lands by fast-forwarding `main` once its checks
   pass, as [the parity skill](../parity/SKILL.md) states.
 
 ## Merging

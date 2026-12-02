@@ -64,15 +64,15 @@ describes an item's design and evidence, not its progress.
 
 | Item | State | Closed when |
 | --- | --- | --- |
-| [Coverage of the front end](#the-front-ends-own-functions) | Census of main `ae20a6c6` (2026-11-04): 643/686 functions shallow, 10097/17790 statements. Next: rank the refusals of the `single-pass` census and work them in gap rounds. | Every function of `tools/`, `dev/`, `tests/` and `pipeline/` verifies or is refused by a stated restriction. |
-| Priority-deck refresh | The deck describes census `9bf8c463` (2026-11-02). Next: rebuild it from the `single-pass` census. | The deck reflects the measured census and passes source review. |
+| [Coverage of the front end](#the-front-ends-own-functions) | Census of main `ae20a6c6` (2026-11-04): 643/686 functions shallow, 10097/17790 statements. Next: rank the refusals of the `main` census and work them in gap rounds. | Every function of `tools/`, `dev/`, `tests/` and `pipeline/` verifies or is refused by a stated restriction. |
+| Priority-deck refresh | The deck describes census `9bf8c463` (2026-11-02). Next: rebuild it from the `main` census. | The deck reflects the measured census and passes source review. |
 | Deferred gap candidates | Six candidates of the 13-case round wait, their validation deferred by the owner: compiler-enum provenance, error-message narrowing, compiler ancestor cells, AST JSON key bounds, table-classifier preservation, shadow-map provenance. | The selected candidates pass their measurements, suites and review. |
 | Compiler client contracts (census batch `8f4c28523e7f`) | The batch's cases verify or are negative cases. Open: the private layout and Node process contracts of the [compiler client](docs/SOURCE-REWRITES.md#the-compiler-client-and-its-child-process) await the owner's review. | The owner has reviewed them. |
 | syntax.mts support (namespace imports in an initialization) | `compiler-api.mts` reads its namespace import as a value (`new Map(Object.entries(ts))`), which refuses every unit of the file. Next: give a namespace object read as a value its contract. | The file's other units are checked. |
 | [Module constants at an entry](docs/drafts/module-constant-entries.md) | An imported guard is read at its entry. Open: `type-guard-value-import` (its library's plans refused), and a constant holding an arrow function has no entry. Next: lay the arrow out as a module function. | `blocker-compiler-api-token-subtype` verifies. |
 | [Declaration collection phases](docs/drafts/collect-declarations-phases.md) | Steps 1–6 are done. Next: steps 7–8 of the draft. | The phases have explicit inputs and owned state, with unchanged declaration documents and case outcomes. |
-| Declaration-graph resolution helpers | 17 of the cluster's 26 functions verified on the claims route (2026-11-03). Next: read the others (`compatibilityReviewed`, `collect`, `collectFrom`, `elaborateDeclaration`, `closeDeclarations`, `collectInstances`, `selectGlobal`, `collectDeclarations`) in the `single-pass` census. | Each verifies or its blocker has its own row. |
-| [Decoders' dictionary reads](#decoders-dictionary-reads) | 12 of `calculus.mts`'s 15 functions verified on the claims route (2026-10-19). Next: measure the decoders in the `single-pass` census. | The decoders of `calculus.mts` and `control-flow.mts` verify within the limit. |
+| Declaration-graph resolution helpers | 17 of the cluster's 26 functions verified on the claims route (2026-11-03). Next: read the others (`compatibilityReviewed`, `collect`, `collectFrom`, `elaborateDeclaration`, `closeDeclarations`, `collectInstances`, `selectGlobal`, `collectDeclarations`) in the `main` census. | Each verifies or its blocker has its own row. |
+| [Decoders' dictionary reads](#decoders-dictionary-reads) | 12 of `calculus.mts`'s 15 functions verified on the claims route (2026-10-19). Next: measure the decoders in the `main` census. | The decoders of `calculus.mts` and `control-flow.mts` verify within the limit. |
 | Computed alias passed as a function | `computed-types.mts`'s `unionMembers` and `distributed` pass `context.alias`, a method with a receiver, as a function value. Next: derive it, or rewrite to an equivalent. | The method passed to `computedAlias` has a checked derivation or a documented rewrite. |
 | Family activation: record at an index signature | `family-activation.mts`'s `checkedGuards` and `activeGuards` are refused at a record meeting an index signature. | The record establishes its index-signature contract. |
 | Regression coverage for refusal-index rows | 42 rows of [the refusal index](docs/SOURCE-FRAGMENT.md#fragment-boundary) name no case (2026-11-05). Next: add or name a case for each. | Each enforced boundary of the index has a case reaching its refusal. |
@@ -84,10 +84,10 @@ describes an item's design and evidence, not its progress.
 
 Each is a refusal or a failure whose cause is not established. Those of a
 function of `tools/` were measured on the claims route; a targeted census
-of `single-pass` at a 60 s limit (2026-11-21) refuses those it reached
+at a 60 s limit (2026-11-21) refuses those it reached
 (`checkedGuards`, `activeGuards`,
 `decodeFlowDocument`, `moduleEntries`, `moduleObjectDefault`). Their next
-action is the same: read the function's refusal in the `single-pass` census
+action is the same: read the function's refusal in the `main` census
 and name the failing rule.
 
 | Item | State | Closed when |
@@ -181,7 +181,7 @@ refused by design). Verification states safety, each function's annotated
 contract at every call, not that the parser reads TypeScript correctly. The
 census checks each module unit by unit over one front per file and records
 each unit's own refusal
-([measuring coverage](AGENTS.md#measuring-coverage-on-main-and-single-pass),
+([measuring coverage](AGENTS.md#measuring-coverage-on-main),
 [function coverage](docs/CENSUS.md#function-coverage-and-release-thresholds),
 [statement coverage](docs/CENSUS.md#statement-coverage)); its record groups
 the refused units by the blocker each names

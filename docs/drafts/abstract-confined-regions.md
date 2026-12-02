@@ -5,7 +5,7 @@ such as `FastMap<K, V>`, `LruCache<K, V>`, `Arena<T>`, and module-private
 caches) and built-in collections (`Map`, `Set`, `WeakMap`) through one
 mechanism, with zero collection-specific effect rules.
 
-Base: TScert `single-pass` at `9440e5f13`; the Pretext copy lives in
+Base: TScert at `9440e5f13`; the Pretext copy lives in
 `dev/paper-rules/pretext/src/`. Claims are labelled **proved** (with the Lean
 name), **cited** (with the source document or file, exact scope, and whether
 the source result transfers), **measured** (counted in this checkout at
