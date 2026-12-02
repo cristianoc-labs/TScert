@@ -118,9 +118,9 @@ pass over the scope. -/
 
 /-- The one place a source name becomes a slot, so no site can decide for
 itself whether a name denotes a value or a location: the first slot named
-`name`, with its storage. -/
+`name`, with its storage. Unnamed temporary slots (`""`) never match. -/
 @[nospecialize] def resolve (scope : List (ScopeBinding ι)) (name : String) : Option (Nat × (Storage ι)) :=
-  resolveFrom name scope 0
+  if name.isEmpty then none else resolveFrom name scope 0
 
 /-- Only slots holding the value itself may be substituted by a guard's saved
 value: an immutable one, or a mutable one no write has rebound since the

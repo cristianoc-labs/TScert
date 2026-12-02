@@ -745,6 +745,25 @@ private def originEntry (name : String) (newer : List String := []) :
   | (n, origin) :: older =>
     if n == name then some (origin, older, n :: newer) else originEntry name (n :: newer) older
 
+/-- Whether `e` is a binding alias, member path, or predicate form that
+`executionPredicate` and `executionOrigins` consumers inspect. Compound
+non-predicate expressions (calls, allocations, array literals, writes,
+literals, …) are never expanded through `executionOrigins`, so retaining them
+only pins their evaluated operand temporaries in scope. -/
+private def retainedOrigin : Fragment.Expr → Bool
+  | .var _ name => !name.isEmpty
+  | .read .. | .not .. | .shapeTest .. | .tagMember ..
+  | .singletonTest .. | .arith .. | .inKeys .. => true
+  | _ => false
+
+/-- Update `origins` with `binding`'s origin: prepend a retained origin, or
+remove any shadowed older entry for `binding` when `origin` is not retained. -/
+private def recordOrigin (binding : String) (origin : Fragment.Expr)
+    (origins : List (String × Fragment.Expr)) : List (String × Fragment.Expr) :=
+  if retainedOrigin origin then (binding, origin) :: origins
+  else if origins.any (·.1 == binding) then origins.filter (·.1 != binding)
+  else origins
+
 /-- Predicate metadata recovers immutable aliases and reads whose cells have
 not been invalidated by an intervening effect. A binding's origin names the
 bindings older than it, so it is expanded in those alone, a shorter list at
@@ -1047,7 +1066,9 @@ the one the graph checker computes for the dispatch. -/
       let A ← executionPlanType fc scope Γ evaluate
       let previous ← executionBindings
       let bound : ScopeBinding Tree := { source := ⟨binding.name,some binding.source⟩, fixed := some A }
-      let after ← withExecutionBindings { types := (binding.name,A)::previous.types, origins := previous.origins }
+      let after ← withExecutionBindings
+        { types := (binding.name,A)::previous.types,
+          origins := recordOrigin binding.name (Fragment.Expr.var binding.source "") previous.origins }
         (executePlanTail recursive fc (bound::scope) (A::Γ) next k exit)
       return ← executePlanTail recursive fc scope Γ evaluate fun _ Δ _ => do
         let offset := Δ.length - Γ.length
@@ -1057,10 +1078,12 @@ the one the graph checker computes for the dispatch. -/
       let some A := Δ.head? | throw "internal execution plan: no sequence result"
       let previous ← executionBindings
       let G := SourceTypes.graph (← table)
-      let origin := match rawOrigin with
-        | .read .. => if (pathWitness scope' rawOrigin).isSome then rawOrigin
-            else executionPredicate G Δ scope' previous.origins rawOrigin
-        | _ => executionPredicate G Δ scope' previous.origins rawOrigin
+      let origin :=
+        if !retainedOrigin rawOrigin then Fragment.Expr.var binding.source ""
+        else match rawOrigin with
+          | .read .. => if (pathWitness scope' rawOrigin).isSome then rawOrigin
+              else executionPredicate G Δ scope' previous.origins rawOrigin
+          | _ => executionPredicate G Δ scope' previous.origins rawOrigin
       let offset := Δ.length - Γ.length
       if offset > 1 && Δ.length == scope'.length then
         -- Internal temporaries allocated while evaluating `evaluate` are out
@@ -1068,10 +1091,17 @@ the one the graph checker computes for the dispatch. -/
         -- every subsequent sibling expression, unless a live guard/predicate
         -- origin, field-read chain, or path witness still references one of them.
         let droppedSet : Std.HashSet String :=
-          (scope'.tail.take (offset - 1)).foldl (fun m b => m.insert b.source.name) {}
+          (scope'.tail.take (offset - 1)).foldl
+            (fun m b => if b.source.name.isEmpty then m else m.insert b.source.name) {}
+        -- A bare reference to an internal temporary that `executionPredicate`
+        -- could not expand to an outer binding or predicate carries no alias
+        -- information for `next`, since `binding.name` already holds its value.
+        let origin := match origin with
+          | .var p name => if droppedSet.contains name then Fragment.Expr.var p "" else origin
+          | _ => origin
         let witnesses ← executionWitnesses
         let usedByOrigins := planEndsInRead evaluate ||
-          origin.freeNames.any droppedSet.contains ||
+          (retainedOrigin origin && origin.freeNames.any droppedSet.contains) ||
           previous.origins.any (fun (n, o) => !droppedSet.contains n && o.freeNames.any droppedSet.contains) ||
           witnesses.any (fun (n, w) => droppedSet.contains n || droppedSet.contains w)
         if !usedByOrigins then
@@ -1084,9 +1114,8 @@ the one the graph checker computes for the dispatch. -/
             | _ => none
           let keptTypes := previous.types.filter fun (n, _) => !droppedSet.contains n
           let keptBindingOrigins := previous.origins.filter fun (n, _) => !droppedSet.contains n
-          let keptExecOrigins := (← executionOrigins).filter fun (n, _) => !droppedSet.contains n
-          let rest := withExecutionOrigins keptExecOrigins <|
-            withExecutionBindings ⟨(binding.name,A)::keptTypes,(binding.name,origin)::keptBindingOrigins⟩
+          let rest := withExecutionBindings
+              ⟨(binding.name,A)::keptTypes, recordOrigin binding.name origin keptBindingOrigins⟩
               (executePlanTail recursive fc (bound :: outerScope) (A :: outerΔ) next k exit)
           let target ← match witness with
             | some w => withExecutionWitness binding.name w rest
@@ -1099,8 +1128,9 @@ the one the graph checker computes for the dispatch. -/
         | .read .. => (pathWitness scope' origin).bind fun i =>
             (scope'[i]?).map fun (b : ScopeBinding Tree) => b.source.name
         | _ => none
-      let rest := withExecutionBindings ⟨(binding.name,A)::previous.types,(binding.name,origin)::previous.origins⟩
-        (executePlanTail recursive fc (bound :: scope'.tail) Δ next k exit)
+      let rest := withExecutionBindings
+          ⟨(binding.name,A)::previous.types, recordOrigin binding.name origin previous.origins⟩
+          (executePlanTail recursive fc (bound :: scope'.tail) Δ next k exit)
       match witness with
       | some w => withExecutionWitness binding.name w rest
       | none => rest
@@ -1171,9 +1201,9 @@ the one the graph checker computes for the dispatch. -/
         let savedTypes := previous.types.map fun (name,B) =>
           (name, ((firstSlot[name]?).bind fun i => slotTypes[i]?).getD B)
         -- A rebound truthiness is that Boolean, no longer the tested value.
-        let bindingOrigin := if correlated && truthOnly then Fragment.Expr.lit binding.source (.vbool truth)
+        let bindingOrigin := if correlated && truthOnly then Fragment.Expr.var binding.source ""
           else origin
-        withExecutionBindings ⟨(binding.name,T)::savedTypes,(binding.name,bindingOrigin)::previous.origins⟩ do
+        withExecutionBindings ⟨(binding.name,T)::savedTypes, recordOrigin binding.name bindingOrigin previous.origins⟩ do
           let target ← executePlanTail recursive fc sc types body k exit
           if correlated then
             let mapping := (target.mapping.getD (List.range types.length)).map
