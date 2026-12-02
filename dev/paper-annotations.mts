@@ -628,6 +628,11 @@ function resolve_(expr: ts.Expression, closure: ts.Node | null, depth: number = 
     if (emptyFresh(e.whenFalse)) return resolve_(e.whenTrue, closure, depth + 1, paramRoots, freshLocals);
     return null;
   }
+  if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
+    if (emptyFresh(e.left)) return resolve_(e.right, closure, depth + 1, paramRoots, freshLocals);
+    if (emptyFresh(e.right)) return resolve_(e.left, closure, depth + 1, paramRoots, freshLocals);
+    return null;
+  }
   if (ts.isCallExpression(e)) {
     const cal = unwrapExpr(e.expression);
     if (ts.isIdentifier(cal)) {
@@ -704,8 +709,13 @@ function resolve_(expr: ts.Expression, closure: ts.Node | null, depth: number = 
     if (base === null || base.fresh) return null;
     return { fresh: false, root: base.root, path: [...base.path, d.field] };
   }
-  if (d.kind === "const" && (isPathExpr(d.init) || (d.init !== undefined && (ts.isConditionalExpression(unwrapExpr(d.init)) || ts.isCallExpression(unwrapExpr(d.init))))))
-    return resolve_(d.init, closure, depth + 1, paramRoots, freshLocals);
+  if (d.kind === "const" && d.init !== undefined) {
+    const u = unwrapExpr(d.init);
+    if (isPathExpr(d.init) || ts.isConditionalExpression(u) ||
+        (ts.isBinaryExpression(u) && u.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) ||
+        ts.isCallExpression(u))
+      return resolve_(d.init, closure, depth + 1, paramRoots, freshLocals);
+  }
   if (local) return d.kind === "const" && isFreshContainerAlloc(d.init) ? { fresh: true } : null;
   return { fresh: false, root: e.text, path: [] };
 }

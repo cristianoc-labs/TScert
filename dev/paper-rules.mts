@@ -418,22 +418,18 @@ async function resolvePaperInterfaces(
   }
 
   // Bounded DAG scheduler: launch every component whose dependencies are done.
+  // If one component fails, skip its dependents but finish unaffected components
+  // so their established interfaces are retained instead of falling back to `{}`.
   const ready: number[] = [];
   for (let i = 0; i < remainingDeps.length; i++) {
     if (remainingDeps[i] === 0) ready.push(i);
   }
   const concurrency = Math.min(jobsLimit(), Math.max(1, components.length));
   let active = 0;
-  let completed = 0;
-  let failed = false;
 
   await new Promise<void>((resolveAll) => {
     const pump = (): void => {
-      if (failed || completed === components.length) {
-        if (active === 0) resolveAll();
-        return;
-      }
-      while (!failed && active < concurrency && ready.length > 0) {
+      while (active < concurrency && ready.length > 0) {
         const idx = ready.shift();
         if (idx === undefined) break;
         const comp = components[idx];
@@ -441,10 +437,7 @@ async function resolvePaperInterfaces(
         active++;
         void processComponent(comp).then((ok) => {
           active--;
-          if (!ok) {
-            failed = true;
-          } else {
-            completed++;
+          if (ok) {
             for (const depIdx of dependents[idx] ?? []) {
               const rem = (remainingDeps[depIdx] ?? 1) - 1;
               remainingDeps[depIdx] = rem;
@@ -454,20 +447,18 @@ async function resolvePaperInterfaces(
           pump();
         });
       }
-      if (active === 0 && (failed || completed === components.length || ready.length === 0)) {
-        if (completed < components.length) failed = true;
+      if (active === 0 && ready.length === 0) {
         resolveAll();
       }
     };
     pump();
   });
 
-  if (failed || completed !== components.length) return null;
   const projections: Canonical[] = [];
   for (const mods of componentProjections) {
-    if (mods === undefined) return null;
-    projections.push(...mods);
+    if (mods !== undefined) projections.push(...mods);
   }
+  if (projections.length === 0) return null;
   const outPath = join(work, "interfaces.json");
   writeFileSync(outPath, canonical({ modules: projections }));
   return { interfaces: join("paper-interfaces", "interfaces.json"), verifiedExports };
