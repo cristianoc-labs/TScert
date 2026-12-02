@@ -813,12 +813,11 @@ it recorded for an inner chain does not denote an outer chain's binding. -/
         match witness read with
         | some i => some (.var p ((scope[i]?).map (fun (b : ScopeBinding Tree) => b.source.name) |>.getD ""), newer)
         | none => some (executionPredicate G Γ scope older read, newer)
-      | some (predicate@(.not ..), older, newer) | some (predicate@(.shapeTest ..), older, newer)
-        | some (predicate@(.tagMember ..), older, newer)
-        | some (predicate@(.singletonTest ..), older, newer) | some (predicate@(.arith ..), older, newer)
-        | some (predicate@(.inKeys ..), older, newer) =>
+      | some (predicate, older, newer) =>
+        if retainedOrigin predicate then
           some (executionPredicate G Γ scope older predicate, newer)
-      | _ => none
+        else none
+      | none => none
     match expanded with
     | some (x, newer) =>
       if x.freeNames.all fun n => !newer.contains n && scope.countP (·.source.name == n) ≤ 1 then x else e
@@ -1116,10 +1115,8 @@ fields directly into a single `emitPlanned` `.makeAt` `DirectProof.Plan`. -/
       let curBindings ← executionBindings
       let keptTypes := curBindings.types.filter fun (n, _) => !droppedSet.contains n
       let keptBindingOrigins := curBindings.origins.filter fun (n, _) => !droppedSet.contains n
-      let keptExecOrigins := (← executionOrigins).filter fun (n, _) => !droppedSet.contains n
       let keptWitnesses := (← executionWitnesses).filter fun (n, w) => !droppedSet.contains n && !droppedSet.contains w
       let after ← withExecutionWitnesses keptWitnesses <|
-        withExecutionOrigins keptExecOrigins <|
         withExecutionBindings ⟨keptTypes, keptBindingOrigins⟩ <|
           k (held ⟨"", some source⟩ :: outerScope) (A :: outerΓ) (Fragment.Expr.var source "")
       if A == finalB then
@@ -1166,9 +1163,7 @@ fields directly into a single `emitPlanned` `.makeAt` `DirectProof.Plan`. -/
               let stepBound : ScopeBinding Tree := held ⟨"", some step.binding.source⟩
               let keptTypes := curBindings.types.filter fun (n, _) => !droppedSet.contains n
               let keptBindingOrigins := curBindings.origins.filter fun (n, _) => !droppedSet.contains n
-              let keptExecOrigins := (← executionOrigins).filter fun (n, _) => !droppedSet.contains n
-              let target ← withExecutionOrigins keptExecOrigins <|
-                withExecutionBindings ⟨keptTypes, keptBindingOrigins⟩ <|
+              let target ← withExecutionBindings ⟨keptTypes, keptBindingOrigins⟩ <|
                   evalFields more (stepBound :: outerScope) (stepA :: outerΔ)
                     (.slot outerΔ.length false step.binding.source :: parts)
               return ⟨target.label, some ((target.mapping.getD (List.range (outerΔ.length + 1))).map
@@ -1237,11 +1232,9 @@ bounded to `O(B log_B K)`. -/
           let curBindings ← executionBindings
           let keptTypes := curBindings.types.filter fun (n, _) => !droppedSet.contains n
           let keptBindingOrigins := curBindings.origins.filter fun (n, _) => !droppedSet.contains n
-          let keptExecOrigins := (← executionOrigins).filter fun (n, _) => !droppedSet.contains n
           let keptWitnesses := (← executionWitnesses).filter fun (n, w) => !droppedSet.contains n && !droppedSet.contains w
           let segBinding : ScopeBinding Tree := held ⟨"", some source⟩
           let after ← withExecutionWitnesses keptWitnesses <|
-            withExecutionOrigins keptExecOrigins <|
             withExecutionBindings ⟨keptTypes, keptBindingOrigins⟩ <|
               cont (segBinding :: outerScope) (segS :: outerΓ)
           let drop : Target := ⟨after.label, some ((after.mapping.getD (List.range (outerΓ.length + 1))).map
@@ -1283,9 +1276,7 @@ bounded to `O(B log_B K)`. -/
                   let stepBound : ScopeBinding Tree := held ⟨"", some step.binding.source⟩
                   let keptTypes := curBindings.types.filter fun (n, _) => !droppedSet.contains n
                   let keptBindingOrigins := curBindings.origins.filter fun (n, _) => !droppedSet.contains n
-                  let keptExecOrigins := (← executionOrigins).filter fun (n, _) => !droppedSet.contains n
-                  let target ← withExecutionOrigins keptExecOrigins <|
-                    withExecutionBindings ⟨keptTypes, keptBindingOrigins⟩ <|
+                  let target ← withExecutionBindings ⟨keptTypes, keptBindingOrigins⟩ <|
                       evalLeaf more (stepBound :: outerScope) (stepA :: outerΔ)
                         (.slot outerΔ.length step.isSpread step.binding.source :: accParts)
                   return ⟨target.label, some ((target.mapping.getD (List.range (outerΔ.length + 1))).map
