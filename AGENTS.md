@@ -85,18 +85,18 @@ The table is the principle's instance:
 | Cases, examples | `run-cases.mts <pattern>` for the cases touched | — |
 | Bounds capability for pretext | `make test-pretext PRETEXT=<checkout> FILES=<touched>` | `make test-pretext PRETEXT=<checkout>`; CI's `pretext` job runs it at its pinned pretext commit |
 
-### Measuring coverage on main and single-pass
+### Measuring coverage on main
 
-Work lands on the line `single-pass`
+Work lands on `main`
 ([where things are](.claude/skills/parity/SKILL.md#where-things-are)). The
-census of `tools/` runs on each push to `main` or `single-pass`, by the
+census of `tools/` runs on each push to `main`, by the
 [Census workflow](.github/workflows/census.yml), compared with the last
-successful census pushed to the same branch and kept as the run's artifact.
+successful census pushed to `main` and kept as the run's artifact.
 Where coverage moved or the executed CPU, at the previous census's machine
 speed, changed by more than a quarter rising or a fifth falling, it comments
 on the pushed commit's pull request, or on the commit where no pull request
-holds it, mentioning the owner when coverage is lost or that CPU rises; on
-`main` it also publishes its page. Its commands are
+holds it, mentioning the owner when coverage is lost or that CPU rises, and
+publishes its page. Its commands are
 [`dev/census.mts`'s](dev/census.mts). A branch runs no census, over
 `tools/` or over a file: it shows a change does what it is for by the function it targets and one depending on it, before
 and after (`make census FILES=f.mts FUNCTIONS=fn,other SHALLOW=1`). A
@@ -132,8 +132,8 @@ included, and asks for a review only when it is not.
 
 <!-- OWNER: which checks gate a merge on GitHub: `render` alone, or `render` and `test`? -->
 
-`single-pass` and `main` keep linear history: a pull request lands by
-rebase and merge, or by a fast-forward of the line to its tip
+`main` keeps linear history: a pull request lands by
+rebase and merge, or by a fast-forward of `main` to its tip
 ([the parity skill](.claude/skills/parity/SKILL.md#worktrees-commits-and-pull-requests)).
 Each pull request runs `render`
 ([semantic-diff.yml](.github/workflows/semantic-diff.yml)) and the `test`

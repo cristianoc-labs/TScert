@@ -1,6 +1,6 @@
 ---
 name: parity
-description: Continue the work that makes TScert's pass implement the rules of the note "Tolerant frames", on the line `single-pass` - the goal, the standing decisions, where the plan and its status live, and how the work is run with implementers and a designer. Use when the owner asks to resume or continue the parity work, the plan, or the work on the notes, from a chat with no context.
+description: Continue the work that makes TScert's pass implement the rules of the note "Tolerant frames", on `main` - the goal, the standing decisions, where the plan and its status live, and how the work is run with implementers and a designer. Use when the owner asks to resume or continue the parity work, the plan, or the work on the notes, from a chat with no context.
 ---
 
 # Making the pass implement the notes' rules
@@ -117,15 +117,14 @@ Each note changes only with the owner's approval.
 
 ## Where things are
 
-- The line is the branch `single-pass`. `main` is behind it, and `main`'s
-  CLAUDE.md is stale where it differs from this line's.
-- The owner's checkout, `~/GitHub/TScert`, stays on `single-pass`, so that
+- The line is `main`.
+- The owner's checkout, `~/GitHub/TScert`, stays on `main`, so that
   a new chat opened there reads this line's instructions. After each merge
-  into the line it is fast-forwarded
-  (`git -C ~/GitHub/TScert merge --ff-only origin/single-pass` after a
+  into `main` it is fast-forwarded
+  (`git -C ~/GitHub/TScert merge --ff-only origin/main` after a
   fetch). Nothing is built, edited or created in it.
 - The owner follows the work in WORK.md of that checkout. A report of the
-  plan's state reads WORK.md on `origin/single-pass` and names its commit;
+  plan's state reads WORK.md on `origin/main` and names its commit;
   a copy of a file handed to the owner names the commit it shows.
 - The plan and its status: the row "Pretext's walkers across their
   visitors" of [WORK.md](../../../WORK.md#status); the row "Implementation rules and paper rules" states
@@ -266,19 +265,18 @@ asks.
 
 - Nothing is created under `~/GitHub/` without the owner's instruction.
   Worktrees and scratch live in a temporary directory outside it; a new
-  worktree is made from `origin/single-pass` and its `lean/.lake` and
+  worktree is made from `origin/main` and its `lean/.lake` and
   `node_modules` are copied from a built worktree with `cp -c -R` (see
   CLAUDE.md, "Working in a separate git worktree").
 - Every commit carries a commit record ([review skill](../review/SKILL.md));
   `bin/git_hooks/commit_record.sh <message> --check` checks one.
-- Work reaches the line as pull requests against `single-pass`, stacked
+- Work reaches `main` as pull requests against `main`, stacked
   where one depends on another. A pull request is merged by fast-forward
   when its two checks, `render` and `test`, have passed:
-  `git push origin <tip>:refs/heads/single-pass` after confirming the line's
-  tip is an ancestor. A docs-only pull request rebased onto a moved line is
-  merged after its docs check passes locally. The owner has given this
-  standing instruction for the line; a push to `main` needs his word each
-  time.
+  `git push origin <tip>:refs/heads/main` after confirming `main`'s
+  tip is an ancestor. A docs-only pull request rebased onto a moved `main` is
+  merged after its docs check passes locally. A push to `main` needs the
+  owner's word each time.
 - A change to a note is pushed only after the owner approved its text.
 
 ### Talking to the owner
@@ -300,11 +298,10 @@ asks.
 
 ## Starting from nothing
 
-1. `git fetch origin`; make a worktree of `origin/single-pass` outside
+1. `git fetch origin`; make a worktree of `origin/main` outside
    `~/GitHub/`; build it (`cd lean && lake build`, `make setup`).
 2. Read this file, the plan's row in WORK.md, the design drafts it names,
-   and the open pull requests against `single-pass` (`gh pr list --base
-   single-pass`).
+   and the open pull requests against `main` (`gh pr list --base main`).
 3. Continue the first step of the plan that is not done. A step in
    progress names its branch in the row; it is on GitHub, so make the
    worktree from `origin/<branch>` and read its last commit records, which

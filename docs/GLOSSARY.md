@@ -81,7 +81,7 @@ Areas follow the pipeline's order; entries are alphabetical within each.
 - **replay**: serving a validated stage-store entry on key match instead of re-executing ([STAGE-STORE.md](STAGE-STORE.md#replay-and-trust)).
 - **retained declaration session**: a compiler instance kept open across declaration collections for a named project ([STAGE-STORE.md](STAGE-STORE.md#retained-declaration-sessions)).
 - **shallow verified** / **deep verified**: a census function whose own unit is accepted / whose unit and full dependency closure are accepted ([CENSUS.md](CENSUS.md#function-coverage-and-release-thresholds)).
-- **shard** (`SHARD=i/n`): one of $`n`$ parallel file partitions in a census run ([AGENTS.md](../AGENTS.md#measuring-coverage-on-main-and-single-pass)).
+- **shard** (`SHARD=i/n`): one of $`n`$ parallel file partitions in a census run ([AGENTS.md](../AGENTS.md#measuring-coverage-on-main)).
 - **shared work**: in-process memoization of attempts, resolutions, and queries ([STAGE-STORE.md](STAGE-STORE.md#shared-work)).
 - **snapshot**: a compiler program state held across queries until released ([STAGE-STORE.md](STAGE-STORE.md#retained-declaration-sessions)).
 - **stage**: one pipeline step (parse, module, interface plan, module interface, pass) or control operation ([the stage store](DESIGN.md#the-stage-store)).

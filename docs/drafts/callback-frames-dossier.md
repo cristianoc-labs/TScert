@@ -10,7 +10,7 @@ share its structure. It proposes no design. Each claim is labelled:
 - **conjectured**.
 
 Pretext is the fork's `tscert-bounds` branch at `6837e821`; "upstream" is
-chenglou/pretext at `0d102a5`, the fork's base; file names are under `src/`. TScert is `single-pass` at `ac7ec4f9`. The rules cited are those of
+chenglou/pretext at `0d102a5`, the fork's base; file names are under `src/`. TScert is at `ac7ec4f9`. The rules cited are those of
 [Tolerant frames](tolerant-frames-note/note.tex).
 The check command is
 `TSCERT_STEP_LIMIT=300 node dev/check-functions.mts <pretext checkout> <file> <functions>`,

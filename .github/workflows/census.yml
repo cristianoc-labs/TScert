@@ -1,6 +1,6 @@
 # The census of the pinned tools/ corpus (docs/DESIGN.md, "Function coverage and release
-# thresholds") on pushes to main and single-pass. It compares with the previous
-# successful push census on the target branch when the corpus and stage limits match.
+# thresholds") on pushes to main. It compares with the previous
+# successful push census on main when the corpus and stage limits match.
 # Main also publishes:
 # - a page per census on the gh-pages branch, census/<commit>/, holding the
 #   movement and the full report, census/ showing the latest, and
@@ -8,19 +8,20 @@
 # - the census record, the next census's baseline, and the refusals ranking
 #   (census.mts refusals), artifacts of the run.
 # Where coverage moved or the executed CPU, at the previous census's machine
-# speed, rose by more than a quarter or fell by more than a fifth, main and
-# single-pass comment on the pull request the pushed commit belongs to, or on
+# speed, rose by more than a quarter or fell by more than a fifth, main
+# comments on the pull request the pushed commit belongs to, or on
 # the commit where no pull request holds it, with the movement: the counts
 # before and after, the functions gained and lost, and that CPU, mentioning
 # the owner when coverage is lost or that CPU rises.
 # A pull request changing this workflow runs the census and writes its
-# report to the run's summary, publishing nothing.
+# report to the run's summary, publishing nothing. The report job fails unless
+# 100% of verifiable functions and statements verify.
 
 name: Census
 
 on:
   push:
-    branches: [main, single-pass]
+    branches: [main]
   pull_request:
     paths: [.github/workflows/census.yml, dev/census.mts]
   workflow_dispatch:
@@ -269,10 +270,9 @@ jobs:
           exit 1
 
       # The census's notice: on the pull request the pushed commit belongs to,
-      # or on the commit itself where no pull request holds it (a push to
-      # single-pass).
+      # or on the commit itself where no pull request holds it.
       - name: Comment on the pull request or the commit
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/single-pass')
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           # Posted as the repository's machine user where its token is set:
           # GitHub emails the owner a mention by a user, not by the workflow's
@@ -281,12 +281,7 @@ jobs:
         run: |
           owner=${GITHUB_REPOSITORY%%/*}
           repo=${GITHUB_REPOSITORY#*/}
-          run="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          if [ "$GITHUB_REF_NAME" = main ]; then
-            report="[the report](https://${owner}.github.io/${repo}/census/${GITHUB_SHA:0:9}/)"
-          else
-            report="[the run]($run)"
-          fi
+          report="[the report](https://${owner}.github.io/${repo}/census/${GITHUB_SHA:0:9}/)"
           # A census that loses a function, or whose statement coverage falls,
           # mentions the owner.
           mention=""
@@ -325,3 +320,21 @@ jobs:
           else
             gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" -F "body=@$CENSUS/comment.md" --silent
           fi
+
+      - name: Require 100% verifiable coverage
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const report = fs.readFileSync(process.argv[1], "utf8");
+            const refusals = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+            const unverifiedFn = /^functions:.*\b([0-9]+) unverified\)/m.exec(report);
+            const verifiableLine = /^  verifiable code:\s+([0-9.]+)%\s+(\d+) of (\d+) statements/m.exec(report);
+            const groups = Array.isArray(refusals.groups) ? refusals.groups.length : -1;
+            const fnCount = unverifiedFn ? Number(unverifiedFn[1]) : -1;
+            const stmtOk = verifiableLine !== null && verifiableLine[2] === verifiableLine[3];
+            if (fnCount !== 0 || !stmtOk || groups !== 0) {
+              console.error(`census is below 100%: unverified functions=${fnCount}, refusal groups=${groups}, verifiable=${verifiableLine ? verifiableLine[0].trim() : "missing"}`);
+              process.exit(1);
+            }
+            console.log(`census complete: 100% verifiable (${verifiableLine[2]} of ${verifiableLine[3]} statements, 0 unverified functions)`);
+          ' "$CENSUS/report.txt" "$CENSUS/refusals.json"

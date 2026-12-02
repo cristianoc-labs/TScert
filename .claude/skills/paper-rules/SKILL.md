@@ -38,7 +38,7 @@ walkLines<{ "lines[*]": "extend" }>(p, w => p.widths.push(0))    // refused
   [docs/drafts/paper-rules-mode.md](../../../docs/drafts/paper-rules-mode.md),
   [dev/paper-rules/README.md](../../../dev/paper-rules/README.md).
 - **The Pretext copy and its verdicts**: `dev/paper-rules/pretext/`.
-- **Branch**: work lands on `single-pass` via pull requests.
+- **Branch**: work lands on `main` via pull requests.
 - **Issues for unsafe assumes**: each `paperAssume` names its tracking issue;
   the live list of open assumes lives in the [WORK.md](../../../WORK.md#status)
   row.
@@ -111,7 +111,7 @@ into the proved `SinglePass` verifier without unnecessary reconciliation debt:
 
 ## How the work runs
 
-- Work happens on a branch off `single-pass` in an isolated worktree outside
+- Work happens on a branch off `main` in an isolated worktree outside
   `~/GitHub` (never in `~/GitHub`). Copy `lean/.lake` and the `node_modules`
   from the main checkout (AGENTS.md, "Working in a separate git worktree").
 - Each step is one agent with a narrow brief. It commits locally with

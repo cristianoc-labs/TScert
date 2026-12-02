@@ -60,7 +60,7 @@ node's state after its step). Beside it: `typeTerm` alone on the v0.94
 corpus (time and peak memory at an 8 GiB stage limit), the touched case
 patterns, and the census of the v0.94 corpus.
 
-Baseline (single-pass at `7494763`, 2026-11-24, this machine):
+Baseline (at `7494763`, 2026-11-24, this machine):
 
 | Members | Time | Peak memory | Nodes | Facts held |
 | --- | --- | --- | --- | --- |
@@ -222,7 +222,7 @@ other value under both values of the pending `t15`. At 64 members the walk
 holds 73,873 facts in 3.54 s; with the split turned off
 (`dump-nosplit.txt`: nodes 63 to 56, the evaluation, the comparison again
 and a branch on its Boolean) it holds 6,954 in 0.20 s (**cited**: the
-implementer's measurement on the enum repro, single-pass at `7494763`).
+implementer's measurement on the enum repro, at `7494763`).
 With the split off, `equality-several-singletons`, `literal-equality` and
 `module-value-equality` fail: nothing narrows.
 
@@ -664,7 +664,7 @@ the value fact it came from.
 
 ### The example as it is
 
-Node 59 of the closure's walk (`kind3`, single-pass at `da5e4522e`) is
+Node 59 of the closure's walk (`kind3`, at `da5e4522e`) is
 `t14 = (t12 === t13)`, the correlated `choose`'s evaluation of
 `a.kind === b.kind`; its entry holds the links `n1.kind ↦ n12` and
 `n2.kind ↦ n13`. Its step adds 15 facts and holds 17:

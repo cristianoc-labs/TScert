@@ -51,11 +51,15 @@ import { classify, coverageComparison, coverageReport, inventory, type Outcomes,
 const repository = resolve(import.meta.dirname, "..");
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
+/** A stage name appearing in current or historical census records. */
+type RecordedStageName = StageName | "interface-plan" | "module-interface" | "pass";
+const recordedStageNames: readonly RecordedStageName[] = [...stageNames, "interface-plan", "module-interface", "pass"];
+
 /** A stage invocation, as the census keeps it after its artifacts and the
  * store's entries are gone. */
 type InvocationReference = {
   attempt: string;
-  stage: StageName;
+  stage: RecordedStageName;
   key: string | null;
   execution: AttemptRecord["execution"];
   limitMs: number | null;
@@ -869,7 +873,7 @@ function costReport(runs: Iterable<FileRun>, top: number = 10): string {
     return true;
   };
   const byFile = files.map((f) => ({ f, invocations: f.invocations.filter(distinct) }));
-  const byStage = new Map<StageName, InvocationReference[]>();
+  const byStage = new Map<RecordedStageName, InvocationReference[]>();
   for (const { invocations } of byFile) for (const r of invocations) byStage.set(r.stage, [...(byStage.get(r.stage) ?? []), r]);
   const lines = ["stage cost (each result's producing execution, each result once; seconds, peak MB):",
     `  ${"stage".padEnd(12)} ${"ran".padStart(5)} ${"replay".padStart(6)} │ ${"CPU".padStart(10)} ${"med".padStart(6)} ` +
@@ -932,7 +936,7 @@ function readReference(value: unknown): InvocationReference {
   const { attempt, stage, key, execution, limitMs, elapsedMs, cpu, replay } = v;
   const executions: readonly AttemptRecord["execution"][] = ["executed", "replayed", "timeout-replayed", "timed-out",
     "failed", "interrupted"];
-  const foundStage = stageNames.find((s) => s === stage);
+  const foundStage = recordedStageNames.find((s) => s === stage);
   const foundExecution = executions.find((e) => e === execution);
   const c: { [key: string]: unknown } = typeof cpu === "object" && cpu !== null ? { ...cpu } : {};
   const peak = c["peakBytes"];
@@ -1211,8 +1215,8 @@ function comparison(before: Census, after: Census): string {
 /** The CPU of the stage executions a census ran, each measured once: a
  * replay carries the stored execution's CPU, which an executed invocation of
  * the same run already counts. */
-function executedCpu(c: Census): Map<string, { stage: StageName; file: string; cpuMs: number }> {
-  const out = new Map<string, { stage: StageName; file: string; cpuMs: number }>();
+function executedCpu(c: Census): Map<string, { stage: RecordedStageName; file: string; cpuMs: number }> {
+  const out = new Map<string, { stage: RecordedStageName; file: string; cpuMs: number }>();
   for (const run of c.runs.values())
     for (const r of run.invocations) {
       const cpuMs = r.execution === "executed" ? cost(r).cpuMs : null;
@@ -1236,7 +1240,7 @@ function cpuComparison(before: Census, after: Census): string {
   }
   let basis = `${shared} executions on the same input`;
   if (shared < 100) {
-    const byFile = (m: Map<string, { stage: StageName; file: string; cpuMs: number }>): Map<string, number> => {
+    const byFile = (m: Map<string, { stage: RecordedStageName; file: string; cpuMs: number }>): Map<string, number> => {
       const f = new Map<string, number>();
       for (const x of m.values()) if (x.stage === "module") f.set(x.file, (f.get(x.file) ?? 0) + x.cpuMs);
       return f;

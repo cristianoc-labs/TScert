@@ -10,7 +10,7 @@ callable code may change. It answers pattern P22 of
 (form (b) of the [dossier](callback-frames-dossier.md)) and at its cursor
 sites (form (a)), and states what it gives P15, P16, P18 and P20.
 
-Base: TScert `single-pass` at `72055046`; upstream pretext is
+Base: TScert at `72055046`; upstream pretext is
 chenglou/pretext at `0d102a5c`, its files under `src/`; the rules cited are those of
 [Tolerant frames](tolerant-frames-note/note.tex). Claims are labelled
 **proved** (with the Lean name), **cited** (a document with its scope, or a
