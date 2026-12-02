@@ -30,7 +30,7 @@ import { globalOrigins, globalsOverlay } from "../tools/library-globals.mts";
 import { moduleEntries } from "../tools/library-modules.mts";
 import { libraryRegExpNames } from "../tools/regexp.mts";
 import { currentStore, invokeInProcess, invokeProcess, Recorder, readInvocationLog, type AttemptRecord, type Execution, type ProgressEvent, type UnitVerdict } from "./stages.mts";
-import { scheduleUnits } from "./unit-scheduler.mts";
+import { isInitUnitId, scheduleUnits } from "./unit-scheduler.mts";
 import { canonical, decodeContractRead, decodeVerdictLine, isStageName, type ContractRead, type VerdictLine } from "./stage-execution.mts";
 import { refusalEnd, verifier, verifierProtocol, type ProcessCall, type Protocol } from "./stage-execution.mts";
 
@@ -103,7 +103,8 @@ export type UnitContracts = { unit: string; reads: ContractRead[] };
 export type FamilySelectionWire = Readonly<Record<string, readonly (string | number)[]>>;
 export type UnitSelection = { omitted: string[]; select: string[] | null; selection?: FamilySelectionWire };
 /** A unit member's name as a selection names it. */
-export const memberName = (member: string): string => member === "init" ? initOmission : member.replace(/@\d+$/, "");
+export { isInitUnitId };
+export const memberName = (member: string): string => isInitUnitId(member) ? initOmission : member.replace(/@\d+$/, "");
 /** A unit's own result in a check of each unit: its identity and members as
  * the verifier's front names them (`--units`), its outcome, the phase that
  * decided it, its refusal, and, accepted, its dependencies. */
@@ -452,7 +453,11 @@ function singlePass(recorder: Recorder, artifacts: string, ast: string, fileKey:
     while (at < lines.length && lines[at]?.startsWith("obligation: ")) at++;
     return [...lines.slice(0, at), `obligation: ${summary}`, ...lines.slice(at)].join("\n");
   };
-  const place = (unit: string): number => unit === "init" ? Infinity : Number(/@(\d+)$/.exec(unit)?.[1] ?? Infinity);
+  const place = (unit: string): number => {
+    if (unit === "init") return Infinity;
+    if (unit.startsWith("init:")) return 1e15 + Number(unit.slice(5));
+    return Number(/@(\d+)$/.exec(unit)?.[1] ?? Infinity);
+  };
   const results: UnitResult[] = verdicts.filter((v) => !v.unit.startsWith("module:"))
     .sort((a, b) => place(a.unit) - place(b.unit)).map((v): UnitResult => {
       if ("refusal" in v)

@@ -455,10 +455,7 @@ and a finalizer's entry on a throw's route state each cell at its
 declared type, and so does a return's route through a finalizer where
 evaluating the returned value changes a value location: a throw keeps no
 current-content fact (`ControlFlow.handlerFacts`). `--force-proposals cells` keeps the narrowing,
-the controls
-`module-cache-keeps-lengths` `count` and
-`module-cache-before-initialization` `rhs` (its initialization's `let`
-across the call of a function that writes it), `fresh-separation`
+the controls `module-cache-keeps-lengths` `count`, `fresh-separation`
 `handlerCell` (a shared `let` at a handler's entry) and
 `module-cells-written-in-turn` `aside` (two module cells at a finalizer's
 entry, on the throw's route and the return's).

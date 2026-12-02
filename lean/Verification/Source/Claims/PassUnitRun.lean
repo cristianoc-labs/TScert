@@ -81,10 +81,10 @@ theorem replayedUnit_sound {u v : UnitCheck.UnitInput} {digest : String → δ}
       u.mode = 8 ∧
       UnitCheck.unitFront u = .ok (claims, raw) ∧
       u.members.head? = some leader ∧
-      let hasInit := u.members.contains .initialization
+      let hasInit := u.members.any UnitRef.isInit
       let owned := (u.ownedCells ++ (u.bindings.filter (·.2.ownedCell)).map (·.1)).eraseDups
       let initOrd := if hasInit then u.initOrder <|> raw.initOrder else u.initOrder
-      let fr₀ := { raw with moduleOwned := owned, initOrder := initOrd }
+      let fr₀ := { raw with moduleOwned := owned, initOrder := initOrd, initRef := UnitCheck.unitInitRef u.members }
       let refs := (GroupProjection.UnitNames.ofFront fr₀).references
       (refs.finIdxOf? leader).map Fin.val = some i ∧
       u.members.mapM (fun id => match (Std.HashMap.ofList refs.toList.zipIdx).get? id with
@@ -106,5 +106,147 @@ theorem replayedUnit_sound {u v : UnitCheck.UnitInput} {digest : String → δ}
   exact ⟨claims, raw, leader, i, membersIdx, updated, f₀,
     hmode, hfront, hleader, hidx, hmembers, hp,
     Mode8Accepted.unit hp hsel ha, unitVerdict_sound hp ha⟩
+
+/-! ## Per-statement initialization partitioning soundness -/
+
+/-- A binding published by a verified per-statement initialization unit:
+its name, its runtime value at each unfolding depth, the publisher's frozen
+graph and published type, and the post-statement world above which the value
+meets that type at every budget up to the unfolding depth. -/
+structure PublishedBinding where
+  name : String
+  val : Nat → Tm
+  {ι : Type}
+  [instLabels : Labels ι]
+  graph : NormalGraph ι
+  ty : Ty ι
+  level : Nat
+  postWorld : WorldT level
+  meets : ∀ i, ∀ j ≤ i, ∀ V : WorldT j, Above postWorld V → meaning graph ty j V (val i)
+
+/-- Type agreement across a `BindingInterface` boundary: every value meeting
+the publisher's type in the publisher's graph meets the consumer's installed
+type in the consumer's graph at the same budget and world. -/
+def BindingAgrees (b : PublishedBinding) {ι : Type} [Labels ι] (G : NormalGraph ι) (A : Ty ι) : Prop :=
+  ∀ j (V : WorldT j) w, meaning b.graph b.ty j V w → meaning G A j V w
+
+/-- One verified per-statement initialization unit in a partitioned module
+initialization sequence:
+- its `FilePlans`, leader `leader`, initialization member `member`, and lowered
+  request `req`, witnessed by `Mode8Accepted`,
+- its entry world `entryWorld` and post-step world `exitWorld` with
+  `Above entryWorld exitWorld`,
+- the bindings it reads from earlier initialization units (`reads`) and the
+  bindings it publishes (`publishes`), each published binding holding above
+  `exitWorld`. -/
+structure PartitionedInitStep where
+  f : FilePlans
+  leader : Nat
+  member : Nat
+  name : String
+  pos : Span
+  req : Req f
+  hmem : member ∈ f.fr.group leader
+  hplan : PlanAt f member name pos req
+  haccepted : Mode8Accepted f leader
+  entryLevel : Nat
+  entryWorld : WorldT entryLevel
+  exitLevel : Nat
+  exitWorld : WorldT exitLevel
+  hadvance : Above entryWorld exitWorld
+  reads : List (String × Ty (Lab f))
+  publishes : List PublishedBinding
+  hpubWorld : ∀ b ∈ publishes, Above b.postWorld exitWorld
+
+/-- Every verified per-statement initialization step satisfies `RequestSafe`
+(proved directly from `mode8Accepted_sound`). -/
+theorem PartitionedInitStep.requestSafe (s : PartitionedInitStep) : RequestSafe s.req :=
+  requestSafe_of_member (mode8Accepted_sound s.haccepted s.member s.hmem) s.hplan
+
+/-- Sequential well-ordering of a partitioned initialization sequence from
+base world `W₀` to final world `W_end`:
+- each step's entry world lies above the previous step's exit world (`Above`),
+- every binding read by a step via `BindingInterface` was published by a
+  strictly earlier step in the sequence with matching type (`BindingAgrees`). -/
+inductive InitChain : List PublishedBinding → ∀ {N M : Nat}, WorldT N → WorldT M → List PartitionedInitStep → Prop where
+  | nil {env : List PublishedBinding} {N M : Nat} {W₀ : WorldT N} {W₁ : WorldT M}
+      (h : Above W₀ W₁) : InitChain env W₀ W₁ []
+  | cons {env : List PublishedBinding} {N M : Nat} {W₀ : WorldT N} {W_end : WorldT M}
+      (s : PartitionedInitStep) (rest : List PartitionedInitStep)
+      (hprev : Above W₀ s.entryWorld)
+      (hreads : ∀ r ∈ s.reads, ∃ b ∈ env, b.name = r.1 ∧ BindingAgrees b (graphOf s.f) r.2 ∧
+        Above b.postWorld s.entryWorld)
+      (hrest : InitChain (env ++ s.publishes) s.exitWorld W_end rest) :
+      InitChain env W₀ W_end (s :: rest)
+
+/-- All bindings published by a list of partitioned initialization steps. -/
+def InitChain.published (steps : List PartitionedInitStep) : List PublishedBinding :=
+  steps.flatMap (·.publishes)
+
+/-- **Whole-module initialization soundness from per-statement verification**
+(proved): over any well-ordered sequence `steps` of `Mode8Accepted`
+per-statement initialization units starting from base world `W₀` and ending at
+`W_end`:
+1. `Above W₀ W_end` (the final post-initialization world extends the base world),
+2. Every per-statement initialization unit in `steps` is `RequestSafe`,
+3. Every incoming `BindingInterface` slot read by any step `s ∈ steps` holds a
+   runtime value meeting `s`'s installed input type at every budget in every
+   world above `s.entryWorld`, and
+4. Every binding published by any step in `steps` (together with any prior
+   bindings already holding above `W₀`) meets its published type at every budget
+   in every world above `W_end` — discharging the `moduleCell` outside contracts
+   for all downstream module functions. -/
+theorem initPartition_sequence_safe
+    {env : List PublishedBinding} {N M : Nat} {W₀ : WorldT N} {W_end : WorldT M}
+    {steps : List PartitionedInitStep}
+    (hchain : InitChain env W₀ W_end steps)
+    (henv : ∀ b ∈ env, Above b.postWorld W₀) :
+    Above W₀ W_end ∧
+    (∀ s ∈ steps, RequestSafe s.req) ∧
+    (∀ s ∈ steps, ∀ r ∈ s.reads, ∃ b ∈ env ++ InitChain.published steps,
+      b.name = r.1 ∧ ∀ i, ∀ j ≤ i, ∀ V : WorldT j, Above s.entryWorld V →
+        meaning (graphOf s.f) r.2 j V (b.val i)) ∧
+    (∀ b ∈ env ++ InitChain.published steps,
+      ∀ i, ∀ j ≤ i, ∀ V : WorldT j, Above W_end V → meaning b.graph b.ty j V (b.val i)) := by
+  induction hchain with
+  | nil h =>
+    refine ⟨h, (fun _ hs => by cases hs), (fun _ hs => by cases hs), ?_⟩
+    intro b hb i j hj V hV
+    simp only [InitChain.published, List.flatMap_nil, List.append_nil] at hb
+    exact b.meets i j hj V ((henv b hb).base_trans (h.base_trans hV))
+  | @cons env N M W₀ W_end s rest hprev hreads hrest ih =>
+    have hW₀_exit : Above W₀ s.exitWorld := hprev.base_trans s.hadvance
+    have henv' : ∀ b ∈ env ++ s.publishes, Above b.postWorld s.exitWorld := by
+      intro b hb
+      rcases List.mem_append.mp hb with hb | hb
+      · exact (henv b hb).base_trans hW₀_exit
+      · exact s.hpubWorld b hb
+    obtain ⟨hrest_above, hrest_safe, hrest_reads, hrest_pub⟩ := ih henv'
+    have htotal : Above W₀ W_end := hW₀_exit.base_trans hrest_above
+    have hsafe : ∀ s' ∈ s :: rest, RequestSafe s'.req := by
+      intro s' hs'
+      rcases List.mem_cons.mp hs' with rfl | hs'
+      · exact PartitionedInitStep.requestSafe s'
+      · exact hrest_safe s' hs'
+    have hreadAll : ∀ s' ∈ s :: rest, ∀ r ∈ s'.reads,
+        ∃ b ∈ env ++ InitChain.published (s :: rest),
+          b.name = r.1 ∧ ∀ i, ∀ j ≤ i, ∀ V : WorldT j, Above s'.entryWorld V →
+            meaning (graphOf s'.f) r.2 j V (b.val i) := by
+      intro s' hs' r hr
+      rcases List.mem_cons.mp hs' with rfl | hs'
+      · obtain ⟨b, hb, hname, hagree, hbEntry⟩ := hreads r hr
+        refine ⟨b, List.mem_append_left _ hb, hname, fun i j hj V hV => ?_⟩
+        exact hagree j V (b.val i) (b.meets i j hj V (hbEntry.base_trans hV))
+      · obtain ⟨b, hb, hname, hmeets⟩ := hrest_reads s' hs' r hr
+        have hb' : b ∈ env ++ InitChain.published (s :: rest) := by
+          simpa [InitChain.published, List.flatMap_cons, List.append_assoc] using hb
+        exact ⟨b, hb', hname, hmeets⟩
+    have hpubAll : ∀ b ∈ env ++ InitChain.published (s :: rest),
+        ∀ i, ∀ j ≤ i, ∀ V : WorldT j, Above W_end V → meaning b.graph b.ty j V (b.val i) := by
+      intro b hb
+      have hb' : b ∈ (env ++ s.publishes) ++ InitChain.published rest := by
+        simpa [InitChain.published, List.flatMap_cons, List.append_assoc] using hb
+      exact hrest_pub b hb'
+    exact ⟨htotal, hsafe, hreadAll, hpubAll⟩
 
 end Verification.SourceClaimJson.PassUnit

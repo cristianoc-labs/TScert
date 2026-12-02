@@ -89,6 +89,7 @@ structure UnitInput where
   ownedCells : List String := []
   callees : List (String × CalleeAssumption) := []
   bindings : List (String × BindingInterface) := []
+  bindingStubs : List (String × Span × Option Json) := []
   unbound : List (String × List (String × String)) := []
   missing : MissingReads := default
   mode : Nat := 8
@@ -332,6 +333,7 @@ def encodeUnitInput (u : UnitInput) : Json :=
     ("ownedCells", toJson u.ownedCells),
     ("callees", Json.arr (u.callees.map fun (n, c) => toJson (n, encodeCalleeAssumption c)).toArray),
     ("bindings", Json.arr (u.bindings.map fun (n, b) => toJson (n, encodeBindingInterface b)).toArray),
+    ("bindingStubs", toJson u.bindingStubs),
     ("unbound", toJson u.unbound),
     ("missing", toJson u.missing),
     ("mode", toJson u.mode),
@@ -344,7 +346,7 @@ def encodeUnitInput (u : UnitInput) : Json :=
 
 def decodeUnitInput (j : Json) : Except String UnitInput := do
   fieldsExactly j [
-    "members", "ast", "initOrder", "ownedCells", "callees", "bindings",
+    "members", "ast", "initOrder", "ownedCells", "callees", "bindings", "bindingStubs",
     "unbound", "missing", "mode", "fuel", "budget", "force", "counting", "familySelection"
   ]
   let members : List UnitRef ← fromJson? (← jField j "members")
@@ -355,6 +357,7 @@ def decodeUnitInput (j : Json) : Except String UnitInput := do
   let callees ← rawCallees.mapM fun (n, cj) => return (n, ← decodeCalleeAssumption cj)
   let rawBindings : List (String × Json) ← fromJson? (← jField j "bindings")
   let bindings ← rawBindings.mapM fun (n, bj) => return (n, ← decodeBindingInterface bj)
+  let bindingStubs : List (String × Span × Option Json) ← fromJson? (← jField j "bindingStubs")
   let unbound : List (String × List (String × String)) ← fromJson? (← jField j "unbound")
   let missing ← decodeMissingReads (← jField j "missing")
   let mode ← j.getObjValAs? Nat "mode"
@@ -364,7 +367,7 @@ def decodeUnitInput (j : Json) : Except String UnitInput := do
   let counting ← j.getObjValAs? Bool "counting"
   let familySelection ← j.getObjValAs? String "familySelection"
   return {
-    members, ast, initOrder, ownedCells, callees, bindings,
+    members, ast, initOrder, ownedCells, callees, bindings, bindingStubs,
     unbound, missing, mode, fuel, budget, force, counting, familySelection
   }
 
@@ -444,6 +447,11 @@ private def applyCalleeAssumptionToStub (fn : Json) : Option CalleeAssumption �
         |>.setObjVal! "ensures" (toJson post)
     | other => other
 
+/-- The initialization `UnitRef` carried by an SCC's member list, defaulting to
+`.initialization` when no initialization unit is a member. -/
+def unitInitRef (members : List UnitRef) : UnitRef :=
+  (members.find? UnitRef.isInit).getD .initialization
+
 /-- The AST consumed by `checkUnit`: `modules` cleared, and every non-member
 function stub rewritten strictly according to `u.callees` (unlisted or
 `.ordinary` stubs stripped to ordinary contracts). -/
@@ -452,7 +460,7 @@ def unitAst (u : UnitInput) : Json := Id.run do
   let memberFnNames : Std.HashSet String := u.members.foldl (init := {}) fun s r =>
     match r with
     | .declaration n _ => s.insert n
-    | .initialization => s
+    | .initialization | .initStmt _ => s
   let fns := (ast.getObjValAs? (Array Json) "functions").toOption.getD #[]
   let fns' := fns.map fun fn =>
     let name := (fn.getObjValAs? String "name").toOption.getD ""
@@ -460,17 +468,46 @@ def unitAst (u : UnitInput) : Json := Id.run do
     else applyCalleeAssumptionToStub fn (u.callees.lookup name)
   return ast.setObjVal! "functions" (.arr fns')
 
-/-- Build the unit's lowered `Front`, installing any incoming `BindingInterface`
-environments via `BindingEnvironment.merge` and `BindingEnvironment.install`. -/
+/-- Build the unit's lowered `Front`, lowering any incoming `bindingStubs`
+annotations through `lowerEquationFront` in the same equation pass and
+installing `BindingInterface` environments via `BindingEnvironment.merge` and
+`BindingEnvironment.install`. -/
 def unitFront (u : UnitInput) : Except String (Json × Front) := do
   let ast := unitAst u
   let key ← ast.getObjValAs? String "file"
   let claims ← SinglePass.work "unit: claims" key fun _ => fragmentClaims ast key {} u.force
-  let source ← SinglePass.work "unit: lower equations" key fun _ => lowerEquationFront ast claims u.budget ∅
+  let ownInit : Array Json := (ast.getObjValAs? (Array Json) "init").toOption.getD #[]
+  let stubStmts : Array Json := u.bindingStubs.toArray.map fun (n, pos, annot) =>
+    Json.mkObj [
+      ("k", "const"), ("pos", toJson pos),
+      ("bindings", Json.arr #[Json.mkObj [
+        ("name", toJson n), ("namePos", toJson pos),
+        ("annot", annot.getD .null),
+        ("init", Json.mkObj [("k", "lit"), ("pos", toJson pos), ("lit", Json.mkObj [("a", "undefined")])]),
+        ("early", toJson false)
+      ]])
+    ]
+  let eqAst := if stubStmts.isEmpty then ast else ast.setObjVal! "init" (.arr (ownInit ++ stubStmts))
+  let source ← SinglePass.work "unit: lower equations" key fun _ => lowerEquationFront eqAst claims u.budget ∅
+  let prep ← SinglePass.work "unit: prepare equations" key fun _ => prepareEquationFront eqAst key source
+  let (cleanPrep, loweredStubs) :=
+    if stubStmts.isEmpty then (prep, u.bindingStubs)
+    else
+      let prepInit : Array Json := (prep.ast.getObjValAs? (Array Json) "init").toOption.getD #[]
+      let trimmedAst := prep.ast.setObjVal! "init" (.arr (prepInit.extract 0 ownInit.size))
+      let stubs' := u.bindingStubs.zipIdx.map fun ((n, pos, _), idx) =>
+        let annotOpt : Option Json := do
+          let stmt ← prepInit[ownInit.size + idx]?
+          let bs ← (stmt.getObjValAs? (Array Json) "bindings").toOption
+          let b ← bs[0]?
+          let a := b.getObjValD "annot"
+          if a.isNull then none else some a
+        (n, pos, annotOpt)
+      ({ prep with ast := trimmedAst }, stubs')
   let raw ← SinglePass.work "unit: build front" key fun _ =>
-    fileFrontFrom ast (Thunk.mk fun _ => prepareEquationFront ast key source) [] (lenient := true)
+    fileFrontFrom ast (Thunk.mk fun _ => .ok cleanPrep) [] (lenient := true)
   let raw ← if u.bindings.isEmpty then pure raw
-    else (BindingEnvironment.merge (u.bindings.map (·.2.bindingEnv))).install raw
+    else (BindingEnvironment.merge (u.bindings.map (·.2.bindingEnv))).install raw loweredStubs
   return (claims, raw)
 
 /-- Plan one SCC unit over its lowered front: installs `GroupImports` with
@@ -484,7 +521,7 @@ def unitPlan (u : UnitInput) (imports : GroupImports) (est : Established)
   let key ← (unitAst u).getObjValAs? String "file"
   let memberNames : List String := (u.members.filterMap fun
     | .declaration n _ => some n
-    | .initialization => none).eraseDups
+    | .initialization | .initStmt _ => none).eraseDups
   let forced : StandIns := if u.force.contains "imports" then
       { functions := memberNames.map fun n => StandIn.ofFormat n ⟨.keep, .keep, .keep⟩ true } else {}
   let (f, updated) ← imports.plan (unitAst u) key u.budget names forced u.force est tables (some front) known
@@ -587,10 +624,10 @@ with `(f₀, updated)`, `i` is selected, and `passGroupMode8` accepts `f.fr.grou
     u.mode = 8 ∧
     unitFront u = .ok (claims, raw) ∧
     u.members.head? = some leader ∧
-    let hasInit := u.members.contains .initialization
+    let hasInit := u.members.any UnitRef.isInit
     let owned := (u.ownedCells ++ (u.bindings.filter (·.2.ownedCell)).map (·.1)).eraseDups
     let initOrd := if hasInit then u.initOrder <|> raw.initOrder else u.initOrder
-    let fr₀ := { raw with moduleOwned := owned, initOrder := initOrd }
+    let fr₀ := { raw with moduleOwned := owned, initOrder := initOrd, initRef := unitInitRef u.members }
     let refs := (UnitNames.ofFront fr₀).references
     (refs.finIdxOf? leader).map Fin.val = some i ∧
     u.members.mapM (fun id => match (Std.HashMap.ofList refs.toList.zipIdx).get? id with
@@ -626,7 +663,7 @@ private def encodeUnitFailure (failure : PassDiagnostic) : String :=
 private def ordinaryFallbackInterface (members : List UnitRef) : UnitInterface :=
   let names := (members.filterMap fun
     | .declaration n _ => some n
-    | .initialization => none).eraseDups.mergeSort (· ≤ ·)
+    | .initialization | .initStmt _ => none).eraseDups.mergeSort (· ≤ ·)
   { members := names.map fun n => (n, .function (FunctionInterface.ordinary n)) }
 
 private def guardPromise (g : Fragment.Guard) : CallEffects.TypePromise :=
@@ -727,10 +764,10 @@ private def computeUnit (u : UnitInput) : UnitOutput × UnitAcceptance u :=
   let run : Except String (UnitOutput × UnitAcceptance u) := do
     if hmode : u.mode = 8 then
       let ⟨(claims, raw), hfront⟩ ← success (unitFront u)
-      let hasInit := u.members.contains .initialization
+      let hasInit := u.members.any UnitRef.isInit
       let owned := (u.ownedCells ++ (u.bindings.filter (·.2.ownedCell)).map (·.1)).eraseDups
       let initOrd := if hasInit then u.initOrder <|> raw.initOrder else u.initOrder
-      let fr₀ := { raw with moduleOwned := owned, initOrder := initOrd }
+      let fr₀ := { raw with moduleOwned := owned, initOrder := initOrd, initRef := unitInitRef u.members }
       let refs := (UnitNames.ofFront fr₀).references
       let some ⟨leaderRef, hleader⟩ := u.members.head?.attach | throw "empty unit member list"
       let some ⟨idx, hidx⟩ := (refs.finIdxOf? leaderRef).attach | throw "missing unit leader"
@@ -851,6 +888,161 @@ private partial def isNonCallableReturn (j : Json) : Bool :=
     | .error _ => false
   | _ => false
 
+/-- Partition of a module's top-level initialization statements `0 .. count - 1`:
+statements with `isSeparable[k] = true` are verified as standalone
+`UnitRef.initStmt k` units communicating via `BindingInterface`; all remaining
+coupled statements are verified together in the residual `UnitRef.initialization`
+unit. -/
+structure InitPartition where
+  count : Nat
+  isSeparable : Array Bool
+  deriving Inhabited
+
+def InitPartition.separableIndices (p : InitPartition) : List Nat :=
+  (List.range p.count).filter fun k => p.isSeparable.getD k false
+
+def InitPartition.residualIndices (p : InitPartition) : List Nat :=
+  (List.range p.count).filter fun k => !(p.isSeparable.getD k false)
+
+def InitPartition.ownerOf (p : InitPartition) (k : Nat) : UnitRef :=
+  if p.isSeparable.getD k false then .initStmt k else .initialization
+
+/-- Every top-level initialization statement index `k < p.count` belongs to
+exactly one initialization unit: either its own `UnitRef.initStmt k` or the
+residual `UnitRef.initialization` unit (proved). -/
+theorem InitPartition.covers_all (p : InitPartition) (k : Nat) (hk : k < p.count) :
+    (k ∈ p.separableIndices ∧ k ∉ p.residualIndices) ∨
+    (k ∉ p.separableIndices ∧ k ∈ p.residualIndices) := by
+  simp only [separableIndices, residualIndices, List.mem_filter, List.mem_range, hk, true_and]
+  cases p.isSeparable.getD k false <;> simp
+
+private def isClassCtorBinding (b : Fragment.Binding) : Bool :=
+  match b.init with
+  | .ctor .. => true
+  | _ => false
+
+/-- Whether a single top-level initialization statement is directly representable
+across a `BindingInterface` boundary without cross-statement `.early` const,
+class metadata (`sourceClasses` / `generics` / `classSelves`), non-early `let`,
+destructuring, or structured control-flow coupling. -/
+private def stmtDirectlySeparable (classes genericClasses : List String) : Fragment.Stmt → Bool
+  | .constants _ bs =>
+    !bs.any (·.early) &&
+    !bs.any isClassCtorBinding &&
+    !bs.any fun b => classes.contains b.name || genericClasses.contains b.name
+  | .mutables _ bs => bs.all (·.early)
+  | .effect _ _ => true
+  | _ => false
+
+/-- Partition a module's top-level initialization statements into standalone
+`UnitRef.initStmt k` units and a residual `UnitRef.initialization` unit.
+
+General rule:
+1. Only statements whose declared bindings are representable by `BindingInterface`
+   (non-early, non-class `const`, early module-cell `let`, or binding-free
+   expression statements) are eligible for separation.
+2. Any statement referencing a coupled statement's binding, or referencing a
+   non-cell binding declared at index `j ≥ k` (forward/self reference), is
+   coupled to preserve exact scope and initialization-order semantics.
+3. Any SCC that would contain two distinct init units collapses those init
+   statements into `.initialization` at fixed point, guaranteeing every SCC has
+   at most one init `UnitRef`. -/
+def partitionInit (all : List (Fragment.Fn × List Fragment.TypeParam))
+    (init : List Fragment.Stmt) (classes genericClasses : List String) : InitPartition := Id.run do
+  let m := init.length
+  if m ≤ 1 then return ⟨m, Array.replicate m false⟩
+  let stmts := init.toArray
+  let mentionsAt : Array (List String) := stmts.map fun s => (SourceElaboration.stmtNames s).eraseDups
+  let mut ownerIdx : Std.HashMap String Nat := {}
+  let mut duplicateNames : Std.HashSet String := {}
+  let mut cellBindings : Std.HashSet String := {}
+  let mut ownTargets : Array (List String) := Array.replicate m []
+  for h : k in [:m] do
+    let s := stmts[k]
+    let bound := Fragment.Stmt.bound s
+    let targets := (bound ++ bound.map Fragment.selfBindingOf).eraseDups
+    ownTargets := ownTargets.set! k targets
+    for nm in targets do
+      if ownerIdx.contains nm then duplicateNames := duplicateNames.insert nm
+      else ownerIdx := ownerIdx.insert nm k
+    if let .mutables _ bs := s then
+      for b in bs do
+        if b.early then cellBindings := cellBindings.insert b.name
+  let mut sep : Array Bool := stmts.map (stmtDirectlySeparable classes genericClasses)
+  -- Any statement declaring a duplicate name stays coupled.
+  for h : k in [:m] do
+    if (ownTargets.getD k []).any duplicateNames.contains then
+      sep := sep.set! k false
+  let fnMentions : Array (List String) := all.toArray.map fun (fn, _) =>
+    (fn.body.flatMap SourceElaboration.stmtNames).eraseDups
+  -- Outer fixed point: coupling propagation + SCC collision collapse.
+  for _ in [:m + 1] do
+    -- Step 1: Propagate coupling across binding reads and forward non-cell reads.
+    let mut propChanged := true
+    for _ in [:m + 1] do
+      if !propChanged then break
+      propChanged := false
+      for k in [:m] do
+        let kSep := sep.getD k false
+        for nm in mentionsAt.getD k [] do
+          if let some j := ownerIdx.get? nm then
+            if j ≠ k then
+              let jSep := sep.getD j false
+              if kSep && !jSep then
+                sep := sep.set! k false
+                propChanged := true
+              else if j > k && !cellBindings.contains nm then
+                if kSep then
+                  sep := sep.set! k false
+                  propChanged := true
+                if jSep then
+                  sep := sep.set! j false
+                  propChanged := true
+    -- Step 2: Check whether any SCC in the resulting unit graph holds >= 2 init units.
+    let mut uTargets : Std.HashMap String (List Nat) := {}
+    let mut uMentions : Array (List String) := #[]
+    let mut uInitKind : Array (Option (Option Nat)) := #[] -- none = fn, some (some k) = initStmt k, some none = residual
+    for ((fn, _), idx) in all.zipIdx do
+      uTargets := uTargets.insert fn.name (idx :: uTargets.getD fn.name [])
+      uMentions := uMentions.push (fnMentions.getD idx [])
+      uInitKind := uInitKind.push none
+    for k in [:m] do
+      if sep.getD k false then
+        let uIdx := uMentions.size
+        for nm in ownTargets.getD k [] do
+          uTargets := uTargets.insert nm (uIdx :: uTargets.getD nm [])
+        uMentions := uMentions.push (mentionsAt.getD k [])
+        uInitKind := uInitKind.push (some (some k))
+    let residual := (List.range m).filter fun k => !(sep.getD k false)
+    if !residual.isEmpty then
+      let uIdx := uMentions.size
+      let resNames := (residual.flatMap (ownTargets.getD · []) ++ genericClasses).eraseDups
+      for nm in resNames do
+        uTargets := uTargets.insert nm (uIdx :: uTargets.getD nm [])
+      let resMentions := (residual.flatMap (mentionsAt.getD · [])).eraseDups
+      uMentions := uMentions.push resMentions
+      uInitKind := uInitKind.push (some none)
+    let edgeTable := uMentions.zipIdx.map fun (ms, i) =>
+      let found := ms.foldl (fun seen name =>
+        (uTargets.getD name []).foldl (·.insert ·) seen) ({} : Std.HashSet Nat)
+      ((found.erase i).toList.mergeSort (· ≤ ·))
+    let mut sccChanged := false
+    for component in Lean.SCC.scc (List.range edgeTable.size) (edgeTable.getD · []) do
+      let initMembers := component.filterMap fun u => uInitKind.getD u none
+      if initMembers.length ≥ 2 then
+        for im in initMembers do
+          if let some k := im then
+            if sep.getD k false then
+              sep := sep.set! k false
+              sccChanged := true
+    if !sccChanged then break
+  -- If fewer than 2 init units would result, keep one monolithic `.initialization`.
+  let sepCount := (List.range m).countP fun k => sep.getD k false
+  let resCount := m - sepCount
+  if sepCount == 0 || (sepCount == 1 && resCount == 0) then
+    return ⟨m, Array.replicate m false⟩
+  return ⟨m, sep⟩
+
 /-- Pre-parsed and indexed per-module data cached inside `--unit-worker 8`
 by `moduleId` so `inspect-module`, `check-applications`, `project-unit`, and
 `render-refusal` parse and index each module once per worker rather than once
@@ -861,6 +1053,8 @@ private structure PreparedModule where
   declSites : DeclarationSites
   all : List (Fragment.Fn × List Fragment.TypeParam)
   initStmts : List Fragment.Stmt
+  genericClasses : List String
+  initPartition : InitPartition
   moduleOwned : List String
   fnRefs : List (Nat × UnitRef × Fragment.Fn)
   unitIds : List (UnitRef × String)
@@ -882,6 +1076,9 @@ private def prepareModule (rawAst : Json) : Except String PreparedModule := do
   let initStmts ← Fragment.decodeInit ast
   let omitted ← Fragment.decodeOmittedMentions ast
   let moduleOwned := SourceElaboration.ownedModuleCells initStmts (all.map (·.1.body)) omitted
+  let classes := SourceElaboration.sourceClasses initStmts
+  let genericClasses := SourceClaimJson.genericClassNames (ast.getObjValD "init")
+  let initPartition := partitionInit all initStmts classes genericClasses
   let mut fnCounts : Std.HashMap String Nat := {}
   let mut fnRefs : List (Nat × UnitRef × Fragment.Fn) := []
   let mut unitIds : List (UnitRef × String) := []
@@ -891,7 +1088,9 @@ private def prepareModule (rawAst : Json) : Except String PreparedModule := do
     let ref : UnitRef := .declaration fn.name k
     fnRefs := fnRefs ++ [(idx, ref, fn)]
     unitIds := unitIds ++ [(ref, s!"{fn.name}@{fn.namePos.1}")]
-  if !initStmts.isEmpty then
+  for k in initPartition.separableIndices do
+    unitIds := unitIds ++ [(.initStmt k, s!"init:{k}")]
+  if !initPartition.residualIndices.isEmpty then
     unitIds := unitIds ++ [(.initialization, "init")]
   let initArr : Array Json := (← jArr ast "init").toArray
   let hasArrayProto := declIndex.definitions.contains EquationLowering.arrayProtoIdentity
@@ -902,8 +1101,8 @@ private def prepareModule (rawAst : Json) : Except String PreparedModule := do
       | .ok () => none
       | .error reason => some reason
   return {
-    ast, declIndex, declSites, all, initStmts, moduleOwned, fnRefs, unitIds,
-    initArr, hasArrayProto, hasApplications := !apps.isEmpty, initOrder
+    ast, declIndex, declSites, all, initStmts, genericClasses, initPartition, moduleOwned,
+    fnRefs, unitIds, initArr, hasArrayProto, hasApplications := !apps.isEmpty, initOrder
   }
 
 /-- Extract a module's declaration graph metadata from a `PreparedModule`. -/
@@ -917,9 +1116,11 @@ private def inspectPreparedModule (pm : PreparedModule) (location : String) : Ex
   let stableFunctions := fnNames.filter fun n => !code.any (SourceElaboration.assignsStmt n)
   let classes := SourceElaboration.sourceClasses init
   let genericClasses := SourceClaimJson.genericClassNames (ast.getObjValD "init")
-  let initBindings : List Json := init.flatMap fun
+  let initBindings : List Json := init.zipIdx.flatMap fun (stmt, k) =>
+    let ownerRef := pm.initPartition.ownerOf k
+    match stmt with
     | .constants _ bs => (bs.filter fun b => !genericClasses.contains b.name).map fun b =>
-      let written := b.annot.isSome
+      let written := b.annot.isSome && !b.early && !classes.contains b.name
       let ifaceJson : Json := if written then
           encodeBindingInterface {
             name := b.name, kind := .written, ownedCell := false,
@@ -928,12 +1129,14 @@ private def inspectPreparedModule (pm : PreparedModule) (location : String) : Ex
         else Json.null
       Json.mkObj [
         ("name", toJson b.name), ("written", toJson written),
-        ("ownedCell", toJson false), ("interface", ifaceJson)
+        ("ownedCell", toJson false), ("interface", ifaceJson),
+        ("owner", toJson ownerRef)
       ]
     | .mutables _ bs => (bs.filter (·.early)).map fun b =>
       Json.mkObj [
         ("name", toJson b.name), ("written", toJson false),
-        ("ownedCell", toJson (ownedCells.contains b.name)), ("interface", Json.null)
+        ("ownedCell", toJson (ownedCells.contains b.name)), ("interface", Json.null),
+        ("owner", toJson ownerRef)
       ]
     | _ => []
   let bound := init.flatMap Fragment.Stmt.bound
@@ -958,7 +1161,7 @@ private def inspectPreparedModule (pm : PreparedModule) (location : String) : Ex
       if names.count localName == 1 then
         m := m.insert localName row
     return m
-  -- Build unit list and Front.indexed-identical intra-file edge & SCC tables.
+  -- Build unit list and intra-file edge & SCC tables with partitioned init units.
   let mut fnCounts : Std.HashMap String Nat := {}
   let mut unitRefs : Array UnitRef := #[]
   let mut unitIds : List (UnitRef × String) := []
@@ -1009,15 +1212,48 @@ private def inspectPreparedModule (pm : PreparedModule) (location : String) : Ex
       ("async", toJson fn.async),
       ("generic", toJson (!tps.isEmpty))
     ]]
-  if !init.isEmpty then
+  let initArrStmts := init.toArray
+  for k in pm.initPartition.separableIndices do
+    if let some stmt := initArrStmts[k]? then
+      let ref : UnitRef := .initStmt k
+      let unitId := ref.initWire
+      let uIdx := unitRefs.size
+      unitRefs := unitRefs.push ref
+      unitIds := unitIds ++ [(ref, unitId)]
+      let ownBound := Fragment.Stmt.bound stmt
+      let ownTargets := (ownBound ++ ownBound.map Fragment.selfBindingOf).eraseDups
+      for nm in ownTargets do
+        targets := targets.insert nm (uIdx :: targets.getD nm [])
+      let mentions := (SourceElaboration.stmtNames stmt).eraseDups
+      unitMentions := unitMentions.push mentions
+      let localDeps := mentions.filter fun n => fnNames.contains n
+      let initReads := mentions.filter fun n => initTargetNames.contains n && !ownTargets.contains n
+      let impReads := mentions.filterMap valueImports.get?
+      units := units ++ [Json.mkObj [
+        ("ref", toJson ref),
+        ("unitId", toJson unitId),
+        ("name", toJson ":init"),
+        ("namePos", toJson stmt.pos),
+        ("localDeps", toJson localDeps),
+        ("initBindingsRead", toJson initReads),
+        ("imports", Json.arr impReads.toArray),
+        ("stated", Json.null),
+        ("async", toJson false),
+        ("generic", toJson false)
+      ]]
+  let residualStmts := pm.initPartition.residualIndices.filterMap fun k => initArrStmts[k]?
+  if !residualStmts.isEmpty then
     let uIdx := unitRefs.size
     unitRefs := unitRefs.push .initialization
     unitIds := unitIds ++ [(.initialization, "init")]
-    for nm in initTargetNames do
+    let ownBound := residualStmts.flatMap Fragment.Stmt.bound
+    let ownTargets := (ownBound ++ ownBound.map Fragment.selfBindingOf ++ genericClasses).eraseDups
+    for nm in ownTargets do
       targets := targets.insert nm (uIdx :: targets.getD nm [])
-    let mentions := (init.flatMap SourceElaboration.stmtNames).eraseDups
+    let mentions := (residualStmts.flatMap SourceElaboration.stmtNames).eraseDups
     unitMentions := unitMentions.push mentions
     let localDeps := mentions.filter fun n => fnNames.contains n
+    let initReads := mentions.filter fun n => initTargetNames.contains n && !ownTargets.contains n
     let impReads := mentions.filterMap valueImports.get?
     units := units ++ [Json.mkObj [
       ("ref", toJson UnitRef.initialization),
@@ -1025,7 +1261,7 @@ private def inspectPreparedModule (pm : PreparedModule) (location : String) : Ex
       ("name", toJson ":init"),
       ("namePos", toJson ((0, 0) : Span)),
       ("localDeps", toJson localDeps),
-      ("initBindingsRead", Json.arr #[]),
+      ("initBindingsRead", toJson initReads),
       ("imports", Json.arr impReads.toArray),
       ("stated", Json.null),
       ("async", toJson false),
@@ -1090,6 +1326,46 @@ private def checkAllowedFields (j : Json) (required optional : List String) : Ex
   for (k, _) in kvs do
     unless required.contains k || optional.contains k do throw s!"unexpected field '{k}'"
 
+/-- Transitive closure of initialization statement indices whose bindings are
+read by `members` / `bodyEntries`, keeping residual statements grouped and
+omitting upstream initialization statements that call into `members`. -/
+private def includeInitIndices (pm : PreparedModule) (members : List UnitRef)
+    (bodyEntries : List (Nat × UnitRef × Fragment.Fn)) : List Nat := Id.run do
+  let stmts := pm.initStmts.toArray
+  let m := stmts.size
+  let mut owners : Std.HashMap String (List Nat) := {}
+  for h : k in [:m] do
+    let bound := Fragment.Stmt.bound stmts[k]
+    for nm in (bound ++ bound.map Fragment.selfBindingOf).eraseDups do
+      owners := owners.insert nm (k :: owners.getD nm [])
+  let residual := pm.initPartition.residualIndices
+  for gc in pm.genericClasses do
+    owners := owners.insert gc (residual ++ owners.getD gc [])
+  let mut work : List Nat := match members.find? UnitRef.isInit with
+    | some (.initStmt k) => [k]
+    | some .initialization => residual
+    | _ => []
+  for (_, _, fn) in bodyEntries do
+    for nm in SourceElaboration.moduleReadNames fn.body ++ fn.body.flatMap SourceElaboration.stmtNames do
+      for k in owners.getD nm [] do
+        work := k :: work
+  let mut seen : Std.HashSet Nat := {}
+  while !work.isEmpty do
+    match work with
+    | [] => break
+    | k :: rest =>
+      work := rest
+      if seen.contains k then continue
+      seen := seen.insert k
+      if !(pm.initPartition.isSeparable.getD k false) then
+        for r in residual do
+          if !seen.contains r then work := r :: work
+      if let some s := stmts[k]? then
+        for nm in SourceElaboration.moduleReadNames [s] ++ SourceElaboration.stmtNames s do
+          for j in owners.getD nm [] do
+            if !seen.contains j then work := j :: work
+  (List.range m).filter seen.contains
+
 private def projectUnitRaw (pm : PreparedModule) (req : Json) (extraOptional : List String := []) : Except String ProjectedUnit := do
   checkAllowedFields req [
     "location", "members", "callees", "bindings",
@@ -1123,55 +1399,66 @@ private def projectUnitRaw (pm : PreparedModule) (req : Json) (extraOptional : L
     (fun s (_, _, fn) => s.insert fn.name) {}
   let bodyEntries := fnRefs.filter fun (_, ref, fn) => members.contains ref || directBodyNames.contains fn.name
   let bodyIndices := bodyEntries.map (·.1)
-  let hasInit := members.contains .initialization
-  let keepFullInit := hasInit || includeInit
+  let hasInit := members.any UnitRef.isInit
+  let initArr := pm.initArr
+  let initIndices : List Nat :=
+    if includeInit then includeInitIndices pm members bodyEntries
+    else match members.find? UnitRef.isInit with
+      | some (.initStmt k) => [k]
+      | some .initialization => pm.initPartition.residualIndices
+      | _ => []
+  let initArrStmts := initStmts.toArray
+  let ownInitStmts : List Fragment.Stmt := initIndices.filterMap fun k => initArrStmts[k]?
   let bodyReads := (bodyEntries.flatMap fun (_, _, fn) =>
       SourceElaboration.moduleReadNames fn.body ++ fn.body.flatMap SourceElaboration.stmtNames) ++
-    (if keepFullInit then SourceElaboration.moduleReadNames initStmts ++ initStmts.flatMap SourceElaboration.stmtNames else [])
+    (if ownInitStmts.isEmpty then [] else SourceElaboration.moduleReadNames ownInitStmts ++ ownInitStmts.flatMap SourceElaboration.stmtNames)
   let calleeNames := callees.map Prod.fst
   let sigEntries := fnRefs.filter fun (idx, _, fn) =>
     !bodyIndices.contains idx && (bodyReads.contains fn.name || calleeNames.contains fn.name)
   let sigIndices := sigEntries.map (·.1)
-  let initArr := pm.initArr
-  let effectiveBindings := if keepFullInit then [] else bindings
-  let sliced ← if keepFullInit then
-      sliceProgram ast bodyIndices sigIndices (List.range initArr.size)
-    else
-      let base ← sliceProgram ast bodyIndices sigIndices []
-      if effectiveBindings.isEmpty then pure base
-      else do
-        let slotNames := effectiveBindings.map Prod.fst
-        let mut stubInit : Array Json := #[]
-        for statement in initArr do
-          let bs := (statement.getObjValAs? (Array Json) "bindings").toOption.getD #[]
-          for binding in bs do
-            let name := (binding.getObjValAs? String "name").toOption.getD ""
-            if slotNames.contains name then
-              let pos := binding.getObjValD "namePos"
-              let value := Json.mkObj [("k", "lit"), ("pos", pos), ("lit", Json.mkObj [("a", "undefined")])]
-              let binder := binding.setObjVal! "init" value
-              stubInit := stubInit.push (statement.setObjVal! "pos" pos |>.setObjVal! "bindings" (.arr #[binder]))
-        pure (base.setObjVal! "init" (.arr stubInit))
+  let effectiveBindings := if includeInit then [] else bindings
+  let sliced ← sliceProgram ast bodyIndices sigIndices initIndices
+  let extractStubs (stmts : Array Json) (slotNames : List String) : Except String (List (String × Span × Option Json)) := do
+    let mut out : List (String × Span × Option Json) := []
+    for statement in stmts do
+      let bs := (statement.getObjValAs? (Array Json) "bindings").toOption.getD #[]
+      for binding in bs do
+        let name := (binding.getObjValAs? String "name").toOption.getD ""
+        if slotNames.contains name && !out.any (·.1 == name) then
+          let pos : Span ← fromJson? (binding.getObjValD "namePos")
+          let annotVal := binding.getObjValD "annot"
+          let annot : Option Json := if annotVal.isNull then none else some annotVal
+          out := out ++ [(name, pos, annot)]
+    return out
+  let slotNames := effectiveBindings.map Prod.fst
+  let physicalStubs ← if slotNames.isEmpty then pure [] else extractStubs initArr slotNames
+  let canonStubs ← if slotNames.isEmpty then pure [] else
+    extractStubs (initArr.map fun st => declSites.rows.getD st st) slotNames
   let physicalOrigins : List Json := effectiveBindings.flatMap fun (_, bi) =>
     bi.bindingEnv.origins.toList.filterMap (·.map fun id => declSites.physicalIds.getD id id)
-  let code := Json.arr #[sliced.getObjValD "functions", sliced.getObjValD "init", toJson physicalOrigins]
+  let physicalAnnots : List Json := physicalStubs.filterMap (·.2.2)
+  let code := Json.arr #[sliced.getObjValD "functions", sliced.getObjValD "init",
+    toJson physicalOrigins, toJson physicalAnnots]
+  let hasCellBinding := effectiveBindings.any (·.2.kind == .cell)
   let names := (bodyReads ++ bodyEntries.map (·.2.2.name) ++ sigEntries.map (·.2.2.name) ++
-    calleeNames ++ effectiveBindings.map Prod.fst).eraseDups
+    calleeNames ++ slotNames ++
+    if hasCellBinding then [Fragment.throwUninitializedName] else []).eraseDups
   -- Keep `ArrayProto` whenever the file declares it (every imported module,
   -- every importing file, and every file using arrays), so same-file and
   -- cross-file SCC units share a consistent `builtins` presence for `BuiltinsRel`.
   let readBuiltins := pm.hasArrayProto || callees.any fun (_, a) => match a with
     | .certified _ _ _ tbl _ => tbl.builtins.isSome
     | _ => false
-  let (declarations, missing) := declIndex.slice code names readBuiltins (keepApplications := false)
+  let (declarations, missing) := declIndex.slice code names readBuiltins
+    (captured := if hasCellBinding then [Fragment.throwUninitializedName] else []) (keepApplications := false)
   let sliced := sliced.setObjVal! "declarations" declarations
   let owned := ownedIn moduleOwned names code
   let initOrder : Option String := if hasInit then pm.initOrder else none
-  let (normAst, sites, normForce, normMissing) :=
-    normalizeUnitAst sliced declSites force (!effectiveBindings.isEmpty) missing "self.ts"
+  let (normAst, sites, normForce, normMissing, normStubs) :=
+    normalizeUnitAst sliced declSites force missing canonStubs "self.ts"
   let unitInput : UnitInput := {
     members, ast := normAst, initOrder, ownedCells := owned,
-    callees, bindings := effectiveBindings, unbound, missing := normMissing,
+    callees, bindings := effectiveBindings, bindingStubs := normStubs, unbound, missing := normMissing,
     mode := 8, fuel, budget, force := normForce, counting, familySelection
   }
   let physicalBindings := effectiveBindings.map fun (n, bi) =>
@@ -1179,7 +1466,7 @@ private def projectUnitRaw (pm : PreparedModule) (req : Json) (extraOptional : L
       origins := bi.bindingEnv.origins.map (·.map fun id => declSites.physicalIds.getD id id) } })
   let physicalInput : UnitInput := {
     members, ast := sliced, initOrder, ownedCells := owned,
-    callees, bindings := physicalBindings, unbound, missing,
+    callees, bindings := physicalBindings, bindingStubs := physicalStubs, unbound, missing,
     mode := 8, fuel, budget, force, counting, familySelection
   }
   return { input := unitInput, physicalInput, sites, unitIds }
@@ -1212,10 +1499,10 @@ in physical file coordinates). -/
 private def planPhysicalUnit (u : UnitInput) : Except String (FilePlans × Nat) := do
   unless u.mode == 8 do throw "unit mode must be 8"
   let (claims, raw) ← unitFront u
-  let hasInit := u.members.contains .initialization
+  let hasInit := u.members.any UnitRef.isInit
   let owned := (u.ownedCells ++ (u.bindings.filter (·.2.ownedCell)).map (·.1)).eraseDups
   let initOrd := if hasInit then u.initOrder <|> raw.initOrder else u.initOrder
-  let fr := { raw with moduleOwned := owned, initOrder := initOrd }
+  let fr := { raw with moduleOwned := owned, initOrder := initOrd, initRef := unitInitRef u.members }
   let refs := (UnitNames.ofFront fr).references
   let some leaderRef := u.members.head? | throw "empty unit member list"
   let some idx := refs.finIdxOf? leaderRef | throw "missing unit leader"

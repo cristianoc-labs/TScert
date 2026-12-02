@@ -226,11 +226,16 @@ export type InspectedUnit = {
   unboundFree: string[];
 };
 
+export function isInitUnitId(unitId: string): boolean {
+  return unitId === "init" || unitId.startsWith("init:");
+}
+
 export type InspectedInitBinding = {
   name: string;
   written: boolean;
   ownedCell: boolean;
   bindingInterface: Canonical | null;
+  ownerRefKey: string;
 };
 
 export type InspectedModule = {
@@ -411,11 +416,14 @@ function decodeInspectedModule(parsed: Canonical): InspectedModule {
     const b = asObject(raw, `initBindings[${i}]`);
     const ifaceRaw = b["interface"];
     const bindingInterface = ifaceRaw === undefined || ifaceRaw === null ? null : ifaceRaw;
+    const ownerRaw = b["owner"];
+    const ownerRefKey = ownerRaw === undefined ? canonical("initialization") : canonical(ownerRaw);
     return {
       name: asString(b["name"], "initBinding.name"),
       written: asBool(b["written"], "initBinding.written"),
       ownedCell: asBool(b["ownedCell"], "initBinding.ownedCell"),
       bindingInterface,
+      ownerRefKey,
     };
   });
   const groups: Canonical[][] = asArray(obj["groups"], "inspect-module.groups").map((g, i) =>
@@ -1011,7 +1019,7 @@ type SccNode = {
   memberUnitIds: string[];
   hasInit: boolean;
   functionEdges: FunctionEdge[];
-  initEdge: InitEdge | null;
+  initEdges: InitEdge[];
   dependents: SccNode[];
   // Scheduling & execution state:
   inferredRemaining: number;
@@ -1363,13 +1371,14 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     nodes: SccNode[];
     byFnName: Map<string, SccNode>;
     byRefKey: Map<string, SccNode>;
+    byUnitId: Map<string, SccNode>;
     initNode: SccNode | null;
   }>();
   const allNodes = new Map<string, SccNode>();
 
   const buildModuleSccs = (entry: ModuleEntry): {
     ok: true;
-    built: { nodes: SccNode[]; byFnName: Map<string, SccNode>; byRefKey: Map<string, SccNode>; initNode: SccNode | null };
+    built: { nodes: SccNode[]; byFnName: Map<string, SccNode>; byRefKey: Map<string, SccNode>; byUnitId: Map<string, SccNode>; initNode: SccNode | null };
   } | { ok: false; kind: "refusal" | "error"; detail: string } => {
     const existing = sccsByModule.get(entry.location);
     if (existing !== undefined) return { ok: true, built: existing };
@@ -1380,6 +1389,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     const nodes: SccNode[] = [];
     const byFnName = new Map<string, SccNode>();
     const byRefKey = new Map<string, SccNode>();
+    const byUnitId = new Map<string, SccNode>();
     let initNode: SccNode | null = null;
     for (const groupRefs of ins.groups) {
       const members = groupRefs.map((ref) => {
@@ -1401,9 +1411,9 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         members,
         memberRefs: members.map((m) => m.ref),
         memberUnitIds: members.map((m) => m.unitId),
-        hasInit: members.some((m) => m.unitId === "init"),
+        hasInit: members.some((m) => isInitUnitId(m.unitId)),
         functionEdges: [],
-        initEdge: null,
+        initEdges: [],
         dependents: [],
         inferredRemaining: 0,
         fallbackState: new Map(),
@@ -1423,11 +1433,12 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       allNodes.set(node.key, node);
       for (const m of members) {
         byRefKey.set(m.refKey, node);
+        byUnitId.set(m.unitId, node);
         if (m.unitId === "init") initNode = node;
-        else byFnName.set(m.name, node);
+        else if (!isInitUnitId(m.unitId)) byFnName.set(m.name, node);
       }
     }
-    const built = { nodes, byFnName, byRefKey, initNode };
+    const built = { nodes, byFnName, byRefKey, byUnitId, initNode };
     sccsByModule.set(entry.location, built);
     return { ok: true, built };
   };
@@ -1444,7 +1455,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
   const select = options.select;
   const rootNodes = mainBuilt.built.nodes.filter((n) => {
     if (select === null) return true;
-    return n.members.some((m) => select.includes(m.name) || (m.unitId === "init" && select.includes(":init")));
+    return n.members.some((m) => select.includes(m.name) || (isInitUnitId(m.unitId) && select.includes(":init")));
   });
 
   const reachableSet = new Set<SccNode>();
@@ -1523,31 +1534,47 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       }
     }
 
-    // Same-file `:init` edge (when this SCC is not `:init` itself).
-    if (!node.hasInit && initReads.size > 0 && modBuilt.initNode !== null && modBuilt.initNode !== node) {
-      const readBindings = [...initReads].sort();
+    // Same-file init edges: both function SCCs and per-statement init SCCs can
+    // read bindings owned by other init SCCs in the same module.
+    if (initReads.size > 0) {
       const classSet = new Set(ins.classes);
-      const readsClass = readBindings.some((b) => classSet.has(b));
       const bindingByName = new Map(ins.initBindings.map((b) => [b.name, b]));
-      const writtenInterfaces: [string, Canonical][] = [];
-      let allWritten = !readsClass;
-      for (const b of readBindings) {
+      const byTarget = new Map<SccNode, string[]>();
+      for (const b of [...initReads].sort()) {
         const info = bindingByName.get(b);
-        if (info === undefined || !info.written || info.ownedCell || info.bindingInterface === null) {
-          allWritten = false;
-        } else {
-          writtenInterfaces.push([b, info.bindingInterface]);
+        const target = info !== undefined
+          ? modBuilt.byRefKey.get(info.ownerRefKey)
+          : modBuilt.initNode;
+        if (target === undefined || target === null || target === node) continue;
+        let list = byTarget.get(target);
+        if (list === undefined) {
+          list = [];
+          byTarget.set(target, list);
         }
+        list.push(b);
       }
-      node.initEdge = {
-        target: modBuilt.initNode,
-        readBindings,
-        readsClass,
-        allWritten,
-        writtenInterfaces,
-        kind: readsClass ? "include-init" : allWritten ? "stated" : "inferred",
-      };
-      enqueueExplore(modBuilt.initNode);
+      for (const [target, readBindings] of byTarget) {
+        const readsClass = readBindings.some((b) => classSet.has(b) || !bindingByName.has(b));
+        const writtenInterfaces: [string, Canonical][] = [];
+        let allWritten = !readsClass;
+        for (const b of readBindings) {
+          const info = bindingByName.get(b);
+          if (info === undefined || !info.written || info.ownedCell || info.bindingInterface === null) {
+            allWritten = false;
+          } else {
+            writtenInterfaces.push([b, info.bindingInterface]);
+          }
+        }
+        node.initEdges.push({
+          target,
+          readBindings,
+          readsClass,
+          allWritten,
+          writtenInterfaces,
+          kind: readsClass ? "include-init" : allWritten ? "stated" : "inferred",
+        });
+        enqueueExplore(target);
+      }
     }
   }
 
@@ -1564,8 +1591,8 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       const ti = nodeIndex.get(e.target);
       if (ti !== undefined) targets.add(ti);
     }
-    if (n.initEdge !== null) {
-      const ti = nodeIndex.get(n.initEdge.target);
+    for (const ie of n.initEdges) {
+      const ti = nodeIndex.get(ie.target);
       if (ti !== undefined) targets.add(ti);
     }
     return [...targets].sort((a, b) => a - b);
@@ -1600,8 +1627,8 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         waitTargets.add(e.target);
       }
     }
-    if (node.initEdge !== null && node.initEdge.kind === "inferred") {
-      waitTargets.add(node.initEdge.target);
+    for (const ie of node.initEdges) {
+      if (ie.kind === "inferred") waitTargets.add(ie.target);
     }
     node.inferredRemaining = waitTargets.size;
     for (const dep of waitTargets) dep.dependents.push(node);
@@ -1701,8 +1728,8 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         }
       }
     }
-    if (node.initEdge !== null && !node.hasInit) {
-      if (!isClosedAccepted(node.initEdge.target, visiting)) return false;
+    for (const ie of node.initEdges) {
+      if (!isClosedAccepted(ie.target, visiting)) return false;
     }
     return true;
   };
@@ -1733,8 +1760,8 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         }
       }
     }
-    if (node.initEdge !== null && !node.hasInit) {
-      if (!isClosedAcceptedOrPending(node.initEdge.target, visiting)) return false;
+    for (const ie of node.initEdges) {
+      if (!isClosedAcceptedOrPending(ie.target, visiting)) return false;
     }
     return true;
   };
@@ -1806,18 +1833,18 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
 
     const bindingEntries: [string, Buffer][] = [];
     let includeInit = false;
-    if (node.initEdge !== null) {
-      if (node.initEdge.kind === "include-init") {
+    for (const ie of node.initEdges) {
+      if (ie.kind === "include-init") {
         includeInit = true;
-      } else if (node.initEdge.kind === "stated") {
-        for (const [bName, iface] of node.initEdge.writtenInterfaces) {
+      } else if (ie.kind === "stated") {
+        for (const [bName, iface] of ie.writtenInterfaces) {
           bindingEntries.push([bName, pairBuf(bName, jsonBuf(iface))]);
         }
       } else {
-        const initOut = node.initEdge.target.output;
+        const initOut = ie.target.output;
         let allPresent = initOut !== null;
         if (initOut !== null) {
-          for (const bName of node.initEdge.readBindings) {
+          for (const bName of ie.readBindings) {
             const member = initOut.members.get(bName);
             if (member !== undefined && member.kind === "binding") {
               bindingEntries.push([bName, pairBuf(bName, member.rawBuf)]);
@@ -1827,11 +1854,11 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
           }
         }
         if (!allPresent) {
-          bindingEntries.length = 0;
           includeInit = true;
         }
       }
     }
+    if (includeInit) bindingEntries.length = 0;
     bindingEntries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
     const bindingsBuf = buildJsonArray(bindingEntries.map((x) => x[1]));
     return { calleesBuf, bindingsBuf, includeInit, crossCertified };
@@ -2233,18 +2260,21 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     for (const node of reachableNodes) {
       if (node.output === null) continue;
       if (!node.output.verdict.accepted) {
-        if (node.initEdge !== null && node.initEdge.kind === "stated" &&
-            node.initEdge.target.output?.verdict.accepted === true) {
-          const initOut = node.initEdge.target.output;
-          const hasTighter = node.initEdge.readBindings.some((b) => {
-            const m = initOut.members.get(b);
-            return m !== undefined && m.kind === "binding" && m.bindingKind !== "written";
-          });
-          if (hasTighter) {
-            node.initEdge.kind = "inferred";
-            toRecheck.add(node);
+        let recheckInit = false;
+        for (const ie of node.initEdges) {
+          if (ie.kind === "stated" && ie.target.output?.verdict.accepted === true) {
+            const initOut = ie.target.output;
+            const hasTighter = ie.readBindings.some((b) => {
+              const m = initOut.members.get(b);
+              return m !== undefined && m.kind === "binding" && m.bindingKind !== "written";
+            });
+            if (hasTighter) {
+              ie.kind = "inferred";
+              recheckInit = true;
+            }
           }
         }
+        if (recheckInit) toRecheck.add(node);
         continue;
       }
       for (const e of node.functionEdges) {
@@ -2307,7 +2337,9 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       for (const e of n.functionEdges) {
         if (!e.cut && !deps.includes(e.target)) deps.push(e.target);
       }
-      if (n.initEdge !== null && !deps.includes(n.initEdge.target)) deps.push(n.initEdge.target);
+      for (const ie of n.initEdges) {
+        if (!deps.includes(ie.target)) deps.push(ie.target);
+      }
       return deps;
     };
     const nonCutDependents = new Map<SccNode, SccNode[]>();
@@ -2318,7 +2350,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       }
     }
     const readsTargetInterface = (dep: SccNode, target: SccNode): boolean => {
-      if (dep.initEdge !== null && dep.initEdge.target === target && dep.initEdge.kind === "inferred") return true;
+      if (dep.initEdges.some((ie) => ie.target === target && ie.kind === "inferred")) return true;
       return dep.functionEdges.some((e) => {
         if (e.cut || e.target !== target) return false;
         const fb = dep.fallbackState.get(e.localName);
@@ -2453,8 +2485,8 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       } else if (dep.startsWith("callee:")) {
         const edge = node.functionEdges.find((e) => !e.sameFile && `callee:${e.localName}#${e.remoteName}` === dep);
         if (edge !== undefined && edge.target !== node) out.add(edge.target.wireUnitId);
-      } else if (dep === "init") {
-        const initTarget = modBuilt?.initNode;
+      } else if (isInitUnitId(dep)) {
+        const initTarget = modBuilt?.byUnitId.get(dep) ?? modBuilt?.initNode;
         if (initTarget !== undefined && initTarget !== null && initTarget !== node) out.add(initTarget.wireUnitId);
       } else {
         const name = dep.replace(/@.*$/, "");
@@ -2489,8 +2521,8 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         }
       }
     }
-    if (node.initEdge !== null && !node.hasInit) {
-      out.add(node.initEdge.target.wireUnitId);
+    for (const ie of node.initEdges) {
+      if (ie.target !== node) out.add(ie.target.wireUnitId);
     }
     return [...out];
   };
