@@ -1439,13 +1439,15 @@ function getPartWidth(flow: InternalPreparedRichInline, i: number, from: number,
   const fitAdvances: number[] = breakableFitAdvances[i]!
   const len = fitAdvances.length
   const end = to < 0 ? len : to
-  let w = 0
+  let startExtra: number | null = null
   if (startsLine && breakableLineStartExtras !== null) {
     const startExtras = breakableLineStartExtras[i]
-    if (startExtras !== undefined && startExtras !== null) w += startExtras[from]!
+    if (startExtras !== undefined && startExtras !== null) startExtra = startExtras[from]!
   }
+  let w = 0
   /** @invariant safeInteger(g) && safeInteger(end) && 0 <= g && end <= fitAdvances.length */
   for (let g = from; g < end; g++) w += fitAdvances[g]! + letterSpacing
+  if (startExtra !== null) w += startExtra
   if (flow.data.items !== undefined) {
     if (from > 0) {
       if (flow.data.items.insideExtras !== null) w += flow.data.items.insideExtras[i]!
