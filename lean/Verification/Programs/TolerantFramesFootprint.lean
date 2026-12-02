@@ -61,7 +61,9 @@ def passWithin (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Cod
     (F : List Nat) (d : ProgramCertificates.Evidence ι) : Bool :=
   ExpressionEffects.check G j.context j.term || passWrites G j.context kS Φ j.term ||
     (GraphCode.selectedWithinAt Φ F d && passDerivChecked G images codes sums kS j d) ||
-    ExpressionEffects.emptyType G j.type || j.context.any (ExpressionEffects.emptyType G ·)
+    ExpressionEffects.emptyType G j.type ||
+    (j.context.any (ExpressionEffects.emptyType G ·) ||
+      (!kS.indices.isEmpty && (PromiseCalls.intRefine G j.context kS.indices).any (ExpressionEffects.emptyType G ·)))
 
 /-- The pass's `throws` (lines 1443–1446) but its first disjunct, which
 discharges no throw: the throw bounded by an inspection, a write, a selected
@@ -72,7 +74,8 @@ def passThrows (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Cod
     (F : List Nat) (d : ProgramCertificates.Evidence ι) : Bool :=
   ExpressionEffects.check G j.context j.term || passWrites G j.context kS Φ j.term ||
     (GraphCode.selectedThrowsWithinAt Φ F d && passDerivChecked G images codes sums kS j d) ||
-    j.context.any (ExpressionEffects.emptyType G ·)
+    (j.context.any (ExpressionEffects.emptyType G ·) ||
+      (!kS.indices.isEmpty && (PromiseCalls.intRefine G j.context kS.indices).any (ExpressionEffects.emptyType G ·)))
 
 /-! ## What the check gives -/
 
@@ -142,9 +145,15 @@ theorem pass_within_normal {G : NormalGraph ι} {images : InstanceImageCheck G} 
       exact weaken (fun _ _ hq => selected_within_on hF hh hsafe.refs (hterm ▸ hsel) (CallEffects.Effect.callPost_within hq.2)) hboth
     · cases hsel
   · exact ExpressionEffects.noReturn_sound hempty hsafe
-  · obtain ⟨A, hA, hnil⟩ := List.any_eq_true.mp hctx
-    obtain ⟨i, hi⟩ := List.getElem?_of_mem hA
-    exact (ExpressionEffects.emptyType_sound hnil (he.2 i A hi)).elim
+  · rcases hctx with hctx | hctx
+    · obtain ⟨A, hA, hnil⟩ := List.any_eq_true.mp hctx
+      obtain ⟨i, hi⟩ := List.getElem?_of_mem hA
+      exact (ExpressionEffects.emptyType_sound hnil (he.2 i A hi)).elim
+    · obtain ⟨-, hctx⟩ := Bool.and_eq_true_iff.mp hctx
+      obtain ⟨A, hA, hnil⟩ := List.any_eq_true.mp hctx
+      obtain ⟨i, hi⟩ := List.getElem?_of_mem hA
+      exact (ExpressionEffects.emptyType_sound hnil
+        ((PromiseCalls.envOk_intRefine he hkS.2.2.2.2.2).2 i A hi)).elim
 
 /-- **The pass's `throws` bounds the node's throw** by `Φ` on the locations
 below `b`, from the node's entry heap. -/
@@ -195,9 +204,15 @@ theorem pass_within_throw {G : NormalGraph ι} {images : InstanceImageCheck G} {
         (fun _ hq => GraphCode.selectedThrowWithin_sound hF hh hsafe.refs (hterm ▸ hsel) hq.1.2)
         (GraphCode.safePostExc_grow (Nat.le_refl _) hboth)
     · cases hsel
-  · obtain ⟨A, hA, hnil⟩ := List.any_eq_true.mp hctx
-    obtain ⟨i, hi⟩ := List.getElem?_of_mem hA
-    exact (ExpressionEffects.emptyType_sound hnil (he.2 i A hi)).elim
+  · rcases hctx with hctx | hctx
+    · obtain ⟨A, hA, hnil⟩ := List.any_eq_true.mp hctx
+      obtain ⟨i, hi⟩ := List.getElem?_of_mem hA
+      exact (ExpressionEffects.emptyType_sound hnil (he.2 i A hi)).elim
+    · obtain ⟨-, hctx⟩ := Bool.and_eq_true_iff.mp hctx
+      obtain ⟨A, hA, hnil⟩ := List.any_eq_true.mp hctx
+      obtain ⟨i, hi⟩ := List.getElem?_of_mem hA
+      exact (ExpressionEffects.emptyType_sound hnil
+        ((PromiseCalls.envOk_intRefine he hkS.2.2.2.2.2).2 i A hi)).elim
 
 /-- **Relative to the invocation's entry**: a run within `Φ` from the
 invocation's entry `h₀` to the node's entry, then within `Φ` on the

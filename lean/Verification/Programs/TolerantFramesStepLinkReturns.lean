@@ -120,7 +120,7 @@ theorem footprintCheck_sound [DecidableEq ι] {G : NormalGraph ι} {images : Ins
     (node.continuation = .ret → ret = true → outFresh = true) ∧
     checkScope c.context.length node.expression = true := by
   have tg : ∀ f : Unit → Bool, (Thunk.mk f).get = f () := fun _ => rfl
-  simp only [footprintCheck, SinglePass.stepDerivChecked, tg, Bool.and_eq_true] at h
+  simp only [footprintCheck, SinglePass.stepDerivChecked, SinglePass.emptyContextAt, tg, Bool.and_eq_true] at h
   obtain ⟨⟨⟨hw, ⟨htc, hte⟩⟩, hr⟩, hs⟩ := h
   refine ⟨?_, fun hl => ?_, fun hl hne => ?_, fun hk hret => ?_, hs⟩
   · simpa [passWithin, passWrites, passDerivChecked, Bool.or_assoc, Bool.and_assoc] using hw
