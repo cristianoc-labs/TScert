@@ -1,0 +1,233 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commit Records</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@400;600&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<style>
+:root { --bg:#fbfcfd; --surface:#ffffff; --ink:#0b1a2e; --muted:#56627a; --rule:#d5dce6; --accent:#8a6410; --code-bg:#eef2f7; --math-bg:#f2f4f8; --ok:#2f6b47; --ok-bg:#e2efe4; --principled:#a0521a; --principled-bg:#f7e6d6; --gap:#6b6f78; --gap-bg:#ecebe6; --neutral:#2c4f7c; --neutral-bg:#e6ebf2; --trust:#7c2f4a; --trust-bg:#f2e1e7; --neg:#9b3524; --neg-bg:#f5e1da; --run:#7a5414; --run-bg:#f3e7cc; --brand-ink:#0b1a2e; --brand-gold:#b8840f;
+  --display:"Bricolage Grotesque","Helvetica Neue",Arial,sans-serif; --body:"Inter","Helvetica Neue",Arial,sans-serif; --mono:"Source Code Pro",Menlo,Consolas,monospace; --math:"STIX Two Text","STIX Two Math","STIXGeneral","Cambria Math","Apple Symbols",Georgia,serif; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#0e1626; --surface:#16213a; --ink:#efe7d4; --muted:#9aa3b5; --rule:#2a3756; --accent:#e0ac4a; --code-bg:#131d33; --math-bg:#1a2540; --ok:#7fd0a2; --ok-bg:#17322a; --principled:#f0a868; --principled-bg:#3a2a1c; --gap:#9aa3b5; --gap-bg:#1c2639; --neutral:#8fb4e8; --neutral-bg:#1b2b49; --trust:#e79bb6; --trust-bg:#3a2131; --neg:#f0907d; --neg-bg:#3a1f22; --run:#e0ac4a; --run-bg:#2e2a24; --brand-ink:#efe7d4; --brand-gold:#e0ac4a; color-scheme:dark } }
+:root[data-theme="dark"] { --bg:#0e1626; --surface:#16213a; --ink:#efe7d4; --muted:#9aa3b5; --rule:#2a3756; --accent:#e0ac4a; --code-bg:#131d33; --math-bg:#1a2540; --ok:#7fd0a2; --ok-bg:#17322a; --principled:#f0a868; --principled-bg:#3a2a1c; --gap:#9aa3b5; --gap-bg:#1c2639; --neutral:#8fb4e8; --neutral-bg:#1b2b49; --trust:#e79bb6; --trust-bg:#3a2131; --neg:#f0907d; --neg-bg:#3a1f22; --run:#e0ac4a; --run-bg:#2e2a24; --brand-ink:#efe7d4; --brand-gold:#e0ac4a; color-scheme:dark }
+* { box-sizing:border-box } body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 var(--body) }
+main { max-width:900px; margin:0 auto; padding-inline:20px; padding-block:32px 64px; display:flex; flex-direction:column; gap:22px }
+h1 { font:600 32px/1.15 var(--display); margin:0 } h2 { font:600 22px/1.2 var(--display); margin:12px 0 8px; padding-top:12px; border-top:2px solid var(--ink) }
+h3 { font:600 19px/1.3 var(--display); margin:2px 0 0; text-wrap:balance }
+h4 { font:600 11px/1 var(--body); letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:12px 0 4px }
+p { margin:2px 0; max-width:72ch } .lede { color:var(--muted) }
+code { font:13px/1.5 var(--mono); background:var(--code-bg); padding:1px 4px; border-radius:3px }
+pre { margin:4px 0; padding:12px 14px; border-radius:6px; overflow-x:auto }
+pre.code { font:13px/1.55 var(--mono); background:var(--code-bg) }
+.rules { display:flex; flex-direction:column; gap:14px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:14px 18px; overflow-x:auto; font:16px/1.6 var(--math) }
+.rules sub, .rules sup { font-size:.72em; line-height:0 }
+.formulas { display:flex; flex-direction:column; gap:4px }
+.formulas .row { display:flex; flex-wrap:wrap; gap:4px 28px } .formulas .row.cont { padding-left:2em }
+.infer { display:flex; align-items:center; gap:12px }
+.frac { display:inline-flex; flex-direction:column; align-items:center; min-width:0 }
+.premises { display:flex; flex-wrap:wrap; justify-content:center; gap:4px 26px; padding:0 6px 3px }
+.bar { align-self:stretch; border-top:1.5px solid var(--ink) }
+.conclusion { padding:3px 6px 0; text-align:center }
+.rule-name { font:15px/1 var(--math); font-variant:small-caps; letter-spacing:.02em; color:var(--accent); white-space:nowrap }
+.card { background:var(--surface); border:1px solid var(--rule); border-radius:8px; padding:20px 22px; display:flex; flex-direction:column; gap:6px; min-width:0 }
+.card > header { display:flex; justify-content:space-between; gap:12px; align-items:flex-start }
+.sha { font:12px/1.4 var(--mono); color:var(--muted) }
+.pill { font:600 11px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; padding:6px 9px; border-radius:99px; white-space:nowrap }
+.pill.ok { color:var(--ok); background:var(--ok-bg) } .pill.principled { color:var(--principled); background:var(--principled-bg) }
+.pill.gap { color:var(--gap); background:var(--gap-bg) } .pill.neutral { color:var(--neutral); background:var(--neutral-bg) }
+.units { display:flex; flex-wrap:wrap; gap:6px } .units span { font:12px/1 var(--mono); border:1px solid var(--rule); border-radius:4px; padding:5px 7px }
+dl.facts { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:6px 16px; margin:12px 0 0; padding-top:12px; border-top:1px solid var(--rule); font-size:13.5px }
+dt { font:600 11px/1.9 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted) }
+dd { margin:0; min-width:0; display:flex; flex-wrap:wrap; gap:5px; align-items:baseline }
+.chip { font:500 12px/1 var(--body); border:1px solid var(--rule); border-radius:4px; padding:4px 7px } .chip.strong { color:var(--accent); border-color:var(--accent) }
+.trust { color:var(--trust); background:var(--trust-bg); padding:2px 6px; border-radius:4px } .none { color:var(--muted) }
+.test { font:12px/1 var(--mono); padding:4px 7px; border-radius:4px }
+.test.pos { color:var(--ok); background:var(--ok-bg) } .test.pos::before { content:"✓ " }
+.test.neg { color:var(--neg); background:var(--neg-bg) } .test.neg::before { content:"✗ " }
+.test.forged { color:var(--principled); background:var(--principled-bg) } .test.forged::before { content:"forged " }
+.test.forced { color:var(--principled); background:var(--principled-bg) } .test.forced::before { content:"forced " }
+details { margin-top:8px; font-size:13px; color:var(--muted) } summary { cursor:pointer }
+.table-wrap { overflow-x:auto; border:1px solid var(--rule); border-radius:8px; background:var(--surface) }
+table { border-collapse:collapse; width:100%; font-size:13px } th, td { text-align:left; vertical-align:top; padding:8px 10px; border-bottom:1px solid var(--rule) }
+th { font:600 11px/1.2 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); white-space:nowrap } td.num { font-variant-numeric:tabular-nums }
+h4.change { display:flex; align-items:center; gap:8px; text-transform:none; letter-spacing:0; font:600 14px/1.3 var(--body); color:var(--ink); margin:16px 0 6px }
+h4.change .target { font-weight:400; color:var(--muted) }
+.act { font:600 10.5px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; padding:4px 7px; border-radius:4px }
+.act.added { color:var(--ok); background:var(--ok-bg) } .act.removed { color:var(--neg); background:var(--neg-bg) }
+.act.modified, .act.replaced { color:var(--principled); background:var(--principled-bg) }
+.versions { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px }
+.versions figure { margin:0; min-width:0 } .versions figcaption { font:600 11px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 0 4px }
+.versions .rules { height:calc(100% - 18px); box-sizing:border-box }
+pre.code .ln { display:block; white-space:pre } pre.code .ln.add { background:var(--ok-bg) } pre.code .ln.del { background:var(--neg-bg) }
+.tk-k { color:#7a3b8c } .tk-s { color:#2f6b47 } .tk-n { color:#a35a12 } .tk-c { color:var(--muted); font-style:italic } .tk-t { color:#2c4f7c }
+.prose p { margin:4px 0 }
+ul.effect, ul.summary { margin:4px 0; padding-left:20px } ul.effect li, ul.summary li { margin:3px 0 } ul.summary ul { padding-left:18px; color:var(--muted) }
+ul.effect .arrow { color:var(--accent); font-weight:600 }
+ul.effect details { margin:0; color:inherit; font-size:inherit } ul.effect summary { list-style-position:outside }
+ul.effect .kind { font-size:11px; text-transform:uppercase; letter-spacing:.04em; padding:1px 6px; border-radius:4px; background:var(--chip, #eee) }
+ul.effect .kind.negative { color:#8a3b12 } ul.effect .kind.positive { color:#22663a } ul.effect .kind.gap { color:#7a5b00 }
+ul.effect .was.unsound { color:#b3261e; font-weight:600 } ul.effect .now { font-weight:500 } ul.effect .why { color:var(--muted) }
+ul.effect mark { background:#ffe08a; color:inherit; border-radius:2px }
+@media (max-width:720px) { .versions { grid-template-columns:minmax(0,1fr) } }
+.lowering { display:flex; flex-direction:column; gap:6px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:12px 16px; overflow-x:auto }
+.lowering .map, .lowering .cond, .lowering .result { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 10px }
+.lowering .map:not(:has(.sem)) { flex-direction:column; align-items:stretch; gap:4px }
+.lowering .result { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:baseline; gap:2px 10px; padding-left:1em } .lowering .result .note { grid-column:2 }
+.m-intr { font:14px/1.5 var(--mono); color:#2c4f7c } .m-lit { font:13px/1.5 var(--mono); color:#7a3b8c }
+.lowering code.src { font:13px/1.5 var(--mono); background:var(--surface); border:1px solid var(--rule); padding:2px 6px; border-radius:4px }
+.lowering .to { color:var(--accent); font-weight:600; font-size:17px }
+.lowering .tgt { font:16px/1.5 var(--math) } .rules .lowering { background:none; border:0; padding:0 } .lowering .sem code.src { margin:0 2px }
+var { font-style:italic } .m-op { color:#2c4f7c; font-style:normal } .m-con { color:#8f6416; font-style:normal; font-variant:small-caps }
+.m-kw { color:#7a3b8c; font-weight:600; font-style:normal } .m-bind { color:#7a3b8c } .m-rel { color:var(--accent); padding:0 .12em }
+.m-text { font:14px/1.5 var(--body); color:var(--muted) } code.m-code { font:13px/1.5 var(--mono); background:var(--surface); border:1px solid var(--rule); padding:1px 5px; border-radius:4px }
+.refused { color:var(--neg); font-weight:600 }
+.lowering .refused { color:var(--neg); font-weight:600 }
+.lowering .label { font:600 11px/1 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted); min-width:7em }
+.lowering .cond { padding-left:1.5em } .lowering .note { color:var(--muted); font:italic 13px/1.4 var(--body) }
+.obligations { display:flex; flex-direction:column; gap:6px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:12px 16px; overflow-x:auto }
+.obligation { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px } .obligation .tgt { font:16px/1.5 var(--math) } .obligation .m-text { color:var(--ink) }
+.obligation .where { font:500 13px/1.5 var(--body); color:var(--muted) } .obligation .where::after { content:":" } .obligation .at { color:var(--accent); font-weight:600 }
+.control { border:1px solid var(--rule); border-left:3px solid var(--principled); border-radius:6px; padding:10px 14px; display:flex; flex-direction:column; gap:6px; background:var(--surface) }
+.control-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.control .outcomes { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px } .control .label { font:600 11px/1 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted) }
+.control .arrow { color:var(--accent); font-weight:600 } .control .why { color:var(--muted) }
+.unit { font:12px/1 var(--mono); border:1px solid var(--rule); border-radius:4px; padding:3px 6px }
+.verdict { font-weight:600 } .verdict.ok { color:var(--ok) } .verdict.principled { color:var(--principled) } .verdict.gap { color:var(--gap) }
+ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261e; font-weight:600 }
+a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">1 commit, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-462"><code>6e07a7deb5e3cbab11f4f8e74811aaf320a02925..pr-462</code></a><ul><li>1 commit</li><li>changes: 1 Semantics, 1 Definition, 1 Rule, 1 Wire, 1 Trust, 1 Tooling, 1 Docs</li><li>parts: <span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span></li><li>new trust: <span class="trust">%ByteSet% writes only viewBuffer(1); new Uint8Array/Uint16Array/Int32Array/Float64Array allocate a fresh backing ArrayBuffer (ECMA-262)</span></li><li>wire: Region.viewBuffer, IndexFact.bufferApart, OperationPostF.freshBuffer</li></ul></li></ul></section>
+<h2 id="g-pr-462"><code>6e07a7deb5e3cbab11f4f8e74811aaf320a02925..pr-462</code></h2><article class="card" id="c-ebf8c43ac"><header><div><div class="sha">ebf8c43ac · Cristiano Calcagno · Dec 02, 23:19</div><h3>Add typed-array buffer separation (bufferApart) and merge rich-inline loop</h3></div><span class="pill ok">verified</span></header>
+<h4 class="change">Why</h4><div class="prose"><p>Every typed-array element write (<code>%ByteSet%</code>) previously stated the whole-class frame <code>{ views: grow }</code>, invalidating quantified element facts (<code>forall k &lt; i of segmentItems: ...</code>) on every other typed array in scope, even when allocated with <code>new Int32Array(n)</code> or <code>new Uint8Array(n)</code> over distinct backing <code>ArrayBuffer</code>s. In Pretext's <code>rich-inline.ts#prepareRichInline</code>, this forced two separate <code>findItemIndex</code> passes over all segments (<code>segmentFlags</code>, <code>gapSegments</code>, <code>hangBuf</code> in one loop, <code>segmentItems</code> in a second).</p></div>
+<h4 class="change"><span class="act modified">modified</span>Semantics <span class="target">view spines and backing-buffer identity</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">A view spine carried only its format and element cell locations</span></span></div><div class="row"><span>(<code class="m-code">viewSpine format cells</code>, <code class="m-code"><span class="tk-t">SpineForm</span>.view format length</code>), <span class="m-text">with no identifier</span></span></div><div class="row"><span><span class="m-text">for its backing</span> <code class="m-code"><span class="tk-t">ArrayBuffer</span></code>.</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">Each view spine carries an immutable backing-buffer identifier</span> <code class="m-code">buf : <span class="tk-t">Nat</span></code></span></div><div class="row"><span>(<code class="m-code">viewSpine format buf cells</code>, <code class="m-code"><span class="tk-t">SpineForm</span>.view format length buf</code>), <span class="m-text">with</span></span></div><div class="row"><span><span class="m-text">well-formedness requiring <code class="m-code">buf &lt; h.length</code> (<code class="m-code"><span class="tk-t">Ref</span>.viewBuf</code>) and</span> <code class="m-code"><span class="tk-t">ViewStep</span></code></span></div><div class="row"><span><span class="m-text">preserving <code class="m-code">buf</code> across element writes</span>.</span></div></div></div></figure></div>
+<h4 class="change"><span class="act added">added</span>Definition <span class="target">buffer-scoped region and buffer-separation fact</span></h4><div class="rules"><div class="formulas"><div class="row"><span><code class="m-code"><span class="tk-t">Region</span>.viewBuffer x p</code> <span class="m-text">selects every view spine in the heap whose backing</span></span></div><div class="row"><span><span class="m-text">buffer equals the buffer of the view at <code class="m-code">(x, p)</code> (bounded by</span> <code class="m-code"><span class="tk-t">LocationSet</span>.views</code>).</span></div><div class="row"><span><code class="m-code"><span class="tk-t">IndexFact</span>.bufferApart a p b q</code> <span class="m-text">states</span> <code class="m-code"><span class="tk-t">PathBuffersApart</span></code><span class="m-rel">:</span> <span class="m-text">both paths read</span></span></div><div class="row"><span><span class="m-text">views with distinct backing buffers (<code class="m-code">ba ≠ bb</code>), supported by <code class="m-code">pathReads</code> plus</span></span></div><div class="row"><span><code class="m-code">(.viewBuffer a p, .grow)</code> <span class="m-text">and</span> <code class="m-code">(.viewBuffer b q, .grow)</code>.</span></div></div></div>
+<h4 class="change"><span class="act added">added</span>Rule <span class="target">fresh-buffer postcondition and separation query</span></h4><div class="rules"><div class="formulas"><div class="row"><span><code class="m-code"><span class="tk-t">OperationPostF</span>.freshBuffer</code> <span class="m-text">states that a returned view's backing buffer</span></span></div><div class="row"><span><span class="m-text">satisfies</span> <code class="m-code">before.length ≤ buf</code>. <code class="m-code">freshCallBufferApart</code> <span class="m-text">emits</span></span></div><div class="row"><span><code class="m-code"><span class="tk-t">IndexFact</span>.bufferApart</code> <span class="m-text">against every view-typed slot live at the call, proved</span></span></div><div class="row"><span><span class="m-text">sound from</span> <code class="m-code"><span class="tk-t">HeapOk</span>.view_buf_lt</code>. <code class="m-code"><span class="tk-t">SepFact</span>.buffers</code> <span class="m-text">discharges</span> <code class="m-code">respects</code></span></div><div class="row"><span><span class="m-text">between <code class="m-code">.spine s q</code> and <code class="m-code">.viewBuffer v pv</code> symmetrically in <code class="m-code"><span class="tk-t">SepEvidence</span></code> and</span></span></div><div class="row"><span><code class="m-code"><span class="tk-t">SepIndex</span></code>. <code class="m-code"><span class="tk-t">RegionInference</span>.freshBufferApartAt</code> <span class="m-text">propagates fresh-buffer</span></span></div><div class="row"><span><span class="m-text">separation pairs to loop heads</span>.</span></div></div></div>
+<h4 class="change"><span class="act modified">modified</span>Wire <span class="target">EffectCodec and tools/type-graph</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p>Effects serialized only <code>Region</code> forms without <code>viewBuffer</code>, <code>IndexFact</code> forms without <code>bufferApart</code>, and <code>OperationPost</code> forms without <code>freshBuffer</code>.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p><code>Region.viewBuffer</code>, <code>IndexFact.bufferApart</code>, and <code>OperationPostF.freshBuffer</code> are encoded and decoded across TypeScript (<code>tools/type-graph.mts</code>) and Lean (<code>EffectCodec.lean</code>), checked by <code>tests/json-field-names.mts</code>.</p></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Trust <span class="target">typed-array element writes and constructors</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p><code>%ByteSet%</code> stated <code>{ views: grow }</code>, and typed-array constructors in <code>tools/library-globals.mts</code> stated no fresh-buffer postcondition.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p><code>%ByteSet%</code> states <code>{ viewBuffer(1): grow }</code> (modifying only views backed by the written view's <code>ArrayBuffer</code>, matching ECMA-262 IntegerIndexedElementSet), and <code>new Uint8Array</code>/<code>Uint16Array</code>/<code>Int32Array</code>/<code>Float64Array</code> (at a length or number array) state <code>freshBuffer: true</code> (matching ECMA-262 AllocateTypedArray); <code>subarray</code> states <code>emptyEffect</code> without <code>freshBuffer</code> and stays aliased.</p></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Tooling <span class="target">Pretext rich-inline.ts merged pass</span></h4><div class="versions"><figure><figcaption>Before</figcaption><pre class="code"><span class="ln">`dev/paper-rules/pretext/src/rich-inline.ts#prepareRichInline` ran two loops</span><span class="ln">calling `findItemIndex` — one writing `segmentFlags`, `gapSegments`, and</span><span class="ln">`hangBuf`, and a second writing `segmentItems`.</span></pre></figure><figure><figcaption>After</figcaption><pre class="code"><span class="ln">Both loops are merged into a single pass writing `segmentFlags`,</span><span class="ln">`segmentItems`, `gapSegments`, and `hangBuf` while maintaining</span><span class="ln">`forall k &lt; i of segmentItems: ...` via inferred `bufferApart` facts.</span></pre></figure></div>
+<h4 class="change"><span class="act added">added</span>Docs <span class="target">typed-array buffer separation design</span></h4><div class="prose"><p>Documented the buffer-identity representation, <code>Region.viewBuffer</code>, <code>IndexFact.bufferApart</code>, <code>freshBuffer</code>, and negative controls in <code>docs/drafts/typed-array-buffer-apart.md</code>.</p></div>
+<h4 class="change">Effect</h4><ul class="effect"><li><details><summary><code>typed-array-buffer-apart</code> <span class="kind positive">positive</span> <span class="was">added</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">merged loop over fresh typed arrays preserves quantified prefix</span></summary><pre class="code"><span class="tk-c">// Freshly allocated typed arrays carry distinct backing buffers (`bufferApart`),</span>
+<span class="tk-c">// so element writes to `segmentFlags` (a parameter) and `gapSegments` (another</span>
+<span class="tk-c">// fresh typed array) preserve quantified element facts on `segmentItems` across</span>
+<span class="tk-c">// a single merged loop (Pretext `rich-inline.ts#prepareRichInline`).</span>
+
+<span class="tk-c">/** @requires safeInteger(n) &amp;&amp; 0 &lt;= n &amp;&amp; segmentFlags.length === n &amp;&amp; items.length &gt; 0 &amp;&amp; items.length &lt;= 2147483647
+ *  @ensures result.length === n
+ *  @ensures forall k in result: safeInteger(result[k]) &amp;&amp; 0 &lt;= result[k] &amp;&amp; result[k] &lt; items.length */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> fillMerged(segmentFlags: <span class="tk-t">Uint8Array</span>, items: string[], n: number): <span class="tk-t">Int32Array</span> {
+  <span class="tk-k">const</span> segmentItems = <span class="tk-k">new</span> <span class="tk-t">Int32Array</span>(n);
+  <span class="tk-k">const</span> gapSegments = <span class="tk-k">new</span> <span class="tk-t">Uint8Array</span>(n);
+  <span class="tk-k">let</span> i = <span class="tk-n">0</span>;
+  <span class="tk-c">/** @invariant safeInteger(i) &amp;&amp; safeInteger(n) &amp;&amp; 0 &lt;= i &amp;&amp; i &lt;= n &amp;&amp; items.length &gt; 0 &amp;&amp; items.length &lt;= 2147483647
+   *  @invariant segmentFlags.length === n &amp;&amp; segmentItems.length === n &amp;&amp; gapSegments.length === n
+   *  @invariant forall k &lt; i of segmentItems: safeInteger(segmentItems[k]) &amp;&amp; 0 &lt;= segmentItems[k] &amp;&amp; segmentItems[k] &lt; items.length */</span>
+  <span class="tk-k">while</span> (i &lt; n) {
+    segmentFlags[i] = segmentFlags[i]! | <span class="tk-n">1</span>;
+    <span class="tk-k">const</span> next = i + <span class="tk-n">1</span>;
+    segmentItems[i] = <span class="tk-n">0</span>;
+    gapSegments[i] = <span class="tk-n">1</span>;
+    i = next;
+  }
+  <span class="tk-k">return</span> segmentItems;
+}
+
+<span class="tk-c">/** @requires safeInteger(n) &amp;&amp; 0 &lt; n &amp;&amp; segmentFlags.length === n &amp;&amp; items.length &gt; 0 &amp;&amp; items.length &lt;= 2147483647 */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> firstItemAfterMerged(segmentFlags: <span class="tk-t">Uint8Array</span>, items: string[], n: number): string {
+  <span class="tk-k">const</span> segmentItems = fillMerged(segmentFlags, items, n);
+  <span class="tk-k">return</span> items[segmentItems[<span class="tk-n">0</span>]!]!;
+}</pre></details></li><li><details><summary><code>invalid-typed-array-buffer-apart-subarray</code> <span class="kind negative">negative</span> <span class="was">added</span> <span class="arrow">→</span> <span class="now">unverified subarray aliases backing buffer; write invalidates bound (Node returns undefined at string)</span></summary><pre class="code"><span class="tk-c">// `subarray` shares the receiver's backing buffer, so it emits no `bufferApart`</span>
+<span class="tk-c">// fact against `a`. Writing `b[0] = 200` overwrites `a[0]` and invalidates the</span>
+<span class="tk-c">// quantified bound on `a` (run under Node: `readAfterSubarrayWrite([&quot;ok&quot;])`</span>
+<span class="tk-c">// returns `undefined` at `string`).</span>
+
+<span class="tk-c">/** @requires items.length === 1 */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> readAfterSubarrayWrite(items: string[]): string {
+  <span class="tk-k">const</span> a = <span class="tk-k">new</span> <span class="tk-t">Uint8Array</span>(<span class="tk-n">1</span>);
+  a[<span class="tk-n">0</span>] = <span class="tk-n">0</span>;
+  <span class="tk-k">const</span> b = a.subarray(<span class="tk-n">0</span>, <span class="tk-n">1</span>);
+  b[<span class="tk-n">0</span>] = <span class="tk-n">200</span>;
+  <span class="tk-k">return</span> <mark>items[a[<span class="tk-n">0</span>]!]</mark>!;
+}</pre></details></li><li><details><summary><code>invalid-typed-array-buffer-apart-params</code> <span class="kind negative">negative</span> <span class="was">added</span> <span class="arrow">→</span> <span class="now">unverified two typed-array parameters may alias; write invalidates bound (Node returns undefined at string)</span></summary><pre class="code"><span class="tk-c">// Two typed-array parameters may view the same backing buffer, so no</span>
+<span class="tk-c">// `bufferApart` fact separates them. Writing `b[0] = 200` invalidates the</span>
+<span class="tk-c">// quantified bound on `a` (run under Node: with `u = new Uint8Array([0])`,</span>
+<span class="tk-c">// `readAfterParamWrite(u, u, [&quot;ok&quot;])` returns `undefined` at `string`).</span>
+
+<span class="tk-c">/** @requires a.length &gt; 0 &amp;&amp; b.length &gt; 0 &amp;&amp; items.length &gt; 0
+ *  @requires forall k in a: safeInteger(a[k]) &amp;&amp; 0 &lt;= a[k] &amp;&amp; a[k] &lt; items.length */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> readAfterParamWrite(a: <span class="tk-t">Uint8Array</span>, b: <span class="tk-t">Uint8Array</span>, items: string[]): string {
+  b[<span class="tk-n">0</span>] = <span class="tk-n">200</span>;
+  <span class="tk-k">return</span> <mark>items[a[<span class="tk-n">0</span>]!]</mark>!;
+}</pre></details></li><li><code>dev/paper-rules/pretext/src/rich-inline.ts</code> <span class="why">suite accepted → accepted 36/36 units accepted (266/266 across Pretext)</span></li></ul>
+<h4 class="change">Soundness</h4><div class="prose"><p>Every proof obligation is proved in Lean without sorry or project axioms (<code>Verification.Tests.AxiomCheck</code> and <code>Verification.Paper.TolerantFrames.Tests.AxiomCheck</code> pass): <code>HeapOk.view_buf_lt</code>, <code>Region.bound_sound</code>, <code>Region.mem_renameM</code>, <code>FactSupport.check_sound</code>, <code>SepEvidence.byFact_sound</code>, <code>SepIndex.byFacts_eq</code>, <code>freshCallBufferApart_holds</code>, and <code>mode8Accepted_sound</code> (premise unchanged). Negative controls confirm <code>subarray</code> and two-parameter view writes remain refused.</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span></dd><dt>Lean</dt><dd>Tm.viewSpine · SpineForm.view · Ref.viewBuf · HeapOk.view_buf_lt · HeapKnowledge.viewBufferOf · Region.viewBuffer · PathBuffersApart · IndexFact.bufferApart · OperationPostF.freshBuffer · ExitSchema.freshBufferResult · SepFact.buffers · SepIndex.byFacts_eq · bufferApartSupport · freshCallBufferApart_holds · RegionInference.freshBufferApartAt</dd><dt>Wire</dt><dd>Region.viewBuffer, IndexFact.bufferApart, OperationPostF.freshBuffer</dd><dt>Trust</dt><dd><span class="trust">%ByteSet% writes only viewBuffer(1); new Uint8Array/Uint16Array/Int32Array/Float64Array allocate a fresh backing ArrayBuffer (ECMA-262)</span></dd><dt>Tests</dt><dd><span class="test pos">typed-array-buffer-apart</span> <span class="test neg">invalid-typed-array-buffer-apart-subarray</span> <span class="test neg">invalid-typed-array-buffer-apart-params</span></dd></dl>
+<details><summary>72 files changed, 1336 insertions(+), 441 deletions(-)</summary><pre class="code"> dev/paper-annotations.mts                          |   8 +-
+ dev/paper-rules/pretext/src/rich-inline.ts         |  30 ++-
+ docs/drafts/typed-array-buffer-apart.md            |  87 +++++++++
+ lean/PaperRulesPrototype.lean                      |  11 +-
+ lean/Verification/Paper/EffectLanguage/Model.lean  |   7 +-
+ .../Paper/TolerantFrames/Instances.lean            |   2 +-
+ .../Paper/TolerantFrames/KindsModelRules.lean      |  48 ++---
+ .../Paper/TolerantFrames/ModelLoop.lean            |   2 +-
+ .../Paper/TolerantFrames/ModelRules.lean           |   2 +-
+ .../Paper/TolerantFrames/NamedCounterexample.lean  |   2 +-
+ .../Paper/TolerantFrames/ParityAssertions.lean     |   3 +-
+ .../Paper/TolerantFrames/ParityDerivations.lean    |   2 +
+ .../Paper/TolerantFrames/ParityEvidence.lean       |   2 +-
+ lean/Verification/Programs/DebugText.lean          |   2 +-
+ .../Verification/Programs/HeapExpressionRules.lean |  15 +-
+ lean/Verification/Programs/IndexWrites.lean        |  99 ++++++----
+ lean/Verification/Programs/LocalConfinement.lean   |  20 +-
+ lean/Verification/Programs/Parametricity.lean      |   2 +-
+ lean/Verification/Programs/PromiseCalls.lean       | 199 +++++++++++++++----
+ lean/Verification/Programs/SinglePass.lean         |   7 +-
+ .../Programs/TolerantFramesMergeGuarded.lean       |   2 +-
+ lean/Verification/Semantics/Calculus/Calculus.lean |  10 +-
+ .../Semantics/Exits/AssertionScopes.lean           |   5 +-
+ .../Semantics/Exits/ContractExits.lean             |  15 +-
+ .../Semantics/Exits/ExitComposition.lean           |   2 +-
+ .../Verification/Semantics/Exits/ExitRenaming.lean |   5 +
+ lean/Verification/Semantics/Exits/ExitSchemas.lean |   1 +
+ .../Semantics/Exits/ExitSummaries.lean             |   5 +
+ .../Semantics/Exits/FormulaScopes.lean             |   3 +
+ .../Semantics/Exits/TwoStateFormulas.lean          |   4 +
+ .../Semantics/Facts/HeapKnowledge.lean             |  64 ++++---
+ lean/Verification/Semantics/Facts/ValueSets.lean   |   2 +-
+ .../Semantics/Footprints/ClosedFootprints.lean     |  18 +-
+ .../Semantics/Footprints/ElementWrites.lean        |  42 ++--
+ .../Semantics/Footprints/FootprintProvenance.lean  |   2 +-
+ .../Semantics/Footprints/FootprintRebase.lean      |   7 +-
+ .../Semantics/Footprints/Footprints.lean           |  59 ++++--
+ .../Semantics/Footprints/IndexFacts.lean           |  56 +++++-
+ .../Semantics/Footprints/RegionBounds.lean         |  29 ++-
+ .../Semantics/Footprints/StepRelations.lean        |   2 +-
+ .../Semantics/Framing/ApartSupport.lean            |   2 +-
+ .../Verification/Semantics/Framing/KindsCalls.lean |   2 +-
+ .../Semantics/Framing/SeparationEvidence.lean      | 212 +++++++++++++++++++--
+ lean/Verification/Semantics/Framing/Survival.lean  |  50 ++++-
+ .../Semantics/Framing/SurvivalSeparation.lean      |  72 ++++++-
+ lean/Verification/Semantics/Reach/Confinement.lean |  20 +-
+ lean/Verification/Semantics/Reach/Steps.lean       |  11 +-
+ lean/Verification/Semantics/Reach/Values.lean      |  13 +-
+ lean/Verification/Semantics/Safety/Rules.lean      |   2 +-
+ lean/Verification/Semantics/Worlds/Heaps.lean      |  20 +-
+ .../Semantics/Worlds/KindsAllocation.lean          |  45 +++--
+ .../Semantics/Worlds/KindsCapabilities.lean        |  10 +-
+ lean/Verification/Semantics/Worlds/ViewSpines.lean |  46 ++---
+ lean/Verification/Semantics/Worlds/Worlds.lean     |  70 +++----
+ .../Source/Claims/RegionInference.lean             |  48 ++++-
+ lean/Verification/Source/EffectCodec.lean          |  14 ++
+ lean/Verification/Source/Lowering/Compact.lean     |   4 +-
+ lean/Verification/Tests/FootprintControls.lean     |  12 ++
+ lean/Verification/Types/PositiveNormalization.lean |   4 +-
+ pipeline/cases.mts                                 |   3 +
+ .../invalid-typed-array-buffer-apart-params.ts     |  11 ++
+ .../invalid-typed-array-buffer-apart-subarray.ts   |  13 ++
+ pipeline/examples/typed-array-buffer-apart.ts      |  30 +++
+ pipeline/verify-source.mts                         |   2 +
+ tools/bound-annotations.mts                        |   1 +
+ tools/declaration-graph.mts                        |   1 +
+ tools/declaration-types.mts                        |  82 ++++----
+ tools/diagnostic.mts                               |  41 ++--
+ tools/fact-text.mts                                |   4 +
+ tools/intrinsics.mts                               |   7 +-
+ tools/library-globals.mts                          |   4 +-
+ tools/type-graph.mts                               |  38 +++-</pre></details>
+</article>
+</main></body></html>
