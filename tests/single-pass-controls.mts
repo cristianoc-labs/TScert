@@ -471,7 +471,10 @@ infraControl("module interfaces: slice replay across direct checks and importers
     for (const h of readdirSync(dir)) {
       const stdoutPath = join(dir, h, "stdout");
       if (!existsSync(stdoutPath)) continue;
-      found.set(h, readFileSync(stdoutPath, "utf8"));
+      const out = readFileSync(stdoutPath, "utf8");
+      // Skip file-level fast-path records (`{"lines":…,"log":…}`); count only per-SCC `UnitOutput` entries.
+      if (!out.includes('"verdict"')) continue;
+      found.set(h, out);
     }
     return found;
   };
