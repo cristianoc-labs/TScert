@@ -1,7 +1,9 @@
 // The pipeline cases (`make test-cases`): each case of the inventory whose file
 // name contains a pattern, every case with none, several at once, each
-// against its expected outcome, phase and diagnostic.
+// against its expected outcome, phase and diagnostic. `--shard i/n` keeps
+// every n-th of the selected cases from the i-th, so n machines split them.
 //   node pipeline/run-cases.mts module- generic-rest
+//   node pipeline/run-cases.mts --shard 2/4
 // The controls no case can make are tests/single-pass-controls.mts's (`make test-checks`).
 import assert from "node:assert/strict";
 import { availableParallelism } from "node:os";
@@ -87,8 +89,18 @@ if (import.meta.filename === resolve(process.argv[1] ?? "")) {
   process.env["TSCERT_RETRY_TIMEOUTS"] ??= "1";
   startEviction();
   linkFixtures();
-  const patterns = process.argv.slice(2);
-  const selected = cases.filter((c) => !patterns.length || patterns.some((p) => c.file.includes(p)));
+  const args = process.argv.slice(2);
+  const shardAt = args.indexOf("--shard");
+  const shardArg = shardAt < 0 ? "1/1" : args.splice(shardAt, 2)[1] ?? "";
+  const shardMatch = /^(\d+)\/(\d+)$/.exec(shardArg);
+  const shard = Number(shardMatch?.[1]), shards = Number(shardMatch?.[2]);
+  if (!(shard >= 1 && shard <= shards)) {
+    process.stderr.write(`--shard takes i/n with 1 <= i <= n, not ${shardArg}\n`);
+    process.exit(2);
+  }
+  const patterns = args;
+  const selected = cases.filter((c) => !patterns.length || patterns.some((p) => c.file.includes(p)))
+    .filter((_, i) => i % shards === shard - 1);
   if (!selected.length) {
     process.stderr.write(`no case matches ${patterns.join(" ")}\n`);
     process.exit(2);
