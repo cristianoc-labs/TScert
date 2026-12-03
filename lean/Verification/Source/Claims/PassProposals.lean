@@ -35,6 +35,7 @@ structure StandIn where
   returnAlias : Option Nat := none
   fresh : Bool := false
   freshRegion : Bool := false
+  poly : Option CallEffects.PolyEffect := none
   deriving DecidableEq
 
 /-- **A stand-in in today's effect format**: its summary's projection
@@ -53,8 +54,9 @@ def StandIn.onThrow (s : StandIn) : Bool := s.summary.format.2
 /-- The stand-in of today's format: the summary of a closed footprint and a
 throw bound (`ClassSummary.ofFormat`). -/
 def StandIn.ofFormat (name : String) (c : Footprints.Closed) (t : Bool) (r : Footprints.Closed := .top)
-    (retAlias : Option Nat := none) (fresh : Bool := false) (freshRegion : Bool := false) : StandIn :=
-  ⟨name, SourceElaboration.ClassSummary.ofFormat c t, r, retAlias, fresh, freshRegion⟩
+    (retAlias : Option Nat := none) (fresh : Bool := false) (freshRegion : Bool := false)
+    (poly : Option CallEffects.PolyEffect := none) : StandIn :=
+  ⟨name, SourceElaboration.ClassSummary.ofFormat c t, r, retAlias, fresh, freshRegion, poly⟩
 
 /-- The stand-ins of a file: for the file's functions and for its imports. -/
 structure StandIns where
@@ -501,7 +503,7 @@ def openAt (f : FilePlans) (i : Nat) : FilePlans :=
 (`passMember`'s `bounded`): no fresh result stated. -/
 def openUnbounded (f : FilePlans) (i : Nat) : Bool :=
   match f.plans[i]? with
-  | some (.ok (.graph _ _ r)) => !r.fresh && !r.freshRegion && r.regional.isNone && r.effectSpec.isNone
+  | some (.ok (.graph _ _ r)) => !r.fresh && !r.freshRegion && r.regional.isNone && r.effectSpec.isNone && r.poly.isNone
   | _ => false
 
 /-- The implications listed in `given` for unit `u`, as `(label, test, target)`. -/
@@ -733,6 +735,39 @@ function's footprint keep/keep. -/
     let (gfp, gon) := got.format
     let (sfp, son) := S.format
     got.within S && gfp.le sfp && (!son || gon)
+  if !f.effectParams.isEmpty then do
+    let basePe : CallEffects.PolyEffect := {
+      own := (f.stated.bind (·.spec)).getD ⟨[], .keep⟩
+      bounds := f.effectParams.map (·.bound)
+      callbacks := f.polyCallbacks.map fun cb => { param := cb.param, effectVar := cb.effectVar }
+    }
+    let proposeOwnOnce (curOwn : CallEffects.EffectSpec) : StateM (RoundState σ) CallEffects.EffectSpec := do
+      let inputs := reads (some { name := f.name, poly := some { basePe with own := curOwn } })
+      let state ← get
+      let (planned, planning) := (planOf inputs f.name).run state.planning
+      set (σ := RoundState σ) { state with planning }
+      return match planned.toOption with
+        | none => curOwn
+        | some fp =>
+          match (List.range fp.fr.units.length).find? fun j => match fp.fr.units[j]? with
+            | some (g, _, none) => g.name == f.name && g.namePos == f.namePos
+            | _ => false with
+          | none => curOwn
+          | some j =>
+            match fp.plans[j]? with
+            | some (.ok (.graph _ _ r)) =>
+              let G := StoreView.graph fp.F.store
+              let conf := LocalConfinement.propose G r.program r.claims r.start r.publicEntry (forcePublic := true)
+              let extraSpecs := r.polyCallArgs.map fun (l, args) =>
+                (l, args.filterMap fun | .closed sp | .join _ sp => some sp | .var _ => none)
+              let prop := PolyCalls.proposeOwnSpec G r.program r.claims r.start basePe (!r.receiver) r.confinedEntry conf extraSpecs
+              PolyCalls.combineSpecs curOwn prop
+            | _ => curOwn
+    let own1 ← proposeOwnOnce basePe.own
+    let own ← if (fr.mentions i).contains f.name && own1 != basePe.own then proposeOwnOnce own1 else pure own1
+    return (some { name := f.name, poly := some { basePe with own := own } }, ([], []))
+  if (reads none).any fun s => s.poly.isSome && (fr.mentions i).contains s.name then
+    return (none, ([], []))
   let infer : StateM (RoundState σ) (Option Established × SettledDrops) := do
     if let some S := written f then
       if (S.normal == some keepAll || hasRegions) && !canReturnFn && !wantsFresh then

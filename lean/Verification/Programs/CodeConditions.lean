@@ -239,7 +239,7 @@ heap at each location alone where it allocates a rest spine
 from the invocation's entry); then its run's bounds and fresh result. -/
 def codeObligations (c : CodeEntry ι) : Option CodeObligations :=
   if decide (c.arity ≤ c.row.arguments.length) && c.row.effect.belowRow c.arity && c.row.effect.requires.isNone &&
-      c.row.effect.spec.isNone && !c.row.effect.schema.normal.freshRegionResult &&
+      c.row.effect.spec.isNone && c.row.effect.poly.isNone && !c.row.effect.schema.normal.freshRegionResult &&
       exportsEstablished c.row.effect [] &&
       (c.spine.isNone || framesAtLocation c.row.effect) then
     some ⟨runBounds c, c.row.effect.schema.normal.freshResult⟩
@@ -267,14 +267,16 @@ every exported postcondition established by the run, and, where it
 allocates a rest spine, the frames read at each location alone. -/
 theorem codeConditions_spec {c : CodeEntry ι} (h : codeConditions c = true) :
     c.arity ≤ c.row.arguments.length ∧ c.row.effect.belowRow c.arity = true ∧ c.row.effect.requires = none ∧
-      exportsEstablished c.row.effect [] = true ∧ (c.spine.isSome → framesAtLocation c.row.effect = true) := by
+      c.row.effect.poly = none ∧ exportsEstablished c.row.effect [] = true ∧
+      (c.spine.isSome → framesAtLocation c.row.effect = true) := by
   unfold codeConditions at h
   obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp h
   unfold codeObligations at ho
   split at ho
   · rename_i hc
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-    refine ⟨hc.1.1.1.1.1.1, hc.1.1.1.1.1.2, Option.isNone_iff_eq_none.mp hc.1.1.1.1.2, hc.1.2, fun hs => ?_⟩
+    refine ⟨hc.1.1.1.1.1.1.1, hc.1.1.1.1.1.1.2, Option.isNone_iff_eq_none.mp hc.1.1.1.1.1.2,
+      Option.isNone_iff_eq_none.mp hc.1.1.1.2, hc.1.2, fun hs => ?_⟩
     have h2 := hc.2
     rw [Option.isNone_eq_false_iff.mpr hs] at h2
     simpa using h2
@@ -301,7 +303,7 @@ theorem codeObligations_sound {c : CodeEntry ι} {o : CodeObligations} (hc : cod
     cases hc'
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at hx
     exact exportsEstablished_sound (facts := []) hx.1.2
-      (Option.isNone_iff_eq_none.mp hx.1.1.1.2) hx.1.1.2 hu hh
+      (Option.isNone_iff_eq_none.mp hx.1.1.1.1.2) hx.1.1.2 hu hh
       (HeapObservations.SafePostExc.weaken (fun _ _ hq => ⟨hq.1, hq.2, by simp⟩) (fun _ hq => hq) hs)
   · cases hc'
 
@@ -313,7 +315,8 @@ established by a run returning with the signature's own facts
 (`exportsEstablished`). -/
 def rowConditions (c : CodeEntry ι) : Bool :=
   decide (c.arity ≤ c.row.arguments.length) && c.row.effect.belowRow c.arity && c.row.effect.requires.isNone &&
-    c.row.effect.spec.all (·.wf) && exportsEstablished c.row.effect c.row.effect.schema.normal.facts
+    c.row.effect.spec.all (·.wf) && c.row.effect.polyWf &&
+    exportsEstablished c.row.effect c.row.effect.schema.normal.facts
 
 end
 

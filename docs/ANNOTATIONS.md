@@ -239,6 +239,32 @@ module-private confined state (`"@state"`), and optional default `else`
 it from the function's code and the defining module's confinement classification.
 [Stated effects](SOURCE-ELABORATION.md#stated-effects).
 
+### `Footprint`
+
+Declared in `tools/resolvable.d.ts`. Type-level constraint for effect
+parameters of callback type aliases
+(`type Visitor<E extends Footprint> = (i: number) => Modifies<E, void>`).
+An effect parameter may not appear in value type positions.
+
+### `AtMost<P>`
+
+Declared in `tools/resolvable.d.ts`. Constraint on an effect type parameter of
+a function declaration
+(`function walk<E extends AtMost<P>>(xs: number[], visit: Visitor<E>)`),
+bounding every callback parameter whose return type states `Modifies<E, T>`
+(or `Effects<E, T>`) by the closed effect specification `P`. Kept separate
+from value type parameters; an effect parameter may not appear in value type
+positions.
+
+### `Join<E, P>`
+
+Declared in `tools/resolvable.d.ts`. Call-site effect argument
+(`f<Join<E, P>>(…)`), forwarding an enclosing effect variable `E` joined with
+a closed local effect literal `P` whose roots name immutable caller bindings
+(resolved to CFG slots during lowering). A call site may also pass a closed
+local effect literal (`f<{ "visited[*]": "extend" }>(…)`) or an enclosing
+effect variable (`f<E>(…)`).
+
 ```ts
 function count(xs: readonly number[]): Modifies<{}, number> {
   return xs.length;

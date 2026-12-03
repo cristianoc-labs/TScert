@@ -158,14 +158,18 @@ def encodeQualifiedEffect (q : QualifiedEffect) : Json :=
   Json.mkObj ([
     ("exits", toJson q.1.exits),
     ("resultExits", toJson (EffectJson.classExits q.2 false))
-  ] ++ match q.1.spec with | some sp => [("spec", EffectCodec.effectSpecJ sp)] | none => [])
+  ] ++ (match q.1.spec with | some sp => [("spec", EffectCodec.effectSpecJ sp)] | none => [])
+    ++ (match q.1.poly with | some pe => [("poly", EffectCodec.polyEffectJ pe)] | none => []))
 
 def decodeQualifiedEffect (j : Json) : Except String QualifiedEffect := do
   let hasSpec := (j.getObjVal? "spec").isOk
-  fieldsExactly j (["exits", "resultExits"] ++ if hasSpec then ["spec"] else [])
+  let hasPoly := (j.getObjVal? "poly").isOk
+  fieldsExactly j (["exits", "resultExits"] ++
+    (if hasSpec then ["spec"] else []) ++ (if hasPoly then ["poly"] else []))
   let s ← EffectJson.StatedEffect.ofExits (← fromJson? (← jField j "exits"))
   let spec ← if hasSpec then some <$> EffectCodec.decodeSpec (← jField j "spec") else pure none
-  let s := { s with spec }
+  let poly ← if hasPoly then some <$> EffectCodec.decodePoly (← jField j "poly") else pure none
+  let s := { s with spec, poly }
   let (ret, rt, ra, rf, rfr) ← EffectJson.classOfExits (← fromJson? (← jField j "resultExits"))
   if rt || ra.isSome || rf || rfr then throw "a returned function's exits bound no throw"
   return (s, ret)
@@ -418,7 +422,7 @@ def unitOutputAccepted (bytes : String) : Bool :=
 private def stripFunctionContract (fn : Json) : Json :=
   match fn with
   | .obj m =>
-    (Json.obj (m.erase "statedSpec")).setObjVal! "stated" Json.null
+    (Json.obj (((m.erase "statedSpec").erase "effectParams").erase "polyCallbacks")).setObjVal! "stated" Json.null
       |>.setObjVal! "guard" Json.null
       |>.setObjVal! "ensures" (.arr #[])
   | other => other
@@ -450,7 +454,7 @@ private def applyCalleeAssumptionToStub (fn : Json) : Option CalleeAssumption �
         | some p =>
           let existing := fn.getObjValD "guard"
           if guardMatchesPromise existing p then existing else Json.null
-      let base := (Json.obj (m.erase "statedSpec")).setObjVal! "stated" statedJson
+      let base := (Json.obj (((m.erase "statedSpec").erase "effectParams").erase "polyCallbacks")).setObjVal! "stated" statedJson
         |>.setObjVal! "guard" guardJson
         |>.setObjVal! "ensures" (toJson post)
       match s.spec with
@@ -553,8 +557,8 @@ theorem unitPlan_overStore {u : UnitInput} {imports : GroupImports} {est : Estab
   exact PassUnit.refuseCalleeRows_overStore (PassUnit.groupImportsPlan_overStore h1)
 
 private def standInOfEffect (name : String) (eff : QualifiedEffect) : Option StandIn :=
-  if eff.1.regions.isEmpty && eff.1.spec.isNone then
-    some (StandIn.ofFormat name eff.1.closed eff.1.onThrow eff.2 eff.1.retAlias eff.1.fresh eff.1.freshRegion)
+  if eff.1.regions.isEmpty && (eff.1.spec.isNone || eff.1.poly.isSome) then
+    some (StandIn.ofFormat name eff.1.closed eff.1.onThrow eff.2 eff.1.retAlias eff.1.fresh eff.1.freshRegion eff.1.poly)
   else none
 
 /-- Partitioned callee inputs computed from `u.callees` and `fr`. -/
@@ -1224,18 +1228,25 @@ private def inspectPreparedModule (pm : PreparedModule) (location : String) (has
     let localDeps := mentions.filter fun n => fnNames.contains n
     let initReads := mentions.filter fun n => initTargetNames.contains n
     let impReads := mentions.filterMap valueImports.get?
-    let hasStated := fn.stated.isSome || fn.guard.isSome || !fn.ensures.isEmpty
+    let hasStated := fn.stated.isSome || fn.guard.isSome || !fn.ensures.isEmpty || !fn.effectParams.isEmpty
     let statedJson : Json := if !hasStated then Json.null else
+      let polyOpt : Option CallEffects.PolyEffect :=
+        if fn.effectParams.isEmpty then none
+        else some {
+          own := (fn.stated.bind (·.spec)).getD ⟨[], .keep⟩
+          bounds := fn.effectParams.map (·.bound)
+          callbacks := fn.polyCallbacks.map fun cb => { param := cb.param, effectVar := cb.effectVar }
+        }
       let eff : QualifiedEffect := match fn.stated with
-        | some s => (s, .top)
-        | none => QualifiedEffect.ofClosed .top false .top
+        | some s => ({ s with poly := polyOpt }, .top)
+        | none => QualifiedEffect.ofClosed .top false .top (poly := polyOpt)
       -- Parallel-eligible iff PassProposals skips tightening (`PassProposals.proposeOne`):
       -- explicit `stated` at `keepAll` or with spine regions, and a return type
       -- that cannot expand to a callable (`isNonCallableReturn`).
       let statedTight := fn.stated.any fun s =>
         (s.closed == ⟨.keep, .keep, .keep⟩ && !s.fresh) || !s.regions.isEmpty || s.spec.isSome
       let parallelEligible := tps.isEmpty && !fn.async && !fn.params.any (·.rest) &&
-        statedTight && isNonCallableReturn fn.ret
+        fn.effectParams.isEmpty && statedTight && isNonCallableReturn fn.ret
       Json.mkObj [
         ("effect", encodeQualifiedEffect eff),
         ("ensures", toJson fn.ensures),

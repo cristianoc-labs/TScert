@@ -34,7 +34,7 @@ for the synthetic copy. -/
     recordHints [C]
     return [C]
   let callee ← match call with
-    | .call _ callee _ _ _ | .invoke _ callee _ _ _ | .construct _ callee _ _ _ => pure callee
+    | .call _ callee _ _ _ _ | .invoke _ callee _ _ _ | .construct _ callee _ _ _ => pure callee
     | _ => throw "internal execution plan: a spread snapshot requires a call"
   let B ← exprType fc callee
   let original ← exprType fc (.var value.source value.name)

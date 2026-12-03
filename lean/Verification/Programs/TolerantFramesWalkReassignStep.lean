@@ -107,22 +107,31 @@ whose `select` is the same result there. -/
 theorem stepAccepted_reassign {pc : PassChecker G images} {pc' : PassChecker (reassign G η) (images.reassign η)}
     (hpc : PassCheckerReassign G η images pc pc') {codes : CodeEntry ι → Bool} {c : PointClaim ι} {node : Node}
     {entry : SinglePass.State} {ms : List Nat} {fresh : Nat} {effect : StepEvidence ι}
-    {sums : List (ReadSummary ι)} {st : Stepped ι}
-    (h : StepAccepted G images pc codes c node entry ms fresh effect sums st) :
-    StepAccepted (reassign G η) (images.reassign η) pc' codes c node entry ms fresh effect sums st := by
-  obtain ⟨out, pre, hsel, htree, hres, hfr, hcp, hef, hpres, hwrit⟩ := h
-  refine ⟨out, pre, ?_, ?_, hres, hfr, hcp, hef, ?_, ?_⟩
-  · rw [hpc.2.1, kOf_reassign]; exact hsel
-  · rw [passTreeCheck_reassign G η images hpc.1, kOf_reassign]; exact htree
-  · intro hp
-    rw [hpc.2.2, kOf_reassign] at hp
-    exact hpres hp
-  · intro hp
-    rw [hpc.2.2, kOf_reassign] at hp
-    obtain ⟨out', hwc, hsel', hrest⟩ := hwrit hp
-    refine ⟨out', ?_, ?_, hrest⟩
-    · rw [passWholeCheck_reassign, kOf_reassign]; exact hwc
-    · rw [hpc.2.1, kOf_reassign]; exact hsel'
+    {sums : List (ReadSummary ι)} {st : Stepped ι} {allowPoly : Bool}
+    (h : StepAccepted G images pc codes c node entry ms fresh effect sums st allowPoly) :
+    StepAccepted (reassign G η) (images.reassign η) pc' codes c node entry ms fresh effect sums st allowPoly := by
+  rcases h with ⟨out, pre, hsel, htree, hres, hfr, hcp, hef, hpres, hwrit⟩ |
+    ⟨hallow, p, hsel, hclm, hpoly, hres, hfr, hcp, hef, hder, hst, hk, ho⟩
+  · left
+    refine ⟨out, pre, ?_, ?_, hres, hfr, hcp, hef, ?_, ?_⟩
+    · rw [hpc.2.1, kOf_reassign]; exact hsel
+    · rw [passTreeCheck_reassign G η images hpc.1, kOf_reassign]; exact htree
+    · intro hp
+      rw [hpc.2.2, kOf_reassign] at hp
+      exact hpres hp
+    · intro hp
+      rw [hpc.2.2, kOf_reassign] at hp
+      obtain ⟨out', hwc, hsel', hrest⟩ := hwrit hp
+      refine ⟨out', ?_, ?_, hrest⟩
+      · rw [passWholeCheck_reassign, kOf_reassign]; exact hwc
+      · rw [hpc.2.1, kOf_reassign]; exact hsel'
+  · right
+    refine ⟨hallow, p, hpc.1.trans hsel, ?_, ?_, hres, hfr, hcp, hef, hder, ?_, ?_, ?_⟩
+    · rw [hclm]; rfl
+    · rw [kOf_reassign, PolyCalls.polyTree_reassign]; exact hpoly
+    · rw [kOf_reassign]; exact hst
+    · exact hk
+    · rw [kOf_reassign]; exact ho
 
 end Transport
 
@@ -139,18 +148,19 @@ theorem stepChecked_reassign {G : NormalGraph ι} {η : MixedAssignment ι} {ima
     {pc : PassChecker G images} {pc' : PassChecker (reassign G η) (images.reassign η)}
     (hpc : PassCheckerReassign G η images pc pc') {codes : CodeEntry ι → Bool} {c : PointClaim ι} {node : Node}
     {entry : SinglePass.State} {ms : List Nat} {fresh : Nat} {answers ans : Answered G} {st : Stepped ι}
-    (h : StepChecked G images pc codes c node entry ms fresh answers ans st)
+    {allowPoly : Bool}
+    (h : StepChecked G images pc codes c node entry ms fresh answers ans st allowPoly)
     (hsum : SummariesSound G images answers.summaries.toList) :
     StepChecked (reassign G η) (images.reassign η) pc' codes c node entry ms fresh (Answered.reassign answers η)
-      (Answered.reassign ans η) st := by
+      (Answered.reassign ans η) st allowPoly := by
   rcases h with ⟨x, hc, hr, hs, hf, hcp, hk, ho, rfl⟩ | ⟨hc, effect, a0, hacc, hss⟩
   · exact .inl ⟨x, hc, hr, hs, hf, hcp, hk, ho, rfl⟩
   · obtain ⟨hs0, hs1⟩ := hss hsum
     have hacc' : StepAccepted (reassign G η) (images.reassign η) pc' codes c node entry ms fresh effect
-          (Answered.reassign ans η).summaries.toList st ∨
+          (Answered.reassign ans η).summaries.toList st allowPoly ∨
         ∃ images', KnownExt (images.reassign η) images' ∧
           StepAccepted (reassign G η) images' .ordinary codes c node entry ms fresh effect
-            (Answered.reassign ans η).summaries.toList st := by
+            (Answered.reassign ans η).summaries.toList st allowPoly := by
       rcases hacc with hacc | ⟨images', hext, hacc⟩
       · exact .inl (stepAccepted_reassign G η images hpc hacc)
       · exact .inr ⟨images'.reassign η, hext.reassign η,

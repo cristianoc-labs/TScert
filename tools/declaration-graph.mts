@@ -899,6 +899,19 @@ export interface TypeAnswers {
   safeInt?: (span: Span) => void;
   /** The verifier's `Dense` (`resolvable.d.ts`), at a source name. */
   dense?: (span: Span) => void;
+  /** The verifier's `Footprint`, `AtMost`, and `Join` (`resolvable.d.ts`). */
+  footprint?: (span: Span) => void;
+  atMost?: (span: Span) => void;
+  join?: (span: Span) => void;
+  /** For a call with explicit type arguments whose callee declares bounded
+   * effect type parameters (`AtMost<P>`), the 0-based positions of those
+   * effect parameters among the callee's type parameters. */
+  effectArgPositions?: (span: Span, positions: readonly number[]) => void;
+  /** For a parameter of a function declaration with `AtMost<P>` effect
+   * parameters, the 0-based index of the effect variable bound in its callback
+   * return type (`Modifies<E, T>` / `Effects<E, T>`), or `null` when the
+   * parameter mentions no effect variable. */
+  effectCallback?: (span: Span, result: Answered<number | null>) => void;
   /** A local alias whose complete body is expanded in the qualified scope. */
   associatedAlias?: (name: string, declaration: DeclarationIdentity) => void;
   staticType?: (span: Span, result: Answered<TypeTerm>) => void;
@@ -1132,7 +1145,7 @@ interface GraphState {
   idOf: (file: SourceFile) => string;
   libraryFile: (file: SourceFile) => boolean;
   valueScope: (reading: DeclarationReading, node: Node, what: string, binders?: string[],
-    captured?: (parameter: ts.TypeParameterDeclaration) => TypeTerm) => TermScope;
+    captured?: (parameter: ts.TypeParameterDeclaration) => TypeTerm, effectBinders?: string[]) => TermScope;
   instantiateAt: (reading: DeclarationReading, declaration: Node, args: readonly TypeTerm[], use: Node | null) =>
     (node: TypeNode, bound?: boolean) => TypeTerm;
   cache: GraphCaches;
@@ -1234,10 +1247,10 @@ function createGraphState(checker: Checker, client: SourceFile, root: string, pr
     omittedSpans: services.rootsRequested.omitted ?? [],
     idOf,
     libraryFile,
-    valueScope: (reading, node, what, binders, captured) => {
+    valueScope: (reading, node, what, binders, captured, effectBinders) => {
       const g = stateRef.current;
       if (!g) throw Error("graph state not initialized");
-      return graphValueScope(g, reading, node, what, binders, captured);
+      return graphValueScope(g, reading, node, what, binders, captured, effectBinders);
     },
     instantiateAt: (reading, declaration, args, use) => {
       const g = stateRef.current;
@@ -1320,6 +1333,139 @@ function graphSafeIntRef(g: GraphState, reference: ts.TypeReferenceNode): boolea
 
 function graphDenseRef(g: GraphState, reference: ts.TypeReferenceNode): boolean {
   return ts.isIdentifier(reference.typeName) && graphVerifierAlias(g, reference.typeName) === "Dense";
+}
+
+function graphAtMostConstraint(g: GraphState, tp: ts.TypeParameterDeclaration): ts.TypeReferenceNode | null {
+  let c = tp.constraint;
+  while (c && ts.isParenthesizedTypeNode(c)) c = c.type;
+  if (!c || !ts.isTypeReferenceNode(c) || !ts.isIdentifier(c.typeName)) return null;
+  return graphVerifierAlias(g, c.typeName) === "AtMost" ? c : null;
+}
+
+/** Syntactically scan a function parameter's `TypeNode` for an effect variable
+ * in `varMap` (expanding local and imported `TypeAliasDeclaration`s and
+ * stripping `| undefined | null`). Returns the 0-based effect-variable index
+ * when the parameter is a callback `(…) => Modifies<E, T>` / `Effects<E, T>`,
+ * `null` when it mentions no effect variable, or a refusal on malformed use. */
+function graphScanCallbackEffectVar(
+  g: GraphState,
+  typeNode: TypeNode,
+  varMap: ReadonlyMap<string, number>,
+  seen: Set<TypeAliasDeclaration> = new Set(),
+): Answered<number | null> {
+  const mentionsAny = (node: Node, names: ReadonlySet<string>): string | null => {
+    let found: string | null = null;
+    const visit = (n: Node): void => {
+      if (found !== null) return;
+      if (ts.isTypeReferenceNode(n) && ts.isIdentifier(n.typeName) && !n.typeArguments?.length &&
+          names.has(n.typeName.text)) {
+        found = n.typeName.text;
+        return;
+      }
+      n.forEachChild(visit);
+    };
+    visit(node);
+    return found;
+  };
+  const keySet = new Set(varMap.keys());
+  let cur: TypeNode = typeNode;
+  while (ts.isParenthesizedTypeNode(cur)) cur = cur.type;
+  if (ts.isUnionTypeNode(cur)) {
+    const nonNullish: TypeNode[] = [];
+    for (const part of cur.types) {
+      let p = part;
+      while (ts.isParenthesizedTypeNode(p)) p = p.type;
+      if (p.kind === ts.SyntaxKind.UndefinedKeyword ||
+          (ts.isLiteralTypeNode(p) && p.literal.kind === ts.SyntaxKind.NullKeyword)) continue;
+      nonNullish.push(p);
+    }
+    if (nonNullish.length === 1 && nonNullish[0])
+      return graphScanCallbackEffectVar(g, nonNullish[0], varMap, seen);
+    const bad = mentionsAny(cur, keySet);
+    if (bad !== null)
+      return { ok: false, refused: `effect parameter \`${bad}\` in a union other than \`Callback | undefined | null\` is outside the fragment` };
+    return { ok: true, value: null };
+  }
+  if (ts.isTypeReferenceNode(cur)) {
+    if (ts.isIdentifier(cur.typeName)) {
+      if (!cur.typeArguments?.length && varMap.has(cur.typeName.text))
+        return { ok: false, refused: `effect parameter \`${cur.typeName.text}\` cannot be used directly as a parameter type` };
+      const decl = targetOf(g.checker, cur.typeName)?.declarations[0]?.resolve();
+      if (decl && isTypeAlias(decl) && !seen.has(decl)) {
+        const tps = decl.typeParameters ?? [];
+        const targs = cur.typeArguments ?? [];
+        const innerMap = new Map<string, number>();
+        for (let i = 0; i < targs.length; i++) {
+          const arg = targs[i];
+          const tp = tps[i];
+          if (!arg) continue;
+          let a = arg;
+          while (ts.isParenthesizedTypeNode(a)) a = a.type;
+          if (ts.isTypeReferenceNode(a) && ts.isIdentifier(a.typeName) && !a.typeArguments?.length &&
+              varMap.has(a.typeName.text)) {
+            if (!tp) return { ok: false, refused: `effect parameter \`${a.typeName.text}\` passed to extra type argument` };
+            const idx = varMap.get(a.typeName.text);
+            if (idx !== undefined) innerMap.set(tp.name.text, idx);
+          } else {
+            const nested = mentionsAny(arg, keySet);
+            if (nested !== null)
+              return { ok: false, refused: `effect parameter \`${nested}\` nested inside a type argument is outside the fragment` };
+          }
+        }
+        if (innerMap.size === 0) return { ok: true, value: null };
+        const nextSeen = new Set(seen);
+        nextSeen.add(decl);
+        return graphScanCallbackEffectVar(g, decl.type, innerMap, nextSeen);
+      }
+    }
+    const bad = mentionsAny(cur, keySet);
+    if (bad !== null)
+      return { ok: false, refused: `effect parameter \`${bad}\` in a non-callback type reference is outside the fragment` };
+    return { ok: true, value: null };
+  }
+  if (ts.isFunctionTypeNode(cur)) {
+    for (const p of cur.parameters) {
+      if (p.type) {
+        const bad = mentionsAny(p.type, keySet);
+        if (bad !== null)
+          return { ok: false, refused: `effect parameter \`${bad}\` in a callback parameter type is outside the fragment` };
+      }
+    }
+    if (!cur.type) return { ok: true, value: null };
+    let ret: TypeNode = cur.type;
+    while (ts.isParenthesizedTypeNode(ret)) ret = ret.type;
+    if (ts.isTypeReferenceNode(ret) && ts.isIdentifier(ret.typeName)) {
+      const alias = graphVerifierAlias(g, ret.typeName);
+      if (alias === "Modifies" || alias === "Effects") {
+        const [first, second] = ret.typeArguments ?? [];
+        if (second) {
+          const bad = mentionsAny(second, keySet);
+          if (bad !== null)
+            return { ok: false, refused: `effect parameter \`${bad}\` in a callback result type is outside the fragment` };
+        }
+        if (first) {
+          let f = first;
+          while (ts.isParenthesizedTypeNode(f)) f = f.type;
+          if (ts.isTypeReferenceNode(f) && ts.isIdentifier(f.typeName) && !f.typeArguments?.length) {
+            const idx = varMap.get(f.typeName.text);
+            if (idx !== undefined) return { ok: true, value: idx };
+          }
+          const bad = mentionsAny(first, keySet);
+          if (bad !== null)
+            return { ok: false, refused: `effect parameter \`${bad}\` in a compound callback effect is outside the fragment` };
+        }
+        return { ok: true, value: null };
+      }
+    }
+    const bad = mentionsAny(ret, keySet);
+    if (bad !== null)
+      return { ok: false, refused: `effect parameter \`${bad}\` in a callback return type must appear as \`Modifies<${bad}, T>\`` };
+    return { ok: true, value: null };
+  }
+  const bad = mentionsAny(cur, keySet);
+  if (bad !== null)
+    return { ok: false, refused: `effect parameter \`${bad}\` cannot appear in this parameter type` };
+  return { ok: true, value: null };
 }
 
 function graphReadsErasedAnnotation(g: GraphState, node: Node, seen: Set<Node> = new Set()): "SafeInt" | "Dense" | null {
@@ -2121,7 +2267,7 @@ function graphInstanceOf(g: GraphState, node: TypeDeclaration, args: readonly Ty
 }
 
 function graphValueScope(g: GraphState, reading: DeclarationReading, node: Node, what: string, binders: string[] = [],
-    captured?: (parameter: ts.TypeParameterDeclaration) => TypeTerm): TermScope {
+    captured?: (parameter: ts.TypeParameterDeclaration) => TypeTerm, effectBinders: string[] = []): TermScope {
   const source = node.getSourceFile();
   const functionRequires = graphRegisterFunctionRequires(g, source, what);
   return {
@@ -2133,6 +2279,10 @@ function graphValueScope(g: GraphState, reading: DeclarationReading, node: Node,
     fresh: part => graphStatement(g, reading, part, null, "Fresh"),
     safeInt: ref => graphSafeIntRef(g, ref),
     dense: ref => graphDenseRef(g, ref),
+    footprint: ref => ts.isIdentifier(ref.typeName) && graphVerifierAlias(g, ref.typeName) === "Footprint",
+    atMost: ref => ts.isIdentifier(ref.typeName) && graphVerifierAlias(g, ref.typeName) === "AtMost",
+    join: ref => ts.isIdentifier(ref.typeName) && graphVerifierAlias(g, ref.typeName) === "Join",
+    isEffectParam: name => effectBinders.includes(name),
     ...(functionRequires ? { functionRequires } : {}),
     associatedAlias: part => {
       const target = ts.isIdentifier(part.typeName) ? targetOf(g.checker, part.typeName)?.declarations[0]?.resolve() : undefined;
@@ -2178,8 +2328,8 @@ function graphValueScope(g: GraphState, reading: DeclarationReading, node: Node,
       if (graphIsComputedAlias(g, targetNode)) return computedType(graphComputedContext(g, reading), part, pos, read);
       const args = part.typeArguments ?? [];
       const target = `${graphIdentityOf(g, targetNode).module}#${name.text}`;
-      const argTerms: TypeTerm[] = [];
-      for (const a of args) argTerms.push(read(a));
+      const argTerms = withoutMeaning(args, graphMeaningless(g, name), arg => read(arg),
+        (_arg, message) => { throw Error(message); }, false, n => effectBinders.includes(n));
       const completed = graphCompleteArguments(g, reading, targetNode, argTerms, part, target, captured ?? (parameter => {
         if (!binders.includes(parameter.name.text))
           throw Error(`${target} closes over the type parameter ${parameter.name.text}, which ${what} does not bind`);
@@ -2196,17 +2346,23 @@ function graphValueScope(g: GraphState, reading: DeclarationReading, node: Node,
 
 function graphBindersOf(g: GraphState, reading: DeclarationReading, parameters: readonly ts.TypeParameterDeclaration[] | undefined, node: Node, what: string): {
   names: string[];
+  effectNames: string[];
   typeParams: SourceTypeParameter<TypeTerm>[];
 } {
   const names: string[] = [];
+  const effectNames: string[] = [];
   const typeParams: SourceTypeParameter<TypeTerm>[] = [];
   for (const p of parameters ?? []) {
     if (p.defaultType) throw Error(`a type parameter default of an imported value is outside the fragment: ${what}`);
-    const bound = p.constraint ? typeTerm(g.valueScope(reading, node, what, [...names]), p.constraint, p) : null;
+    if (graphAtMostConstraint(g, p) !== null) {
+      effectNames.push(p.name.text);
+      continue;
+    }
+    const bound = p.constraint ? typeTerm(g.valueScope(reading, node, what, [...names], undefined, [...effectNames]), p.constraint, p) : null;
     names.push(p.name.text);
     typeParams.push({ name: p.name.text, bound, resolution: null });
   }
-  return { names, typeParams };
+  return { names, effectNames, typeParams };
 }
 
 function graphSkipParenthesized(e: Node): Node {
@@ -2336,7 +2492,7 @@ function graphValueRead(g: GraphState, reading: DeclarationReading, declared: re
       graphClean(g, part, `${g.idOf(source)}#${node.name.text}`);
     const declaration = { module: g.idOf(source), name: node.name.text, span };
     const readPoly = (): Omit<ValueRoot, "binding"> => {
-      const { names, typeParams } = graphBindersOf(g, reading, node.typeParameters, node, what);
+      const { names, effectNames, typeParams } = graphBindersOf(g, reading, node.typeParameters, node, what);
       const clauses = graphWrittenClauses(g, node);
       const synchronous = !node.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword);
       const plainNames = synchronous && node.parameters.every(clauseParameterName);
@@ -2354,7 +2510,7 @@ function graphValueRead(g: GraphState, reading: DeclarationReading, declared: re
         g.services.observations.requires?.(declaration, clauses,
           plainNames ? node.parameters.map(p => ts.isIdentifier(p.name) ? p.name.text : "") : null, invariants);
       return { declaration, construct: false, typeParams,
-        type: oneTerm(signature(g.valueScope(reading, node, what, names), node.parameters, node.type, node, span, true), span) };
+        type: oneTerm(signature(g.valueScope(reading, node, what, names, undefined, effectNames), node.parameters, node.type, node, span, true), span) };
     };
     if (graphIsComputedGenericFunction(g, node)) {
       const savedStarts = g.outputs.valueStarts.length;
@@ -3895,6 +4051,21 @@ function collectImportsAndRoots(g: GraphState): void {
       if (isTypeAlias(declaration) && graphVerifierFile(g, declaration.getSourceFile()) &&
           declaration.name.text === "Dense") {
         typeAnswers.dense?.(span);
+        continue;
+      }
+      if (isTypeAlias(declaration) && graphVerifierFile(g, declaration.getSourceFile()) &&
+          declaration.name.text === "Footprint") {
+        typeAnswers.footprint?.(span);
+        continue;
+      }
+      if (isTypeAlias(declaration) && graphVerifierFile(g, declaration.getSourceFile()) &&
+          declaration.name.text === "AtMost") {
+        typeAnswers.atMost?.(span);
+        continue;
+      }
+      if (isTypeAlias(declaration) && graphVerifierFile(g, declaration.getSourceFile()) &&
+          declaration.name.text === "Join") {
+        typeAnswers.join?.(span);
         continue;
       }
       if (isTypeAlias(declaration) && graphVerifierFile(g, declaration.getSourceFile()) &&
@@ -5648,11 +5819,40 @@ function collectEnumsAndTypeAnswers(g: GraphState): void {
         ts.isNewExpression(node) ? SignatureKind.Construct : SignatureKind.Call) : [];
       const [only, ...others] = sigs;
       const declaration = only && !others.length ? only.declaration?.resolve() : undefined;
-      if (declaration) report(graphKindsOf(g, [declaration]));
+      if (declaration) {
+        report(graphKindsOf(g, [declaration]));
+        if (ts.isCallExpression(node) && typeAnswers.effectArgPositions) {
+          const tps = childrenOf(declaration, "typeParameters").filter(ts.isTypeParameterDeclaration);
+          const positions: number[] = [];
+          for (let i = 0; i < tps.length; i++) {
+            const tp = tps[i];
+            if (tp && graphAtMostConstraint(g, tp) !== null) positions.push(i);
+          }
+          if (positions.length > 0)
+            typeAnswers.effectArgPositions([node.getStart(client), node.end], positions);
+        }
+      }
+    }
+    if (ts.isFunctionDeclaration(node) && node.typeParameters?.length && typeAnswers.effectCallback) {
+      const varMap = new Map<string, number>();
+      let effectIdx = 0;
+      for (const tp of node.typeParameters) {
+        if (graphAtMostConstraint(g, tp) !== null) {
+          varMap.set(tp.name.text, effectIdx);
+          effectIdx++;
+        }
+      }
+      if (varMap.size > 0) {
+        for (const p of node.parameters) {
+          if (p.type) {
+            typeAnswers.effectCallback([p.getStart(client), p.end], graphScanCallbackEffectVar(g, p.type, varMap));
+          }
+        }
+      }
     }
     node.forEachChild(instancing);
   };
-  if (typeAnswers.meaningless) instancing(client);
+  if (typeAnswers.meaningless || typeAnswers.effectArgPositions || typeAnswers.effectCallback) instancing(client);
 }
 function graphSweepScope(g: GraphState, at: Node, binder: (declaration: ts.TypeParameterDeclaration) => string | undefined): TermScope {
   const what = `${g.idOf(at.getSourceFile())}#${at.getText(at.getSourceFile())}`;
@@ -5723,7 +5923,8 @@ function sweepGraphApplications(g: GraphState): WrittenApplication[] {
         const nodes = graphTypeDeclarationsOf(g, name);
         if (!nodes.some(isTypeDeclaration)) return null;
         const verifierAlias = graphVerifierAlias(g, name);
-        if (verifierAlias === "Modifies" || verifierAlias === "Effects" || verifierAlias === "Fresh") return null;
+        if (verifierAlias === "Modifies" || verifierAlias === "Effects" || verifierAlias === "Fresh" ||
+            verifierAlias === "Footprint" || verifierAlias === "AtMost" || verifierAlias === "Join") return null;
         if (!nodes.some(n => isTypeDeclaration(n) && n.typeParameters?.some(p => p.constraint))) return null;
         if (graphIsStatedType(g, name)) return null;
         const node = graphLookup(g, name, name.text);

@@ -340,6 +340,9 @@ structure Function (ι : Type) where
   /-- Whether the pass proposes that every normal return yields a fresh array
   region (`ExitSchema.freshRegionResult`). -/
   freshRegion : Bool := false
+  /-- Bounded effect-polymorphic contract (`PolyEffect`) proposed or imported for
+  this function (`Effect.poly`). -/
+  poly : Option CallEffects.PolyEffect := none
   /-- Omitted by a document whose closures each advertise one signature. -/
   arrows : Option (List (ArrowClaims ι)) := none
 
@@ -356,6 +359,9 @@ instance [FromJson ι] : FromJson (Function ι) where
       (do EffectJson.classOfExits (← fromJson? (← j.getObjVal? "resultExits"))).mapError (at_ "resultExits")
     if resultThrow || resultAlias.isSome || resultFresh || resultFreshRegion then
       throw (at_ "resultExits" "a returned function's proposed exits bound no throw")
+    let poly ← match j.getObjVal? "poly" with
+      | .ok pj => some <$> (EffectCodec.decodePoly pj).mapError (at_ "poly")
+      | .error _ => pure none
     let arrows ← match j.getObjVal? "arrows" with
       | .ok a => some <$> fromJson? a
       | .error _ => pure none
@@ -366,7 +372,7 @@ instance [FromJson ι] : FromJson (Function ι) where
     let expressions ← fromJson? (← j.getObjVal? "expressions")
     let contracts ← fromJson? (← j.getObjVal? "contracts")
     return ⟨name, namePos, params, result, entries, expressions, contracts, footprint, onThrow, resultFootprint,
-      returnAlias, fresh, freshRegion, arrows⟩
+      returnAlias, fresh, freshRegion, poly, arrows⟩
 
 /-- Absence asserts nothing: a document whose closures each advertise one
 signature states no per-arrow claims, and no producer writes an empty list. -/
@@ -377,6 +383,9 @@ instance [ToJson ι] : ToJson (Function ι) where
     ("contracts", toJson f.contracts),
     ("exits", toJson (EffectJson.classExits f.footprint f.onThrow f.returnAlias f.fresh f.freshRegion)),
     ("resultExits", toJson (EffectJson.classExits f.resultFootprint false))] ++
+    (match f.poly with
+     | none => []
+     | some pe => [("poly", EffectCodec.polyEffectJ pe)]) ++
     (match f.arrows with
      | none | some [] => []
      | some rows => [("arrows", toJson rows)]))
@@ -464,6 +473,7 @@ def Function.normalized (f : Function ι) : SourceClaims.Function ι :=
     returnAlias := f.returnAlias
     fresh := f.fresh
     freshRegion := f.freshRegion
+    poly := f.poly
     arrowClaims := (f.arrows.getD []).map fun a => (a.pos, a.rows.map fun row =>
       { toPointData := pointData row.entries row.expressions
         points := pointTable row.entries row.expressions

@@ -1926,11 +1926,16 @@ theorem mkRebaseEv_ok {n₀ n : Nat} {W₀ : WorldT n₀} {W : WorldT n}
     rw [hslot p s' hs]
     exact hsat.orFresh (s', x', q') (List.mem_of_find?_eq_some hfind)
 
+/-- Build the entry-position substitution for renaming an `EffectSpec` indexed
+by positions mapped through `slotOf` using `pre.links`. -/
+def slotSub (pre : SpecNode) (slotOf : Nat → Option Nat) (p : Nat) : Option Nat :=
+  (slotOf p).bind fun s =>
+    (pre.links.find? fun e => e.1 == s && e.2.2.isEmpty).map fun e => e.2.1
+
 /-- Build the entry-position substitution for renaming a callee `EffectSpec` at
 a call term `t` using `pre.links`. -/
 def calleeSub (pre : SpecNode) (t : Tm) (p : Nat) : Option Nat :=
-  (callPosSlot t p).bind fun s =>
-    (pre.links.find? fun e => e.1 == s && e.2.2.isEmpty).map fun e => e.2.1
+  slotSub pre (callPosSlot t) p
 
 /-! ### Per-node checker -/
 
@@ -1974,33 +1979,49 @@ def specStableEntry (spec : CallEffects.EffectSpec) : EffectRegion → Bool
   | .base (.field _ _) | .base (.fields _) | .base .all => true
   | r => specKeepsEntry spec r
 
-/-- Rewrite a callee `EffectSpec` entry rooted at a fresh-array or module-confined
-caller slot before renaming to entry slots:
+/-- Rewrite an `EffectSpec` entry rooted at a fresh-array or module-confined
+caller slot (mapped through `slotOf`) before renaming to entry slots:
 - An entry over a `pre.freshArr` slot covers only locations `≥ initial.length`
   and is dropped (so `renameM` does not widen `dflt`).
 - When `dflt.le δ = true`, an entry over a `pre.modOwned` slot (for own fields)
   or `pre.modOwnedArr` slot (for spines/cells) covers only locations
   `≥ initial.length` or in `.modState`, so it is rewritten to `(.modState, δ)`. -/
-def rewriteCalleeEntry (dflt : Change) (pre : SpecNode) (t : Tm) :
+def rewriteSpecEntry (dflt : Change) (pre : SpecNode) (slotOf : Nat → Option Nat) :
     EffectRegion × Change → Option (EffectRegion × Change)
   | (.base r, δ) =>
     match r with
     | .spine p [] | .cells p | .pathCells p [] =>
-      if (callPosSlot t p).any pre.freshArr.contains then none
-      else if dflt.le δ && (callPosSlot t p).any pre.modOwnedArr.contains then some (.modState, δ)
+      if (slotOf p).any pre.freshArr.contains then none
+      else if dflt.le δ && (slotOf p).any pre.modOwnedArr.contains then some (.modState, δ)
       else some (.base r, δ)
     | .field p k | .path p [] k =>
-      if k == arraySpineKey && (callPosSlot t p).any pre.freshArr.contains then none
-      else if dflt.le δ && (callPosSlot t p).any pre.modOwned.contains then some (.modState, δ)
+      if k == arraySpineKey && (slotOf p).any pre.freshArr.contains then none
+      else if dflt.le δ && (slotOf p).any pre.modOwned.contains then some (.modState, δ)
       else some (.base r, δ)
     | .fields p | .pathFields p [] =>
-      if dflt.le δ && (callPosSlot t p).any pre.modOwned.contains then some (.modState, δ)
+      if dflt.le δ && (slotOf p).any pre.modOwned.contains then some (.modState, δ)
       else some (.base r, δ)
     | _ => some (.base r, δ)
   | e => some e
 
+def rewriteSpecWith (pre : SpecNode) (slotOf : Nat → Option Nat) (csp : CallEffects.EffectSpec) : CallEffects.EffectSpec :=
+  ⟨csp.entries.filterMap (rewriteSpecEntry csp.dflt pre slotOf), csp.dflt⟩
+
+def rewriteCalleeEntry (dflt : Change) (pre : SpecNode) (t : Tm) :
+    EffectRegion × Change → Option (EffectRegion × Change) :=
+  rewriteSpecEntry dflt pre (callPosSlot t)
+
 def rewriteCalleeSpec (pre : SpecNode) (t : Tm) (csp : CallEffects.EffectSpec) : CallEffects.EffectSpec :=
-  ⟨csp.entries.filterMap (rewriteCalleeEntry csp.dflt pre t), csp.dflt⟩
+  rewriteSpecWith pre (callPosSlot t) csp
+
+/-- Check if an externally verified caller-slot `EffectSpec` `csp` (e.g. a
+polymorphic call instantiation's `resultSpec`) fits `spec` (when `!needExc`). -/
+def extraFitsSpec (spec : CallEffects.EffectSpec) (needExc : Bool) (pre : SpecNode)
+    (csp : CallEffects.EffectSpec) : Bool :=
+  let rw := rewriteSpecWith pre some csp
+  let rsp := rw.renameM (slotSub pre some)
+  !needExc && csp.wf && spec.wf && rsp.wf && rsp.covers spec &&
+  rsp.entries.all fun (r, _) => specStableEntry spec r
 
 /-- Check if a call term `t` with checked derivation `d` and selected effect
 `eff` satisfies `spec` (either via `eff.spec` rewriting + renaming + `covers`,
@@ -2201,15 +2222,36 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
   | none => none
 
 /-- Check whether `node` at label `l` passes the effect-spec check (and
-`freshRegion` return check when `node.continuation = .ret`). -/
+`freshRegion` return check when `node.continuation = .ret`). When `skipNodes l`
+is `true` (e.g. a bounded-callback call node inside a polymorphic HOF), the step
+effect check is delegated to the caller and only heap-independent provenance
+(`links`, `freshSpines`, `modOwned`, `modNested`, `modGetFn`) is propagated
+across normal and handler exits. -/
 def checkNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
     (sums : List (ReadSummary ι)) (spec : CallEffects.EffectSpec) (onThrow : Bool)
     (freshRegion : Bool) (tbl : Table) (l : Nat)
     (node : Node) (c : PointClaim ι) (stepK : HeapKnowledge.Knowledge)
-    (deriv : Option (ProgramCertificates.Evidence ι)) : Bool :=
+    (deriv : Option (ProgramCertificates.Evidence ι))
+    (skipNodes : Nat → Bool := fun _ => false)
+    (extraSpec : Option CallEffects.EffectSpec := none) : Bool :=
   let pre := tbl.at l
-  let needExc := onThrow || node.handler.isSome
-  match stepCheck G images codes sums spec needExc c node stepK deriv pre with
+  let postOpt : Option SpecNode :=
+    if skipNodes l then
+      let sh := pre.shift
+      some { links := sh.links, freshSpines := sh.freshSpines,
+             modOwned := sh.modOwned, modNested := sh.modNested, modGetFn := sh.modGetFn }
+    else
+      let needExc := onThrow || node.handler.isSome
+      match extraSpec with
+      | some csp =>
+        if extraFitsSpec spec needExc pre csp then
+          let sh := pre.shift
+          some { links := sh.links, freshSpines := sh.freshSpines,
+                 modOwned := sh.modOwned, modNested := sh.modNested, modGetFn := sh.modGetFn }
+        else none
+      | none =>
+        stepCheck G images codes sums spec needExc c node stepK deriv pre
+  match postOpt with
   | none => false
   | some post =>
     let retOk := match node.continuation with
@@ -2264,9 +2306,11 @@ theorem checkNode_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (image
     (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) (spec : CallEffects.EffectSpec)
     (onThrow : Bool) (freshRegion : Bool) (tbl : Table) (l : Nat)
     (node : Node) (c : PointClaim ι) (stepK : HeapKnowledge.Knowledge)
-    (deriv : Option (ProgramCertificates.Evidence ι)) :
-    checkNode (reassign G η) (images.reassign η) codes sums spec onThrow freshRegion tbl l node c stepK deriv =
-      checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv := by
+    (deriv : Option (ProgramCertificates.Evidence ι))
+    (skipNodes : Nat → Bool := fun _ => false)
+    (extraSpec : Option CallEffects.EffectSpec := none) :
+    checkNode (reassign G η) (images.reassign η) codes sums spec onThrow freshRegion tbl l node c stepK deriv skipNodes extraSpec =
+      checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv skipNodes extraSpec := by
   simp only [checkNode, stepCheck_reassign]
 
 /-! ## Soundness of `checkNode` -/
@@ -2962,9 +3006,9 @@ private theorem steps_freshArrObj_confinedOrFreshArr {ι : Type} [DecidableEq ι
     | _ => simp [LocalConfinement.isFreshArrObjTerm] at hfa
   | _ => simp [LocalConfinement.isFreshArrObjTerm] at hfa
 
-private theorem rewriteCalleeEntry_props {dflt : Change} {pre : SpecNode} {t : Tm}
+private theorem rewriteSpecEntry_props {dflt : Change} {pre : SpecNode} {slotOf : Nat → Option Nat}
     {e e' : CallEffects.EffectRegion × Change}
-    (h : rewriteCalleeEntry dflt pre t e = some e') :
+    (h : rewriteSpecEntry dflt pre slotOf e = some e') :
     e'.2 = e.2 ∧ (e' ≠ e → dflt.le e'.2 = true) := by
   obtain ⟨R, δ⟩ := e
   cases R with
@@ -2973,35 +3017,35 @@ private theorem rewriteCalleeEntry_props {dflt : Change} {pre : SpecNode} {t : T
     | spine p q | pathCells p q | path p q _ =>
       cases q with
       | nil =>
-        simp only [rewriteCalleeEntry] at h
+        simp only [rewriteSpecEntry] at h
         split at h
         · cases h
         · split at h
           · rename_i hc; cases h; exact ⟨rfl, fun _ => (Bool.and_eq_true_iff.mp hc).1⟩
           · cases h; exact ⟨rfl, fun hne => (hne rfl).elim⟩
-      | cons _ _ => simp only [rewriteCalleeEntry, Option.some.injEq] at h; subst h; exact ⟨rfl, fun hne => (hne rfl).elim⟩
+      | cons _ _ => simp only [rewriteSpecEntry, Option.some.injEq] at h; subst h; exact ⟨rfl, fun hne => (hne rfl).elim⟩
     | cells p | field p _ =>
-      simp only [rewriteCalleeEntry] at h
+      simp only [rewriteSpecEntry] at h
       split at h
       · cases h
       · split at h
         · rename_i hc; cases h; exact ⟨rfl, fun _ => (Bool.and_eq_true_iff.mp hc).1⟩
         · cases h; exact ⟨rfl, fun hne => (hne rfl).elim⟩
     | fields p =>
-      simp only [rewriteCalleeEntry] at h
+      simp only [rewriteSpecEntry] at h
       split at h
       · rename_i hc; cases h; exact ⟨rfl, fun _ => (Bool.and_eq_true_iff.mp hc).1⟩
       · cases h; exact ⟨rfl, fun hne => (hne rfl).elim⟩
     | pathFields p q =>
       cases q with
       | nil =>
-        simp only [rewriteCalleeEntry] at h
+        simp only [rewriteSpecEntry] at h
         split at h
         · rename_i hc; cases h; exact ⟨rfl, fun _ => (Bool.and_eq_true_iff.mp hc).1⟩
         · cases h; exact ⟨rfl, fun hne => (hne rfl).elim⟩
-      | cons _ _ => simp only [rewriteCalleeEntry, Option.some.injEq] at h; subst h; exact ⟨rfl, fun hne => (hne rfl).elim⟩
-    | _ => simp only [rewriteCalleeEntry, Option.some.injEq] at h; subst h; exact ⟨rfl, fun hne => (hne rfl).elim⟩
-  | _ => simp only [rewriteCalleeEntry, Option.some.injEq] at h; subst h; exact ⟨rfl, fun hne => (hne rfl).elim⟩
+      | cons _ _ => simp only [rewriteSpecEntry, Option.some.injEq] at h; subst h; exact ⟨rfl, fun hne => (hne rfl).elim⟩
+    | _ => simp only [rewriteSpecEntry, Option.some.injEq] at h; subst h; exact ⟨rfl, fun hne => (hne rfl).elim⟩
+  | _ => simp only [rewriteSpecEntry, Option.some.injEq] at h; subst h; exact ⟨rfl, fun hne => (hne rfl).elim⟩
 
 private theorem spineOf_elements_of_refsOk {n : Nat} {W : WorldT n} {v : Tm} {sp : Nat}
     (hv : RefsOk W v) (hsp : Footprints.spineOf v = some sp) :
@@ -3016,30 +3060,30 @@ private theorem spineOf_elements_of_refsOk {n : Nat} {W : WorldT n} {v : Tm} {sp
     | _ => simp [HeapKnowledge.descriptorSpine, HeapKnowledge.elementsOf, hsp]
   | _ => simp [Footprints.spineOf, fieldsOf] at hsp
 
-/-- Pointwise bound entailment for `rewriteCalleeSpec` on all `l < initial.length`. -/
-private theorem rewriteCalleeSpec_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W : WorldT n}
-    {initial h : Heap} {ρ σ : Env} {pre : SpecNode} {t : Tm} {csp : CallEffects.EffectSpec}
+/-- Pointwise bound entailment for `rewriteSpecWith` on all `l < initial.length`. -/
+private theorem rewriteSpecWith_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W : WorldT n}
+    {initial h : Heap} {ρ σ : Env} {pre : SpecNode} {slotOf : Nat → Option Nat} {csp : CallEffects.EffectSpec}
     (hmod : ∀ l < initial.length, isConfined W l = isConfined W₀ l)
     (hσ : RootsOk W σ)
-    (hslot : ∀ p s, callPosSlot t p = some s → σ p = ρ s)
+    (hslot : ∀ p s, slotOf p = some s → σ p = ρ s)
     (hfa : ∀ j ∈ pre.freshArr, FreshRegionAt initial.length h (ρ j))
     (hmo : ∀ j ∈ pre.modOwned, ConfinedOrFresh initial.length W₀ (ρ j))
     (hma : ∀ j ∈ pre.modOwnedArr, ConfinedOrFreshArr initial.length W₀ h (ρ j))
     {l : Nat} (hlt₀ : l < initial.length) :
-    (csp.bnd (isConfined W) σ h l).le ((rewriteCalleeSpec pre t csp).bnd (isConfined W) σ h l) = true := by
+    (csp.bnd (isConfined W) σ h l).le ((rewriteSpecWith pre slotOf csp).bnd (isConfined W) σ h l) = true := by
   have hmem_pres : ∀ e ∈ csp.entries, e.1.mem (isConfined W) σ h l = true →
-      ∃ e' ∈ (rewriteCalleeSpec pre t csp).entries, e'.1.mem (isConfined W) σ h l = true ∧ e'.2 = e.2 := by
+      ∃ e' ∈ (rewriteSpecWith pre slotOf csp).entries, e'.1.mem (isConfined W) σ h l = true ∧ e'.2 = e.2 := by
     intro ⟨R, δ⟩ he hm
-    cases hre : rewriteCalleeEntry csp.dflt pre t (R, δ) with
+    cases hre : rewriteSpecEntry csp.dflt pre slotOf (R, δ) with
     | some e' =>
-      refine ⟨e', List.mem_filterMap.mpr ⟨(R, δ), he, hre⟩, ?_, (rewriteCalleeEntry_props hre).1⟩
+      refine ⟨e', List.mem_filterMap.mpr ⟨(R, δ), he, hre⟩, ?_, (rewriteSpecEntry_props hre).1⟩
       cases R with
       | base r =>
         cases r with
         | spine p q =>
           cases q with
           | nil =>
-            simp only [rewriteCalleeEntry] at hre
+            simp only [rewriteSpecEntry] at hre
             split at hre
             · cases hre
             · split at hre
@@ -3050,9 +3094,9 @@ private theorem rewriteCalleeSpec_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W 
                 have hc0 := hcf.spine_mem_confined hlt₀ hm
                 simp [EffectRegion.mem, hmod l hlt₀, hc0]
               · cases hre; exact hm
-          | cons _ _ => simp only [rewriteCalleeEntry, Option.some.injEq] at hre; subst hre; exact hm
+          | cons _ _ => simp only [rewriteSpecEntry, Option.some.injEq] at hre; subst hre; exact hm
         | cells p =>
-          simp only [rewriteCalleeEntry] at hre
+          simp only [rewriteSpecEntry] at hre
           split at hre
           · cases hre
           · split at hre
@@ -3066,7 +3110,7 @@ private theorem rewriteCalleeSpec_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W 
         | pathCells p q =>
           cases q with
           | nil =>
-            simp only [rewriteCalleeEntry] at hre
+            simp only [rewriteSpecEntry] at hre
             split at hre
             · cases hre
             · split at hre
@@ -3077,9 +3121,9 @@ private theorem rewriteCalleeSpec_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W 
                 have hc0 := hcf.cells_mem_confined hlt₀ (by simpa [EffectRegion.mem, Region.mem, HeapKnowledge.readPath] using hm)
                 simp [EffectRegion.mem, hmod l hlt₀, hc0]
               · cases hre; exact hm
-          | cons _ _ => simp only [rewriteCalleeEntry, Option.some.injEq] at hre; subst hre; exact hm
+          | cons _ _ => simp only [rewriteSpecEntry, Option.some.injEq] at hre; subst hre; exact hm
         | field p k =>
-          simp only [rewriteCalleeEntry] at hre
+          simp only [rewriteSpecEntry] at hre
           split at hre
           · cases hre
           · split at hre
@@ -3093,7 +3137,7 @@ private theorem rewriteCalleeSpec_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W 
         | path p q k =>
           cases q with
           | nil =>
-            simp only [rewriteCalleeEntry] at hre
+            simp only [rewriteSpecEntry] at hre
             split at hre
             · cases hre
             · split at hre
@@ -3104,9 +3148,9 @@ private theorem rewriteCalleeSpec_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W 
                 have hc0 := hcf.field_mem_confined (h := h) hlt₀ (by simpa [EffectRegion.mem, Region.mem, HeapKnowledge.readPath] using hm)
                 simp [EffectRegion.mem, hmod l hlt₀, hc0]
               · cases hre; exact hm
-          | cons _ _ => simp only [rewriteCalleeEntry, Option.some.injEq] at hre; subst hre; exact hm
+          | cons _ _ => simp only [rewriteSpecEntry, Option.some.injEq] at hre; subst hre; exact hm
         | fields p =>
-          simp only [rewriteCalleeEntry] at hre
+          simp only [rewriteSpecEntry] at hre
           split at hre
           · rename_i hcond; cases hre
             simp only [Bool.and_eq_true, Option.any_eq_true, List.contains_iff_mem] at hcond
@@ -3118,7 +3162,7 @@ private theorem rewriteCalleeSpec_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W 
         | pathFields p q =>
           cases q with
           | nil =>
-            simp only [rewriteCalleeEntry] at hre
+            simp only [rewriteSpecEntry] at hre
             split at hre
             · rename_i hcond; cases hre
               simp only [Bool.and_eq_true, Option.any_eq_true, List.contains_iff_mem] at hcond
@@ -3127,9 +3171,9 @@ private theorem rewriteCalleeSpec_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W 
               have hc0 := hcf.fields_mem_confined (h := h) hlt₀ (by simpa [EffectRegion.mem, Region.mem, HeapKnowledge.readPath] using hm)
               simp [EffectRegion.mem, hmod l hlt₀, hc0]
             · cases hre; exact hm
-          | cons _ _ => simp only [rewriteCalleeEntry, Option.some.injEq] at hre; subst hre; exact hm
-        | _ => simp only [rewriteCalleeEntry, Option.some.injEq] at hre; subst hre; exact hm
-      | _ => simp only [rewriteCalleeEntry, Option.some.injEq] at hre; subst hre; exact hm
+          | cons _ _ => simp only [rewriteSpecEntry, Option.some.injEq] at hre; subst hre; exact hm
+        | _ => simp only [rewriteSpecEntry, Option.some.injEq] at hre; subst hre; exact hm
+      | _ => simp only [rewriteSpecEntry, Option.some.injEq] at hre; subst hre; exact hm
     | none =>
       exfalso
       cases R with
@@ -3138,7 +3182,7 @@ private theorem rewriteCalleeSpec_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W 
         | spine p q =>
           cases q with
           | nil =>
-            simp only [rewriteCalleeEntry] at hre
+            simp only [rewriteSpecEntry] at hre
             split at hre
             · rename_i hfr
               obtain ⟨s, hs, hms⟩ := option_any_eq_true hfr
@@ -3148,9 +3192,9 @@ private theorem rewriteCalleeSpec_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W 
               simp only [EffectRegion.mem, Region.mem, HeapKnowledge.readPath, hsp_el, beq_iff_eq, Option.some.injEq] at hm
               omega
             · split at hre <;> cases hre
-          | cons _ _ => simp [rewriteCalleeEntry] at hre
+          | cons _ _ => simp [rewriteSpecEntry] at hre
         | cells p =>
-          simp only [rewriteCalleeEntry] at hre
+          simp only [rewriteSpecEntry] at hre
           split at hre
           · rename_i hfr
             obtain ⟨s, hs, hms⟩ := option_any_eq_true hfr
@@ -3168,7 +3212,7 @@ private theorem rewriteCalleeSpec_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W 
         | pathCells p q =>
           cases q with
           | nil =>
-            simp only [rewriteCalleeEntry] at hre
+            simp only [rewriteSpecEntry] at hre
             split at hre
             · rename_i hfr
               obtain ⟨s, hs, hms⟩ := option_any_eq_true hfr
@@ -3183,9 +3227,9 @@ private theorem rewriteCalleeSpec_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W 
               simp only [entriesAt, hls, Option.bind_some, spineEntries, Option.getD_some] at hmem'
               have := hcs l hmem'; omega
             · split at hre <;> cases hre
-          | cons _ _ => simp [rewriteCalleeEntry] at hre
+          | cons _ _ => simp [rewriteSpecEntry] at hre
         | field p k =>
-          simp only [rewriteCalleeEntry] at hre
+          simp only [rewriteSpecEntry] at hre
           split at hre
           · rename_i hfr
             simp only [Bool.and_eq_true, beq_iff_eq] at hfr
@@ -3200,7 +3244,7 @@ private theorem rewriteCalleeSpec_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W 
         | path p q k =>
           cases q with
           | nil =>
-            simp only [rewriteCalleeEntry] at hre
+            simp only [rewriteSpecEntry] at hre
             split at hre
             · rename_i hfr
               simp only [Bool.and_eq_true, beq_iff_eq] at hfr
@@ -3212,21 +3256,21 @@ private theorem rewriteCalleeSpec_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W 
               simp only [EffectRegion.mem, Region.mem, HeapKnowledge.readPath, hlk, beq_iff_eq, Option.some.injEq] at hm
               omega
             · split at hre <;> cases hre
-          | cons _ _ => simp [rewriteCalleeEntry] at hre
-        | fields p => simp only [rewriteCalleeEntry] at hre; split at hre <;> cases hre
+          | cons _ _ => simp [rewriteSpecEntry] at hre
+        | fields p => simp only [rewriteSpecEntry] at hre; split at hre <;> cases hre
         | pathFields p q =>
           cases q with
-          | nil => simp only [rewriteCalleeEntry] at hre; split at hre <;> cases hre
-          | cons _ _ => simp [rewriteCalleeEntry] at hre
-        | _ => simp [rewriteCalleeEntry] at hre
-      | _ => simp [rewriteCalleeEntry] at hre
+          | nil => simp only [rewriteSpecEntry] at hre; split at hre <;> cases hre
+          | cons _ _ => simp [rewriteSpecEntry] at hre
+        | _ => simp [rewriteSpecEntry] at hre
+      | _ => simp [rewriteSpecEntry] at hre
   unfold EffectSpec.bnd
   cases hc1 : csp.cov (isConfined W) σ h l with
   | nil =>
-    cases hc2 : (rewriteCalleeSpec pre t csp).cov (isConfined W) σ h l with
-    | nil => simp only [rewriteCalleeSpec]; cases csp.dflt <;> rfl
+    cases hc2 : (rewriteSpecWith pre slotOf csp).cov (isConfined W) σ h l with
+    | nil => simp only [rewriteSpecWith]; cases csp.dflt <;> rfl
     | cons c2 cs2 =>
-      have hc2_mem : c2 ∈ (rewriteCalleeSpec pre t csp).cov (isConfined W) σ h l := by rw [hc2]; exact .head _
+      have hc2_mem : c2 ∈ (rewriteSpecWith pre slotOf csp).cov (isConfined W) σ h l := by rw [hc2]; exact .head _
       obtain ⟨e', he', hce'⟩ := List.mem_map.mp hc2_mem
       obtain ⟨he'm, hm'⟩ := List.mem_filter.mp he'
       obtain ⟨⟨R, δ⟩, heS, hre⟩ := List.mem_filterMap.mp he'm
@@ -3238,7 +3282,7 @@ private theorem rewriteCalleeSpec_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W 
             List.mem_map.mpr ⟨(R, δ), List.mem_filter.mpr ⟨heS, hm'⟩, rfl⟩
           rw [hc1] at hmem1; cases hmem1
         | false =>
-          exact (rewriteCalleeEntry_props hre).2 (fun heq => by simp [heq] at hEq)
+          exact (rewriteSpecEntry_props hre).2 (fun heq => by simp [heq] at hEq)
       rw [hce'] at hge_dflt
       exact change_le_trans_local hge_dflt (maxChanges_ge_mem (cs := c2 :: cs2) (.head _))
   | cons c1 cs1 =>
@@ -3247,11 +3291,24 @@ private theorem rewriteCalleeSpec_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W 
     obtain ⟨e, he, rfl⟩ := List.mem_map.mp hd_mem
     obtain ⟨heS, hme⟩ := List.mem_filter.mp he
     obtain ⟨e', he'm, hme', hdeq⟩ := hmem_pres e heS hme
-    have hmem2 : e.2 ∈ (rewriteCalleeSpec pre t csp).cov (isConfined W) σ h l :=
+    have hmem2 : e.2 ∈ (rewriteSpecWith pre slotOf csp).cov (isConfined W) σ h l :=
       List.mem_map.mpr ⟨e', List.mem_filter.mpr ⟨he'm, hme'⟩, hdeq⟩
-    cases hc2 : (rewriteCalleeSpec pre t csp).cov (isConfined W) σ h l with
+    cases hc2 : (rewriteSpecWith pre slotOf csp).cov (isConfined W) σ h l with
     | nil => rw [hc2] at hmem2; cases hmem2
     | cons x xs => rw [hc2] at hmem2; exact maxChanges_ge_mem hmem2
+
+
+private theorem rewriteCalleeSpec_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W : WorldT n}
+    {initial h : Heap} {ρ σ : Env} {pre : SpecNode} {t : Tm} {csp : CallEffects.EffectSpec}
+    (hmod : ∀ l < initial.length, isConfined W l = isConfined W₀ l)
+    (hσ : RootsOk W σ)
+    (hslot : ∀ p s, callPosSlot t p = some s → σ p = ρ s)
+    (hfa : ∀ j ∈ pre.freshArr, FreshRegionAt initial.length h (ρ j))
+    (hmo : ∀ j ∈ pre.modOwned, ConfinedOrFresh initial.length W₀ (ρ j))
+    (hma : ∀ j ∈ pre.modOwnedArr, ConfinedOrFreshArr initial.length W₀ h (ρ j))
+    {l : Nat} (hlt₀ : l < initial.length) :
+    (csp.bnd (isConfined W) σ h l).le ((rewriteCalleeSpec pre t csp).bnd (isConfined W) σ h l) = true :=
+  rewriteSpecWith_bnd_le hmod hσ hslot hfa hmo hma hlt₀
 
 /-- **Single-node soundness on normal return / normal exit**: if `checkNode` accepts
 and `SpecAt` holds on entry to `l`, then after normal execution of `node.expression`
@@ -3282,7 +3339,7 @@ theorem checkNode_sound_normal {G : NormalGraph ι} {images : InstanceImageCheck
     ∀ t pushed, (t, pushed) ∈ LocalConfinement.normalExits node →
       SpecAt spec W₀ tbl ε.env ε.heap t.label (mapEnv t.mapping (if pushed then push v ρ else ρ)) h' := by
   unfold checkNode at hchk
-  dsimp only at hchk
+  simp only [Bool.false_eq_true, ↓reduceIte] at hchk
   cases hsc : stepCheck G images codes sums spec (onThrow || node.handler.isSome) c node stepK deriv (tbl.at l) with
   | none => rw [hsc] at hchk; cases hchk
   | some post =>
@@ -4046,7 +4103,7 @@ theorem checkNode_sound_normal {G : NormalGraph ι} {images : InstanceImageCheck
                           obtain ⟨⟨⟨⟨_, _⟩, hwfR⟩, hcov⟩, hkeeps⟩ := hsm
                           have hsub : ∀ p x, calleeSub (tbl.at l) node.expression p = some x → ε.env x = σ p := by
                             intro p x hsub
-                            simp only [calleeSub, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hsub
+                            simp only [calleeSub, slotSub, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hsub
                             obtain ⟨sl, hsl, ⟨sl', x', q'⟩, hfind, hxeq⟩ := hsub
                             subst hxeq
                             have hpred := List.find?_some hfind
@@ -4172,7 +4229,7 @@ theorem checkNode_sound_handler {G : NormalGraph ι} {images : InstanceImageChec
     ∀ t, node.handler = some t →
       SpecAt spec W₀ tbl ε.env ε.heap t.label (mapEnv t.mapping (push e ρ)) h' := by
   unfold checkNode at hchk
-  dsimp only at hchk
+  simp only [Bool.false_eq_true, ↓reduceIte] at hchk
   cases hsc : stepCheck G images codes sums spec (onThrow || node.handler.isSome) c node stepK deriv (tbl.at l) with
   | none => rw [hsc] at hchk; cases hchk
   | some post =>
@@ -4321,6 +4378,133 @@ theorem checkNode_sound_handler {G : NormalGraph ι} {images : InstanceImageChec
         | succ k₂ =>
           rw [hs1, hs2] at h1
           simpa [mapEnv, hs1, hs2, push] using hsat.modGetFn (k₁, k₂) (List.contains_iff_mem.mp h1)
+
+/-- Soundness of `checkNode` on normal return / normal exit with an optional
+externally verified caller-slot `extraSpec` (e.g. a polymorphic call site's
+`resultSpec`). -/
+theorem checkNode_sound_normal_extra {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {spec : CallEffects.EffectSpec} {onThrow freshRegion : Bool} {tbl : Table} {l : Nat}
+    {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
+    {deriv : Option (ProgramCertificates.Evidence ι)}
+    {extraSpec : Option CallEffects.EffectSpec}
+    {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
+    {ρ : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {v : Val} {k : Nat}
+    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) extraSpec = true)
+    (hwf : spec.wf = true)
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
+    (hroles : RolesPreserved W₀ s.W)
+    (he : EnvOk G c.context ρ s.n s.W) (hρ : RootsOk s.W ρ)
+    (hkS : HeapKnowledge.Holds stepK ε ρ s.h)
+    (hsat : SpecAt spec W₀ tbl ε.env ε.heap l ρ s.h)
+    (hsafe : Safe (excOf G) (meaning G c.type) s.n s.W s.h (instantiate 0 ρ node.expression))
+    (href : RefsOk s.W (instantiate 0 ρ node.expression))
+    (hval : isVal v = true)
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) h' v) (hkn : k < s.n)
+    (hextra : ∀ csp, extraSpec = some csp → csp.Holds (isConfined s.W) ρ s.h h') :
+    spec.Holds (isConfined W₀) ε.env ε.heap h' ∧
+    (node.continuation = .ret → freshRegion = true → FreshRegionAt ε.heap.length h' v) ∧
+    ∀ t pushed, (t, pushed) ∈ LocalConfinement.normalExits node →
+      SpecAt spec W₀ tbl ε.env ε.heap t.label (mapEnv t.mapping (if pushed then push v ρ else ρ)) h' := by
+  cases hes : extraSpec with
+  | none =>
+    rw [hes] at hchk
+    exact checkNode_sound_normal hchk hwf hcodes hsums hok₀ hρ₀ hroles he hρ hkS hsat hsafe href hval hsteps hkn
+  | some csp =>
+    rw [hes] at hchk
+    have hc_holds := hextra csp hes
+    unfold checkNode at hchk
+    simp only [Bool.false_eq_true, ↓reduceIte] at hchk
+    cases hfits : extraFitsSpec spec (onThrow || node.handler.isSome) (tbl.at l) csp with
+    | false => simp [hfits] at hchk
+    | true =>
+      simp only [hfits, ↓reduceIte, Bool.and_eq_true] at hchk
+      obtain ⟨⟨hretOk, hnormOk⟩, _⟩ := hchk
+      simp only [extraFitsSpec, Bool.and_eq_true, Bool.not_eq_true'] at hfits
+      obtain ⟨⟨⟨⟨⟨_, _⟩, _⟩, hwfR⟩, hcov⟩, hkeeps⟩ := hfits
+      have hlen' : ε.heap.length ≤ h'.length := Nat.le_trans hsat.len hc_holds.1
+      have hsub : ∀ p x, slotSub (tbl.at l) some p = some x → ε.env x = ρ p := by
+        intro p x hs
+        simp only [slotSub, Option.bind_some, Option.map_eq_some_iff] at hs
+        obtain ⟨⟨s', x', q'⟩, hfind, rfl⟩ := hs
+        have hpred := List.find?_some hfind
+        simp only [Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff] at hpred
+        obtain ⟨rfl, rfl⟩ := hpred
+        have hrp := hsat.links (s', x', []) (List.mem_of_find?_eq_some hfind)
+        simp only [HeapKnowledge.readPath, Option.some.injEq] at hrp
+        exact hrp
+      have hmod := rolesPreserved_isConfined hok₀ hroles
+      have hholds' : spec.Holds (isConfined W₀) ε.env ε.heap h' := by
+        refine spec_compose_spec hok₀ hρ₀ hmod hwf hwfR hcov hkeeps hsat.holds hc_holds.1 fun m hmlt u hu => ?_
+        obtain ⟨w, hw, hch⟩ := hc_holds.2 m u hu
+        have hle1 := rewriteSpecWith_bnd_le (slotOf := some) (csp := csp) hmod hρ
+          (fun _ _ hs => by cases hs; rfl) hsat.freshArr hsat.modOwned hsat.modOwnedArr hmlt
+        have hle2 := EffectSpec.bnd_renameM_le (modLoc := isConfined s.W) hsub (rewriteSpecWith (tbl.at l) some csp) s.h m
+        exact ⟨w, hw, hch.mono (change_le_trans_local hle1 hle2)⟩
+      refine ⟨hholds', fun hret hfr => ?_, fun t pushed hmem => ?_⟩
+      · rw [hret] at hretOk; simp [hfr] at hretOk
+      · have hedge := List.all_eq_true.mp hnormOk (t, pushed) hmem
+        obtain ⟨mU, hmU, U, hWext, hvU⟩ := safe_steps_world hkn hsteps hsafe
+        have hroots' : RootsOk U (push v ρ) := fun i => by
+          cases i with
+          | zero => exact hvU
+          | succ j => exact RefsOk_mono hWext (RefsOk_trunc hmU (hρ j))
+        exact specAt_edge hedge hwf hok₀ hρ₀ hroots' hholds' hlen'
+          (shift_links_ok hsat.links)
+          (shift_freshSpines_ok hsat.freshSpines)
+          (fun _ hj => by cases hj)
+          (fun _ hp => by cases hp)
+          (fun _ hp => by cases hp)
+          (shift_modOwned_ok hsat.modOwned)
+          (fun _ hj => by cases hj)
+          (shift_modNested_ok hsat.modNested)
+          (fun _ hj => by cases hj)
+          (shift_modGetFn_ok hsat.modGetFn)
+
+/-- Soundness of `checkNode` on throw / handler exit with an optional
+`extraSpec`: when `extraSpec = some csp`, `extraFitsSpec` requires `!needExc`,
+so neither `onThrow` nor a handler can be present. -/
+theorem checkNode_sound_handler_extra {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {spec : CallEffects.EffectSpec} {onThrow freshRegion : Bool} {tbl : Table} {l : Nat}
+    {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
+    {deriv : Option (ProgramCertificates.Evidence ι)}
+    {extraSpec : Option CallEffects.EffectSpec}
+    {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
+    {ρ : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {t' e : Tm} {k : Nat}
+    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) extraSpec = true)
+    (hwf : spec.wf = true)
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
+    (hroles : RolesPreserved W₀ s.W)
+    (he : EnvOk G c.context ρ s.n s.W)
+    (hkS : HeapKnowledge.Holds stepK ε ρ s.h)
+    (hsat : SpecAt spec W₀ tbl ε.env ε.heap l ρ s.h)
+    (hsafe : Safe (excOf G) (meaning G c.type) s.n s.W s.h (instantiate 0 ρ node.expression))
+    (href : RefsOk s.W (instantiate 0 ρ node.expression))
+    (hraise : Raises t' e)
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) h' t') (hkn : k < s.n) :
+    (onThrow = true ∨ node.handler.isSome = true → spec.Holds (isConfined W₀) ε.env ε.heap h') ∧
+    ∀ t, node.handler = some t →
+      SpecAt spec W₀ tbl ε.env ε.heap t.label (mapEnv t.mapping (push e ρ)) h' := by
+  cases hes : extraSpec with
+  | none =>
+    rw [hes] at hchk
+    exact checkNode_sound_handler hchk hwf hcodes hsums hok₀ hρ₀ hroles he hkS hsat hsafe href hraise hsteps hkn
+  | some csp =>
+    rw [hes] at hchk
+    unfold checkNode at hchk
+    simp only [Bool.false_eq_true, ↓reduceIte] at hchk
+    cases hfits : extraFitsSpec spec (onThrow || node.handler.isSome) (tbl.at l) csp with
+    | false => simp [hfits] at hchk
+    | true =>
+      simp only [extraFitsSpec, Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_false_iff] at hfits
+      obtain ⟨hon, hhn⟩ := hfits.1.1.1.1.1
+      refine ⟨fun h => ?_, fun t ht => by simp [ht] at hhn⟩
+      rcases h with h1 | h2
+      · rw [h1] at hon; cases hon
+      · rw [h2] at hhn; cases hhn
 
 end Check
 
@@ -4559,7 +4743,8 @@ def proposeStep (G : NormalGraph ι) (spec : CallEffects.EffectSpec)
 /-- Propose an untrusted `Table` for checking `spec` on `(P, claims, start)` via
 bounded greatest-fixed-point propagation from `start`, seeded with `ce`. -/
 def proposeTable (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι))
-    (start : Nat) (spec : CallEffects.EffectSpec) (ce : ConfinedEntry := {}) : Table := Id.run do
+    (start : Nat) (spec : CallEffects.EffectSpec) (ce : ConfinedEntry := {})
+    (skipNodes : Nat → Bool := fun _ => false) : Table := Id.run do
   let pArr := P.toArray
   let cArr := claims.toArray
   let n := pArr.size
@@ -4590,7 +4775,11 @@ def proposeTable (G : NormalGraph ι) (P : Program) (claims : List (PointClaim �
     match pArr[l]?, cArr[l]? with
     | some node, some cl =>
       let pre := nodes.getD l {}
-      let post := proposeStep G spec cl node pre
+      let post := if skipNodes l then
+          let sh := pre.shift
+          { links := sh.links, freshSpines := sh.freshSpines,
+            modOwned := sh.modOwned, modNested := sh.modNested, modGetFn := sh.modGetFn }
+        else proposeStep G spec cl node pre
       for (t, pushed) in LocalConfinement.normalExits node do
         if t.label < n then
           let dstWidth := match cArr[t.label]? with | some dc => dc.context.length | none => 0

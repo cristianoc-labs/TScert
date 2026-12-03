@@ -1150,8 +1150,23 @@ function confinedFactoryCallEffect(name: string, at: ts.Node): Effect | null {
   return isConfinedFactoryCall(d.init) ? { entries: [["@state", "any"]], else: "keep" } : null;
 }
 
+/** Whether a source file shadows `AtMost` locally (or via a sibling `paper.d.ts`)
+ * or uses `@callbackRequires` (Slice 5). Ambient quantified walkers using
+ * `tools/resolvable.d.ts`'s `AtMost`/`Footprint`/`Join` without `@callbackRequires`
+ * are certified directly by the proved verifier (`SinglePass` / `PolyCalls`) and
+ * emit no prototype `effectParams`/`bounds`/`calls` entries. */
+function prototypeHandlesAtMost(sf: ts.SourceFile): boolean {
+  return (
+    sf.statements.some((st) => ts.isTypeAliasDeclaration(st) && st.name.text === "AtMost") ||
+    existsSync(join(dirname(sf.fileName), "paper.d.ts")) ||
+    existsSync(join(dirname(sf.fileName), "..", "paper.d.ts")) ||
+    sf.getFullText().includes("@callbackRequires")
+  );
+}
+
 /** A function's effect parameters: its type parameters bounded by `AtMost`. */
 function effectVars(fn: FnNode): string[] {
+  if (!prototypeHandlesAtMost(fn.getSourceFile())) return [];
   return (fn.typeParameters ?? []).filter((tp) => {
     const c = tp.constraint;
     return c !== undefined && ts.isTypeReferenceNode(c) && ts.isIdentifier(c.typeName) && c.typeName.text === "AtMost";
@@ -3589,16 +3604,18 @@ function functionInfos(tree: ts.SourceFile): { functions: Record<string, Functio
     bodies.set(s.name.text, s.body);
     const effectParams: EffectParam[] = [];
     let unread: string | undefined;
-    for (const tp of s.typeParameters ?? []) {
-      const c = tp.constraint;
-      if (c && ts.isTypeReferenceNode(c) && ts.isIdentifier(c.typeName) && c.typeName.text === "AtMost") {
-        const arg = c.typeArguments?.[0];
-        const bound = arg ? effectOf(arg) : null;
-        // A bound not read leaves its variable's callbacks unbounded; a class
-        // key's region (every value, every spine) is not read in a bound.
-        if (bound === null) unread ??= `the bound of ${tp.name.text} is not read`;
-        else if (bound.classes) unread ??= `the bound of ${tp.name.text} has a class key (values, spines), which the prototype does not read in a bound`;
-        else effectParams.push({ name: tp.name.text, bound });
+    if (prototypeHandlesAtMost(tree)) {
+      for (const tp of s.typeParameters ?? []) {
+        const c = tp.constraint;
+        if (c && ts.isTypeReferenceNode(c) && ts.isIdentifier(c.typeName) && c.typeName.text === "AtMost") {
+          const arg = c.typeArguments?.[0];
+          const bound = arg ? effectOf(arg) : null;
+          // A bound not read leaves its variable's callbacks unbounded; a class
+          // key's region (every value, every spine) is not read in a bound.
+          if (bound === null) unread ??= `the bound of ${tp.name.text} is not read`;
+          else if (bound.classes) unread ??= `the bound of ${tp.name.text} has a class key (values, spines), which the prototype does not read in a bound`;
+          else effectParams.push({ name: tp.name.text, bound });
+        }
       }
     }
     const params = s.parameters.map((p) => ts.isIdentifier(p.name) ? p.name.text : "");

@@ -71,6 +71,32 @@ type Effects<
   },
   T,
 > = T;
+// `Footprint`, `AtMost<P>`, and `Join<E, P>` declare bounded effect variables
+// (`E extends AtMost<P>`) on function declarations and join effect arguments
+// (`Join<E, P>`) at call sites. As types they carry no runtime value meaning.
+type Footprint = {
+  values?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";
+  fields?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";
+  spines?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";
+  views?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";
+  else?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";
+  onThrow?: true;
+  [location: string]:
+    | "keep"
+    | "init"
+    | "scalar"
+    | "extend"
+    | "grow"
+    | "any"
+    | {
+        values?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";
+        spines?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";
+      }
+    | true
+    | undefined;
+};
+type AtMost<P extends Footprint> = Footprint;
+type Join<E extends Footprint, P extends Footprint> = Footprint;
 type Fresh<T> = T;
 // `SafeInt` is the safe integers: the numbers whose value is an integer of
 // magnitude at most 2^53 - 1, both zeros included. TypeScript reads it as

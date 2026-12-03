@@ -64,10 +64,11 @@ changes only that domain; combining results states and checks both effects. -/
   | .empty => decide ([] ∈ q.arguments)
   | .emptyRecv => decide (q.receiver = [])
   | .source p => p.effect.covers q.effect && decide (p ∈ L ∧ R q.receiver p.receiver ∧
-      (p.result = [] ∨ R p.result q.result)) &&
+      (p.result = [] ∨ R p.result q.result) ∧
+      (∀ pe, p.effect.poly = some pe → ∀ c ∈ pe.callbacks, q.arguments[c.param]? = p.arguments[c.param]?)) &&
       checkDomainsWith R q.arguments p.arguments
-  | .rest s => decide (s ∈ S) && checkRestFixedWith G R s q
-  | .union pre a b suffix left right => decide (q.arguments = pre ++ (a ++ b) :: suffix) &&
+  | .rest s => decide (s ∈ S ∧ q.effect.poly = none) && checkRestFixedWith G R s q
+  | .union pre a b suffix left right => decide (q.arguments = pre ++ (a ++ b) :: suffix ∧ q.effect.poly = none) &&
       checkArrowWith G R L S { q with arguments := pre ++ a :: suffix } left &&
       checkArrowWith G R L S { q with arguments := pre ++ b :: suffix } right
   | .recvUnion a b left right => decide (q.receiver = a ++ b) &&
@@ -87,13 +88,13 @@ theorem checkArrowWith_sound [DecidableEq ι] {G : NormalGraph ι} {R : List ι 
   | emptyRecv => exact .emptyRecv (of_decide_eq_true h)
   | source p =>
     simp only [checkArrowWith, Bool.and_eq_true, decide_eq_true_eq, checkDomainsWith_iff] at h
-    exact .source h.1.2.1 h.1.2.2.1 h.2 h.1.2.2.2 h.1.1
+    exact .source h.1.2.1 h.1.2.2.1 h.2 h.1.2.2.2.1 h.1.1 h.1.2.2.2.2
   | rest s =>
     simp only [checkArrowWith, Bool.and_eq_true, decide_eq_true_eq, checkRestFixedWith_iff] at h
-    exact .rest h.1 h.2
+    exact .rest h.1.1 h.2 h.1.2
   | union pre a b suffix left right ih ih' =>
     simp only [checkArrowWith, Bool.and_eq_true, decide_eq_true_eq] at h
-    exact .union h.1.1 (ih h.1.2) (ih' h.2)
+    exact .union h.1.1.1 h.1.1.2 (ih h.1.2) (ih' h.2)
   | recvUnion a b left right ih ih' =>
     simp only [checkArrowWith, Bool.and_eq_true, decide_eq_true_eq] at h
     exact .recvUnion h.1.1 (ih h.1.2) (ih' h.2)
@@ -2002,18 +2003,19 @@ theorem compareExactConstructorState_sound [DecidableEq ι] {G : NormalGraph ι}
         split at h
         · rename_i checked imagesOk
           simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, List.all_eq_true] at shape
-          obtain ⟨⟨⟨⟨⟨hp, _⟩, hlen⟩, hkinds⟩, hcovered⟩, htarget⟩ := shape
+          obtain ⟨⟨⟨⟨⟨hp, hcon⟩, hlen⟩, hkinds⟩, hcovered⟩, htarget⟩ := shape
           have checks : ((images.compare s.binders c).andThen
               (fun _ => images.compareAllowed s c)).accepted = true := by rw [imagesOk]; rfl
           simp only [ComparisonResult.accepted_andThen, Bool.and_eq_true] at checks
           have covered : ∀ A ∈ s.body.operands, ∃ U, tyImg c.table (s.binders.zip c.instances) A = some U :=
             fun A hA => Option.isSome_iff_exists.mp (hcovered A hA)
+          have hnp : s.body.noPoly = true := by simp [SchemeRow.body, hcon, Clause.noPoly]
           intro η n W x hx
           cases x with
           | inl v =>
             apply mixed_of_expand htarget
             refine exactInstance_sound η hp hs hlen (images.allowed_sound s c checks.2 η) ?_
-              (images.sound s.binders c hlen hkinds checks.1 η) covered n W v hx
+              (images.sound s.binders c hlen hkinds checks.1 η) hnp covered n W v hx
             intro b hb U hU
             obtain ⟨prior, bound⟩ := ComparisonResult.collectState_sound _ _ _ h b hb
             unfold compareBoundState at bound

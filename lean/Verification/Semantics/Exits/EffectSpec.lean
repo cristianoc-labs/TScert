@@ -226,7 +226,12 @@ def baseSubReach (r : Region) (x : Nat) (acc : List AccPath) : Bool :=
 /-- Sufficient syntactic inclusion between `EffectRegion`s. -/
 def EffectRegion.sub : EffectRegion → EffectRegion → Bool
   | .base r₁, .base r₂ =>
-    r₁ == r₂ || Region.sub intrinsicClasses r₁ r₂
+    r₁ == r₂ || Region.sub intrinsicClasses r₁ r₂ ||
+    match r₁, r₂ with
+    | .path x [] k, .field y k' | .field x k, .path y [] k' => x == y && k == k'
+    | .pathFields x [], .fields y | .fields x, .pathFields y [] => x == y
+    | .pathCells x [], .cells y | .cells x, .pathCells y [] => x == y
+    | _, _ => false
   | .base r₁, .reach x acc => baseSubReach r₁ x acc
   | .reach x₁ acc₁, .reach x₂ acc₂ => x₁ == x₂ && acc₁ == acc₂
   | .reach _ _, .base .all => true
@@ -896,9 +901,25 @@ theorem EffectRegion.sub_sound {modLoc : Nat → Bool} {ρ : Env} {h : Heap}
     cases R₂ with
     | base r₂ =>
       simp only [EffectRegion.sub, Bool.or_eq_true, beq_iff_eq] at hs
-      rcases hs with rfl | hs
+      rcases hs with (rfl | hs) | hs
       · exact hm
       · exact Region.sub_mem hs hc hlt hm
+      · split at hs
+        · simp only [Bool.and_eq_true, beq_iff_eq] at hs
+          obtain ⟨rfl, rfl⟩ := hs
+          simpa [EffectRegion.mem, Region.mem, HeapKnowledge.readPath] using hm
+        · simp only [Bool.and_eq_true, beq_iff_eq] at hs
+          obtain ⟨rfl, rfl⟩ := hs
+          simpa [EffectRegion.mem, Region.mem, HeapKnowledge.readPath] using hm
+        · simp only [beq_iff_eq] at hs; subst hs
+          simpa [EffectRegion.mem, Region.mem, HeapKnowledge.readPath] using hm
+        · simp only [beq_iff_eq] at hs; subst hs
+          simpa [EffectRegion.mem, Region.mem, HeapKnowledge.readPath] using hm
+        · simp only [beq_iff_eq] at hs; subst hs
+          simpa [EffectRegion.mem, Region.mem, HeapKnowledge.readPath] using hm
+        · simp only [beq_iff_eq] at hs; subst hs
+          simpa [EffectRegion.mem, Region.mem, HeapKnowledge.readPath] using hm
+        · cases hs
     | reach x acc => exact baseSubReach_sound hs hm
     | modState => simp [EffectRegion.sub] at hs
   | reach x₁ acc₁ =>

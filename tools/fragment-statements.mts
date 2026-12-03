@@ -7,7 +7,7 @@
  * states no effect (SOURCE-ELABORATION.md, calls through a location). */
 import * as ts from "typescript/unstable/ast";
 import type { ArrowFunction, Expression, FunctionDeclaration, FunctionExpression, Identifier, Node, Statement, VariableDeclaration } from "typescript/unstable/ast";
-import type { BindingAst, Expr, FunctionAst, FunctionParamAst, Guard, LoopInvariant, PatternAst, PatternElemAst, PatternPropAst, Stmt } from "./fragment.mts";
+import type { BindingAst, Expr, FunctionAst, FunctionParamAst, Guard, LoopInvariant, PatternAst, PatternElemAst, PatternPropAst, PolyCallbackAst, Stmt } from "./fragment.mts";
 import type { Span } from "./span.mts";
 import type { DeclarationIdentity, GuardTag, IndexFact, TypeTerm } from "./declaration-types.mts";
 import { indexFactText, statedExits, type StatedFrame } from "./type-graph.mts";
@@ -2228,11 +2228,28 @@ export function functionDecl(this: Gate, node: FunctionDeclaration, signature: F
       ? "strict"
       : "sloppy"
     : null;
-  const typeParams = gate.enterTypeParams(node.typeParameters, undefined, true);
+  const { typeParams, effectParams } = gate.enterFunctionTypeParams(node.typeParameters, signature);
   try {
     gate.asyncBody = isAsync;
     if (typeParams.some(p => p.resolution) && gate.statedResult(node.type, node).stated)
       gate.fail(node.type ?? node, "`Modifies` on a resolution-qualified declaration is outside the fragment: such a unit claims no footprint");
+    const polyCallbacks: PolyCallbackAst[] = [];
+    if (effectParams.length > 0) {
+      if (isAsync) gate.fail(node, "bounded effect variables on an async function are outside the fragment");
+      if (signature !== node) gate.fail(node, "bounded effect variables on an overloaded function are outside the fragment");
+      for (let i = 0; i < signature.parameters.length; i++) {
+        const p = signature.parameters[i];
+        if (!p) continue;
+        const ans = gate.effectCallbacks.get(gate.span(p).join(":"));
+        if (!ans) continue;
+        if (!ans.ok) gate.fail(p, ans.refused);
+        if (ans.value !== null) {
+          if (receiverParam && i === 0)
+            gate.fail(p, "a `this` receiver parameter cannot carry a bounded effect variable");
+          polyCallbacks.push({ param: receiverParam ? i - 1 : i, effectVar: ans.value });
+        }
+      }
+    }
     // The header is the signature's: the declaration's own, or an
     // overload's (`overloadedDecl`).
     const { retType, guard, stated, parameterTypes } = gate.headerTypes((): FunctionHeader => {
@@ -2337,6 +2354,8 @@ export function functionDecl(this: Gate, node: FunctionDeclaration, signature: F
       name: node.name.text,
       namePos: gate.span(signature.name),
       typeParams,
+      ...(effectParams.length ? { effectParams } : {}),
+      ...(polyCallbacks.length ? { polyCallbacks } : {}),
       params,
       retType,
       guard,

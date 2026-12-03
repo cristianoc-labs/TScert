@@ -209,6 +209,8 @@ private structure GraphFrame where
   cuts : List Nat := []
   /-- Plans recorded for nodes of this graph before compaction, paired with their node label. -/
   graphPlans : Array (Nat × DirectProof.Plan Tree) := #[]
+  /-- Resolved call-site effect arguments for nodes of this graph before compaction. -/
+  polyCallArgs : Array (Nat × List PolyCallArg) := #[]
   /-- While a `try` body or handler is compiled: where a throw out of a node
   goes, as a target over the handler's scope (the thrown value's slot, then
   the scope of the `try`), and the length of the `try`'s scope. Every node
@@ -291,6 +293,8 @@ private structure Built extends GraphFrame where
   /-- The ghost tag of the frames of the graph code created at each place
   of the unit's module (`ComponentTag`). -/
   componentAt : Span → ComponentTag := fun _ => none
+  /-- Enclosing function's bounded effect variable names (`E extends AtMost<P>`). -/
+  effectParamNames : List String := []
 
 /-- Source-validation failures that already know their source site use the same
 structured channel as proof obligations. Keeping the diagnostic construction
@@ -694,6 +698,12 @@ def recordObligation (required : ExpressionClaims.Required Tree) : Compiler Unit
 def recordGraphPlan (label : Nat) (plan : DirectProof.Plan Tree) : Compiler Unit :=
   updateBuilt fun s => { s with graphPlans := s.graphPlans.push (label, plan) }
 
+def recordPolyCallArgs (label : Nat) (args : List PolyCallArg) : Compiler Unit :=
+  updateBuilt fun s => { s with polyCallArgs := s.polyCallArgs.push (label, args) }
+
+def effectParamIndex (name : String) : Compiler (Option Nat) :=
+  readBuilt fun s => s.effectParamNames.idxOf? name
+
 def recordNodePlans (plans : List (DirectProof.Plan Tree)) : Compiler Unit :=
   updateBuilt fun s => { s with nodePlans := plans.foldl Array.push s.nodePlans }
 
@@ -743,7 +753,7 @@ structure LoweredGraph where
   graphPlans : List (Nat × DirectProof.Plan Tree)
 
 private def graphOutput (s : Built) : LoweredGraph :=
-  ⟨s.program.toList,s.claims.toList,⟨s.sourceMap.toList,s.assertions.toList,s.candidates.toList,s.cuts⟩,s.graphPlans.toList⟩
+  ⟨s.program.toList,s.claims.toList,⟨s.sourceMap.toList,s.assertions.toList,s.candidates.toList,s.cuts,s.polyCallArgs.toList⟩,s.graphPlans.toList⟩
 
 def graphResult : Compiler LoweredGraph := readBuilt graphOutput
 
@@ -770,11 +780,12 @@ def freshNativeConstructor (scope : List (ScopeBinding Tree)) (callee : Fragment
 /-- Run one source unit with its equation table and admitted ownership sites. -/
 def runCompiler (types : EquationStore.State) (grows : List GrowSite) (action : Compiler α)
     (freshConstructors : List (String × Span) := []) (moduleOwned : List String := [])
-    (componentAt : Span → ComponentTag := fun _ => none) :
+    (componentAt : Span → ComponentTag := fun _ => none)
+    (effectParamNames : List String := []) :
     Except String (α × LoweringResult) := do
   let (value,s) ← action.run
     { types := types, grows := grows, freshConstructors := freshConstructors, moduleOwned := moduleOwned,
-      componentAt := componentAt }
+      componentAt := componentAt, effectParamNames := effectParamNames }
   return (value,{
     toLoweredGraph := graphOutput s
     types := s.types

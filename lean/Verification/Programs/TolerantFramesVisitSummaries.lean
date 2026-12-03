@@ -108,9 +108,9 @@ theorem checkedStep_prefix {pool : List (Ty ι)} {fuel : Nat}
     {suggestions : List (Sequent ι)} {index : KnownIndex ι} {codes : CodeEntry ι → Bool}
     {aliases : List (ι × ι)} {pc : PassChecker G I} {undefTy : Option (Ty ι)}
     {l : Nat} {node : Node} {c : PointClaim ι} {entry : SinglePass.State} {ms : List Nat} {fresh : Nat}
-    {answers : Answered G} {st : Stepped ι} {stats : StepStats} {ans : Answered G}
+    {answers : Answered G} {allowPoly : Bool} {st : Stepped ι} {stats : StepStats} {ans : Answered G}
     (h : checkedStep G I pool fuel suggestions index codes aliases pc undefTy l node c entry ms fresh
-      answers = (Except.ok st, stats, ans)) : SumsPrefix answers ans := by
+      answers allowPoly = (Except.ok st, stats, ans)) : SumsPrefix answers ans := by
   rcases checkedStep_ok h with ⟨_, _, _, _, _, _, _, _, rfl⟩ | ⟨_, _, a0, a1, ha0, ha1, _, hans⟩
   · exact .refl _
   · subst hans

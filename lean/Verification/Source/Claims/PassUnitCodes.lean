@@ -47,6 +47,71 @@ def CodesAccepted (G : NormalGraph ι) (I : InstanceImageCheck G) (r : SourceReq
   | table, (q, ci) :: rest, a, a' => ∃ a₁, CodeRunAccepted G I r table q ci a a₁ ∧
       CodesAccepted G I r (table ++ [q.entry]) rest a₁ a'
 
+/-- One verified inline closure for polymorphic call instantiation, accepted by
+either a closed `EffectSpec` run or a `Join` wrapper polymorphic run. -/
+inductive PolyCodeRunAccepted (G : NormalGraph ι) (I : InstanceImageCheck G)
+    (codes : CodeEntry ι → Bool) (pce : PolyCalls.PolyCodeEntry ι) (a a' : Answered G) : Prop where
+  | closed (codeSpec : CallEffects.EffectSpec) (c : RunCall G I) :
+      pce.entry.spine = none →
+      pce.entry.arity ≤ pce.entry.row.arguments.length →
+      pce.entry.row.effect.pre = [] →
+      pce.kind = .closed codeSpec →
+      c.P = GraphCode.program pce.entry.exprs pce.entry.conts →
+      c.start = pce.entry.start →
+      c.inputs = codeFrame pce.entry.arity pce.entry.row pce.entry.captures none →
+      c.goal = pce.entry.goal →
+      c.entryIndices = GraphCode.codeEntryIndices pce.entry →
+      c.entrySeparation = {} →
+      c.codes = codes →
+      c.passChecker = .ordinary →
+      c.answers = a →
+      c.bound = none →
+      c.ensures = [] →
+      c.regional = none →
+      specOf c.effectSpec = some (codeSpec, false, false, {}) →
+      Verification.TolerantFrames.Target.publicEntryOf c.confinement = none →
+      c.Accepts a' →
+      PolyCodeRunAccepted G I codes pce a a'
+  | wrapper (extra : CallEffects.EffectSpec) (capCbIdx : Nat) (codeBound : CallEffects.EffectSpec)
+      (g : PolyCalls.Goal) (conf : LocalConfinement.Table) (sp : PolyCalls.SelfPoly) (c : RunCall G I) :
+      pce.entry.spine = none →
+      pce.entry.arity ≤ pce.entry.row.arguments.length →
+      pce.entry.row.effect.pre = [] →
+      capCbIdx < pce.entry.captures.length →
+      pce.kind = .wrapper extra capCbIdx codeBound →
+      g.selfPoly = some sp →
+      sp.pe = { own := extra, bounds := [codeBound], callbacks := [{ param := 0, effectVar := 0 }] } →
+      sp.cbEntrySlots = [(0, 1 + pce.entry.arity + capCbIdx)] →
+      sp.receiverless = false →
+      sp.confined = {} →
+      sp.nParams = 1 + pce.entry.arity →
+      conf.modHolders = none →
+      c.P = GraphCode.program pce.entry.exprs pce.entry.conts →
+      c.start = pce.entry.start →
+      c.inputs = codeFrame pce.entry.arity pce.entry.row pce.entry.captures none →
+      c.goal = pce.entry.goal →
+      c.entryIndices = GraphCode.codeEntryIndices pce.entry →
+      c.entrySeparation = {} →
+      c.codes = codes →
+      c.passChecker = .ordinary →
+      c.answers = a →
+      c.bound = none →
+      c.ensures = [] →
+      c.regional = none →
+      c.poly = some g →
+      c.confinement = some conf →
+      c.polyCodes = [] →
+      c.AcceptsWalk a' →
+      PolyCodeRunAccepted G I codes pce a a'
+
+/-- Inline polymorphic closures accepted in order, threading read summaries. -/
+def PolyCodesAccepted (G : NormalGraph ι) (I : InstanceImageCheck G)
+    (codes : CodeEntry ι → Bool) :
+    List (PolyCalls.PolyCodeEntry ι) → Answered G → Answered G → Prop
+  | [], a, a' => a' = a
+  | pce :: rest, a, a' => ∃ a₁, PolyCodeRunAccepted G I codes pce a a₁ ∧
+      PolyCodesAccepted G I codes rest a₁ a'
+
 end
 
 section
@@ -175,14 +240,14 @@ theorem codeSpec_of_clauses {G : NormalGraph ι} {c : CodeEntry ι}
         (fun h' => Ψ ≠ .top → Ψ.Holds h h') n W h (.goto c.exprs c.conts c.start L d comp)) :
     ∀ η, c.Spec (reassign G η) := by
   intro η
-  obtain ⟨harity, hbelow, _hreq, hx, hfr⟩ := codeConditions_spec hcond
+  obtain ⟨harity, hbelow, _hreq, hpoly, hx, hfr⟩ := codeConditions_spec hcond
   obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hcond
   have hof : o.freshResult = c.row.effect.schema.normal.freshResult := by
     have ho' := ho
     unfold codeObligations at ho'
     split at ho' <;> cases ho'
     rfl
-  refine ⟨harity, hbelow, fun hs => ⟨allocStable_of_established hx (hfr hs), framesAtLocation_spec_none (hfr hs)⟩, ?_⟩
+  refine ⟨harity, hbelow, hpoly, fun hs => ⟨allocStable_of_established hx (hfr hs), framesAtLocation_spec_none (hfr hs)⟩, ?_⟩
   intro n W heap L comp he hw hh href hvalues hpre r args _hframe
   have hrun := codeRun_of_clauses (c := c) (inputs := codeFrame c.arity c.row c.captures c.spine)
     (sep := {}) (indices := GraphCode.codeEntryIndices c) (goal := c.goal) (comp := comp) hsafeG
@@ -302,6 +367,200 @@ theorem codesAccepted_guarantees {G : NormalGraph ι} {I : InstanceImageCheck G}
     rcases List.mem_cons.mp hp with rfl | hp
     · exact hg
     · exact codesAccepted_guarantees hrun hkeep hfinal hrest hsub (codesSound_snoc ht (codeSpec_of_guarantee hcond hg)) p hp
+
+/-- The polymorphic inline code runs keep the read summaries they start from. -/
+theorem polyCodesAccepted_keeps {G : NormalGraph ι} {I : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} (hkeep : RunKeepsSummaries ι) :
+    ∀ {pcs a a'}, PolyCodesAccepted G I codes pcs a a' →
+      ∀ s ∈ a.summaries.toList, s ∈ a'.summaries.toList
+  | [], a, a', h => by simp only [PolyCodesAccepted] at h; subst h; exact fun _ hs => hs
+  | pce :: rest, a, a', ⟨a₁, hrun, hrest⟩ => by
+    intro s hs
+    have h1 : s ∈ a₁.summaries.toList := by
+      cases hrun with
+      | closed _ c _ _ _ _ _ _ _ _ _ _ _ _ hans _ _ _ _ _ hacc =>
+        obtain ⟨⟨_, _, hres⟩, _, _⟩ := hacc
+        have h := hkeep G I c s (hans ▸ hs)
+        rwa [hres] at h
+      | wrapper _ _ _ _ _ _ c _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hans _ _ _ _ _ _ hacc =>
+        obtain ⟨_, _, hres⟩ := hacc
+        have h := hkeep G I c s (hans ▸ hs)
+        rwa [hres] at h
+    exact polyCodesAccepted_keeps hkeep hrest s h1
+
+omit [Labels ι] in
+private theorem caps_envOk {G : NormalGraph ι} {Cs : List (Ty ι)} {caps : List Val} {self : Val}
+    {m : Nat} {V : WorldT m}
+    (hlen : caps.length = Cs.length)
+    (hsc_self : Scoped 0 self)
+    (hcaps_ty : ∀ i (hi : i < caps.length), meaning G (Cs.getD i []) m V caps[i]) :
+    EnvOk G Cs (envOf (caps ++ [self]) .nul) m V := by
+  refine ⟨fun i => ?_, fun i A hA => ?_⟩
+  · by_cases hi : i < caps.length
+    · have hty := hcaps_ty i hi
+      simpa [envOf, List.getD_eq_getElem?_getD, List.getElem?_append_left hi, hi] using (meaning_value hty).2
+    · by_cases heq : i = caps.length
+      · subst heq; simpa [envOf, List.getD_eq_getElem?_getD] using hsc_self
+      · have hge : (caps ++ [self]).length ≤ i := by simp; omega
+        simp [envOf, List.getD_eq_getElem?_getD, List.getElem?_eq_none hge, Scoped]
+  · have hi : i < Cs.length := (List.getElem?_eq_some_iff.mp hA).1
+    have hci : i < caps.length := by omega
+    have hty := hcaps_ty i hci
+    rw [List.getD_eq_getElem?_getD, hA, Option.getD_some] at hty
+    simpa [envOf, List.getD_eq_getElem?_getD, List.getElem?_append_left hci, hci] using hty
+
+omit [Labels ι] in
+private theorem codeEntryIndices_empty_holds {e : CodeEntry ι} {ε : HeapKnowledge.EntryState}
+    {ρ : Env} {h : Heap} (hsp : e.spine = none) (hpre : e.row.effect.pre = []) :
+    HeapKnowledge.IndexHolds ε (GraphCode.codeEntryIndices e) ρ h := by
+  intro a ha
+  simp [GraphCode.codeEntryIndices, hsp, hpre] at ha
+
+/-- **Verified inline polymorphic closures are sound** (`PolyCalls.PolyCodesSound`). -/
+theorem polyCodesAccepted_sound {G : NormalGraph ι} {I : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool}
+    (hrun : RunSound ι) (hrunPoly : RunSoundPoly ι) (hkeep : RunKeepsSummaries ι)
+    (ht : ProgramCertificates.CodesSound G codes)
+    {final : List (ProgramCertificates.ReadSummary ι)} (hfinal : ProgramCertificates.SummariesSound G I final) :
+    ∀ {pcs a a'}, PolyCodesAccepted G I codes pcs a a' →
+      (∀ s ∈ a'.summaries.toList, s ∈ final) →
+      PolyCalls.PolyCodesSound G pcs
+  | [], _, _, _, _ => fun _ hp => nomatch hp
+  | pce :: rest, a, a', ⟨a₁, hone, hrest⟩, hsub => by
+    have hsums : ProgramCertificates.SummariesSound G I a₁.summaries.toList :=
+      summariesSound_sub (fun s hs => hsub s (polyCodesAccepted_keeps hkeep hrest s hs)) hfinal
+    have hrestS := polyCodesAccepted_sound hrun hrunPoly hkeep ht hfinal hrest hsub
+    intro p hp
+    rcases List.mem_cons.mp hp with heq | hp
+    · subst p
+      cases hone with
+      | closed codeSpec c hsp harity hpre hkind hP hst hin hgoal hidx hsep hcd hchk _ hbd hens hreg hspec hpub hacc =>
+        refine ⟨hsp, ?_⟩
+        rw [hkind]
+        have hg := hrun G I c a₁ (fun _ => True) hacc (hchk ▸ .ordinary) (hcd ▸ ht) hsums
+          (fun _ _ _ h => by rw [hreg] at h; cases h)
+        rw [hP, hst, hin, hgoal, hsep, hidx, hbd, hens, hreg, hspec, hpub] at hg
+        intro η m V h r_cb args_cb caps self comp hadm hok hr_v ha_v hc_v hs_v hsc_self hge_ref hr_t ha_t hclen hc_t
+        have hcaps_ok : EnvOk (reassign G η) pce.entry.captures (envOf (caps ++ [self]) .nul) m V :=
+          caps_envOk hclen hsc_self hc_t
+        have hx : WExt (trunc m (Nat.le_refl m) V) V := by rw [trunc_id]; exact WExt_refl V
+        have henv : EnvOk (reassign G η) (codeFrame pce.entry.arity pce.entry.row pce.entry.captures none)
+            (envOf (r_cb :: CallArguments.parameters pce.entry.arity args_cb ++ (caps ++ [self])) .nul) m V :=
+          frame_envOk harity hcaps_ok (Nat.le_refl m) hx hr_t ha_t
+        have hentry : EntryHolds (reassign G η) (codeFrame pce.entry.arity pce.entry.row pce.entry.captures none)
+            {} (GraphCode.codeEntryIndices pce.entry)
+            (envOf (r_cb :: CallArguments.parameters pce.entry.arity args_cb ++ (caps ++ [self])) .nul) m V h :=
+          ⟨henv, HeapSeparation.empty_holds _, codeEntryIndices_empty_holds hsp hpre, hadm, hok⟩
+        have hsp_run := hg.specd codeSpec false false {} rfl pce.entry.exprs pce.entry.conts rfl η trivial
+          m V h (r_cb :: CallArguments.parameters pce.entry.arity args_cb ++ (caps ++ [self])) .nul comp
+          hentry trivial (EffectSpecCheck.ConfinedEntry.holds_empty h V _) hge_ref
+        exact HeapObservations.SafePostExcV.consequence_below'
+          (fun _ _ _ _ _ => trivial) (fun _ _ _ _ _ => trivial)
+          (fun _ _ _ _ _ hq => hq.1) (fun _ _ _ _ _ _ => trivial)
+          (HeapObservations.SafePostExcV.iff_lift.mpr hsp_run)
+      | wrapper extra capCbIdx codeBound g conf sp c hsp harity hpre hcapLt hkind hspEq hpeEq hcbSlots hrecv hceEq hnParams hmodNone
+          hP hst hin hgoal hidx hsep hcd hchk _ hbd hens hreg hpoly hconf hpcNil hacc =>
+        refine ⟨hsp, ?_⟩
+        rw [hkind]
+        have hpg0 := hrunPoly G I c a₁ (fun _ => True) g conf hacc hpoly hconf hreg hbd
+          (hchk ▸ .ordinary) (hcd ▸ ht) (by rw [hpcNil]; intro _ hx; cases hx) hsums
+        rw [hspEq] at hpg0
+        dsimp only at hpg0
+        rw [hP, hst, hin, hgoal, hsep, hidx, hens, hmodNone] at hpg0
+        intro η m V h r_cb args_cb caps self comp cbSig_cap I_cb hadm hok hr_v ha_v hc_v hs_v hsc_self hge_ref
+          hr_t ha_t hclen hc_t hcbSig_cap hanch hbound hcbOk
+        have hcaps_ok : EnvOk (reassign G η) pce.entry.captures (envOf (caps ++ [self]) .nul) m V :=
+          caps_envOk hclen hsc_self hc_t
+        have hx : WExt (trunc m (Nat.le_refl m) V) V := by rw [trunc_id]; exact WExt_refl V
+        let L := r_cb :: CallArguments.parameters pce.entry.arity args_cb ++ (caps ++ [self])
+        have henv : EnvOk (reassign G η) (codeFrame pce.entry.arity pce.entry.row pce.entry.captures none)
+            (envOf L .nul) m V :=
+          frame_envOk harity hcaps_ok (Nat.le_refl m) hx hr_t ha_t
+        have hentry : EntryHolds (reassign G η) (codeFrame pce.entry.arity pce.entry.row pce.entry.captures none)
+            {} (GraphCode.codeEntryIndices pce.entry) (envOf L .nul) m V h :=
+          ⟨henv, HeapSeparation.empty_holds _, codeEntryIndices_empty_holds hsp hpre, hadm, hok⟩
+        have hcf_len : (codeFrame pce.entry.arity pce.entry.row pce.entry.captures none).length =
+            1 + pce.entry.arity + pce.entry.captures.length := by
+          simp only [codeFrame, bodyFrame, List.length_cons, List.length_append, List.length_take,
+            Nat.min_eq_left harity]
+          omega
+        have hpar_len : ∀ k (xs : List Tm), (CallArguments.parameters k xs).length = k := by
+          intro k; induction k with
+          | zero => intro xs; rfl
+          | succ k ih => intro xs; cases xs <;> simp [CallArguments.parameters, ih]
+        have hpre_len : (r_cb :: CallArguments.parameters pce.entry.arity args_cb).length = 1 + pce.entry.arity := by
+          simp only [List.length_cons, hpar_len]; omega
+        have henv_cap : ∀ i (hi : i < caps.length), envOf L .nul (1 + pce.entry.arity + i) = caps[i] := by
+          intro i hi
+          simp only [envOf, L, List.getD_eq_getElem?_getD]
+          rw [List.getElem?_append_right (by omega), List.getElem?_append_left (by omega)]
+          have hsub : 1 + pce.entry.arity + i - (r_cb :: CallArguments.parameters pce.entry.arity args_cb).length = i := by
+            omega
+          rw [hsub, List.getElem?_eq_getElem hi]; rfl
+        have hcap_at : envOf L .nul (1 + pce.entry.arity + capCbIdx) = caps.getD capCbIdx .nul := by
+          have hci : capCbIdx < caps.length := by omega
+          rw [henv_cap capCbIdx hci, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hci, Option.getD_some]
+        have hin_cap : (codeFrame pce.entry.arity pce.entry.row pce.entry.captures none).getD
+            (1 + pce.entry.arity + capCbIdx) [] = pce.entry.captures.getD capCbIdx [] := by
+          simp only [codeFrame, bodyFrame, List.getD_eq_getElem?_getD, List.cons_append]
+          rw [show 1 + pce.entry.arity + capCbIdx = (pce.entry.arity + capCbIdx) + 1 by omega,
+            List.getElem?_cons_succ,
+            List.getElem?_append_right (by rw [List.length_take, Nat.min_eq_left harity]; omega)]
+          simp [List.length_take, Nat.min_eq_left harity]
+        have hnoLeak_eq : (fun P => ∀ j, PolyCalls.isOwnCaptureSlot sp
+              (codeFrame pce.entry.arity pce.entry.row pce.entry.captures none).length j = true →
+              CallEffects.NoPrivRef P (envOf L .nul j)) =
+            (fun P => ∀ (i : Nat) (_ : i < caps.length), i ≠ capCbIdx → CallEffects.NoPrivRef P caps[i]) := by
+          funext P; apply propext; constructor
+          · intro h i hi hne
+            rw [← henv_cap i hi]
+            refine h (1 + pce.entry.arity + i) ?_
+            simp only [PolyCalls.isOwnCaptureSlot, hcbSlots, List.any_cons, List.any_nil, Bool.or_false,
+              Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', beq_eq_false_iff_ne]
+            exact ⟨⟨by omega, by omega⟩, by omega⟩
+          · intro h j hj
+            simp only [PolyCalls.isOwnCaptureSlot, hcbSlots, List.any_cons, List.any_nil, Bool.or_false,
+              Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', beq_eq_false_iff_ne] at hj
+            have hi : j - (1 + pce.entry.arity) < caps.length := by omega
+            have hne : j - (1 + pce.entry.arity) ≠ capCbIdx := by omega
+            have hj_eq : j = 1 + pce.entry.arity + (j - (1 + pce.entry.arity)) := by omega
+            rw [hj_eq, henv_cap _ hi]
+            exact h _ hi hne
+        have hselfEnv : selfCallEnv sp.receiverless L .nul = envOf L .nul := by
+          simp [selfCallEnv, hrecv]
+        have hsafe := hpg0.polySafe pce.entry.exprs pce.entry.conts rfl η trivial m V h L .nul comp
+          hentry trivial (by rw [hceEq]; exact EffectSpecCheck.ConfinedEntry.holds_empty h V _) hge_ref
+          (fun _ => cbSig_cap)
+          (by intro p hp; rw [hcbSlots] at hp; simp only [List.mem_singleton] at hp; subst hp
+              rw [hin_cap]; exact hcbSig_cap)
+          (fun _ => I_cb)
+          (by intro p hp; rw [hcbSlots] at hp; simp only [List.mem_singleton] at hp; subst hp
+              rw [hcap_at]; exact hanch)
+          (by intro idx B hB r_c args_c h₁ h₂ hint hsame hI
+              rw [hpeEq] at hB hint
+              dsimp only at hB hint
+              simp only [List.length_singleton] at hint
+              rw [hselfEnv] at hint hsame ⊢
+              rw [hnoLeak_eq] at hint
+              cases idx with
+              | zero =>
+                simp only [List.getElem?_cons_zero, Option.some.injEq] at hB; subst hB
+                exact hbound r_c args_c h₁ h₂ hint hsame hI
+              | succ k => simp at hB)
+          (by intro p hp
+              rw [hcbSlots] at hp; simp only [List.mem_singleton] at hp; subst hp
+              dsimp only; rw [hcap_at, hpeEq, hselfEnv, hnoLeak_eq]
+              dsimp only; simp only [List.length_singleton]
+              intro hne_u hne_n m' hm' V' hW' hadm' h₁ hok₁ hcbR hint hsame r_c hr_val hr_sig hr_ref
+                args_c ha_val ha_ref ha_sig
+              exact hcbOk hne_u hne_n m' hm' V' hW' hadm' h₁ hok₁ hcbR hint (hsame codeBound rfl)
+                r_c hr_val hr_sig hr_ref args_c ha_val ha_ref ha_sig)
+        rw [hpeEq, hselfEnv, hnoLeak_eq] at hsafe
+        dsimp only at hsafe; simp only [List.length_singleton] at hsafe
+        exact HeapObservations.SafePostExcV.consequence_below'
+          (fun _ _ _ _ _ => trivial) (fun _ _ _ _ _ => trivial)
+          (fun _ _ _ _ _ hq => hq.1) (fun _ _ _ _ _ _ => trivial) hsafe
+    · exact hrestS p hp
 
 end
 

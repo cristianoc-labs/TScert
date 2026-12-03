@@ -56,7 +56,8 @@ variable {ι : Type} [Labels ι]
 evidence, and `regionalFacts` of the entry materialization and step knowledge. -/
 def passRegionalEvidenceOf {G : NormalGraph ι} {I : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
     {pc : PassChecker G I} {P : ControlFlow.Program} {w : Walk ι} {startNames : List Nat}
-    {ctx : Nat → List (Ty ι)} {l : Nat} (r : NodeChecked G I codes pc P w startNames ctx l) : NodeEvidence ι :=
+    {ctx : Nat → List (Ty ι)} {l : Nat} {allowPoly : Bool}
+    (r : NodeChecked G I codes pc P w startNames ctx l allowPoly) : NodeEvidence ι :=
   passRegionalEvidence r.c r.node r.st.stepDeriv r.st.stepEffect
     (regionalFacts (SinglePass.materialize r.entry r.c.context.length (List.range r.c.context.length) true).1 r.st.stepK)
 
@@ -99,6 +100,7 @@ variable (ι) in
 admitted reassignment. -/
 def RegionsTyped : Prop :=
   ∀ (G : NormalGraph ι) (I : InstanceImageCheck G) (c : Target.RunCall G I) after admits,
+    c.poly = none →
     RunPremises G I c after admits → ∀ r : RunWalkA G I c, WalkChecked c r →
       ∀ Φ regions exc, Target.regionOf c.regional = some (Φ, regions, exc) →
         ∀ l (hl : r.w.visited l), PromiseCalls.intRefines G (r.node l hl).c.context
@@ -135,14 +137,15 @@ check at the reassigned graph, `checkNode_reassign`; the tables agreeing;
 the evidence typed; the summary table sound there; the evidence's entry
 facts holding where the node assertion does, `regionNodeEntry_of`). -/
 theorem regionsHeld_of (hrec : RegionsRecorded ι) (htyped : RegionsTyped ι) : RegionsHeld ι := by
-  intro G I c after admits hp r hchk η hη Φ regions exc hreg
+  intro G I c after admits hpoly hp r hchk η hη Φ regions exc hreg
+  have hpf : c.poly.isSome = false := by simp [hpoly]
   obtain ⟨table, ft, hs1, hs2, hs3, hnodes⟩ := hrec G I c after admits hp r hchk Φ regions exc hreg
   refine ⟨fun ε h₀ => RegionX Φ regions table ft ε h₀, fun ε h₀ hcat => ⟨regionX_start hs1 hs2 hs3 ε h₀, ?_⟩⟩
   refine regionsKept_of hcat fun l hl => ?_
   obtain ⟨T, ftl, sums, hsums, hc, ha⟩ := hnodes l hl
-  obtain ⟨hent, hty⟩ := htyped G I c after admits hp r hchk Φ regions exc hreg l hl
+  obtain ⟨hent, hty⟩ := htyped G I c after admits hpoly hp r hchk Φ regions exc hreg l hl
   obtain ⟨pc', hpc'⟩ := scope_reassign hp.2.1 hη
-  let rn := nodeChecked_reassign hpc' (r.node l hl)
+  let rn := (nodeChecked_reassign hpc' (r.node l hl)).castAllowPoly hpf
   exact ⟨RegionNodeOk.ofCheck (r.node l hl).hP
     ((checkNode_reassign G I sums η Φ regions T ftl exc l _ _).trans hc) ha (hty η hη)
     (Parametricity.summariesSound_reassign G η I hsums)

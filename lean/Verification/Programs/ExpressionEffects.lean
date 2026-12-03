@@ -800,7 +800,7 @@ theorem app_requires_none [DecidableEq ι] {G : NormalGraph ι}
   · exact (hl : False).elim
   obtain ⟨-, -, -, -, -, -, -, hL⟩ := hl
   split at hL
-  · exact hL.2.2.resolve_left (by simp)
+  · exact hL.2.2.2.resolve_left (by simp)
   · exact hL.elim
 
 /-- **Invocation at the selected signature's exits**: a call whose callee,
@@ -860,9 +860,8 @@ theorem call_local_exits [DecidableEq ι] {G : NormalGraph ι}
     split at hL
     · rename_i L S hF
       have hf := ((represents_raw hF (n+1) W _ ) (member jf (by simp))).1
-      have hp := hf.2 _ (List.mem_map_of_mem hL.1)
-      simp only [CallEffects.Arrow.map, CallEffects.Contract.map, List.map_map,
-        Function.comp_def] at hp
+      have hp := hf.2 _ hL.1
+      simp only [List.map_map, Function.comp_def] at hp
       have hArgs := argument_values (ps := jas)
         (fun p hp => typed p (by simp [hp])) (fun p hp => values p (by simp [hp])) he hw hh
         (fun p hp => refsOf p (by simp [hp]))
@@ -886,9 +885,10 @@ theorem call_local_exits [DecidableEq ι] {G : NormalGraph ι}
       have hr := member jr (by simp)
       have hrval := values jr (by simp)
       have hres : e.promise = none := hL.2.1
+      have hpoly : e.poly = none := hL.2.2.1.resolve_left (by simp)
       have hq' : e.Requires (instantiate 0 ρ jr.term) (args.map (instantiate 0 ρ)) h := by
         simpa [receiverOf, actualsOf, instantiate, htr, instantiateArgs_eq_map] using hq
-      have hs := CallEffects.call_exits (effect := e)
+      have hs := CallEffects.call_exits (effect := e) hpoly
         (P := ArgsShort (jas.map (fun p => meaning G p.type)))
         (Adm.of_transfer (fun ha j hj U hx => ArgsShort_transfer (fun T hm => by
           obtain ⟨p,hp,rfl⟩ := List.mem_map.mp hm; exact meaning_adm G p.type) ha j hj U hx))
@@ -997,7 +997,7 @@ theorem construct_local_exits [DecidableEq ι] {G : NormalGraph ι}
       have hpr : e.promise = none := by
         rcases hpl with hpl | ⟨-, hpr⟩
         · simp only [CallEffects.Effect.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at hpl
-          exact hpl.1.1
+          exact hpl.1.1.1
         · exact hpr
       have hq' : e.Requires .undef (args.map (instantiate 0 ρ)) h := by
         simpa [receiverOf, actualsOf, instantiate, instantiateArgs_eq_map] using hq
@@ -1365,7 +1365,7 @@ private theorem callRest_local_sound [DecidableEq ι] {G : NormalGraph ι}
       · exact values p (by simp [List.mem_of_mem_drop hp])
     have hr := member jr (by simp)
     have hrval := values jr (by simp)
-    have hs := CallEffects.call_exits (effect := e)
+    have hs := CallEffects.call_exits (effect := e) (CallEffects.Effect.plain_poly hplain)
       (P := ArgsRest ((jas.take (k + u)).map (fun p => meaning G p.type)) (argMeaning G P))
       (Adm.of_transfer (fun ha j hj U hx => ArgsRest_transfer (fun T hm => by
           obtain ⟨p,hp,rfl⟩ := List.mem_map.mp hm; exact meaning_adm G p.type)
@@ -1560,7 +1560,7 @@ private theorem callRestSpread_local_sound [DecidableEq ι] {G : NormalGraph ι}
             (ArgsT_transfer (fun T hm => by obtain ⟨p,_,rfl⟩ := List.mem_map.mp hm; exact meaning_adm G p.type)
               hfixed (i+1) hi U hx)
             ((restElem_args hel).mpr hex)
-        have hs := CallEffects.call_exits_exact (effect := e)
+        have hs := CallEffects.call_exits_exact (effect := e) (CallEffects.Effect.plain_poly hplain)
           (P := ArgsRest ((jas.take k).map (fun p => meaning G p.type)) (argMeaning G P))
           (Adm.of_transfer (fun ha j hj U hx => ArgsRest_transfer (fun T hm => by
               obtain ⟨p,hp,rfl⟩ := List.mem_map.mp hm; exact meaning_adm G p.type)

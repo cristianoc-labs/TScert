@@ -252,7 +252,8 @@ private theorem Equations.row_support (equations : Equations) (label : Label equ
     | meet p cs ps => simp [hb, RowTemplate.wellBound] at hv
     | clauses cs =>
       have hlocals : equations.signature[scope.head].binders = [] := by
-        simpa [hb, RowTemplate.wellBound] using hv
+        simp only [hb, RowTemplate.wellBound, Bool.and_eq_true, List.isEmpty_iff] at hv
+        exact hv.1
       simp only [NormalGraph.params, equations.kind_application, Option.isSome_none,
         Bool.false_eq_true, false_implies, true_and]
       constructor

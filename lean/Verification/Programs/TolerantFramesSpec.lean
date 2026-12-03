@@ -93,7 +93,7 @@ establishes `g.onThrow = true → g.spec.Holds` on uncaught throws. -/
 theorem effectSpecKept_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Target.RunCall G I}
     {after : Answered G} {admits : MixedAssignment ι → Prop}
     (hp : RunPremises G I c after admits)
-    {r : RunWalkA G I c} (hchk : WalkChecked c r)
+    {r : RunWalkA G I c} (hchk : WalkChecked c r) (hpoly : c.poly = none)
     {g : EffectSpecCheck.Goal} (hes : c.effectSpec = some g)
     {η : MixedAssignment ι} (hη : admits η)
     {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
@@ -109,6 +109,7 @@ theorem effectSpecKept_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {
   obtain ⟨hacc, hscope, hcodes, hsums, _⟩ := hp
   obtain ⟨dead, hd, hgiven, hmerging, σ, reach, hw, hweq, hst_eq⟩ := hchk
   have hwes := effectSpec_of_accepts hacc hes hw
+  simp only [hpoly] at hwes
   have hwf : g.spec.wf = true := by
     simp only [SinglePass.checkWalkEffectSpec, Bool.and_eq_true] at hwes; exact hwes.1.1
   have hstart : EffectSpecCheck.checkStartEntry g.table c.start g.confined = true := by
@@ -121,8 +122,9 @@ theorem effectSpecKept_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {
   intro l ρ s ⟨⟨hpass, hctx_ok⟩, hroles⟩ hsat
   have hl : r.w.visited l := hpass.1
   let na0 := r.node l hl
+  have hpf : c.poly.isSome = false := by simp [hpoly]
   let na : NodeChecked (reassign G η) (I.reassign η) c.codes pc' c.P r.w (List.range c.inputs.length) r.ctx l :=
-    nodeChecked_reassign hpc na0
+    (nodeChecked_reassign hpc na0).castAllowPoly hpf
   have hl' : (ofPass σ.walk (passHeads c)).visited l := hweq ▸ hl
   obtain ⟨lw, hlw, hvis⟩ := hl'
   have hstep_rec := hst_eq l hl
@@ -191,7 +193,7 @@ theorem specd_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Targe
     {after : Answered G} {admits : MixedAssignment ι → Prop}
     (publicEntry : Option (List Nat) := none)
     (hp : RunPremises G I c after admits)
-    {r : RunWalkA G I c} (hchk : WalkChecked c r)
+    {r : RunWalkA G I c} (hchk : WalkChecked c r) (hpoly : c.poly = none)
     {pre : MixedAssignment ι → (k₀ : Nat) → WorldT k₀ → HeapKnowledge.EntryState → Nat → Nat → Assertion}
     (hwalk : ∀ η, admits η → ∀ {k₀ : Nat} (W₀ : WorldT k₀) (ε : HeapKnowledge.EntryState),
       (∀ node ∈ c.P, Confinement.TmRefsBelow ε.heap.length node.expression) →
@@ -230,7 +232,7 @@ theorem specd_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Targe
         obtain ⟨⟨e, k, x⟩, hz, rfl⟩ := List.mem_map.mp (hP.symm ▸ hm)
         exact (List.of_mem_zip hz).1
       exact Confinement.refsOk_tmRefsBelow ho ((GraphCode.goto_refs hgo).1 node.expression hne)
-    obtain ⟨hstart_tbl, hkeep⟩ := effectSpecKept_of_walk (ε := ⟨envOf L d, h⟩) hp hchk hes hη ho (GraphCode.goto_refs hgo).2
+    obtain ⟨hstart_tbl, hkeep⟩ := effectSpecKept_of_walk (ε := ⟨envOf L d, h⟩) hp hchk hpoly hes hη ho (GraphCode.goto_refs hgo).2
     have hnc := nodesChecked_rolesPreserved (W₀ := W) (hwalk η hη W ⟨envOf L d, h⟩ htb)
     have hanti' : ∀ l ρ (s : IndexedHeap),
         (pre η n W ⟨envOf L d, h⟩ h.length l ρ h.length s ∧ EffectSpecCheck.RolesPreserved W s.W) →

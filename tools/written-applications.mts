@@ -887,7 +887,8 @@ const kinds = new WeakMap<Node, ParameterKind[]>();
  * argument: its frame reads as changing every location at every instance. */
 export function withoutMeaning(args: readonly TypeNode[], positions: readonly ParameterKind[],
     read: (node: TypeNode, index: number) => TypeTerm,
-    fail: (node: TypeNode, message: string) => never, instance: boolean = false): TypeTerm[] {
+    fail: (node: TypeNode, message: string) => never, instance: boolean = false,
+    isEffectParam?: (name: string) => boolean): TypeTerm[] {
   const out: TypeTerm[] = [];
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
@@ -896,6 +897,11 @@ export function withoutMeaning(args: readonly TypeNode[], positions: readonly Pa
     if (kind === "meaning") { out.push(read(arg, index)); continue; }
     const never: TypeTerm = { k: "atom", name: "never", span: spanOf(arg) };
     if (kind === "none" || instance) { out.push(never); continue; }
+    if (ts.isTypeReferenceNode(arg) && ts.isIdentifier(arg.typeName) && !arg.typeArguments?.length &&
+        isEffectParam?.(arg.typeName.text)) {
+      out.push(never);
+      continue;
+    }
     const term = read(arg, index);
     const variable = ts.isTypeReferenceNode(arg) && ts.isIdentifier(arg.typeName) && !arg.typeArguments?.length &&
       (term.k === "binder" || term.k === "parameter");

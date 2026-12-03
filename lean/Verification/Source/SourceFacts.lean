@@ -38,7 +38,7 @@ private partial def assignsExpr (name : String) : Fragment.Expr → Bool
     (match target with | .var _ n => n == name | _ => false) ||
       assignsExpr name target || (rhs.map (assignsExpr name)).getD false
   | .alloc _ _ es | .build _ _ es => es.any (assignsExpr name)
-  | .call _ f args _ _ | .invoke _ f args _ _ => assignsExpr name f || args.any (assignsExpr name)
+  | .call _ f args _ _ _ | .invoke _ f args _ _ => assignsExpr name f || args.any (assignsExpr name)
   | .callWithReceiver _ f r args | .bindWithReceiver _ f r args =>
     assignsExpr name f || assignsExpr name r || args.any (assignsExpr name)
   | .ctor _ lam fs => assignsExpr name lam || fs.any (assignsExpr name ·.2)
@@ -127,7 +127,7 @@ private partial def captureExpr (x : String) (e : Fragment.Expr) (w : Capture) :
   | .inKeys _ a b | .withValue _ a b _ _ => all [a, b] w
   | .indexWrite _ _ a b d | .elemWrite _ a b d => all [a, b, d] w
   | .alloc _ _ es | .build _ _ es | .arrayLit _ es _ => all es w
-  | .call _ f args _ _ | .invoke _ f args _ _ | .construct _ f args _ _ => all (f :: args) w
+  | .call _ f args _ _ _ | .invoke _ f args _ _ | .construct _ f args _ _ => all (f :: args) w
   | .callWithReceiver _ f r args | .bindWithReceiver _ f r args => all (f :: r :: args) w
   | .applyWithReceiver _ f r list _ => all (f :: r :: list.toList) w
   | .objectAssign _ t ss => all (t :: ss) w
@@ -263,7 +263,7 @@ partial def escapesExpr (n : String) : Fragment.Expr → Bool
   | .indexWrite _ _ a b c | .elemWrite _ a b c => escapesExpr n a || escapesExpr n b || escapesExpr n c
   | .update _ _ a b _ => escapesExpr n a || (b.map (escapesExpr n)).getD false
   | .alloc _ _ es | .build _ _ es | .arrayLit _ es _ => es.any (escapesExpr n)
-  | .call _ f args _ _ | .invoke _ f args _ _ | .construct _ f args _ _ =>
+  | .call _ f args _ _ _ | .invoke _ f args _ _ | .construct _ f args _ _ =>
     escapesExpr n f || args.any (escapesExpr n)
   | .callWithReceiver _ f r args | .bindWithReceiver _ f r args =>
     escapesExpr n f || escapesExpr n r || args.any (escapesExpr n)
@@ -292,7 +292,7 @@ partial def closureBodies : Fragment.Expr → List (List Fragment.Stmt)
       (q.default_.map closureBodies).getD []) ++
     ((rest.map fun r => r.2.2.target.referenceParts.flatMap closureBodies).getD [])
   | .assign _ _ _ e | .nullishAssign _ _ _ e => closureBodies e
-  | .call _ f args _ _ | .invoke _ f args _ _ | .construct _ f args _ _ =>
+  | .call _ f args _ _ _ | .invoke _ f args _ _ | .construct _ f args _ _ =>
     closureBodies f ++ args.flatMap closureBodies
   | .callWithReceiver _ f r args | .bindWithReceiver _ f r args =>
     closureBodies f ++ closureBodies r ++ args.flatMap closureBodies
@@ -509,7 +509,7 @@ partial def moduleEscapes (n : String) : Fragment.Expr → Bool
   | .indexWrite _ _ a b c | .elemWrite _ a b c | .ifBody _ a b c =>
     moduleEscapes n a || moduleEscapes n b || moduleEscapes n c
   | .alloc _ _ es | .build _ _ es | .arrayLit _ es _ => es.any (moduleEscapes n)
-  | .call _ f args _ _ | .invoke _ f args _ _ | .construct _ f args _ _ =>
+  | .call _ f args _ _ _ | .invoke _ f args _ _ | .construct _ f args _ _ =>
     moduleEscapes n f || args.any (moduleEscapes n)
   | .callWithReceiver _ f r args | .bindWithReceiver _ f r args =>
     moduleEscapes n f || moduleEscapes n r || args.any (moduleEscapes n)

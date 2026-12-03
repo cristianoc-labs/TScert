@@ -28,7 +28,7 @@ theorem branchShape_of {G : NormalGraph ι} {A : Ty ι} {y no : Target}
     (hv : meaning G A n W v) : ShapeOk v (.branch y no) := by
   have hr : Represents G A .bool := of_decide_eq_true (p := PositiveRules.expand G A = [.bool]) hb
   have hc := represents_raw hr n W v hv
-  simpa [ShapeOk, PositiveNormalization.semWithArgs, boolT] using hc
+  simpa [ShapeOk, PositiveNormalization.semWithArgsWith, boolT] using hc
 
 /-- **The shape check gives every value its continuation's shape**
 (`NodeMeaning.shape`): where `run`'s shape check `passShapeCheck'`

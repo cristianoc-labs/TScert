@@ -8,6 +8,7 @@ import type { Span } from "./span.mts";
 import { clauseParameterName, functionTypeRequiresTags, statesTag } from "./bound-annotations.mts";
 import { childrenOf, isTypeAlias, unparenthesized } from "./syntax.mts";
 import type { AccPath, ClosedFootprint, DeclarationIdentity, EffectRegion, EffectSpec, PropertyKey, ResolutionSlots, TypeDefinition, TypeTerm } from "./declaration-types.mts";
+import type { EffectArgAst, LocalEffectRegion, LocalEffectSpec } from "./fragment.mts";
 import { withPromise, classFrame, frameEffect, footprintEffect, ordinaryEffect, promiseEffect, sameEffect } from "./type-graph.mts";
 import type { CallEffect, CallPromise, StatedFrame, SpineRegion } from "./type-graph.mts";
 
@@ -237,6 +238,14 @@ export type TermScope = {
   /** Whether a reference names the verifier's `Dense` (`resolvable.d.ts`),
    * by the declaration TypeScript binds it to: a dense array type. */
   dense?: (node: TypeReferenceNode) => boolean;
+  /** Whether a reference names the verifier's `AtMost` (`resolvable.d.ts`). */
+  atMost?: (node: TypeReferenceNode) => boolean;
+  /** Whether a reference names the verifier's `Join` (`resolvable.d.ts`). */
+  join?: (node: TypeReferenceNode) => boolean;
+  /** Whether a reference names the verifier's `Footprint` (`resolvable.d.ts`). */
+  footprint?: (node: TypeReferenceNode) => boolean;
+  /** Whether a name is an enclosing bounded effect variable `E extends AtMost<P>`. */
+  isEffectParam?: (name: string) => boolean;
   /** The resolved standard-library Awaited alias. Its associated projection
    * is read only through the enclosing descriptor scope. */
   awaited?: AwaitedHook;
@@ -663,6 +672,16 @@ function readTypeTerm(scope: TermScope, node: TypeNode | undefined, at: Node | n
       return scope.fail(node, WITHIN_PLACE);
     if (scope.fresh?.(node))
       return scope.fail(node, FRESH_PLACE);
+    if (scope.atMost?.(node))
+      return scope.fail(node, "`AtMost<P>` is only allowed as the constraint of an effect parameter on a function declaration");
+    if (scope.join?.(node))
+      return scope.fail(node, "`Join<E, P>` is only allowed as an effect argument at a call site");
+    if (scope.footprint?.(node)) {
+      if (node.typeArguments?.length) return scope.fail(node, "`Footprint` takes no type argument");
+      return atom("unknown");
+    }
+    if (ts.isIdentifier(node.typeName) && !node.typeArguments?.length && scope.isEffectParam?.(node.typeName.text))
+      return scope.fail(node, `effect parameter \`${node.typeName.text}\` cannot be used in a value type position`);
     if (scope.safeInt?.(node)) {
       if (node.typeArguments?.length) return scope.fail(node, "`SafeInt` takes no type argument");
       return atom("safeInt");
@@ -1873,6 +1892,7 @@ const locationKey = (key: string): Modifies<{}, boolean> =>
 function frameVariable(scope: TermScope, written: TypeNode): boolean {
   const node = unwrap(written);
   if (!ts.isTypeReferenceNode(node) || !ts.isIdentifier(node.typeName) || node.typeArguments?.length) return false;
+  if (scope.isEffectParam?.(node.typeName.text)) return true;
   const term = scope.named(node, spanOf(scope, node), part => typeTerm(scope, part));
   return term.k === "binder" || term.k === "parameter";
 }
@@ -2011,7 +2031,7 @@ function statementOf(scope: TermScope, written: TypeNode, at: Node | null): Stat
     if (explicitFields !== null)
       entries.push({ region: "allFields", change: onValue(explicitFields) });
     if (explicitSpines !== null)
-      entries.push({ region: { cls: { value: false, array: true, view: false } }, change: onSpine(explicitSpines) });
+      entries.push({ region: { cls: { value: false, array: true, view: explicitViews === null } }, change: onSpine(explicitSpines) });
     if (explicitViews !== null)
       entries.push({ region: { cls: { value: false, array: false, view: true } }, change: onSpine(explicitViews) });
     for (const e of specEntries) entries.push(e);
@@ -2020,6 +2040,201 @@ function statementOf(scope: TermScope, written: TypeNode, at: Node | null): Stat
   }
   const footprint = view === undefined ? { value, spine } : { value, spine, view };
   return allFields === undefined ? { footprint, onThrow, fresh: false, regions } : { footprint, onThrow, fresh: false, regions, allFields };
+}
+
+/** Parse a closed `EffectSpec` for an `AtMost<P>` bound on a function declaration:
+ * every entry and default `else` (omitted means `"keep"`), always represented as
+ * an `EffectSpec` without `onThrow`. */
+export function effectSpecOf(scope: TermScope, written: TypeNode, at: Node | null): EffectSpec {
+  const node = unwrap(written);
+  const shape = "an effect specification is a type literal `{ values?: c; fields?: c; spines?: c; views?: c; else?: c; \"L\"?: c }`, each `c` one of \"keep\", \"init\", \"scalar\", \"extend\", \"grow\", \"any\"";
+  if (!ts.isTypeLiteralNode(node)) return scope.fail(written, shape);
+  let explicitValues: Change | null = null;
+  let explicitFields: Change | null = null;
+  let explicitSpines: Change | null = null;
+  let explicitViews: Change | null = null;
+  let dflt: Change = "keep";
+  const specEntries: { readonly region: EffectRegion; readonly change: Change }[] = [];
+  const seen: string[] = [];
+  for (const member of node.members) {
+    if (!ts.isPropertySignatureDeclaration(member) || member.modifiers?.length || !member.type ||
+        !(ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) || seen.includes(member.name.text) ||
+        member.postfixToken)
+      return scope.fail(member, shape);
+    const key = member.name.text;
+    seen.push(key);
+    const type = unwrap(member.type);
+    const literal = ts.isLiteralTypeNode(type) ? type.literal : null;
+    const text = literal && ts.isStringLiteral(literal) ? literal.text : null;
+    const change = parseChange(text);
+    if (ts.isIdentifier(member.name) && key === "values" && change !== null) {
+      explicitValues = change;
+    } else if ((ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) && key === "fields" && change !== null) {
+      explicitFields = change;
+    } else if (ts.isIdentifier(member.name) && key === "spines" && change !== null) {
+      explicitSpines = change;
+    } else if ((ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) && key === "views" && change !== null) {
+      explicitViews = change;
+    } else if ((ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) && key === "else" && change !== null) {
+      dflt = change;
+    } else if (ts.isStringLiteral(member.name) && key === "@state" && change !== null) {
+      specEntries.push({ region: "modState", change });
+    } else if (ts.isStringLiteral(member.name) && locationKey(key) && change !== null) {
+      const reachMatch = /^([A-Za-z_$][\w$]*)((?:\.[A-Za-z_$][\w$]*)*)\.\*\*$/.exec(key);
+      const cellsMatch = /^([A-Za-z_$][\w$]*)((?:\.[A-Za-z_$][\w$]*)*)\[#\]$/.exec(key);
+      const spineMatch = /^([A-Za-z_$][\w$]*)((?:\.[A-Za-z_$][\w$]*)*)\[\*\]$/.exec(key);
+      const fieldMatch = /^([A-Za-z_$][\w$]*)((?:\.[A-Za-z_$][\w$]*)*)\.([A-Za-z_$][\w$]*|\*)$/.exec(key);
+      const reachRoot = reachMatch?.[1], reachMid = reachMatch?.[2];
+      const cellsRoot = cellsMatch?.[1], cellsMid = cellsMatch?.[2];
+      const spineRoot = spineMatch?.[1], spineMid = spineMatch?.[2];
+      const fieldRoot = fieldMatch?.[1], fieldMid = fieldMatch?.[2], fieldLeaf = fieldMatch?.[3];
+      if (reachRoot !== undefined && reachMid !== undefined) {
+        const pos = regionPosition(scope, member, reachRoot, at);
+        const midPath = splitMidPath(reachMid);
+        if (!scope.reach || !at)
+          return scope.fail(member, `declared reach "${key}" requires a declaration scope with type definitions`);
+        const acc = scope.reach(reachRoot, midPath, at, member);
+        specEntries.push({ region: { reach: { x: pos, acc } }, change });
+      } else if (cellsRoot !== undefined && cellsMid !== undefined) {
+        const pos = regionPosition(scope, member, cellsRoot, at);
+        specEntries.push({ region: { pathCells: { x: pos, fields: splitMidPath(cellsMid) } }, change });
+      } else if (spineRoot !== undefined && spineMid !== undefined) {
+        const pos = regionPosition(scope, member, spineRoot, at);
+        specEntries.push({ region: { path: { x: pos, fields: splitMidPath(spineMid), key: "[]" } }, change });
+      } else if (fieldRoot !== undefined && fieldMid !== undefined && fieldLeaf !== undefined) {
+        const pos = regionPosition(scope, member, fieldRoot, at);
+        const midPath = splitMidPath(fieldMid);
+        specEntries.push(fieldLeaf === "*"
+          ? { region: { pathFields: { x: pos, fields: midPath } }, change }
+          : { region: { path: { x: pos, fields: midPath, key: fieldLeaf } }, change });
+      } else {
+        return scope.fail(member, `the location key "${key}" is not supported in an effect bound`);
+      }
+    } else {
+      return scope.fail(member, shape);
+    }
+  }
+  const entries: { readonly region: EffectRegion; readonly change: Change }[] = [];
+  if (explicitValues !== null)
+    entries.push({ region: { cls: { value: true, array: false, view: false } }, change: onValue(explicitValues) });
+  if (explicitFields !== null)
+    entries.push({ region: "allFields", change: onValue(explicitFields) });
+  if (explicitSpines !== null)
+    entries.push({ region: { cls: { value: false, array: true, view: explicitViews === null } }, change: onSpine(explicitSpines) });
+  if (explicitViews !== null)
+    entries.push({ region: { cls: { value: false, array: false, view: true } }, change: onSpine(explicitViews) });
+  for (const e of specEntries) entries.push(e);
+  return { entries, else: dflt };
+}
+
+/** Parse a call-site closed effect literal keyed by lexical root variable names
+ * (resolved to CFG slots in Lean lowering). Purely syntactic: zero alias or
+ * escape inference. */
+export function localEffectSpecOf(
+  scope: TermScope,
+  written: TypeNode,
+  localReach?: (root: string, path: readonly string[], member: Node) => AccPath[],
+): LocalEffectSpec {
+  const node = unwrap(written);
+  const shape = "an effect argument is a type literal `{ values?: c; fields?: c; spines?: c; views?: c; else?: c; \"L\"?: c }`, an effect variable `E`, or `Join<E, P>`";
+  if (!ts.isTypeLiteralNode(node)) return scope.fail(written, shape);
+  let explicitValues: Change | null = null;
+  let explicitFields: Change | null = null;
+  let explicitSpines: Change | null = null;
+  let explicitViews: Change | null = null;
+  let dflt: Change = "keep";
+  const specEntries: { readonly region: LocalEffectRegion; readonly change: Change }[] = [];
+  const seen: string[] = [];
+  for (const member of node.members) {
+    if (!ts.isPropertySignatureDeclaration(member) || member.modifiers?.length || !member.type ||
+        !(ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) || seen.includes(member.name.text) ||
+        member.postfixToken)
+      return scope.fail(member, shape);
+    const key = member.name.text;
+    seen.push(key);
+    const type = unwrap(member.type);
+    const literal = ts.isLiteralTypeNode(type) ? type.literal : null;
+    const text = literal && ts.isStringLiteral(literal) ? literal.text : null;
+    const change = parseChange(text);
+    if (ts.isIdentifier(member.name) && key === "values" && change !== null) {
+      explicitValues = change;
+    } else if ((ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) && key === "fields" && change !== null) {
+      explicitFields = change;
+    } else if (ts.isIdentifier(member.name) && key === "spines" && change !== null) {
+      explicitSpines = change;
+    } else if ((ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) && key === "views" && change !== null) {
+      explicitViews = change;
+    } else if ((ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) && key === "else" && change !== null) {
+      dflt = change;
+    } else if (ts.isStringLiteral(member.name) && key === "@state" && change !== null) {
+      specEntries.push({ region: "modState", change });
+    } else if (ts.isStringLiteral(member.name) && locationKey(key) && change !== null) {
+      const reachMatch = /^([A-Za-z_$][\w$]*)((?:\.[A-Za-z_$][\w$]*)*)\.\*\*$/.exec(key);
+      const cellsMatch = /^([A-Za-z_$][\w$]*)((?:\.[A-Za-z_$][\w$]*)*)\[#\]$/.exec(key);
+      const spineMatch = /^([A-Za-z_$][\w$]*)((?:\.[A-Za-z_$][\w$]*)*)\[\*\]$/.exec(key);
+      const fieldMatch = /^([A-Za-z_$][\w$]*)((?:\.[A-Za-z_$][\w$]*)*)\.([A-Za-z_$][\w$]*|\*)$/.exec(key);
+      const reachRoot = reachMatch?.[1], reachMid = reachMatch?.[2];
+      const cellsRoot = cellsMatch?.[1], cellsMid = cellsMatch?.[2];
+      const spineRoot = spineMatch?.[1], spineMid = spineMatch?.[2];
+      const fieldRoot = fieldMatch?.[1], fieldMid = fieldMatch?.[2], fieldLeaf = fieldMatch?.[3];
+      if (reachRoot !== undefined && reachMid !== undefined) {
+        if (!localReach)
+          return scope.fail(member, `declared reach "${key}" at a call site requires an annotated root binding`);
+        const acc = localReach(reachRoot, splitMidPath(reachMid), member);
+        specEntries.push({ region: { reach: { root: reachRoot, acc } }, change });
+      } else if (cellsRoot !== undefined && cellsMid !== undefined) {
+        specEntries.push({ region: { pathCells: { root: cellsRoot, fields: splitMidPath(cellsMid) } }, change });
+      } else if (spineRoot !== undefined && spineMid !== undefined) {
+        specEntries.push({ region: { path: { root: spineRoot, fields: splitMidPath(spineMid), key: "[]" } }, change });
+      } else if (fieldRoot !== undefined && fieldMid !== undefined && fieldLeaf !== undefined) {
+        const midPath = splitMidPath(fieldMid);
+        specEntries.push(fieldLeaf === "*"
+          ? { region: { pathFields: { root: fieldRoot, fields: midPath } }, change }
+          : { region: { path: { root: fieldRoot, fields: midPath, key: fieldLeaf } }, change });
+      } else {
+        return scope.fail(member, `the location key "${key}" is not supported in an effect argument`);
+      }
+    } else {
+      return scope.fail(member, shape);
+    }
+  }
+  const entries: { readonly region: LocalEffectRegion; readonly change: Change }[] = [];
+  if (explicitValues !== null)
+    entries.push({ region: { cls: { value: true, array: false, view: false } }, change: onValue(explicitValues) });
+  if (explicitFields !== null)
+    entries.push({ region: "allFields", change: onValue(explicitFields) });
+  if (explicitSpines !== null)
+    entries.push({ region: { cls: { value: false, array: true, view: explicitViews === null } }, change: onSpine(explicitSpines) });
+  if (explicitViews !== null)
+    entries.push({ region: { cls: { value: false, array: false, view: true } }, change: onSpine(explicitViews) });
+  for (const e of specEntries) entries.push(e);
+  return { entries, else: dflt };
+}
+
+/** Parse one explicit effect argument at a call site: `E`, `Join<E, P>`, or `{ ... }`. */
+export function parseEffectArg(
+  scope: TermScope,
+  written: TypeNode,
+  localReach?: (root: string, path: readonly string[], member: Node) => AccPath[],
+): EffectArgAst {
+  const node = unwrap(written);
+  if (ts.isTypeReferenceNode(node)) {
+    if (scope.join?.(node)) {
+      const args = node.typeArguments ?? [];
+      const [first, second] = args;
+      if (args.length !== 2 || !first || !second)
+        return scope.fail(node, "`Join<E, P>` takes an effect variable and a closed effect literal");
+      const varNode = unwrap(first);
+      if (!ts.isTypeReferenceNode(varNode) || !ts.isIdentifier(varNode.typeName) ||
+          varNode.typeArguments?.length || !scope.isEffectParam?.(varNode.typeName.text))
+        return scope.fail(first, "`Join<E, P>`'s first argument must be an enclosing effect variable");
+      return { join: { var: varNode.typeName.text, extra: localEffectSpecOf(scope, second, localReach) } };
+    }
+    if (ts.isIdentifier(node.typeName) && !node.typeArguments?.length && scope.isEffectParam?.(node.typeName.text))
+      return { var: node.typeName.text };
+    return scope.fail(node, "an effect argument must be a closed effect literal, an enclosing effect variable `E`, or `Join<E, P>`");
+  }
+  return { closed: localEffectSpecOf(scope, node, localReach) };
 }
 
 /** The call position of a spine region's root: a parameter of the function

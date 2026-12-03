@@ -20,14 +20,11 @@ replay_codec EffectRegion for CallEffects.EffectRegion
 replay_codec EffectSpec for CallEffects.EffectSpec
 replay_codec ArgumentSpineRegion for Footprints.ArgumentSpineRegion
 replay_codec Closed for Footprints.Closed
-replay_codec StatedEffect for EffectJson.StatedEffect
 replay_codec SourcePoint for SourcePoint
 replay_codec FragmentRead for SourceClaimJson.FragmentRead
-replay_codec GroupImports for SourceClaimJson.GroupImports
 replay_codec Except for Except ε α
 replay_codec UnitRef for SourceClaimJson.UnitRef
 replay_codec Exits for CallEffects.Exits α
-replay_codec StandIn for SourceClaimJson.StandIn
 replay_codec TermKind for HeapKnowledge.Term.Kind
 instance : Codec HeapKnowledge.Term :=
   ⟨fun t => put (t.kind, t.slot, t.path, t.atEntry), fun j => do
@@ -43,6 +40,11 @@ replay_codec LinearClause for HeapKnowledge.LinearClause α
 replay_codec BodyClause for HeapKnowledge.BodyClause
 replay_codec IndexBound for HeapKnowledge.IndexBound
 replay_codec IndexFact for HeapKnowledge.IndexFact
+replay_codec CallbackParamSpec for CallEffects.CallbackParamSpec
+replay_codec PolyEffect for CallEffects.PolyEffect
+replay_codec StatedEffect for EffectJson.StatedEffect
+replay_codec GroupImports for SourceClaimJson.GroupImports
+replay_codec StandIn for SourceClaimJson.StandIn
 replay_codec ElemPred for CallEffects.ElemPred
 replay_codec TypePromise for CallEffects.TypePromise
 replay_codec StepVar for HeapKnowledge.StepVar

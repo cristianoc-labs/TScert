@@ -272,9 +272,9 @@ private partial def expression (root : Span) (e : Expr) (observed : Bool := true
         | none => pure (atom (.applyWithReceiver pos (readSaved callee) (readSaved receiver) none requiredList))
         | some list => operand root list "value" fun list => do
             pure (atom (.applyWithReceiver pos (readSaved callee) (readSaved receiver) (some (readSaved list)) requiredList))
-    | .call pos callee args spreads typeArgs => operand root callee "callee" fun callee => do
+    | .call pos callee args spreads typeArgs effectArgs => operand root callee "callee" fun callee => do
         callArguments root e args spreads 0 fun args => do
-          pure (atom (.call pos (readSaved callee) (args.map readSaved) spreads typeArgs))
+          pure (atom (.call pos (readSaved callee) (args.map readSaved) spreads typeArgs effectArgs))
     | .invoke pos callee args spreads typeArgs =>
         let prepare := fun receiver key => do
           let method ← saved root callee.span "method"

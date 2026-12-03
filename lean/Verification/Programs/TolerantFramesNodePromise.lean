@@ -72,7 +72,7 @@ theorem promiseCall_yields_local {G : NormalGraph ι} {images : InstanceImageChe
   split at hsome
   case isFalse => contradiction
   rename_i hsig
-  obtain ⟨hrecv, hargsig, hreq, hpre⟩ := hsig
+  obtain ⟨hrecv, hargsig, hreq, hpre, hpoly⟩ := hsig
   have context : ∀ p ∈ jf::jr::jas, p.context = Γ := by
     intro p hp
     simp only [List.mem_cons] at hp
@@ -95,8 +95,7 @@ theorem promiseCall_yields_local {G : NormalGraph ι} {images : InstanceImageChe
       intro p hp
       exact safe_value_mem (values p hp) ((typed' p hp).sound _ _ h ρ he hw hh (refsOf p hp))
     have hf := ((represents_raw hF (n+1) W _) (member jf (by simp))).1
-    have hpw := hf.2 _ (List.mem_map_of_mem hs)
-    simp only [CallEffects.Arrow.map, CallEffects.Contract.map] at hpw
+    have hpw := hf.2 s hs
     have hArgs := ExpressionEffects.argument_values (ps := jas)
       (fun p hp => typed' p (by simp [hp])) (fun p hp => values p (by simp [hp])) he hw hh
       (fun p hp => refsOf p (by simp [hp]))
@@ -120,7 +119,7 @@ theorem promiseCall_yields_local {G : NormalGraph ι} {images : InstanceImageChe
     have hr := member jr (by simp)
     have hrval := values jr (by simp)
     rw [hargsig, hrecv] at hpw
-    have hs' := CallEffects.call_safe
+    have hs' := CallEffects.call_safe hpoly
       (P := ArgsShort (jas.map (fun p => meaning G p.type)))
       (Adm.of_transfer (fun ha j hj U hx => ArgsShort_transfer (fun T hm => by
         obtain ⟨p,hp,rfl⟩ := List.mem_map.mp hm; exact meaning_adm G p.type) ha j hj U hx))

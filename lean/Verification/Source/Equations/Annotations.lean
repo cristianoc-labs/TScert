@@ -240,7 +240,8 @@ partial def walk (path : String) (scope : List (String × Binding)) (bounds : Li
       -- A resolution, a precondition (`requires`), a function's
       -- postconditions (`ensures`) and a loop's invariant (`invariant`), index
       -- facts, hold no type annotation.
-      else if name != "resolution" && name != "requires" && name != "ensures" && name != "invariant" then
+      else if name != "resolution" && name != "requires" && name != "ensures" && name != "invariant" &&
+          name != "effectParams" && name != "polyCallbacks" && name != "effectArgs" then
         let constructorParams := (kindOf j == some "ctor" && name == "lambda") ||
           (constructorParams && kindOf j == some "lambda" && name == "params")
         out := out ++ (← walk here scope bounds value constructorParams)

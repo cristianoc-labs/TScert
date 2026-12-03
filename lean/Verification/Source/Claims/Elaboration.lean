@@ -44,17 +44,28 @@ abbrev QualifiedEffect := EffectJson.StatedEffect × Footprints.Closed
 
 def QualifiedEffect.ofClosed (fp : Footprints.Closed) (onThrow : Bool)
     (ret : Footprints.Closed := .top) (retAlias : Option Nat := none) (fresh : Bool := false)
-    (spec : Option CallEffects.EffectSpec := none) (freshRegion : Bool := false) : QualifiedEffect :=
-  (⟨fp, onThrow, fresh, [], retAlias, spec, freshRegion⟩, ret)
+    (spec : Option CallEffects.EffectSpec := none) (freshRegion : Bool := false)
+    (poly : Option CallEffects.PolyEffect := none) : QualifiedEffect :=
+  (⟨fp, onThrow, fresh, [], retAlias, spec, freshRegion, poly⟩, ret)
 
 /-- The entry effect a module function publishes, matching `ordinarySlots`. -/
 def publishedEffect (f : Fragment.Fn) (c : Function Tree) : QualifiedEffect :=
+  let polyOpt : Option CallEffects.PolyEffect :=
+    c.poly <|> if f.effectParams.isEmpty then none
+      else some {
+        own := (f.stated.bind (·.spec)).getD ⟨[], .keep⟩
+        bounds := f.effectParams.map (·.bound)
+        callbacks := f.polyCallbacks.map fun cb => { param := cb.param, effectVar := cb.effectVar }
+      }
   let stated : EffectJson.StatedEffect := match f.stated with
     | some s =>
-      if s.spec.isSome then ⟨s.closed, s.onThrow, false, [], c.returnAlias, s.spec, false⟩
-      else if !s.regions.isEmpty then ⟨s.closed, s.onThrow, false, s.regions, c.returnAlias, none, false⟩
-      else ⟨c.footprint, c.onThrow, s.fresh || c.fresh, [], c.returnAlias, none, c.freshRegion⟩
-    | none => ⟨c.footprint, c.onThrow, c.fresh, [], c.returnAlias, none, c.freshRegion⟩
+      if polyOpt.isSome then ⟨.top, false, false, [], c.returnAlias, none, false, polyOpt⟩
+      else if s.spec.isSome then ⟨s.closed, s.onThrow, false, [], c.returnAlias, s.spec, false, none⟩
+      else if !s.regions.isEmpty then ⟨s.closed, s.onThrow, false, s.regions, c.returnAlias, none, false, none⟩
+      else ⟨c.footprint, c.onThrow, s.fresh || c.fresh, [], c.returnAlias, none, c.freshRegion, none⟩
+    | none =>
+      if polyOpt.isSome then ⟨.top, false, false, [], c.returnAlias, none, false, polyOpt⟩
+      else ⟨c.footprint, c.onThrow, c.fresh, [], c.returnAlias, none, c.freshRegion, none⟩
   (stated, c.resultFootprint)
 
 /-- An import a certified unit stands for, read as the unit's module reads
@@ -73,8 +84,8 @@ def importedArrow (T : EquationStore.State) (U : List Tree) (q : QualifiedEffect
     else [⟨"this", graphClaim a.receiver, false⟩]
   let params : List Fragment.Param := receiver ++ a.arguments.zipIdx.map fun (A, i) => ⟨s!"p{i}", graphClaim A, false⟩
   let ret ← resultWithFootprint T (graphClaim a.result) result
-  moduleArrow ⟨"", (0, 0), params, ret, [], false, guard, false, none, a.effect.pre, a.effect.schema.normal.facts⟩
-    s.closed s.onThrow s.fresh s.regions s.retAlias s.spec s.freshRegion
+  moduleArrow ⟨"", (0, 0), params, ret, [], false, guard, false, none, a.effect.pre, a.effect.schema.normal.facts, [], []⟩
+    s.closed s.onThrow s.fresh s.regions s.retAlias s.spec s.freshRegion s.poly
 
 /-- Whether a declaration's module is one with a body, whose functions a
 module check certifies: a source file, not a declaration file. -/
@@ -386,6 +397,16 @@ def ordinarySlots (d : Document EquationStore.State Tree) (ordinary : List Fragm
     let r ← returning u
     let c := claimOf u
     let retAlias := c.bind (·.returnAlias)
+    let polyOpt : Option CallEffects.PolyEffect :=
+      (c.bind (·.poly)) <|> if u.effectParams.isEmpty then none
+        else some {
+          own := (u.stated.bind (·.spec)).getD ⟨[], .keep⟩
+          bounds := u.effectParams.map (·.bound)
+          callbacks := u.polyCallbacks.map fun cb => { param := cb.param, effectVar := cb.effectVar }
+        }
+    if let some pe := polyOpt then
+      moduleArrow r .top false false [] retAlias none false (some pe)
+    else
     match u.stated with
     | some s =>
       if s.spec.isSome then
@@ -545,8 +566,8 @@ def fileFrontFrom (ast : Json) (prepared : Thunk (Except String Prepared))
       if binders.map (·.name) != (initBinders.map (·.1)).filter (!·.endsWith "#pack") then
         throw "the module initialization's binders are not its generic classes'"
       -- Nothing calls the initialization unit with a receiver.
-      pure [(⟨"", span, [], undefinedType, init, false, none, false, none, [], []⟩, binders,
-        ⟨"", span, [], .labels [Labels.undef], c.entries, c.expressions, c.contracts, .top, false, .top, none, false, false, c.arrows⟩)]
+      pure [(⟨"", span, [], undefinedType, init, false, none, false, none, [], [], [], []⟩, binders,
+        ⟨"", span, [], .labels [Labels.undef], c.entries, c.expressions, c.contracts, .top, false, .top, none, false, false, none, c.arrows⟩)]
   -- Initialization order is the initialization unit's own obligation.
   let initOrder := if initUnit.isEmpty then none else match checkInitializationOrder d.types all init with
     | .ok () => none

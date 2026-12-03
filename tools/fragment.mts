@@ -5,7 +5,7 @@
  * Every annotation is a source type term, the language of declaration bodies.
  */
 import type { Atom } from "./claim.mts";
-import type { Change, DeclarationDocument, EffectSpec, ExitSchema, Exits, Frame, IndexFact, PropertyKey, SourceTypeParameter, TypeTerm } from "./declaration-types.mts";
+import type { AccPath, Change, DeclarationDocument, EffectSpec, ExitSchema, Exits, Frame, IndexFact, Key, PropertyKey, Selector, SourceTypeParameter, TypeTerm } from "./declaration-types.mts";
 // span.mts declares the source span every Fragment node carries, the one declaration the claims, the diagnostics and the reports share.
 import type { Span } from "./span.mts";
 import type { GuardUndefined } from "./host-families.mts";
@@ -167,8 +167,9 @@ export type Expr =
      stands for the elements of its operand, read where it is written. `await
      e` and an async body's returns are written as calls of intrinsics
      (`intrinsics.mts`), whose names no source identifier spells. `typeArgs`,
-     when written, state the callee's instance. */
-  | { k: "apply"; pos: Span; callee: Expr; args: Expr[]; spreads?: number[]; typeArgs?: TypeTerm[] }
+     when written, state the callee's instance. `effectArgs`, when written,
+     state the call's explicit effect arguments (`closed`, `var`, `join`). */
+  | { k: "apply"; pos: Span; callee: Expr; args: Expr[]; spreads?: number[]; typeArgs?: TypeTerm[]; effectArgs?: EffectArgAst[] }
   /* `new callee(args)`: the callee, then the arguments left to right, then
      the callee's construct-only code runs. A plain function cannot be one.
      `spreads` marks tuple operands whose required elements supply actuals.
@@ -390,6 +391,44 @@ export type Completion = "sync" | "async";
  * replacing an omitted argument, and whether it collects the rest. */
 export type LambdaParamAst = { name: string; type: TypeTerm; default?: Expr; rest?: true };
 
+/** A region in a call-site local effect specification, keyed by lexical root
+ * binding names resolved to CFG slots in Lean lowering. */
+export type LocalEffectRegion =
+  | "all"
+  | "allFields"
+  | "modState"
+  | { readonly cls: Selector }
+  | { readonly path: { readonly root: string; readonly fields: readonly string[]; readonly key: Key } }
+  | { readonly pathFields: { readonly root: string; readonly fields: readonly string[] } }
+  | { readonly pathCells: { readonly root: string; readonly fields: readonly string[] } }
+  | { readonly reach: { readonly root: string; readonly acc: readonly AccPath[] } };
+
+/** A call-site closed effect specification over lexical root names. */
+export type LocalEffectSpec = {
+  readonly entries: readonly { readonly region: LocalEffectRegion; readonly change: Change }[];
+  readonly else: Change;
+};
+
+/** One explicit effect argument written at a call site: a closed local effect
+ * literal, an enclosing effect variable `E`, or `Join<E, P>`. */
+export type EffectArgAst =
+  | { readonly closed: LocalEffectSpec }
+  | { readonly var: string }
+  | { readonly join: { readonly var: string; readonly extra: LocalEffectSpec } };
+
+/** One bounded effect parameter `E extends AtMost<P>` on a function declaration. */
+export type EffectParamAst = {
+  readonly name: string;
+  readonly bound: EffectSpec;
+};
+
+/** One bounded callback parameter `(…) => Modifies<E, T>` on a function declaration,
+ * with `param` its 0-based argument index and `effectVar` indexing `effectParams`. */
+export type PolyCallbackAst = {
+  readonly param: number;
+  readonly effectVar: number;
+};
+
 /** A function declaration's parameter: its fragment name, where it is
  * written, its contract, and whether it collects the rest. */
 export type FunctionParamAst = { name: string; pos: Span; type: TypeTerm; rest?: true };
@@ -398,6 +437,12 @@ export interface FunctionAst {
   name: string;
   namePos: Span;
   typeParams: TypeParamAst[];
+  /** Bounded effect parameters `E extends AtMost<P>` kept separate from value
+   * `typeParams`; omitted when absent. */
+  effectParams?: EffectParamAst[];
+  /** Bounded callback parameters mapping 0-based argument indices to `effectParams`;
+   * omitted when absent. */
+  polyCallbacks?: PolyCallbackAst[];
   params: FunctionParamAst[];
   /** The result annotation: a guard's plain result, `boolean` or `void`. */
   retType: TypeTerm;

@@ -113,7 +113,7 @@ theorem setSem_filter_value (G : NormalGraph ι) (Z X : List ι → Fam) (P : Li
     exact ⟨c, (List.mem_filter.mp hc).1, hv⟩
   · rintro ⟨c, hc, hv⟩
     refine ⟨c, List.mem_filter.mpr ⟨hc, ?_⟩, hv⟩
-    cases c <;> simp_all [Clause.isValue, rowSem, semWithArgs]
+    cases c <;> simp_all [Clause.isValue, rowSem, semWithArgsWith]
 
 /-- Tag-set normalization keeps a row's members (`mergeSets`): literals and
 tag sets carry no array invariant. -/

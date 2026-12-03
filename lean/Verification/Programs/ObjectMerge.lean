@@ -577,9 +577,10 @@ if any, and no bound. -/
   | _ => none
 
 /-- A bag's fields hold their contracts on the object the bag is of. -/
-theorem bagFacts_of_sem {G : NormalGraph ι} {c : Clause (List ι)} {a : List (Stored (List ι))}
-    {bs : List (List (Stored (List ι)))} (hc : c.bag = some (a, bs)) {vs : List (PropKey × List ι)}
-    {n : Nat} {W : WorldT n} {v : Val} (hv : semWithArgs (excOf G) (meaning G) (argMeaning G) c n W v)
+theorem bagFacts_of_sem {G : NormalGraph ι} {C : List ι → Fam → ArgFam → Prop} {c : Clause (List ι)}
+    {a : List (Stored (List ι))} {bs : List (List (Stored (List ι)))} (hc : c.bag = some (a, bs))
+    {vs : List (PropKey × List ι)} {n : Nat} {W : WorldT n} {v : Val}
+    (hv : semWithArgsWith (excOf G) (meaning G) (argMeaning G) C c n W v)
     (hvs : CallableConjunctions.viewsT (ReferenceConjunctions.viewsOf (meaning G) vs) n W v) :
     ∃ fs code oid, v = .objAt fs code oid ∧
       ObjFacts G ⟨(Stored.views (a :: bs).flatten ++ vs).filter (·.1 != CallArguments.arraySpineField), [], [], [], false⟩
@@ -799,7 +800,7 @@ theorem noSpine_sound {G : NormalGraph ι} {T : List ι} (h : noSpine G T = true
     simpa [isPrim] using PrimKind.holds_prim (primKind_sound hk hs)
   · cases c <;> simp only [Clause.record, Bool.false_eq_true] at hr
     all_goals
-      simp only [semWithArgs, ReferenceConjunctions.refsT, recT] at hs
+      simp only [semWithArgsWith, ReferenceConjunctions.refsT, recT] at hs
       obtain ⟨⟨⟨_, _, h1, -⟩, -⟩, -⟩ := hs; cases h1
 
 /-- Whatever the source gives under a key the class `K` admits is within `T`.
@@ -1877,9 +1878,9 @@ theorem merge_finish {sub : List ι → List ι → Bool} {G : NormalGraph ι}
     refine (expand_sem G R (plain_of_mem_expand hcr) j U _).mpr
       ⟨_, hcr, ?_, builtinInvariant_of_lookup hspine⟩
     rcases hshape with rfl | ⟨rfl, hne⟩
-    · simp only [semWithArgs]
+    · simp only [semWithArgsWith]
       exact ⟨hrefs, viewsT_of_viewT hviews, hopt, MethodMembers.methodT_nil _ _ _, hbounds, stableKeysT_nil _ _ _⟩
-    · simp only [semWithArgs]
+    · simp only [semWithArgsWith]
       -- What a location under a key an index class admits holds: exactly
       -- the type of a writable index admitting it, and within the index's
       -- type in any case.

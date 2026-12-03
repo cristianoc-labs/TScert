@@ -229,16 +229,19 @@ the receiver and the first `n` parameters, the ones code of arity `n` binds.
 Whether a body establishes what the schema states is body certification's
 decision (`ProgramTyping.codeObligations`). -/
 def Effect.belowRow (n : Nat) (e : Effect) : Bool :=
-  e.entryBelow n && e.schema.belowRow n && e.specBelow n
+  e.entryBelow n && e.schema.belowRow n && e.specBelow n && e.polyBelow n
 
 theorem Effect.belowRow_entry {e : Effect} {n : Nat} (h : e.belowRow n = true) : e.entryBelow n = true := by
-  simp only [Effect.belowRow, Bool.and_eq_true] at h; exact h.1.1
+  simp only [Effect.belowRow, Bool.and_eq_true] at h; exact h.1.1.1
 
 /-- **A signature scoped at arity `n` has a schema scoped there**. -/
 theorem Effect.schema_belowRow {e : Effect} {n : Nat} (h : e.belowRow n = true) : e.schema.belowRow n = true := by
-  simp only [Effect.belowRow, Bool.and_eq_true] at h; exact h.1.2
+  simp only [Effect.belowRow, Bool.and_eq_true] at h; exact h.1.1.2
 
 theorem Effect.belowRow_spec {e : Effect} {n : Nat} (h : e.belowRow n = true) : e.specBelow n = true := by
+  simp only [Effect.belowRow, Bool.and_eq_true] at h; exact h.1.2
+
+theorem Effect.belowRow_poly {e : Effect} {n : Nat} (h : e.belowRow n = true) : e.polyBelow n = true := by
   simp only [Effect.belowRow, Bool.and_eq_true] at h; exact h.2
 
 /-- **A signature's summary at its code's arity reads its own positions**
@@ -308,7 +311,7 @@ positions is defined (`Exits.dropWeak_of_drop`); its promise is about the
 same actual, counted after the saved ones; its preconditions are kept; its
 optional closed `EffectSpec` is partially renamed (`EffectSpec.drop n`). -/
 def Effect.drop (n : Nat) (e : Effect) : Effect :=
-  ⟨e.exits.dropWeak n, e.promise.map (TypePromise.drop n), e.requires, e.pre, e.spec.map (EffectSpec.drop n)⟩
+  ⟨e.exits.dropWeak n, e.promise.map (TypePromise.drop n), e.requires, e.pre, e.spec.map (EffectSpec.drop n), none⟩
 
 /-- **Binding is consequence on both exits** (`Exits.exitPost_dropWeak`,
 `EffectSpec.holds_renameM`): a signature's exits at the longer call, the saved
@@ -341,7 +344,7 @@ theorem Effect.drop_arenaFree (n : Nat) (e : Effect) (c : Completion) : ((e.drop
 
 theorem Effect.promised_drop {e : Effect} {pre args : List Tm} (h : e.keeps pre.length = true) :
     (e.drop pre.length).promised args = e.promised (pre ++ args) := by
-  rcases e with ⟨x, _ | (p | p), rq, pr, sp⟩ <;>
+  rcases e with ⟨x, _ | (p | p), rq, pr, sp, po⟩ <;>
     simp only [Effect.keeps, Effect.drop, Effect.promised, TypePromise.drop, TypePromise.param,
       Option.map, Bool.and_eq_true] at h ⊢
   all_goals
@@ -350,7 +353,7 @@ theorem Effect.promised_drop {e : Effect} {pre args : List Tm} (h : e.keeps pre.
 
 theorem Effect.result_drop (e : Effect) (n : Nat) (R : Fam) (a : Tm) :
     (e.drop n).result R a = e.result R a := by
-  rcases e with ⟨x, _ | (_ | _), rq, pr, sp⟩ <;> rfl
+  rcases e with ⟨x, _ | (_ | _), rq, pr, sp, po⟩ <;> rfl
 
 /-! ## A call read at heaps -/
 

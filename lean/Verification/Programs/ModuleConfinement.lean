@@ -168,7 +168,7 @@ def isFreshContainerAlloc (shadowed : List String) (e : Fragment.Expr) : Bool :=
 /-- Whether `e` is a fresh regex literal allocation (`%RegExp:...%` or `new RegExp(...)`). -/
 def isFreshRegexAlloc (shadowed : List String) (e : Fragment.Expr) : Bool :=
   match unwrapCast e with
-  | .call _ callee _ _ _ =>
+  | .call _ callee _ _ _ _ =>
     match unwrapCast callee with
     | .var _ nm => nm.startsWith "%RegExp:"
     | _ => false
@@ -221,7 +221,7 @@ partial def exprMentions (n : String) : Fragment.Expr → Bool
     if params.any (fun p => p.1 == n) then false
     else defaults.any (fun d => exprMentions n d.2) || exprMentions n body
   | .ctor _ lam statics => exprMentions n lam || statics.any (fun s => exprMentions n s.2)
-  | .construct _ f args _ _ | .call _ f args _ _ | .invoke _ f args _ _ =>
+  | .construct _ f args _ _ | .call _ f args _ _ _ | .invoke _ f args _ _ =>
     exprMentions n f || args.any (exprMentions n)
   | .bindWithReceiver _ f r args | .callWithReceiver _ f r args =>
     exprMentions n f || exprMentions n r || args.any (exprMentions n)
@@ -295,7 +295,7 @@ partial def exprAssigns (n : String) : Fragment.Expr → Bool
     if params.any (fun p => p.1 == n) then false
     else defaults.any (fun d => exprAssigns n d.2) || exprAssigns n body
   | .ctor _ lam statics => exprAssigns n lam || statics.any (fun s => exprAssigns n s.2)
-  | .construct _ f args _ _ | .call _ f args _ _ | .invoke _ f args _ _ =>
+  | .construct _ f args _ _ | .call _ f args _ _ _ | .invoke _ f args _ _ =>
     exprAssigns n f || args.any (exprAssigns n)
   | .bindWithReceiver _ f r args | .callWithReceiver _ f r args =>
     exprAssigns n f || exprAssigns n r || args.any (exprAssigns n)
@@ -346,7 +346,7 @@ partial def regexExprEscapes (n : String) : Fragment.Expr → Bool
   | .write _ (.str "lastIndex") recv rhs =>
     let rOk := match unwrapCast recv with | .var _ m => m == n | _ => false
     if rOk then regexExprEscapes n rhs else regexExprEscapes n recv || regexExprEscapes n rhs
-  | .call _ (.var _ fn) (s :: a :: rest) _ _ =>
+  | .call _ (.var _ fn) (s :: a :: rest) _ _ _ =>
     let isStrDispatch :=
       fn == "%Dispatch:match%" || fn == "%Dispatch:matchAll%" ||
       fn == "%Dispatch:replace%" || fn == "%Dispatch:replaceAll%" ||
@@ -386,7 +386,7 @@ partial def regexExprEscapes (n : String) : Fragment.Expr → Bool
     if params.any (fun p => p.1 == n) then false
     else defaults.any (fun d => regexExprEscapes n d.2) || regexExprEscapes n body
   | .ctor _ lam statics => regexExprEscapes n lam || statics.any (fun s => regexExprEscapes n s.2)
-  | .construct _ f args _ _ | .call _ f args _ _ | .invoke _ f args _ _ =>
+  | .construct _ f args _ _ | .call _ f args _ _ _ | .invoke _ f args _ _ =>
     regexExprEscapes n f || args.any (regexExprEscapes n)
   | .bindWithReceiver _ f r args | .callWithReceiver _ f r args =>
     regexExprEscapes n f || regexExprEscapes n r || args.any (regexExprEscapes n)
@@ -427,7 +427,7 @@ def isContainerLoad (n : String) (e : Fragment.Expr) : Bool :=
   | .invoke _ (.read _ (.str m) recv) _ _ _ =>
     (m == "get" || m == "at") &&
     (match unwrapCast recv with | .var _ nm => nm == n | _ => false)
-  | .call _ (.var _ f) [recv, _] _ _ =>
+  | .call _ (.var _ f) [recv, _] _ _ _ =>
     (f == "%ElementAt%" || f == "%ByteAt%") &&
     (match unwrapCast recv with | .var _ nm => nm == n | _ => false)
   | .index _ _ recv _ | .elemAt _ recv _ =>
@@ -517,7 +517,7 @@ partial def localOnlyFreshInExpr (shadowed : List String) (parent x : String) : 
   | .ctor _ lam statics =>
     localOnlyFreshInExpr shadowed parent x lam &&
     statics.all (fun s => localOnlyFreshInExpr shadowed parent x s.2)
-  | .construct _ f args _ _ | .call _ f args _ _ | .invoke _ f args _ _ =>
+  | .construct _ f args _ _ | .call _ f args _ _ _ | .invoke _ f args _ _ =>
     localOnlyFreshInExpr shadowed parent x f && args.all (localOnlyFreshInExpr shadowed parent x)
   | .bindWithReceiver _ f r args | .callWithReceiver _ f r args =>
     localOnlyFreshInExpr shadowed parent x f && localOnlyFreshInExpr shadowed parent x r &&
@@ -638,13 +638,13 @@ partial def deepPayloadSafeExpr (shadowed : List String) (y : String) (isFresh :
       let (oa, fa) := deepPayloadSafeExpr shadowed y f a
       (acc && oa, fa)) (true, f1)
     ((!onY || isFresh) && ok1 && ok2, f2)
-  | .call _ (.var _ "%ByteSet%") [recv, k, rhs] _ _ =>
+  | .call _ (.var _ "%ByteSet%") [recv, k, rhs] _ _ _ =>
     let onY := match unwrapCast recv with | .var _ m => m == y | _ => false
     let (ok1, f1) := deepPayloadSafeExpr shadowed y isFresh recv
     let (ok2, f2) := deepPayloadSafeExpr shadowed y f1 k
     let (ok3, f3) := deepPayloadSafeExpr shadowed y f2 rhs
     ((!onY || isFresh) && ok1 && ok2 && ok3, f3)
-  | .construct _ f args _ _ | .call _ f args _ _ | .invoke _ f args _ _ =>
+  | .construct _ f args _ _ | .call _ f args _ _ _ | .invoke _ f args _ _ =>
     let (ok1, f1) := deepPayloadSafeExpr shadowed y isFresh f
     let (ok2, f2) := args.foldl (fun (acc, f) a =>
       let (oa, fa) := deepPayloadSafeExpr shadowed y f a
@@ -899,7 +899,7 @@ partial def scanLoadedLocalExpr (shadowed : List String) (parent inner : String)
   | .ctor _ lam statics =>
     statics.foldl (fun acc s => acc.merge (scanLoadedLocalExpr shadowed parent inner s.2))
       (scanLoadedLocalExpr shadowed parent inner lam)
-  | .call _ (.var _ "%ByteSet%") [recv, k, rhs] _ _ =>
+  | .call _ (.var _ "%ByteSet%") [recv, k, rhs] _ _ _ =>
     let onInner := match unwrapCast recv with | .var _ m => m == inner | _ => false
     let onParent := match unwrapCast recv with | .var _ m => m == parent | _ => false
     let rhsIsInner := match unwrapCast rhs with | .var _ m => m == inner | _ => false
@@ -912,16 +912,16 @@ partial def scanLoadedLocalExpr (shadowed : List String) (parent inner : String)
     else
       ((scanLoadedLocalExpr shadowed parent inner recv).merge (scanLoadedLocalExpr shadowed parent inner k)).merge
         (scanLoadedLocalExpr shadowed parent inner rhs)
-  | .call _ (.var _ "%ByteLength%") [recv] _ _ =>
+  | .call _ (.var _ "%ByteLength%") [recv] _ _ _ =>
     match unwrapCast recv with
     | .var _ m => if m == inner then {} else {}
     | _ => scanLoadedLocalExpr shadowed parent inner recv
-  | .call _ (.var _ "%ElementAt%") [recv, k] _ _
-  | .call _ (.var _ "%ByteAt%") [recv, k] _ _ =>
+  | .call _ (.var _ "%ElementAt%") [recv, k] _ _ _
+  | .call _ (.var _ "%ByteAt%") [recv, k] _ _ _ =>
     let onInner := match unwrapCast recv with | .var _ m => m == inner | _ => false
     if onInner then scanLoadedLocalExpr shadowed parent inner k
     else (scanLoadedLocalExpr shadowed parent inner recv).merge (scanLoadedLocalExpr shadowed parent inner k)
-  | .construct _ f args _ _ | .call _ f args _ _ | .invoke _ f args _ _ =>
+  | .construct _ f args _ _ | .call _ f args _ _ _ | .invoke _ f args _ _ =>
     args.foldl (fun acc a => acc.merge (scanLoadedLocalExpr shadowed parent inner a))
       (scanLoadedLocalExpr shadowed parent inner f)
   | .bindWithReceiver _ f r args | .callWithReceiver _ f r args =>
@@ -1138,7 +1138,7 @@ partial def scanContainerExpr (shadowed : List String) (n : String) (scopeStmts 
   | .ctor _ lam statics =>
     statics.foldl (fun acc s => acc.merge (scanContainerExpr shadowed n scopeStmts s.2))
       (scanContainerExpr shadowed n scopeStmts lam)
-  | .call _ (.var _ "%ByteSet%") [recv, k, rhs] _ _ =>
+  | .call _ (.var _ "%ByteSet%") [recv, k, rhs] _ _ _ =>
     let onN := match unwrapCast recv with | .var _ m => m == n | _ => false
     if onN then
       let sK := scanContainerExpr shadowed n scopeStmts k
@@ -1150,12 +1150,12 @@ partial def scanContainerExpr (shadowed : List String) (n : String) (scopeStmts 
       let s1 := if mutLoaded then scanLoadSubexprs shadowed n scopeStmts recv else scanContainerExpr shadowed n scopeStmts recv
       let s2 := (scanContainerExpr shadowed n scopeStmts k).merge (scanContainerExpr shadowed n scopeStmts rhs)
       { s1.merge s2 with anyLoadedMutated := s1.anyLoadedMutated || s2.anyLoadedMutated || mutLoaded }
-  | .call _ (.var _ "%ByteLength%") [recv] _ _ =>
+  | .call _ (.var _ "%ByteLength%") [recv] _ _ _ =>
     match unwrapCast recv with
     | .var _ m => if m == n then {} else {}
     | _ => scanContainerExpr shadowed n scopeStmts recv
-  | .call _ (.var _ "%ElementAt%") [recv, k] _ _
-  | .call _ (.var _ "%ByteAt%") [recv, k] _ _ =>
+  | .call _ (.var _ "%ElementAt%") [recv, k] _ _ _
+  | .call _ (.var _ "%ByteAt%") [recv, k] _ _ _ =>
     match unwrapCast recv with
     | .var _ m =>
       if m == n then
@@ -1163,7 +1163,7 @@ partial def scanContainerExpr (shadowed : List String) (n : String) (scopeStmts 
         { sK with anyLoadedEscapes := true }
       else (scanContainerExpr shadowed n scopeStmts recv).merge (scanContainerExpr shadowed n scopeStmts k)
     | _ => (scanContainerExpr shadowed n scopeStmts recv).merge (scanContainerExpr shadowed n scopeStmts k)
-  | .construct _ f args _ _ | .call _ f args _ _ | .invoke _ f args _ _ =>
+  | .construct _ f args _ _ | .call _ f args _ _ _ | .invoke _ f args _ _ =>
     args.foldl (fun acc a => acc.merge (scanContainerExpr shadowed n scopeStmts a))
       (scanContainerExpr shadowed n scopeStmts f)
   | .bindWithReceiver _ f r args | .callWithReceiver _ f r args =>
@@ -1181,8 +1181,8 @@ partial def scanLoadSubexprs (shadowed : List String) (n : String) (scopeStmts :
   match unwrapCast e with
   | .invoke _ (.read _ _ _) args _ _ =>
     args.foldl (fun acc a => acc.merge (scanContainerExpr shadowed n scopeStmts a)) {}
-  | .call _ (.var _ "%ElementAt%") [_, k] _ _
-  | .call _ (.var _ "%ByteAt%") [_, k] _ _ =>
+  | .call _ (.var _ "%ElementAt%") [_, k] _ _ _
+  | .call _ (.var _ "%ByteAt%") [_, k] _ _ _ =>
     scanContainerExpr shadowed n scopeStmts k
   | .index _ _ _ k | .elemAt _ _ k => scanContainerExpr shadowed n scopeStmts k
   | .read _ _ _ => {}
@@ -1308,19 +1308,19 @@ partial def lazyLetExprOk (shadowed : List String) (n : String) : Fragment.Expr 
     if params.any (fun p => p.1 == n) then true
     else defaults.all (fun d => lazyLetExprOk shadowed n d.2) && lazyLetExprOk shadowed n body
   | .ctor _ lam statics => lazyLetExprOk shadowed n lam && statics.all (fun s => lazyLetExprOk shadowed n s.2)
-  | .call _ (.var _ "%ByteLength%") [recv] _ _ =>
+  | .call _ (.var _ "%ByteLength%") [recv] _ _ _ =>
     match unwrapCast recv with
     | .var _ m => if m == n then true else true
     | _ => lazyLetExprOk shadowed n recv
-  | .call _ (.var _ "%ElementAt%") [recv, k] _ _
-  | .call _ (.var _ "%ByteAt%") [recv, k] _ _ =>
+  | .call _ (.var _ "%ElementAt%") [recv, k] _ _ _
+  | .call _ (.var _ "%ByteAt%") [recv, k] _ _ _ =>
     let onN := match unwrapCast recv with | .var _ m => m == n | _ => false
     if onN then lazyLetExprOk shadowed n k else lazyLetExprOk shadowed n recv && lazyLetExprOk shadowed n k
-  | .call _ (.var _ "%ByteSet%") [recv, k, rhs] _ _ =>
+  | .call _ (.var _ "%ByteSet%") [recv, k, rhs] _ _ _ =>
     let onN := match unwrapCast recv with | .var _ m => m == n | _ => false
     if onN then lazyLetExprOk shadowed n k && lazyLetExprOk shadowed n rhs
     else lazyLetExprOk shadowed n recv && lazyLetExprOk shadowed n k && lazyLetExprOk shadowed n rhs
-  | .construct _ f args _ _ | .call _ f args _ _ | .invoke _ f args _ _ =>
+  | .construct _ f args _ _ | .call _ f args _ _ _ | .invoke _ f args _ _ =>
     lazyLetExprOk shadowed n f && args.all (lazyLetExprOk shadowed n)
   | .bindWithReceiver _ f r args | .callWithReceiver _ f r args =>
     lazyLetExprOk shadowed n f && lazyLetExprOk shadowed n r && args.all (lazyLetExprOk shadowed n)
@@ -1402,7 +1402,7 @@ partial def exprAssignsTypedArray (shadowed : List String) (n : String) : Fragme
     else defaults.any (fun d => exprAssignsTypedArray shadowed n d.2) || exprAssignsTypedArray shadowed n body
   | .ctor _ lam statics =>
     exprAssignsTypedArray shadowed n lam || statics.any (fun s => exprAssignsTypedArray shadowed n s.2)
-  | .construct _ f args _ _ | .call _ f args _ _ | .invoke _ f args _ _ =>
+  | .construct _ f args _ _ | .call _ f args _ _ _ | .invoke _ f args _ _ =>
     exprAssignsTypedArray shadowed n f || args.any (exprAssignsTypedArray shadowed n)
   | .bindWithReceiver _ f r args | .callWithReceiver _ f r args =>
     exprAssignsTypedArray shadowed n f || exprAssignsTypedArray shadowed n r ||
@@ -1514,7 +1514,7 @@ never escaping as a first-class value. -/
 partial def closureExprEscapes (n : String) : Fragment.Expr → Bool
   | .var _ m => m == n
   | .lit .. => false
-  | .call _ f args _ _ =>
+  | .call _ f args _ _ _ =>
     let onSelf := match unwrapCast f with | .var _ m => m == n | _ => false
     if onSelf then args.any (closureExprEscapes n)
     else closureExprEscapes n f || args.any (closureExprEscapes n)
@@ -1610,7 +1610,7 @@ def classifyModule (init : List Fragment.Stmt) (fns : List Fragment.Fn)
           some ⟨n, .cell⟩
         else none
       else if (match unwrapCast b.init with
-        | .call _ (.var _ fnName) _ _ _ =>
+        | .call _ (.var _ fnName) _ _ _ _ =>
           fns.any fun fn => fn.name == fnName && isConfinedFactoryFn shadowed fn
         | _ => false) then
         let escapes := closureStmtsEscape n init || (bodiesFor n).any (closureStmtsEscape n)

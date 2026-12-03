@@ -73,7 +73,7 @@ target's. None where the arities differ, `p`'s effect does not cover `q`'s,
 or an operand has no image. -/
 @[nospecialize] def sigPremises [DecidableEq ι] (G : NormalGraph ι) (tbl : InstTable ι) (κ : Ctx ι)
     (p q : Arrow (List ι)) : Option (List (List ι × List ι)) :=
-  if p.arguments.length == q.arguments.length && p.effect.covers q.effect then
+  if p.arguments.length == q.arguments.length && p.effect.covers q.effect && q.effect.poly.isNone then
     match tysImg tbl κ p.arguments, tyImg tbl κ p.result with
     | some ps, some r =>
       let body := q.arguments.zip ps ++ [(r, q.result)]
@@ -134,15 +134,19 @@ theorem clauseImg_value [DecidableEq ι] (tbl : InstTable ι) (κ : Ctx ι)
     · simpa [r, hS, tyImg] using And.intro he hp
   exact semWithArgs_congr _ _ _ _ n (fun _ _ _ _ => Iff.rfl) (fun S => (h S).1) (fun S => (h S).2) c W v
 
-/-- A checked operand image transports a clause read in a row: the built-ins'
-invariant is the same of a clause and of its image. -/
+/-- A checked operand image transports a non-polymorphic clause read in a row:
+the built-ins' invariant is the same of a clause and of its image. -/
 theorem clauseImg_row [DecidableEq ι] {G : NormalGraph ι} (tbl : InstTable ι) (κ : Ctx ι)
     (c : Clause (List ι)) (A X Y : List ι → Fam) (P Q : List ι → ArgFam)
     (n : Nat) (W : WorldT n) (v : Val)
+    (hnp : c.noPoly = true)
     (himg : ∀ S ∈ c.operands, ∃ T, tyImg tbl κ S = some T ∧
       Agree (X S) (Y T) n ∧ Agree (P S) (Q T) n)
     (he : Agree (X []) (Y []) n) (hp : Agree (P []) (Q []) n) :
     rowSem G A X P c n W v ↔ rowSem G A Y Q (clauseImg tbl κ c) n W v := by
+  have hnp' : (clauseImg tbl κ c).noPoly = true := by unfold clauseImg; rwa [Clause.noPoly_map]
+  unfold rowSem
+  rw [semWithArgsWith_eq_of_noPoly hnp, semWithArgsWith_eq_of_noPoly hnp']
   refine and_congr (clauseImg_value tbl κ c X Y P Q n W v himg he hp) ?_
   unfold clauseImg
   rw [builtinInvariant_map]
@@ -182,20 +186,38 @@ with every operand listed in one order of all their labels. -/
 
 /-- A clause's meaning depends on its operands' members only. -/
 theorem semWithArgs_members [DecidableEq ι] {X : List ι → Fam} {P : List ι → ArgFam}
-    (hX : ∀ S T, sameLabels S T = true → X S = X T) (hP : ∀ S T, sameLabels S T = true → P S = P T)
+    {C : List ι → Fam → ArgFam → Prop}
+    (hX : ∀ S T, sameLabels S T = true → X S = X T)
+    (hP : ∀ S T, sameLabels S T = true → P S = P T)
+    (hC : ∀ S T, sameLabels S T = true → C S = C T)
     {f : List ι → List ι} {c : Clause (List ι)}
     (hf : ∀ S ∈ c.operands, sameLabels (f S) S = true) (hnil : sameLabels (f []) [] = true) :
-    semWithArgs Ξ X P (c.map f) = semWithArgs Ξ X P c := by
+    semWithArgsWith Ξ X P C (c.map f) = semWithArgsWith Ξ X P C c := by
   let r : List ι → List ι := fun S => if S ∈ c.operands then S else []
   have hcr : c.map r = c := map_of_operands fun S hS => by simp [r, hS]
-  rw [semWithArgs_map, ← hcr, semWithArgs_map, semWithArgs_map]
+  rw [semWithArgsWith_map, ← hcr, semWithArgsWith_map, semWithArgsWith_map]
   have hr : ∀ S, sameLabels (f (r S)) (r S) = true := fun S => by
     by_cases hS : S ∈ c.operands
     · simpa [r, hS] using hf S hS
     · simpa [r, hS] using hnil
   have h1 : (fun a => X (f (r a))) = fun a => X (r a) := funext fun a => hX _ _ (hr a)
   have h2 : (fun a => P (f (r a))) = fun a => P (r a) := funext fun a => hP _ _ (hr a)
-  rw [h1, h2]
+  have h3 : (fun a => C (f (r a))) = fun a => C (r a) := funext fun a => hC _ _ (hr a)
+  rw [h1, h2, h3]
+
+theorem sameLabels_cbSigOf [DecidableEq ι] {G : NormalGraph ι} {X : List ι → Fam}
+    {S T : List ι} (h : sameLabels S T = true) : cbSigOf G X S = cbSigOf G X T := by
+  have hmem : ∀ i, i ∈ S ↔ i ∈ T := by
+    simp only [sameLabels, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+    exact fun i => ⟨h.1 i, h.2 i⟩
+  have hpl : (S.all fun i => G.plain i) = true ↔ (T.all fun i => G.plain i) = true := by
+    simp only [List.all_eq_true]; exact ⟨fun hp i hi => hp i ((hmem i).mpr hi), fun hp i hi => hp i ((hmem i).mp hi)⟩
+  have hfl : ∀ c, c ∈ S.flatMap G.clauses ↔ c ∈ T.flatMap G.clauses := fun c => by
+    simp only [List.mem_flatMap, hmem]
+  funext rc acc
+  apply propext
+  unfold cbSigOf
+  simp only [hpl, hfl]
 
 /-- A clause's argument lists depend on its operands' members only. -/
 theorem clauseArguments_members [DecidableEq ι] {X : List ι → Fam}
@@ -314,7 +336,7 @@ reverse. -/
 @[nospecialize] def meetOk [DecidableEq ι] (G : NormalGraph ι) (tbl : InstTable ι) (κ : Ctx ι)
     (ps : List ι) (cs : List (Clause (List ι))) (j : ι) : Bool :=
   ps.all (fun p => G.parameterKinds p == some .value) &&
-    cs.all (fun c => c.operands.all fun S => (tyImg tbl κ S).isSome) &&
+    cs.all (fun c => c.noPoly && c.operands.all fun S => (tyImg tbl κ S).isSome) &&
     match G.meets j with
     | some (q, ds) =>
       !G.params j && (G.schemes j).isNone &&
@@ -360,7 +382,7 @@ the source, nor any row of a free row's image, is one of those binders. -/
       | some (p, cs) => meetOk G tbl e.2.1 (p :: G.meetParams e.1) cs j
       | none =>
         G.plain e.1 && G.plain j &&
-          (G e.1).all (fun c => c.operands.all fun S => (tyImg tbl e.2.1 S).isSome) &&
+          (G e.1).all (fun c => c.noPoly && c.operands.all fun S => (tyImg tbl e.2.1 S).isSome) &&
           sameClauses (G j) ((G e.1).map (clauseImg tbl e.2.1))
     | _, _ => false
 
@@ -493,7 +515,7 @@ end
       | some (p, cs) => meetOk G (look e.2.1) e.2.1 (p :: G.meetParams e.1) cs j
       | none =>
         G.plain e.1 && G.plain j &&
-          (G e.1).all (fun c => c.operands.all fun S => (tyImg (look e.2.1) e.2.1 S).isSome) &&
+          (G e.1).all (fun c => c.noPoly && c.operands.all fun S => (tyImg (look e.2.1) e.2.1 S).isSome) &&
           sameClauses (G j) ((G e.1).map (clauseImg (look e.2.1) e.2.1))
     | _, _ => false
 
@@ -798,7 +820,7 @@ theorem tysImg_some [DecidableEq ι] {tbl : InstTable ι} {κ : Ctx ι} :
 of the receiver unless the scheme's receiver admits the target's. -/
 theorem sigPremises_some [DecidableEq ι] {G : NormalGraph ι} {tbl : InstTable ι} {κ : Ctx ι}
     {p q : Arrow (List ι)} {prs : List (List ι × List ι)} (h : sigPremises G tbl κ p q = some prs) :
-    p.arguments.length = q.arguments.length ∧ p.effect.covers q.effect = true ∧
+    p.arguments.length = q.arguments.length ∧ p.effect.covers q.effect = true ∧ q.effect.poly.isNone = true ∧
     ∃ ps r, tysImg tbl κ p.arguments = some ps ∧ tyImg tbl κ p.result = some r ∧
       (q.arguments.zip ps ++ [(r, q.result)] ⊆ prs) ∧
       (receiverUniverse G p.receiver q.receiver = true ∨
@@ -809,7 +831,7 @@ theorem sigPremises_some [DecidableEq ι] {G : NormalGraph ι} {tbl : InstTable 
     simp only [Bool.and_eq_true, beq_iff_eq] at hc
     split at h
     · rename_i ps r hps hr
-      refine ⟨hc.1, hc.2, ps, r, hps, hr, ?_⟩
+      refine ⟨hc.1.1, hc.1.2, hc.2, ps, r, hps, hr, ?_⟩
       split at h
       · rename_i hu
         cases h
@@ -1070,7 +1092,8 @@ theorem meet_row_value [DecidableEq ι] {G : NormalGraph ι} {tbl : InstTable ι
       (setSem (mixedSem G ηR) Cs n W v ↔ setSem (mixedSem G ηR) Ds n W v) := fun h =>
     sameClauses_iff h (fun d => mixedSem G ηR d n W v) (fun c f hf hn => by
       simp only [rowSem, semWithArgs_members (fun S T h => sameLabels_values h)
-        (fun S T h => sameLabels_arguments h) hf hn, builtinInvariant_map])
+        (fun S T h => sameLabels_arguments h) (fun S T h => sameLabels_cbSigOf h) hf hn,
+        builtinInvariant_map])
   rw [hL, hsingle]
   cases hmj : G.meets j with
   | some qd =>
@@ -1222,7 +1245,7 @@ theorem table_row_arguments [DecidableEq ι] {G : NormalGraph ι} {tbl : InstTab
             apply graphArguments_image G tbl κ η θ _ _ i j hip hjp hG
               (fun S T h => sameLabels_values h) n W vs
             · intro c hc S hS
-              obtain ⟨U, hU⟩ := Option.isSome_iff_exists.mp (hops c hc S hS)
+              obtain ⟨U, hU⟩ := Option.isSome_iff_exists.mp ((hops c hc).2 S hS)
               refine ⟨U, hU, fun v => tyImg_iff hU fun l hl T hT => ?_⟩
               apply hv η θ (l, κ, T) (entryImg_mem hT) _ W v
               intro p hp'
@@ -1560,9 +1583,10 @@ theorem table_row_mixed [DecidableEq ι] {G : NormalGraph ι} {tbl : InstTable �
                 (fun q hq => hrel q ((freeOk_meet hF hiD (by rw [meetParts_of hm]; exact hq)).1
                   (by simp [NormalGraph.params, beq_iff_eq.mp (hkinds q hq)])))
               intro c hc
-              apply clauseImg_row tbl κ c _ _ _ _ _ n W v
+              have hc' := hops c hc
+              apply clauseImg_row tbl κ c _ _ _ _ _ n W v hc'.1
               · intro S hS
-                obtain ⟨S', hS'⟩ := Option.isSome_iff_exists.mp (hops c hc S hS)
+                obtain ⟨S', hS'⟩ := Option.isSome_iff_exists.mp (hc'.2 S hS)
                 have hrelS : ∀ l ∈ S, RelKWith G (mixedParameters G) κ (fv V l) ηL ηR := by
                   intro l hl q hq
                   apply hrel q
@@ -1589,7 +1613,8 @@ theorem table_row_mixed [DecidableEq ι] {G : NormalGraph ι} {tbl : InstTable �
                 (graphArguments G ηR (mixedValues G ηR)) d n W v)
               (fun c f hf hn => by
                 simp only [rowSem, semWithArgs_members (fun S T h => sameLabels_values h)
-                  (fun S T h => sameLabels_arguments h) hf hn, builtinInvariant_map])
+                  (fun S T h => sameLabels_arguments h) (fun S T h => sameLabels_cbSigOf h) hf hn,
+                  builtinInvariant_map])
             simp only [setSem]
             refine Iff.trans ?_ key.symm
             simp only [List.mem_map]
@@ -1598,9 +1623,10 @@ theorem table_row_mixed [DecidableEq ι] {G : NormalGraph ι} {tbl : InstTable �
                   rowSem G (builtinValues G) (mixedValues G ηR) (graphArguments G ηR (mixedValues G ηR))
                     (clauseImg tbl κ c) n W v := by
               intro c hc
-              apply clauseImg_row tbl κ c _ _ _ _ _ n W v
+              have hc' := hops c hc
+              apply clauseImg_row tbl κ c _ _ _ _ _ n W v hc'.1
               · intro S hS
-                obtain ⟨S', hS'⟩ := Option.isSome_iff_exists.mp (by simpa using hops c hc S hS)
+                obtain ⟨S', hS'⟩ := Option.isSome_iff_exists.mp (hc'.2 S hS)
                 have hrelS : ∀ l ∈ S, RelKWith G (mixedParameters G) κ (fv V l) ηL ηR := by
                   intro l hl p hp
                   apply hrel p
@@ -1779,6 +1805,7 @@ theorem exactInstance_sound [DecidableEq ι] {G : NormalGraph ι} (η : MixedAss
     (hbnd : ∀ b ∈ s.bounds, ∀ U, (s.binders.zip θs).lookup b.1 = some U →
       FamLe (mixedMeaning G η U) (mixedMeaning G η b.2))
     (himages : InstanceImages G η s.binders θs tbl)
+    (hnp : s.body.noPoly = true)
     (hcovered : ∀ S ∈ s.body.operands, ∃ U, tyImg tbl (s.binders.zip θs) S = some U) :
     FamLe (mixedValues G η [i]) (mixedSem G η (clauseImg tbl (s.binders.zip θs) s.body)) := by
   intro n W v hv
@@ -1809,11 +1836,12 @@ theorem exactInstance_sound [DecidableEq ι] {G : NormalGraph ι} (η : MixedAss
     fun _ _ _ vs => Iff.of_eq (congrFun (congrFun (congrFun h _) _) (.inr vs))
   exact (clauseImg_row tbl (s.binders.zip θs) s.body (builtinValues G)
     (mixedValues G assigned) (mixedValues G η) (mixedArgs G assigned) (mixedArgs G η)
-    n W v (fun S hS => by
+    n W v hnp (fun S hS => by
       obtain ⟨U, hU⟩ := hcovered S hS
       exact ⟨U, hU, hvalue S U (himg S U hU), hargs S U (himg S U hU)⟩)
     (hvalue [] [] (himg [] [] rfl)) (hargs [] [] (himg [] [] rfl))).mp
-    ⟨hbody, builtinInvariant_of_withoutInvariant (by unfold SchemeRow.body; split <;> rfl) n W v⟩
+    ⟨by rw [semWithArgsWith_eq_of_noPoly hnp]; exact hbody,
+     builtinInvariant_of_withoutInvariant (by unfold SchemeRow.body; split <;> rfl) n W v⟩
 
 /-- **Instantiation by inclusion** (`Inst≤`): a member of a scheme row, at an
 instance whose images mean what the substitution means, is in an arrow
@@ -1837,7 +1865,8 @@ theorem inst_covers_sound [DecidableEq ι] {G : NormalGraph ι} (η : MixedAssig
     (hM : ∀ q ∈ M, ∃ p ∈ s.variadic, ∃ prs, restPremises G tbl (s.binders.zip θs) p q = some prs ∧
       ∀ x ∈ prs, FamLe (mixedMeaning G η x.1) (mixedMeaning G η x.2))
     : FamLe (mixedValues G η [i])
-      (semWithArgs (excOf G) (mixedValues G η) (graphArguments G η (mixedValues G η)) (.arrs L M)) := by
+      (semWithArgsWith (excOf G) (mixedValues G η) (graphArguments G η (mixedValues G η))
+        (cbSigOf G (mixedValues G η)) (.arrs L M)) := by
   intro n W v hv
   obtain ⟨_, hm, hv⟩ := hv
   cases List.mem_singleton.mp hm
@@ -1894,6 +1923,14 @@ theorem inst_covers_sound [DecidableEq ι] {G : NormalGraph ι} (η : MixedAssig
     · obtain ⟨l, _, hl⟩ := hr
       exact top_row_mixed hP (mixedDenote_value G η l hl)
     · exact mixed_of_expand hP (sourceTy_exc hQ η j U r hr)
+  have hnoPoly : (Clause.arrs L M).noPoly = true := by
+    simp only [Clause.noPoly, List.all_eq_true]
+    intro q hqL
+    obtain ⟨_, _, _, hprs, _⟩ := hL q hqL
+    exact (sigPremises_some hprs).2.2.1
+  rw [semWithArgsWith_eq_of_noPoly hnoPoly]
+  dsimp only [semWithArgs, semWithArgsWith]
+  rw [CallEffects.callsTWith_eq_callsT_of_false]
   refine ⟨⟨hinv, fun q' hq' => ?_⟩, ⟨hinv, fun r' hr' => ?_⟩⟩
   · obtain ⟨q, hqL, rfl⟩ := List.mem_map.mp hq'
     obtain ⟨p, hps, prs, hprs, hle⟩ := hL q hqL
@@ -1901,7 +1938,7 @@ theorem inst_covers_sound [DecidableEq ι] {G : NormalGraph ι} (η : MixedAssig
     change PromiseWith (excOf G) p.effect (ArgsShort (p.arguments.map (mixedValues G (assign η s.binders As))))
       (mixedValues G (assign η s.binders As) p.receiver)
       (mixedValues G (assign η s.binders As) p.result) n W v at hpr
-    obtain ⟨hlen', heffect, ps, r, h2, h3, hsub, hrecv⟩ := sigPremises_some hprs
+    obtain ⟨hlen', heffect, _, ps, r, h2, h3, hsub, hrecv⟩ := sigPremises_some hprs
     have e2 := hargs _ _ h2
     have e3 := hfam _ _ h3
     rw [e2, e3] at hpr

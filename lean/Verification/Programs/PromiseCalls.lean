@@ -203,7 +203,7 @@ theorem intLabel_meaning {G : NormalGraph ι} {L : ι} (hL : intLabel G = some L
     · cases hrow
   refine expand_sem_mpr ⟨.int, by simp [clausesOf, hG], ?_,
     builtinInvariant_of_withoutInvariant (by simp [PositiveNormalization.Clause.carriesInvariant]) _ _ _⟩
-  simpa [PositiveNormalization.semWithArgs, PositiveNormalization.intT] using hb
+  simpa [PositiveNormalization.semWithArgsWith, PositiveNormalization.intT] using hb
 
 theorem intSlot_meaning {G : NormalGraph ι} {L : ι} (hL : intLabel G = some L)
     {as : List HeapKnowledge.IndexAtom} {ρ : Env} {h : Heap} (hk : HeapKnowledge.IndexHolds ε as ρ h)
@@ -579,8 +579,8 @@ private theorem objAt_tags (fs : List (PropKey × Nat)) (cd : CallCode) (i : Nat
 
 /-- (E1) for one clause: a value strictly equal to a member of a clause
 passes one of the clause's tags. -/
-theorem equalityTagsOf_sound {α : Type} {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {c : Clause α}
-    {S : List Tag} {n W} {u v : Tm} (hS : equalityTagsOf c = some S) (hv : semWithArgs Ξ X P c n W v)
+theorem equalityTagsOf_sound {α : Type} {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C} {c : Clause α}
+    {S : List Tag} {n W} {u v : Tm} (hS : equalityTagsOf c = some S) (hv : semWithArgsWith Ξ X P C c n W v)
     (heq : strictEquals u v = some true) : ∃ t ∈ S, tagHolds t u = true := by
   by_cases htop : c = .top
   · subst htop; cases hS
@@ -1820,7 +1820,7 @@ theorem admitsUndef_sound {G : NormalGraph ι} {A : Ty ι} (h : admitsUndef G A 
     meaning G A n W .undef := by
   obtain ⟨c, hc, ht⟩ := List.any_eq_true.mp h
   refine expand_sem_mpr ⟨c, expand_sub hc, ?_, builtinInvariant_undef G _ c n W⟩
-  cases c <;> simp_all [PositiveNormalization.semWithArgs, PositiveNormalization.topT,
+  cases c <;> simp_all [PositiveNormalization.semWithArgsWith, PositiveNormalization.topT,
     PositiveNormalization.sourceT, undefT, isVal, isSourceVal, Scoped]
 
 /-- The promise a call node's evidence states of its actual: the evidence is a
@@ -1837,7 +1837,7 @@ effect, the slot and the promise's type. -/
         match expand G jf.type with
         | [.arrs L _] => L.findSome? fun s =>
           if s.receiver = jr.type ∧ s.arguments = jas.map Sequent.type ∧ s.effect.requires = none ∧
-              s.effect.pre = [] then
+              s.effect.pre = [] ∧ s.effect.poly = none then
             match s.effect.promise with
             | some (.guards p) | some (.asserts p) => match args[p]? with
               | some (.var a) => some (s.effect, a, s.result)
@@ -1950,7 +1950,7 @@ theorem promiseCall_sound {G : NormalGraph ι} {images : InstanceImageCheck G} {
   split at hsome
   case isFalse => contradiction
   rename_i hsig
-  obtain ⟨hrecv, hargsig, hreq, hpre⟩ := hsig
+  obtain ⟨hrecv, hargsig, hreq, hpre, hpoly⟩ := hsig
   have context : ∀ p ∈ jf::jr::jas, p.context = Γ := by
     intro p hp
     simp only [List.mem_cons] at hp
@@ -1973,8 +1973,7 @@ theorem promiseCall_sound {G : NormalGraph ι} {images : InstanceImageCheck G} {
       intro p hp
       exact safe_value_mem (values p hp) ((typed' p hp).sound _ _ h ρ he hw hh (refsOf p hp))
     have hf := ((represents_raw hF (n+1) W _) (member jf (by simp))).1
-    have hpw := hf.2 _ (List.mem_map_of_mem hs)
-    simp only [CallEffects.Arrow.map, CallEffects.Contract.map] at hpw
+    have hpw := hf.2 s hs
     have hArgs := ExpressionEffects.argument_values (ps := jas)
       (fun p hp => typed' p (by simp [hp])) (fun p hp => values p (by simp [hp])) he hw hh
       (fun p hp => refsOf p (by simp [hp]))
@@ -1998,7 +1997,7 @@ theorem promiseCall_sound {G : NormalGraph ι} {images : InstanceImageCheck G} {
     have hr := member jr (by simp)
     have hrval := values jr (by simp)
     rw [hargsig, hrecv] at hpw
-    have hs' := CallEffects.call_safe
+    have hs' := CallEffects.call_safe hpoly
       (P := ArgsShort (jas.map (fun p => meaning G p.type)))
       (Adm.of_transfer (fun ha j hj U hx => ArgsShort_transfer (fun T hm => by
         obtain ⟨p,hp,rfl⟩ := List.mem_map.mp hm; exact meaning_adm G p.type) ha j hj U hx))
@@ -2075,7 +2074,7 @@ theorem onlyUndef_sound {G : NormalGraph ι} {A : Ty ι} {n W v}
   rw [expand_sem G A h.1] at hv
   obtain ⟨c, hc, hv, -⟩ := hv
   have h := List.all_eq_true.mp h.2 c hc
-  cases c <;> simp_all [PositiveNormalization.semWithArgs, undefT]
+  cases c <;> simp_all [PositiveNormalization.semWithArgsWith, undefT]
 
 /-! ### A call that keeps the heap (STATE-AND-REFINEMENT.md, "A call that keeps the heap")
 
@@ -2357,7 +2356,7 @@ theorem onlyBool_sound {G : NormalGraph ι} {A : Ty ι} {n W v}
   rw [expand_sem G A h.1] at hv
   obtain ⟨c, hc, hv, -⟩ := hv
   have h := List.all_eq_true.mp h.2 c hc
-  cases c <;> simp_all [PositiveNormalization.semWithArgs]
+  cases c <;> simp_all [PositiveNormalization.semWithArgsWith]
 
 /-- A safe run whose postcondition holds of each value it returns where the
 value meets the result's type. -/

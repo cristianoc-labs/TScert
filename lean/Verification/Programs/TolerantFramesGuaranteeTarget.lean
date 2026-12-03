@@ -180,6 +180,10 @@ structure RunCall (G : NormalGraph ι) (I : InstanceImageCheck G) where
   givenFresh : Array (List Nat) := #[]
   /-- Checked closed `EffectSpec` (and optional `FreshRegionAt` return) goal; none by default. -/
   effectSpec : Option EffectSpecCheck.Goal := none
+  /-- Checked effect-polymorphic goal (HOF body or polymorphic call sites); none by default. -/
+  poly : Option PolyCalls.Goal := none
+  /-- Verified inline closures for polymorphic call instantiation; empty by default. -/
+  polyCodes : List (PolyCalls.PolyCodeEntry ι) := []
 
 /-- The call's result. -/
 def RunCall.result {G : NormalGraph ι} {I : InstanceImageCheck G} (c : RunCall G I) :
@@ -187,7 +191,7 @@ def RunCall.result {G : NormalGraph ι} {I : InstanceImageCheck G} (c : RunCall 
   SinglePass.run G I c.pool c.fuel c.P c.claims c.start c.inputs c.goal c.assertions c.cuts c.candidates
     c.entryIndices c.suggestions c.known c.codes c.aliases c.passChecker c.answers c.reference c.debugNode
     c.bound c.givenImplies c.givenArgs c.ensures c.givenInputs c.entrySeparation c.observe c.tracing
-    c.observeEntry c.regional false c.framed c.confinement c.givenFresh c.effectSpec
+    c.observeEntry c.regional false c.framed c.confinement c.givenFresh c.effectSpec c.poly c.polyCodes
 
 /-- The call's walk accepted, leaving the answers `after`, its framed
 nodes' exits reading the facts their returns keep. -/
@@ -197,9 +201,9 @@ def RunCall.AcceptsWalk {G : NormalGraph ι} {I : InstanceImageCheck G} (c : Run
 
 /-- **The call accepted**, leaving the answers `after`: its walk accepted
 (`AcceptsWalk`) either with a checked local-confinement table or with no
-framed node. -/
+framed node, and with no polymorphic effect goal. -/
 def RunCall.Accepts {G : NormalGraph ι} {I : InstanceImageCheck G} (c : RunCall G I) (after : Answered G) : Prop :=
-  c.AcceptsWalk after ∧ (c.confinement.isSome ∨ c.framed = [])
+  c.AcceptsWalk after ∧ (c.confinement.isSome ∨ c.framed = []) ∧ c.poly = none
 
 /-- Whether the call frames the node `l` (`SinglePass.framedAt`). -/
 def RunCall.framedF {G : NormalGraph ι} {I : InstanceImageCheck G} (c : RunCall G I) (l : Nat) : Bool :=
@@ -243,6 +247,87 @@ def RunSound (ι : Type) [Labels ι] : Prop :=
       GraphCode.ArgumentPathTracking.checkEntryFields G c.inputs regions = true) →
     GraphGuarantee G admits c.P c.start c.goal c.inputs c.entrySeparation c.entryIndices c.assertions c.bound
       c.ensures (regionOf c.regional) (specOf c.effectSpec) (publicEntryOf c.confinement)
+
+/-- The call environment viewed in callee row positions (`0` = receiver, `i + 1` = param `i`)
+for a `SelfPoly` unit: shifts `L` by 1 when `receiverless = true`, or uses `envOf L d` directly. -/
+def selfCallEnv (receiverless : Bool) (L : List Tm) (d : Tm) : Env :=
+  if receiverless then fun | 0 => .undef | i + 1 => envOf L d i else envOf L d
+
+/-- **What an accepted polymorphic HOF or `Join` wrapper run guarantees**:
+its node expressions mention no location, and for every admitted assignment
+and every anchored, bound-respecting callback effect instantiation `I`,
+executing the graph terminates safely with `CallEffects.Interleaved` and any
+stated `ensures` postcondition. -/
+structure PolyGraphGuarantee (G : NormalGraph ι) (admits : MixedAssignment ι → Prop) (P : Program)
+    (start : Nat) (goal : Goal ι) (inputs : List (Ty ι)) (sep : HeapSeparation.Separation)
+    (idx : List HeapKnowledge.IndexAtom) («ensures» : List HeapKnowledge.IndexFact)
+    (sp : PolyCalls.SelfPoly) (publicEntry : Option (List Nat) := none) : Prop where
+  source : P.all (fun node => ObjectCoherence.sourceTerm node.expression) = true
+  polySafe : ∀ E K, GraphCode.program E K = P → ∀ η, admits η → ∀ n W h L d comp,
+    EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h →
+    ModuleOwnership.PublicEntryHolds publicEntry inputs.length (envOf L d) W h →
+    sp.confined.Holds h W (envOf L d) →
+    RefsOk W (.goto E K start L d comp) →
+    ∀ (cbSigs : Nat → Fam × ArgFam),
+      (∀ p ∈ sp.cbEntrySlots,
+        cbSigOf (reassign G η) (meaning (reassign G η)) (inputs.getD p.2 []) (cbSigs p.2).1 (cbSigs p.2).2) →
+      ∀ (I : Nat → Val → List Val → Heap → Heap → Prop),
+        (∀ p ∈ sp.cbEntrySlots, CallEffects.Anchored (I p.1) (envOf L d p.2)) →
+        (∀ idx B, sp.pe.bounds[idx]? = some B →
+          ∀ r_c args_c h₁ h₂,
+            CallEffects.Interleaved sp.pe.own I sp.pe.bounds.length (isConfined W)
+              (selfCallEnv sp.receiverless L d) h h₁
+              (fun P => ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) →
+            B.Same (isConfined W) (selfCallEnv sp.receiverless L d) h h₁ →
+            I idx r_c args_c h₁ h₂ →
+            B.Holds (isConfined W) (selfCallEnv sp.receiverless L d) h₁ h₂) →
+        (∀ p ∈ sp.cbEntrySlots,
+          let cb := envOf L d p.2
+          cb ≠ .undef → cb ≠ .nul →
+          ∀ (m : Nat) (hm : m < n) (V : WorldT m), WExt (trunc m (Nat.le_of_lt hm) W) V →
+            WorldAdm V → ∀ (h₁ : Heap), HeapOk m V h₁ → RefsOk V cb →
+              CallEffects.Interleaved sp.pe.own I sp.pe.bounds.length (isConfined W)
+                (selfCallEnv sp.receiverless L d) h h₁
+                (fun P => ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) →
+              (∀ B, sp.pe.bounds[p.1]? = some B →
+                B.Same (isConfined W) (selfCallEnv sp.receiverless L d) h h₁) →
+              ∀ r_c, isVal r_c = true → (cbSigs p.2).1 m V r_c → RefsOk V r_c →
+              ∀ args_c, CallArguments.Values args_c → (∀ a ∈ args_c, RefsOk V a) →
+                (cbSigs p.2).2 m V args_c →
+                ∃ res_c, CallArguments.Invoke ⟨cb, r_c, args_c⟩ res_c ∧
+                  HeapObservations.SafePostExcV (fun _ _ _ => True) (fun _ _ _ => True)
+                    (fun _ _ h₂ _ => I p.1 r_c args_c h₁ h₂)
+                    (fun _ _ _ _ => True) m V h₁ res_c) →
+        HeapObservations.SafePostExcV (excOf (reassign G η))
+          (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
+          (fun _ _ h' v =>
+            CallEffects.Interleaved sp.pe.own I sp.pe.bounds.length (isConfined W)
+              (selfCallEnv sp.receiverless L d) h h'
+              (fun P => ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) ∧
+            («ensures» ≠ [] → GraphCode.EnsuresAt «ensures» ⟨envOf L d, h⟩ h' (push v (envOf L d))))
+          (fun _ _ _ _ => True) n W h (.goto E K start L d comp)
+
+/-- **The graph-level soundness theorem for polymorphic runs**: an accepted
+run with `c.poly = some g`, `c.confinement = some conf`, sound codes, sound
+inline `polyCodes`, and sound final summaries guarantees `GraphGuarantee` when
+`g.selfPoly = none` (a caller of polymorphic HOFs) and `PolyGraphGuarantee`
+when `g.selfPoly = some sp` (a polymorphic HOF or `Join` wrapper). -/
+def RunSoundPoly (ι : Type) [Labels ι] : Prop :=
+  ∀ (G : NormalGraph ι) (I : InstanceImageCheck G) (c : RunCall G I) (after : Answered G)
+    (admits : MixedAssignment ι → Prop) (g : PolyCalls.Goal) (conf : LocalConfinement.Table),
+    c.AcceptsWalk after → c.poly = some g → c.confinement = some conf →
+    c.regional = none → c.bound = none →
+    CheckerScope G I c.passChecker admits →
+    ProgramCertificates.CodesSound G c.codes →
+    PolyCalls.PolyCodesSound G c.polyCodes →
+    ProgramCertificates.SummariesSound G I after.summaries.toList →
+    match g.selfPoly with
+    | none =>
+        GraphGuarantee G admits c.P c.start c.goal c.inputs c.entrySeparation c.entryIndices
+          c.assertions none c.ensures none (specOf c.effectSpec) conf.modHolders
+    | some sp =>
+        PolyGraphGuarantee G admits c.P c.start c.goal c.inputs c.entrySeparation c.entryIndices
+          c.ensures sp conf.modHolders
 
 /-- **The pass keeps the read summaries it was given**: every summary of
 the answers a call starts from is among those it leaves. -/

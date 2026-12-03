@@ -114,6 +114,7 @@ structure StatedEffect where
   retAlias : Option Nat := none
   spec : Option CallEffects.EffectSpec := none
   freshRegion : Bool := false
+  poly : Option CallEffects.PolyEffect := none
   deriving Repr, DecidableEq
 
 /-- **The exits a statement states** (`Exits.ofStated`), with any return-alias
@@ -128,9 +129,10 @@ def StatedEffect.exits (s : StatedEffect) : Exits ExitSchema :=
 
 /-- **The effect a statement states** (`Effect.ofStated`), with the
 precondition `pre` its declaration states, its optional closed `EffectSpec`,
-and no promise. -/
+its optional polymorphic `PolyEffect`, and no promise. -/
 def StatedEffect.effect (s : StatedEffect) (pre : List HeapKnowledge.IndexFact := []) : Effect :=
-  { Effect.ofStated s.closed none s.onThrow s.fresh pre [] s.regions with exits := s.exits, spec := s.spec }
+  { Effect.ofStated s.closed none s.onThrow s.fresh pre [] s.regions with
+    exits := s.exits, spec := s.spec, poly := s.poly }
 
 theorem StatedEffect.effect_exits (s : StatedEffect) (pre : List HeapKnowledge.IndexFact) :
     (s.effect pre).exits = s.exits := rfl
@@ -159,7 +161,7 @@ def StatedEffect.ofExits (x : Exits ExitSchema) : Except String StatedEffect :=
   let freshRegion := decide (Parity.FormulaF.operation (.freshRegion 0) ∈ x.normal.ensures)
   let s : StatedEffect := ⟨Φ.classBound, decide (x.exceptional = ⟨Φ, []⟩) && !decide (Φ = Parity.topEffect),
     decide (Parity.FormulaF.operation (.freshSpine 0) ∈ x.normal.ensures), Φ.filterMap spineRegionOf, retAlias, none,
-    freshRegion⟩
+    freshRegion, none⟩
   if s.exits = x then .ok s
   else .error "a statement states a closed frame with spine regions, a throw within it or none, and a fresh result"
 
@@ -174,7 +176,7 @@ theorem StatedEffect.ofExits_exits {x : Exits ExitSchema} {s : StatedEffect} (h 
 /-- The closed bound a statement gives its unit's claim: its closed footprint
 without spine regions or closed `EffectSpec`, `top` with them. -/
 def StatedEffect.footprint (s : StatedEffect) : Footprints.Closed :=
-  if s.regions.isEmpty && s.spec.isNone then s.closed else .top
+  if s.regions.isEmpty && s.spec.isNone && s.poly.isNone then s.closed else .top
 
 /-- **A claim's exits**: a closed frame on a normal return (with any proposed
 fresh-spine, return-alias, and fresh-region postconditions), and on a throw the

@@ -8,6 +8,7 @@ public import Verification.Programs.TolerantFramesRegionalReadback
 public import Verification.Programs.TolerantFramesDriverSetup
 public import Verification.Programs.TolerantFramesExitWidths
 public import Verification.Programs.TolerantFramesConfined
+public import Verification.Programs.TolerantFramesPoly
 
 @[expose] public section
 
@@ -49,6 +50,14 @@ theorem run_sound_single_pass : Target.RunSound ι :=
   run_sound_single_pass_of_exits (exitsYield_of_kept
     (fun _ _ _ _ _ _ _ hc => hc.startWrittenImpliesStated))
 
+/-- An accepted effect-polymorphic single pass (`c.poly = some g`, `c.confinement = some conf`)
+gives `Target.GraphGuarantee` (for callers) or `Target.PolyGraphGuarantee` (for HOFs and wrappers). -/
+theorem run_sound_single_pass_poly : Target.RunSoundPoly ι :=
+  have hv := visitsRecord_of (visitsRest_of (exitsPushOk_of exitsWidth) (visitsSettle_of (visitStepPrefix_of_exitStep exitStepPrefix)) visitsImplications) visitExits_answers_prefix
+  run_sound_pass_poly (recordsSound_of setupRecords_of hv) (recordsChecked_of setupRecords_of hv)
+    (nodesYield_of subtypeAnswersAll (exitsYield_of_kept (fun _ _ _ _ _ _ _ hc => hc.startWrittenImpliesStated)))
+    linearNearFuelEq
+
 /-- **The single pass's graph theorem at framed returns**
 (`run_sound_passR` from the record soundness and checks
 `run_sound_single_pass` composes). -/
@@ -64,10 +73,10 @@ theorem run_sound_framed : RunSoundFramed ι :=
 framed nodes** (`acceptsFramed_of_walk` with the nodes' kept yields
 `run_sound_single_pass` reads). -/
 theorem acceptsFramed_of_acceptedWalk {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Target.RunCall G I}
-    {after : CertificateProducer.Answered G} {admits} (hacc : c.AcceptsWalk after) :
+    {after : CertificateProducer.Answered G} {admits} (hacc : c.AcceptsWalk after) (hpoly : c.poly = none) :
     c.AcceptsFramed after admits (framedFOf c.framed) (framedSOf c.framed) :=
   acceptsFramed_of_walk (nodesYield_of subtypeAnswersAll (exitsYield_of_kept
-    (fun _ _ _ _ _ _ _ hc => hc.startWrittenImpliesStated))) hacc
+    (fun _ _ _ _ _ _ _ hc => hc.startWrittenImpliesStated))) hacc hpoly
 
 end Run
 

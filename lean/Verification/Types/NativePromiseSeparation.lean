@@ -124,10 +124,10 @@ instance [DecidableEq ι] (keys : List PropKey) (c : Clause (List ι)) :
   unfold RejectClause
   cases c <;> infer_instance
 
-theorem reject_clause (G : NormalGraph ι) (η : MixedAssignment ι)
+theorem reject_clause (G : NormalGraph ι) (η : MixedAssignment ι) {C : List ι → Fam → ArgFam → Prop}
     (keys : List PropKey) (proto : CallArguments.protoField ∈ keys)
     (c : Clause (List ι)) (hc : RejectClause keys c) :
-    ¬ semWithArgs Ξ (mixedValues G η) (mixedArgs G η) c 1 witnessWorld (witness keys) := by
+    ¬ semWithArgsWith Ξ (mixedValues G η) (mixedArgs G η) C c 1 witnessWorld (witness keys) := by
   intro hv
   rcases hc with shape | field
   · have ht : c ≠ .top := by intro h; subst c; exact shape.2 rfl

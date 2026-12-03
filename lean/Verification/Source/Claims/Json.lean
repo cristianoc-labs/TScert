@@ -851,6 +851,216 @@ theorem codeGivenAt_eq {ι : Type} [LabelStore.Labels ι] {u : String} {g₁ g�
     codeGivenAt (ι := ι) u g₁ n ci = codeGivenAt (ι := ι) u g₂ n ci := by
   simp only [codeGivenAt, h]
 
+/-- Whether a source request is an effect-polymorphic HOF or calls one. -/
+def isPolyUnit {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (G : NormalGraph ι) (r : SourceElaboration.SourceRequest σ ι) : Bool :=
+  r.poly.isSome || !r.polyCallArgs.isEmpty ||
+    (r.program.zip r.claims).any fun (node, c) =>
+      (PolyCalls.polyCallSignatureAt G c node.expression).isSome
+
+/-- Project a caller-slot `EffectSpec` onto an inline closure's frame via partial
+slot map `f`, dropping entries whose root is not captured by the closure. -/
+def filterMapEffectSpec (f : Nat → Option Nat) (sp : CallEffects.EffectSpec) : CallEffects.EffectSpec :=
+  { entries := sp.entries.filterMap fun (r, ch) => (r.renameM f).map (·, ch)
+    dflt := sp.dflt }
+
+/-- Collect inline closure candidates `(codeRequest, codeIndex, PolyCodeKind)`
+referenced at polymorphic call sites of `r`. Untrusted: every accepted entry is
+certified independently by `checkPolyCodeOne` (`SinglePass.run`). -/
+def polyCodeCandidates {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (G : NormalGraph ι) (r : SourceElaboration.SourceRequest σ ι) :
+    List (CodeRequest ι × Nat × PolyCalls.PolyCodeKind) := Id.run do
+  let closures := PolyCalls.proposeClosureTable r.program r.claims r.start
+  let links := PolyCalls.proposeEntryLinks r.program r.claims r.start r.confinedEntry
+  let selfSp? : Option PolyCalls.SelfPoly := r.poly.map fun pe =>
+    let recv := !r.receiver
+    { pe := pe
+      cbEntrySlots := pe.callbacks.map fun cb => (cb.effectVar, if recv then cb.param else cb.param + 1)
+      receiverless := recv
+      links := links
+      confined := r.confinedEntry
+      cbNodes := []
+      nParams := r.inputs.length - r.siblings.length }
+  let mut out : List (CodeRequest ι × Nat × PolyCalls.PolyCodeKind) := []
+  let addCand (q : CodeRequest ι) (ci : Nat) (k : PolyCalls.PolyCodeKind)
+      (acc : List (CodeRequest ι × Nat × PolyCalls.PolyCodeKind)) :=
+    if acc.any fun (_, ci', k') => ci' == ci && k' == k then acc else acc ++ [(q, ci, k)]
+  for (node, l) in r.program.zipIdx do
+    let some c := r.claims[l]? | continue
+    let some (_, calleePe) := PolyCalls.polyCallSignatureAt G c node.expression | continue
+    let .invoke (.var _) _ argTms := node.expression | continue
+    let argsForNode := (r.polyCallArgs.find? (·.1 == l)).map (·.2)
+    for k in List.range calleePe.bounds.length do
+      let cbsForK := calleePe.callbacks.filter (·.effectVar == k)
+      for cb in cbsForK do
+        let some (.var cbSlot) := argTms[cb.param]? | continue
+        let some (_, orig) := (closures.at l).find? (·.1 == cbSlot) | continue
+        let some (q, ci) := r.codes.zipIdx.find? fun (q, _) =>
+            let e := q.entry
+            e.spine.isNone && orig.arity == e.arity && orig.exprs == e.exprs &&
+            orig.conts == e.conts && orig.start == e.start && orig.kind == .call && !orig.rest &&
+            orig.capSlots.length == e.captures.length | continue
+        let e := q.entry
+        let callerToCode (s : Nat) : Option Nat :=
+          (orig.capSlots.idxOf? s).map fun idx => 1 + e.arity + idx
+        let pArg : SourceElaboration.PolyCallArg :=
+          match argsForNode.bind (·[k]?) with
+          | some a => a
+          | none => .closed ⟨[], .keep⟩
+        match pArg with
+        | .closed callerSpec =>
+          let codeSpec := filterMapEffectSpec callerToCode callerSpec
+          out := addCand q ci (.closed codeSpec) out
+        | .var outerVar =>
+          if let some sp := selfSp? then
+            if let some (_, outerEntrySlot) := sp.cbEntrySlots.find? (·.1 == outerVar) then
+              if let some (_, capCbIdx) := orig.capSlots.zipIdx.find? (fun (cs, _) => (links.at l).links.contains (cs, outerEntrySlot)) then
+                let codeBound : CallEffects.EffectSpec :=
+                  match (sp.pe.bounds[outerVar]?.bind (PolyCalls.mapEffectSpec (PolyCalls.selfNodeSlot sp l))).bind
+                      (PolyCalls.mapEffectSpec callerToCode) with
+                  | some b => b
+                  | none => ⟨[], .any⟩
+                out := addCand q ci (.wrapper ⟨[], .keep⟩ capCbIdx codeBound) out
+        | .join outerVar callerExtra =>
+          if let some sp := selfSp? then
+            if let some (_, outerEntrySlot) := sp.cbEntrySlots.find? (·.1 == outerVar) then
+              if let some (_, capCbIdx) := orig.capSlots.zipIdx.find? (fun (cs, _) => (links.at l).links.contains (cs, outerEntrySlot)) then
+                let codeExtra := filterMapEffectSpec callerToCode callerExtra
+                let codeBound : CallEffects.EffectSpec :=
+                  match (sp.pe.bounds[outerVar]?.bind (PolyCalls.mapEffectSpec (PolyCalls.selfNodeSlot sp l))).bind
+                      (PolyCalls.mapEffectSpec callerToCode) with
+                  | some b => b
+                  | none => ⟨[], .any⟩
+                out := addCand q ci (.wrapper codeExtra capCbIdx codeBound) out
+  return out
+
+/-- Certify one inline polymorphic closure candidate (`PolyCodeKind.closed` or
+`.wrapper`) via `SinglePass.run`. Returns `(none, sumsAnswers)` unchanged when
+not accepted, so `checkPolyCodes` threads only accepted runs' read summaries. -/
+def checkPolyCodeOne {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (G : NormalGraph ι) (I : PositiveCertificates.InstanceImageCheck G)
+    (r : SourceElaboration.SourceRequest σ ι)
+    (vocabBase : CertificateProducer.VocabularyBase ι) (fuel : Nat)
+    (knownEv : List (ProgramCertificates.Evidence ι))
+    (codes : CodeEntry ι → Bool)
+    (sumsAnswers : CertificateProducer.Answered G)
+    (cand : CodeRequest ι × Nat × PolyCalls.PolyCodeKind) :
+    Option (PolyCalls.PolyCodeEntry ι) × CertificateProducer.Answered G :=
+  let (q, ci, kind) := cand
+  let e := q.entry
+  if !e.spine.isNone || !(e.arity ≤ e.row.arguments.length) || !e.row.effect.pre.isEmpty then
+    (none, sumsAnswers)
+  else
+    let rq := q.asRequest r.toRequest
+    let hints := (r.codeHints[ci]?).getD {}
+    let codePool := CertificateProducer.vocabularyFrom vocabBase rq.claims rq.inputs
+    match kind with
+    | .closed codeSpec =>
+      let table := EffectSpecCheck.proposeTable G rq.program rq.claims rq.start codeSpec
+      let specG : EffectSpecCheck.Goal := { spec := codeSpec, onThrow := false, freshRegion := false, table := table }
+      let conf := LocalConfinement.propose G rq.program rq.claims rq.start none
+      let (fr', conf') := if conf.modHolders.isNone then (conf.framed, some conf) else ([], none)
+      let (o, _, a, _) := SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs
+        e.goal hints.requirements hints.cuts hints.candidates rq.entryIndices [] knownEv
+        codes r.aliases .ordinary sumsAnswers #[] 1000000000 none #[] #[] [] #[] {} none false false none false
+        fr' conf' #[] (some specG)
+      match o with
+      | .accepted => (some { entry := e, kind := .closed codeSpec }, a)
+      | _ => (none, sumsAnswers)
+    | .wrapper extra capCbIdx codeBound =>
+      if !(capCbIdx < e.captures.length) then (none, sumsAnswers)
+      else
+        let peW : CallEffects.PolyEffect :=
+          { own := extra, bounds := [codeBound], callbacks := [{ param := 0, effectVar := 0 }] }
+        let (gW, confW) := PolyCalls.proposePolyGoal G rq.program rq.claims rq.start (some peW) false {} none []
+          (some [(0, 1 + e.arity + capCbIdx)]) (1 + e.arity)
+        if confW.modHolders.isSome then (none, sumsAnswers)
+        else match gW.selfPoly with
+          | none => (none, sumsAnswers)
+          | some spW =>
+            if spW.pe == peW && spW.cbEntrySlots == [(0, 1 + e.arity + capCbIdx)] &&
+               !spW.receiverless && spW.confined == {} && spW.nParams == 1 + e.arity then
+              let (o, _, a, _) := SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs
+                e.goal hints.requirements hints.cuts hints.candidates rq.entryIndices [] knownEv
+                codes r.aliases .ordinary sumsAnswers #[] 1000000000 none #[] #[] [] #[] {} none false false none false
+                (SinglePass.combinedFramed confW (some gW)) (some confW) #[] none (some gW) []
+              match o with
+              | .accepted => (some { entry := e, kind := .wrapper extra capCbIdx codeBound }, a)
+              | _ => (none, sumsAnswers)
+            else (none, sumsAnswers)
+
+/-- Certify inline polymorphic closures in order, keeping every accepted
+`PolyCodeEntry` and threading its read summaries. -/
+def checkPolyCodes {ι A : Type}
+    (step : A → CodeRequest ι × Nat × PolyCalls.PolyCodeKind → Option (PolyCalls.PolyCodeEntry ι) × A) :
+    List (CodeRequest ι × Nat × PolyCalls.PolyCodeKind) → A → List (PolyCalls.PolyCodeEntry ι) × A
+  | [], a => ([], a)
+  | x :: rest, a =>
+    let (pce?, a₁) := step a x
+    let (restPces, a₂) := checkPolyCodes step rest a₁
+    match pce? with
+    | some pce => (pce :: restPces, a₂)
+    | none => (restPces, a₂)
+
+/-- Main-graph run for an effect-polymorphic HOF or polymorphic caller. -/
+def passPolyMember {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (G : NormalGraph ι) (I : PositiveCertificates.InstanceImageCheck G)
+    (name : String) (r : SourceElaboration.SourceRequest σ ι)
+    (vocabBase : CertificateProducer.VocabularyBase ι) (pool : List (Ty ι)) (fuel debugNode : Nat)
+    (e rendered : List (ProgramCertificates.Evidence ι))
+    (codeRuns : List (CodeRun ι (CertificateProducer.Answered G)))
+    (codes : CodeEntry ι → Bool) (sumsAnswers : CertificateProducer.Answered G)
+    (reference : Array HeapKnowledge.Knowledge)
+    (givenImplies : Array (List (PromiseCalls.Implication ι)))
+    (givenArgs : Array (List Nat)) (givenInputs : Array (List (Nat × Nat)))
+    (givenFresh : Array (List Nat)) (counting grading : Bool)
+    (layer : Option SinglePass.PassLayer := none) :
+    MemberRun ι (CertificateProducer.Answered G) :=
+  if !(r.footprint == .top && !r.onThrow && !r.fresh && r.regional.isNone) then
+    { name, codes := codeRuns, outcome := .refused "effect polymorphism" }
+  else if r.poly.isSome && (r.effectSpec.isSome || r.freshRegion) then
+    { name, codes := codeRuns, outcome := .refused "effect polymorphism" }
+  else
+    let cands := polyCodeCandidates G r
+    let step := checkPolyCodeOne G I r vocabBase fuel (e ++ rendered) codes
+    let (polyCodes, polyAnswers) := checkPolyCodes step cands sumsAnswers
+    let recv := !r.receiver
+    let nParams := r.inputs.length - r.siblings.length
+    let (gPoly, confPoly) := PolyCalls.proposePolyGoal G r.program r.claims r.start
+      r.poly recv r.confinedEntry r.publicEntry polyCodes none nParams
+    let confOk := confPoly.modHolders.isNone || confPoly.modHolders == r.publicEntry
+    let matchOk := match r.poly, gPoly.selfPoly with
+      | none, none => true
+      | some pe, some sp =>
+        sp.pe == pe && sp.confined == r.confinedEntry && sp.receiverless == recv &&
+        sp.nParams == nParams &&
+        sp.cbEntrySlots == pe.callbacks.map fun cb => (cb.effectVar, if recv then cb.param else cb.param + 1)
+      | _, _ => false
+    if !confOk || !matchOk then
+      { name, codes := codeRuns, outcome := .refused "effect polymorphism" }
+    else
+      let specG := if r.poly.isNone then buildSpecGoal G r else none
+      let (o, counts, after, trace) := SinglePass.run G I pool fuel r.program r.claims r.start r.inputs
+        r.goal r.assertions r.cuts r.candidates r.entryIndices [] (e ++ rendered) codes r.aliases
+        (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap))
+        polyAnswers reference debugNode none givenImplies givenArgs r.ensures givenInputs r.entrySeparation
+        none false false none grading
+        (SinglePass.combinedFramed confPoly (some gPoly)) (some confPoly) givenFresh specG
+        (some gPoly) polyCodes
+      let mainRun : MainRun ι (CertificateProducer.Answered G) :=
+        { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
+      let obligations := ExpressionClaims.checkAllResult (RequestJson.graph r.toRequest) (StoreView.images r.types)
+        (StoreView.valid r.types) r.obligations e codes after.summaries.toList
+      let sumsOk := summariesChecked r after.summaries.toList
+      let finalO : SinglePass.Outcome ι := match mainRun.outcome with
+        | .accepted =>
+          if !sumsOk then .refused "a read summary"
+          else if !obligations.accepted then .refused "an expression claim"
+          else .accepted
+        | other => other
+      { name, codes := codeRuns, main := some mainRun, summaries := some sumsOk,
+        obligations := some obligations.accepted, outcome := finalO, line := countsLine counting name counts }
+
 /-- **One member's single pass** (`SinglePass.run`), no certificate built:
 its plan through the exhaustive conversion (`FunctionPlan.certify`), the
 request's own conditions, each code request's run against the codes
@@ -923,6 +1133,7 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
     if !(r.footprint == .top && !r.onThrow && !r.fresh) then return .before name (.refused "the declared effect")
     if r.regional.isSome then return .before name (.refused "spine regions of a qualified body")
     if r.effectSpec.isSome || r.freshRegion then return .before name (.refused "effect spec of a qualified body")
+    if r.poly.isSome then return .before name (.refused "effect polymorphism of a qualified body")
     if !r.codes.isEmpty then return .before name (.notHandled "codes of a qualified body")
     let G' := RequestJson.graph r.toRequest
     let I' := StoreView.images r.types
@@ -1039,6 +1250,9 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
       r.entryIndices [] (e ++ rendered) codes r.aliases (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap)) sumsAnswers #[] (debugNode + k)
     if let .notHandled w := o then throw w
   let tracing := observe.map observedWhat == some "refusal"
+  if isPolyUnit G r then
+    return passPolyMember G I name r vocabBase pool fuel debugNode e rendered codeRuns codes sumsAnswers
+      reference givenImplies givenArgs givenInputs givenFresh counting grading layer
   -- The regional checks (`regionalChecked`), made in the walk: the
   -- unit's spine regions, and its footprint's regional fallback
   -- (`effectResult`); each loop head's given regional facts read from
@@ -1250,6 +1464,7 @@ def FilePlans.prepareMember (f : FilePlans) (fuel : Nat) (i : Nat)
     else if bounded && !(r.footprint != .top || r.fresh) then none
     else if !r.ensures.isEmpty && r.qualification.isSome then none
     else if r.qualification.isSome then none
+    else if isPolyUnit G r then none
     else
     let labels := SinglePass.timedKind "outside: search labels" fun _ => r.searchLabels
     match SinglePass.timedKind "outside: expression claims searched" fun _ =>
@@ -1541,11 +1756,24 @@ theorem passMemberGraphPrepared_eq {f g : FilePlans} {fuel i : Nat}
   dsimp only at hprep
   rw [hf] at hprep
   dsimp only [SinglePass.timedKind] at hprep
-  split at hprep; · cases hprep
-  split at hprep; · cases hprep
-  split at hprep; · cases hprep
-  split at hprep; · cases hprep
-  rename_i h1 h2 h3 h4
+  by_cases h1 : (!(RequestJson.asyncEffects r₁.async r₁.footprint && (!r₁.async || !r₁.fresh) &&
+      RequestJson.statedWithin r₁.async r₁.footprint r₁.onThrow r₁.fresh r₁.stated)) = true
+  · rw [ite_eq_left h1] at hprep; cases hprep
+  rw [ite_eq_right h1] at hprep
+  by_cases h2 : ((!(r₁.footprint == .top && !r₁.onThrow && !r₁.fresh) &&
+      !(!r₁.fresh && r₁.program.all fun n => Purity.pureTerm n.expression)) &&
+      !(r₁.footprint != .top || r₁.fresh)) = true
+  · rw [ite_eq_left h2] at hprep; cases hprep
+  rw [ite_eq_right h2] at hprep
+  by_cases h3 : (!r₁.ensures.isEmpty && r₁.qualification.isSome) = true
+  · rw [ite_eq_left h3] at hprep; cases hprep
+  rw [ite_eq_right h3] at hprep
+  by_cases h4 : r₁.qualification.isSome = true
+  · rw [ite_eq_left h4] at hprep; cases hprep
+  rw [ite_eq_right h4] at hprep
+  by_cases h5 : isPolyUnit (StoreView.graph Fg.store) r₁ = true
+  · rw [ite_eq_left h5] at hprep; cases hprep
+  rw [ite_eq_right h5] at hprep
   cases he : ExpressionClaims.produceUsing (StoreView.graph Fg.store) (StoreView.images Fg.store)
       r₁.searchLabels (StoreView.valid r₁.types) (StoreView.projection r₁.types) fuel r₁.obligations
       { summaries := #[], summaryAnswers := {} } with
@@ -1590,6 +1818,8 @@ theorem passMemberGraphPrepared_eq {f g : FilePlans} {fuel i : Nat}
     have hbd2 : (bounded && !(r₂.footprint != .top || r₂.fresh)) = false := by
       unfold bounded; rw [hr]; exact Bool.eq_false_iff.mpr h2
     have hq2 : r₂.qualification = none := by rw [hr]; exact hq
+    have hnp2 : isPolyUnit G r₂ = false := by
+      rw [hr]; exact Bool.eq_false_iff.mpr h5
     have hlabels : labels = r₁.searchLabels := by unfold labels; simp only [SinglePass.timedKind, hsl]
     have he2 : ExpressionClaims.produceUsing G I labels (StoreView.valid r₂.types)
         (StoreView.projection r₂.types) fuel r₂.obligations { answers with summaries := #[], summaryAnswers := {} } =
@@ -1661,7 +1891,7 @@ theorem passMemberGraphPrepared_eq {f g : FilePlans} {fuel i : Nat}
       have hr0 : List.range (1 - 1) = [] := rfl
       simp (config := { zeta := false }) only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, hr0] at h
       simp (config := { zeta := false }) only [ForIn.forIn, ForIn'.forIn', List.forIn', List.forIn'.loop,
-        Pure.pure, Except.pure, except_bind_ok] at h
+        Pure.pure, Except.pure, except_bind_ok, hnp2, Bool.false_eq_true, ↓reduceIte] at h
       have hjp12 : jp₁ () = jp₂ () := by
         unfold jp₁; rw [htr]
         cases o₂ <;> simp only [Bool.false_eq_true, ↓reduceIte]
@@ -1798,6 +2028,12 @@ def FilePlans.locatedRefusal (f : FilePlans) (i : Nat) (w : String) : Option Loc
   if w == "effect spec" then
     let pos := (f.fr.units[i]?.map (·.1.namePos)).getD (0, 0)
     return ⟨"source effect refusal", pos, s!"the effect stated for {what} is not established by its body"⟩
+  if w.startsWith "poly effect at node " then
+    let o ← at_ (← refusalLabel w "poly effect at node ")
+    return ⟨"source effect refusal", o.pos, s!"the polymorphic effect for {what} is not established: {w}"⟩
+  if w == "poly effect" then
+    let pos := (f.fr.units[i]?.map (·.1.namePos)).getD (0, 0)
+    return ⟨"source effect refusal", pos, s!"the polymorphic effect stated for {what} is not established by its body"⟩
   -- The regions' entry conditions, refused before the walk (`passMember`),
   -- at the declaration, as `effectRefusal` words them.
   if w == "spine regions" then

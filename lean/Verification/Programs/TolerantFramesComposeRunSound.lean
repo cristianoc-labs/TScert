@@ -36,11 +36,12 @@ yields it kept (`r.ys`) checked (`NodeYieldChecks`) over a sound summary
 table. -/
 structure NodePassChecked {G : NormalGraph ι} {I : InstanceImageCheck G} (c : Target.RunCall G I)
     (dead : List Bool) {w : Walk ι} {ctx : Nat → List (Ty ι)} {l : Nat}
-    (r : NodeChecked G I c.codes c.passChecker c.P w (List.range c.inputs.length) ctx l) : Prop where
+    (r : NodeChecked G I c.codes c.passChecker c.P w (List.range c.inputs.length) ctx l c.poly.isSome) : Prop where
   bound : ∀ Φ Ψ fr, c.bound = some (⟨Φ, Ψ⟩, fr) → BoundChecked r Φ Ψ dead fr
-  ret : c.ensures ≠ [] → ReturnChecked r c.goal c.ensures
+  ret : c.ensures ≠ [] → ReturnChecked r c.goal c.ensures (SinglePass.framedAt c.framed l)
   yields : ∃ sums : List (ReadSummary ι), SummariesSound G I sums ∧
     NodeYieldChecks G I c.codes sums w (List.range c.inputs.length) c.goal c.ensures l r.node r.c r.entry r.st r.ys
+      (SinglePass.framedAt c.framed l)
 
 /-- **A checked walk**: every visited node has `NodePassChecked`, in one
 no-return region, and `NodeExitTrace` at the same chosen node. The walk is
@@ -79,6 +80,7 @@ the traversed fields fixed (`RegionsKeptS`), its facts holding at the
 start. -/
 def RegionsHeld : Prop :=
   ∀ (G : NormalGraph ι) (I : InstanceImageCheck G) (c : Target.RunCall G I) after admits,
+    c.poly = none →
     RunPremises G I c after admits → ∀ r : RunWalkA G I c, WalkChecked c r → ∀ η, admits η →
       ∀ Φ regions exc, Target.regionOf c.regional = some (Φ, regions, exc) →
         ∃ X : HeapKnowledge.EntryState → Heap → Nat → Env → Heap → Prop, ∀ ε h₀,

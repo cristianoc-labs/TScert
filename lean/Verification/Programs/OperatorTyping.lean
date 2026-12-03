@@ -90,21 +90,21 @@ def OpResult.holds : OpResult → Val → Prop
   | .bool, v => v = .tru ∨ v = .fls
   | .str, v => ∃ s, v = .str s
 
-theorem numberClause_member {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n W v}
-    (hc : numberClause c = true) (hv : semWithArgs Ξ X P c n W v) : ∃ x, v = .num x :=
+theorem numberClause_member {X : α → Fam} {P : α → ArgFam} {C} {c : Clause α} {n W v}
+    (hc : numberClause c = true) (hv : semWithArgsWith Ξ X P C c n W v) : ∃ x, v = .num x :=
   primKind_sound (k := .num) (by simpa [numberClause] using hc) hv
 
-theorem bigintClause_member {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n W v}
-    (hc : bigintClause c = true) (hv : semWithArgs Ξ X P c n W v) : ∃ i, v = .bigint i :=
+theorem bigintClause_member {X : α → Fam} {P : α → ArgFam} {C} {c : Clause α} {n W v}
+    (hc : bigintClause c = true) (hv : semWithArgsWith Ξ X P C c n W v) : ∃ i, v = .bigint i :=
   primKind_sound (k := .bigint) (by simpa [bigintClause] using hc) hv
 
-theorem stringClause_member {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n W v}
-    (hc : stringClause c = true) (hv : semWithArgs Ξ X P c n W v) : ∃ s, v = .str s :=
+theorem stringClause_member {X : α → Fam} {P : α → ArgFam} {C} {c : Clause α} {n W v}
+    (hc : stringClause c = true) (hv : semWithArgsWith Ξ X P C c n W v) : ∃ s, v = .str s :=
   primKind_sound (k := .str) (by simpa [stringClause] using hc) hv
 
 /-- A member of a printable clause converts by `ToString`. -/
-theorem printableClause_member {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n W v}
-    (hc : printableClause c = true) (hv : semWithArgs Ξ X P c n W v) : ∃ t, primString v = some t := by
+theorem printableClause_member {X : α → Fam} {P : α → ArgFam} {C} {c : Clause α} {n W v}
+    (hc : printableClause c = true) (hv : semWithArgsWith Ξ X P C c n W v) : ∃ t, primString v = some t := by
   cases hk : c.primKind with
   | none => simp [printableClause, hk] at hc
   | some k =>
@@ -115,8 +115,8 @@ theorem printableClause_member {X : α → Fam} {P : α → ArgFam} {c : Clause 
       | (obtain ⟨_, rfl⟩ := h; exact ⟨_, rfl⟩)
       | (subst h; exact ⟨_, rfl⟩)
 
-theorem primitiveClause_member {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n W v}
-    (hc : primitiveClause c = true) (hv : semWithArgs Ξ X P c n W v) : isPrim v = true := by
+theorem primitiveClause_member {X : α → Fam} {P : α → ArgFam} {C} {c : Clause α} {n W v}
+    (hc : primitiveClause c = true) (hv : semWithArgsWith Ξ X P C c n W v) : isPrim v = true := by
   obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp (by simpa [primitiveClause] using hc)
   have h := primKind_sound hk hv
   cases k <;> simp only [PrimKind.Holds] at h
@@ -126,8 +126,8 @@ theorem primitiveClause_member {X : α → Fam} {P : α → ArgFam} {c : Clause 
     | (subst h; rfl)
 
 /-- A member of a numeric clause converts by `ToNumeric` to a number or a bigint. -/
-theorem numericClause_member {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n W v}
-    (hc : numericClause c = true) (hv : semWithArgs Ξ X P c n W v) :
+theorem numericClause_member {X : α → Fam} {P : α → ArgFam} {C} {c : Clause α} {n W v}
+    (hc : numericClause c = true) (hv : semWithArgsWith Ξ X P C c n W v) :
     ∃ x, relNumeric v = some x ∧ ((∃ y, x = .num y) ∨ ∃ i, x = .bigint i) := by
   cases hk : c.primKind with
   | none => simp [numericClause, hk] at hc
@@ -153,8 +153,8 @@ theorem relationalValue_numeric {op : Arith} {v w x y : Tm}
   rcases hxk with ⟨a, rfl⟩ | ⟨a, rfl⟩ <;> rcases hyk with ⟨b, rfl⟩ | ⟨b, rfl⟩ <;>
     exact ⟨_, rfl⟩
 
-theorem nullishClause_member {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n W v}
-    (hc : nullishClause c = true) (hv : semWithArgs Ξ X P c n W v) : isNullish v = true := by
+theorem nullishClause_member {X : α → Fam} {P : α → ArgFam} {C} {c : Clause α} {n W v}
+    (hc : nullishClause c = true) (hv : semWithArgsWith Ξ X P C c n W v) : isNullish v = true := by
   simp only [nullishClause, Bool.or_eq_true, beq_iff_eq] at hc
   rcases hc with hk | hk <;> have h := primKind_sound hk hv <;> simp only [PrimKind.Holds] at h <;>
     subst h <;> rfl
@@ -169,8 +169,8 @@ theorem looseEquals_some {v w : Tm} (hv : isVal v = true) (hw : isVal w = true)
   · have hn : (isNullish v || isNullish w) = true := by simpa [hp] using h
     exact ⟨false, by simp [hp, hn]⟩
 
-theorem objectClause_member {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n W v}
-    (hc : objectClause c = true) (hv : semWithArgs Ξ X P c n W v) :
+theorem objectClause_member {X : α → Fam} {P : α → ArgFam} {C} {c : Clause α} {n W v}
+    (hc : objectClause c = true) (hv : semWithArgsWith Ξ X P C c n W v) :
     ∃ fs code oid, v = .objAt fs code oid := by
   cases c with
   | refs | dict => obtain ⟨fs, oid, h, _⟩ := hv.1.1; exact ⟨fs, .absent, oid, h⟩
@@ -228,8 +228,8 @@ theorem boolVal_holds (q : Bool) : OpResult.holds .bool (boolVal q) := by
 
 /-- **The classification is sound**: on members of the two clauses the
 operator answers, with a value of the kind it names, or throws. -/
-theorem opResult_sound {X : α → Fam} {P : α → ArgFam} {op : Arith} {c d : Clause α} {r n W v w}
-    (h : opResult op c d = some r) (hv : semWithArgs Ξ X P c n W v) (hw : semWithArgs Ξ X P d n W w) :
+theorem opResult_sound {X : α → Fam} {P : α → ArgFam} {C} {op : Arith} {c d : Clause α} {r n W v w}
+    (h : opResult op c d = some r) (hv : semWithArgsWith Ξ X P C c n W v) (hw : semWithArgsWith Ξ X P C d n W w) :
     (∃ z, binop op v w = some z ∧ r.holds z) ∨ binopThrows op v w = true := by
   unfold opResult at h
   by_cases hloose : op = .looseEq
@@ -379,8 +379,8 @@ instance [DecidableEq ι] (G : NormalGraph ι) (op : Arith) (X : Ty ι) :
 
 /-- A member of a deciding clause compared with any value, in either order,
 gives a Boolean. -/
-theorem decidingClause_sound {X : α → Fam} {P : α → ArgFam} {op : Arith} {c : Clause α} {n W v w}
-    (hc : decidingClause op c = true) (hv : semWithArgs Ξ X P c n W v) (hw : isVal w = true) :
+theorem decidingClause_sound {X : α → Fam} {P : α → ArgFam} {C} {op : Arith} {c : Clause α} {n W v w}
+    (hc : decidingClause op c = true) (hv : semWithArgsWith Ξ X P C c n W v) (hw : isVal w = true) :
     (∃ z, binop op v w = some z ∧ OpResult.bool.holds z) ∧
       (∃ z, binop op w v = some z ∧ OpResult.bool.holds z) := by
   have hval := (semWithArgs_value hv).1

@@ -178,6 +178,9 @@ structure Function (ι : Type) where
   region (`ExitSchema.freshRegionResult`), which its unit certifies via
   `EffectSpecCheck`. -/
   freshRegion : Bool := false
+  /-- Bounded effect-polymorphic contract (`PolyEffect`) proposed or imported for
+  this function (`Effect.poly`). -/
+  poly : Option CallEffects.PolyEffect := none
   /-- At a flow node's entry, the execution points of the nodes reachable
   from it, computed where first read; `none` where the lowering states none. -/
   reachable : Option (Thunk (List String)) := none

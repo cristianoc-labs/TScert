@@ -131,7 +131,8 @@ gives of the names it read. -/
       !distinct (row.envs.map Prod.fst) || !distinct (row.exprs.map Prod.fst)) then
     throw "duplicate execution point, statement or expression claim"
   let ((inputs, R, entry, promise, entrySeparation, entryIndices), built) ← runCompiler T (growSites classes f.body (module := f.name == "")) (freshConstructors := freshConstructors)
-      (moduleOwned := moduleOwned) (componentAt := componentAt) do
+      (moduleOwned := moduleOwned) (componentAt := componentAt)
+      (effectParamNames := f.effectParams.map (·.name)) do
     -- One binding per source parameter, and one request input per position a
     -- caller writes: a rest parameter is one binding, and its tuple's required
     -- elements are the positions. The array itself is allocated at entry.
@@ -358,6 +359,16 @@ gives of the names it read. -/
         | .regex => { acc with modOwned := acc.modOwned ++ [slot] }
         | .closure => acc
       | none => acc) {}
+  let poly : Option CallEffects.PolyEffect :=
+    fc.poly <|>
+      if f.effectParams.isEmpty then none
+      else
+        let own := (f.stated.bind (·.spec)).getD ⟨[], .keep⟩
+        some {
+          own := own
+          bounds := f.effectParams.map (·.bound)
+          callbacks := f.polyCallbacks.map fun cb => { param := cb.param, effectVar := cb.effectVar }
+        }
   return {
     toRequest := ⟨built.types, program, claims, R, start, inputs, built.codes, promise,
       entrySeparation, entryIndices⟩
@@ -376,6 +387,8 @@ gives of the names it read. -/
     effectSpec := effectSpec
     freshRegion := fc.freshRegion
     confinedEntry := confinedEntry
+    poly := poly
+    polyCallArgs := source.polyCallArgs
     ensures := ensures
     async := f.async
     stated := f.stated

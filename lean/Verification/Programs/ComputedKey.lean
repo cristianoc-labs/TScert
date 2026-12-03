@@ -113,20 +113,21 @@ theorem unreserved_sym (i : Nat) : Unreserved (.sym i) := by
 
 /-- Where a value of the key's clause converts to, and that the keyed object
 owns it: the one field, or a key the class admits. -/
-theorem keyed_key {G : NormalGraph ι} {c d : Clause (List ι)} {A : List ι}
-    (hk : keyedClause c A = some d) {n W v} (hv : semWithArgs (excOf G) (meaning G) (argMeaning G) c n W v) :
+theorem keyed_key {G : NormalGraph ι} {C : List ι → Fam → ArgFam → Prop} {c d : Clause (List ι)} {A : List ι}
+    (hk : keyedClause c A = some d) {n W v}
+    (hv : semWithArgsWith (excOf G) (meaning G) (argMeaning G) C c n W v) :
     ∃ f, propertyKey v = some f ∧ Unreserved f ∧
       (d = oneField f A ∨ ∃ K, d = classDict K A ∧ K.Admits f) := by
   unfold keyedClause at hk
   split at hk
   · cases hk
-    simp only [semWithArgs] at hv; subst hv
+    simp only [semWithArgsWith] at hv; subst hv
     exact ⟨_, rfl, unreserved_str (reservedSpelling_escapeKey _), .inl rfl⟩
   · cases hk
-    simp only [semWithArgs] at hv; subst hv
+    simp only [semWithArgsWith] at hv; subst hv
     exact ⟨_, rfl, unreserved_str (numberToString_unreserved _), .inl rfl⟩
   · cases hk
-    simp only [semWithArgs] at hv; subst hv
+    simp only [semWithArgsWith] at hv; subst hv
     exact ⟨_, rfl, unreserved_sym _, .inl rfl⟩
   · simp only [Option.map_eq_some_iff, Option.bind_eq_some_iff] at hk
     obtain ⟨K, ⟨k, hk1, hk2⟩, rfl⟩ := hk
@@ -207,7 +208,7 @@ theorem keyed_values_safe [DecidableEq ι] {G : NormalGraph ι} {K A R : List ι
   refine (expand_sem G R (plain_of_mem_expand hdR) j U _).mpr
     ⟨d, hdR, ?_, builtinInvariant_of_lookup hspine⟩
   rcases hshape with rfl | ⟨K, rfl, hKf⟩
-  · simp only [oneField, semWithArgs]
+  · simp only [oneField, semWithArgsWith]
     refine ⟨⟨by simpa [ReferenceConjunctions.famsOf, mapStored] using hrec, by simp,
         fun _ _ _ he => by cases he; exact hhost⟩,
       fun g T hm => by simp [ReferenceConjunctions.viewsOf] at hm,
@@ -223,7 +224,7 @@ theorem keyed_values_safe [DecidableEq ι] {G : NormalGraph ι} {K A R : List ι
         simp only [List.zip_cons_cons, List.zip_nil_right, List.mem_singleton, Prod.mk.injEq] at hT
         obtain ⟨-, -, rfl⟩ := hT
         exact fun _ _ _ _ => Iff.rfl
-    simp only [classDict, semWithArgs]
+    simp only [classDict, semWithArgsWith]
     refine ⟨⟨⟨_, _, rfl, fun g s T hm => by simp [ReferenceConjunctions.famsOf, mapStored] at hm,
           fun g s T hm => by simp [ReferenceConjunctions.famsOf, mapStored] at hm⟩, by simp,
         by simp [ReferenceConjunctions.famsOf, mapStored]⟩,

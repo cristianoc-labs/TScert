@@ -230,6 +230,45 @@ def computedKey (literal : Json) : Except String String := do
   | "number" => return numberToString (← numBits text)
   | _ => throw "a computed key is checked at a string or number literal"
 
+/-- A call-site local effect region keyed by lexical root binding name (resolved
+to a CFG slot during lowering). -/
+inductive LocalEffectRegion where
+  | all
+  | allFields
+  | modState
+  | cls (sel : Footprints.Selector)
+  | path (root : String) (fields : List String) (key : PropKey)
+  | pathFields (root : String) (fields : List String)
+  | pathCells (root : String) (fields : List String)
+  | reach (root : String) (acc : List CallEffects.AccPath)
+  deriving Repr, DecidableEq
+
+/-- A call-site closed effect literal over lexical root binding names. -/
+structure LocalEffectSpec where
+  entries : List (LocalEffectRegion × Footprints.Change)
+  «else» : Footprints.Change
+  deriving Repr, DecidableEq
+
+/-- One explicit effect argument at a call site (`closed`, `var`, or `join`). -/
+inductive EffectArg where
+  | closed (spec : LocalEffectSpec)
+  | var (name : String)
+  | join (name : String) (extra : LocalEffectSpec)
+  deriving Repr, DecidableEq
+
+/-- One bounded effect parameter `E extends AtMost<P>` on a function declaration. -/
+structure EffectParam where
+  name : String
+  bound : CallEffects.EffectSpec
+  deriving Repr, DecidableEq
+
+/-- One bounded callback parameter on a function declaration (`param` is the
+0-based argument index, `effectVar` indexes `effectParams`). -/
+structure PolyCallback where
+  param : Nat
+  effectVar : Nat
+  deriving Repr, DecidableEq
+
 mutual
 inductive Expr where
   | var (pos : Span) (name : String)
@@ -364,7 +403,7 @@ inductive Expr where
   is written. `typeArgs` are the explicit type arguments written on the call,
   empty where none are: the call's claimed instance must agree with them. -/
   | call (pos : Span) (callee : Expr) (args : List Expr) (spreads : List Nat)
-      (typeArgs : List Json)
+      (typeArgs : List Json) (effectArgs : List EffectArg := [])
   /-- A call through a property reference, `o.m(a)`: `callee` is the `read`
   (or `index`) of the method; its object is the receiver. The object is saved,
   the method read and saved, the actuals evaluated, then the saved method is
@@ -518,7 +557,7 @@ partial def Expr.freeNames : Expr → List String
   | .bindWithReceiver _ f r args | .callWithReceiver _ f r args =>
     f.freeNames ++ r.freeNames ++ args.flatMap Expr.freeNames
   | .applyWithReceiver _ f r list _ => f.freeNames ++ r.freeNames ++ (list.map Expr.freeNames).getD []
-  | .call _ f args _ _ | .invoke _ f args _ _ => f.freeNames ++ args.flatMap Expr.freeNames
+  | .call _ f args _ _ _ | .invoke _ f args _ _ => f.freeNames ++ args.flatMap Expr.freeNames
   | .objectAssign _ t ss => t.freeNames ++ ss.flatMap Expr.freeNames
   | .optional _ _ r b => r.freeNames ++ b.freeNames.filter (· != chainName)
   | .withObject _ _ o b => o.freeNames ++ b.freeNames.filter (· != objectName)
@@ -555,7 +594,7 @@ partial def Expr.callees : Expr → List (Span × Span × String × List Json)
   | .bindWithReceiver _ f r args | .callWithReceiver _ f r args =>
     f.callees ++ r.callees ++ args.flatMap Expr.callees
   | .applyWithReceiver _ f r list _ => f.callees ++ r.callees ++ (list.map Expr.callees).getD []
-  | .call p f args _ ts =>
+  | .call p f args _ ts _ =>
     (match f with | .var q n => [(p, q, n, ts)] | _ => []) ++ f.callees ++ args.flatMap Expr.callees
   | .invoke _ f args _ _ => f.callees ++ args.flatMap Expr.callees
   | .objectAssign _ t ss => t.callees ++ ss.flatMap Expr.callees
@@ -671,7 +710,7 @@ def Expr.span : Expr → Span
   | .index p _ _ _ | .indexWrite p _ _ _ _ | .arith p _ _ _ | .update p _ _ _ _ | .logicalAssign p _ _ _ => p
   | .comma p _ _ | .inKeys p _ _ | .optional p _ _ _ | .withObject p _ _ _ | .block p _ => p
   | .arrayLit p _ _ | .elemAt p _ _ | .elemWrite p _ _ _ | .arrayAssign p _ _ _ => p
-  | .var p _ | .lit p _ | .shapeTest p _ _ _ | .tagMember p _ _ _ _ _ | .not p _ | .unary p _ _ | .cast p _ _ | .alloc p _ _ | .build p _ _ | .read p _ _ | .write p _ _ _ | .assign p _ _ _ | .nullishAssign p _ _ _ | .withValue p _ _ _ _ | .objectAssign p _ _ | .lambda p _ _ _ _ _ _ _ _ _ _ _ | .call p _ _ _ _ | .invoke p _ _ _ _ | .callWithReceiver p _ _ _ | .bindWithReceiver p _ _ _ | .applyWithReceiver p _ _ _ _ | .ctor p _ _ | .construct p _ _ _ _ => p
+  | .var p _ | .lit p _ | .shapeTest p _ _ _ | .tagMember p _ _ _ _ _ | .not p _ | .unary p _ _ | .cast p _ _ | .alloc p _ _ | .build p _ _ | .read p _ _ | .write p _ _ _ | .assign p _ _ _ | .nullishAssign p _ _ _ | .withValue p _ _ _ _ | .objectAssign p _ _ | .lambda p _ _ _ _ _ _ _ _ _ _ _ | .call p _ _ _ _ _ | .invoke p _ _ _ _ | .callWithReceiver p _ _ _ | .bindWithReceiver p _ _ _ | .applyWithReceiver p _ _ _ _ | .ctor p _ _ | .construct p _ _ _ _ => p
 
 /-- What evaluating an assignment target's reference evaluates: a field's
 receiver, then its key; nothing for a local. -/
@@ -731,6 +770,78 @@ structure Fn where
   result: its record type's invariant (ARITHMETIC.md, "Type
   invariants"), which each of its returns establishes. -/
   «ensures» : List HeapKnowledge.IndexFact := []
+  /-- Bounded effect parameters `E extends AtMost<P>`, separate from value
+  `typeParams`. -/
+  effectParams : List EffectParam := []
+  /-- Bounded callback parameters mapping 0-based argument indices to
+  `effectParams`. -/
+  polyCallbacks : List PolyCallback := []
+
+def decodeLocalEffectRegion (j : Json) : Except String LocalEffectRegion := do
+  match j with
+  | .str "all" => pure .all
+  | .str "allFields" => pure .allFields
+  | .str "modState" => pure .modState
+  | .obj _ =>
+    if (j.getObjVal? "cls").isOk then
+      fieldsExactly j ["cls"]
+      return .cls (← EffectCodec.selectorOf (← jField j "cls"))
+    else if (j.getObjVal? "path").isOk then
+      fieldsExactly j ["path"]
+      let p ← jField j "path"
+      fieldsExactly p ["root", "fields", "key"]
+      return .path (← jStr (← jField p "root")) (← (← jArr p "fields").mapM jStr)
+        (← EffectCodec.keyOf (← jField p "key"))
+    else if (j.getObjVal? "pathFields").isOk then
+      fieldsExactly j ["pathFields"]
+      let p ← jField j "pathFields"
+      fieldsExactly p ["root", "fields"]
+      return .pathFields (← jStr (← jField p "root")) (← (← jArr p "fields").mapM jStr)
+    else if (j.getObjVal? "pathCells").isOk then
+      fieldsExactly j ["pathCells"]
+      let p ← jField j "pathCells"
+      fieldsExactly p ["root", "fields"]
+      return .pathCells (← jStr (← jField p "root")) (← (← jArr p "fields").mapM jStr)
+    else if (j.getObjVal? "reach").isOk then
+      fieldsExactly j ["reach"]
+      let p ← jField j "reach"
+      fieldsExactly p ["root", "acc"]
+      return .reach (← jStr (← jField p "root")) (← (← jArr p "acc").mapM EffectCodec.accPathOf)
+    else throw "unknown local effect region"
+  | _ => throw "expected local effect region"
+
+def decodeLocalEffectSpec (j : Json) : Except String LocalEffectSpec := do
+  fieldsExactly j ["entries", "else"]
+  let entries ← (← jArr j "entries").mapM fun e => do
+    fieldsExactly e ["region", "change"]
+    return (← decodeLocalEffectRegion (← jField e "region"), ← EffectCodec.changeOf (← jField e "change"))
+  let dflt ← EffectCodec.changeOf (← jField j "else")
+  return ⟨entries, dflt⟩
+
+def decodeEffectArg (j : Json) : Except String EffectArg := do
+  if (j.getObjVal? "closed").isOk then
+    fieldsExactly j ["closed"]
+    return .closed (← decodeLocalEffectSpec (← jField j "closed"))
+  else if (j.getObjVal? "var").isOk then
+    fieldsExactly j ["var"]
+    return .var (← jStr (← jField j "var"))
+  else if (j.getObjVal? "join").isOk then
+    fieldsExactly j ["join"]
+    let p ← jField j "join"
+    fieldsExactly p ["var", "extra"]
+    return .join (← jStr (← jField p "var")) (← decodeLocalEffectSpec (← jField p "extra"))
+  else throw "unknown effect argument"
+
+def decodeEffectArgs (j : Json) : Except String (List EffectArg) := do
+  match (j.getObjVal? "effectArgs").toOption with
+  | none => pure []
+  | some a =>
+    let xs ← (← a.getArr?).toList.mapM decodeEffectArg
+    if xs.isEmpty then throw "an empty effectArgs list is written by omitting it"
+    pure xs
+
+def effectArgsField (xs : List EffectArg) : List String :=
+  if xs.isEmpty then [] else ["effectArgs"]
 
 def decodeArith (j : Json) : Except String Arith := do
   match ← jStr j with
@@ -1233,8 +1344,9 @@ partial def decodeExpr (j : Json) : Except String Expr := do
   | "apply" => do
     let args ← (← jArr j "args").mapM decodeExpr
     let typeArgs ← decodeTypeArgs j
-    let spreads ← decodeSpreads j args.length (typeArgsField typeArgs)
-    return .call p (← decodeExpr (← jField j "callee")) args spreads typeArgs
+    let effectArgs ← decodeEffectArgs j
+    let spreads ← decodeSpreads j args.length (typeArgsField typeArgs ++ effectArgsField effectArgs)
+    return .call p (← decodeExpr (← jField j "callee")) args spreads typeArgs effectArgs
   | "invoke" => do
     let args ← (← jArr j "args").mapM decodeExpr
     let typeArgs ← decodeTypeArgs j
@@ -1370,9 +1482,26 @@ end
 
 def decodeFn (j : Json) : Except String (Fn × List TypeParam) := do
   let hasSpec := (j.getObjVal? "statedSpec").isOk
+  let hasEffectParams := (j.getObjVal? "effectParams").isOk
+  let hasPolyCallbacks := (j.getObjVal? "polyCallbacks").isOk
   fieldsExactly j (["name", "namePos", "typeParams", "params", "retType", "guard", "stated", "requires", "ensures",
-    "completion", "body", "strict"] ++ (if hasSpec then ["statedSpec"] else []))
+    "completion", "body", "strict"] ++
+    (if hasSpec then ["statedSpec"] else []) ++
+    (if hasEffectParams then ["effectParams"] else []) ++
+    (if hasPolyCallbacks then ["polyCallbacks"] else []))
   let typeParams ← decodeTypeParams (← jArr j "typeParams")
+  let effectParams : List EffectParam ← if !hasEffectParams then pure [] else do
+    let eps ← (← jArr j "effectParams").mapM fun ep => do
+      fieldsExactly ep ["name", "bound"]
+      return ⟨← jStr (← jField ep "name"), ← EffectCodec.decodeSpec (← jField ep "bound")⟩
+    if eps.isEmpty then throw "an empty effectParams list is written by omitting it"
+    pure eps
+  let polyCallbacks : List PolyCallback ← if !hasPolyCallbacks then pure [] else do
+    let pcs ← (← jArr j "polyCallbacks").mapM fun pc => do
+      fieldsExactly pc ["param", "effectVar"]
+      return ⟨← (← jField pc "param").getNat?, ← (← jField pc "effectVar").getNat?⟩
+    if pcs.isEmpty then throw "an empty polyCallbacks list is written by omitting it"
+    pure pcs
   let name ← jStr (← jField j "name")
   let namePos ← jSpan j "namePos"
   let stated ← (decodeStated (← jField j "stated") (j.getObjVal? "statedSpec").toOption).mapError
@@ -1388,7 +1517,8 @@ def decodeFn (j : Json) : Except String (Fn × List TypeParam) := do
       return ⟨← jStr (← jField p "name"), ← jField p "type", rest⟩),
     ← jField j "retType", ← (← jArr j "body").mapM decodeStmt, !(← (← jField j "strict").getBool?),
     ← decodeGuard (← jField j "guard"), ← decodeCompletion (← jField j "completion"),
-    stated, ← fromJson? (← jField j "requires"), ← fromJson? (← jField j "ensures")⟩
+    stated, ← fromJson? (← jField j "requires"), ← fromJson? (← jField j "ensures"),
+    effectParams, polyCallbacks⟩
   return (fn, typeParams)
 
 /-! ### Canonical symbol numbers

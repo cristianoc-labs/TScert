@@ -52,12 +52,13 @@ theorem visitStep_outFresh {env : SinglePass.WalkEnv ι G I} {σ : SinglePass.Wa
 /-- The step's next-name counter is at least its initial counter. -/
 theorem StepChecked.fresh_le {pc : PassChecker G I} {codes : CodeEntry ι → Bool}
     {c : PointClaim ι} {node : Node} {entry : SinglePass.State} {ms : List Nat} {fresh : Nat}
-    {answers ans : Answered G} {st : Stepped ι}
-    (h : StepChecked G I pc codes c node entry ms fresh answers ans st) : fresh ≤ st.fresh := by
+    {answers ans : Answered G} {st : Stepped ι} {allowPoly : Bool}
+    (h : StepChecked G I pc codes c node entry ms fresh answers ans st allowPoly) : fresh ≤ st.fresh := by
   rcases h with ⟨_, _, _, _, hf, _⟩ | ⟨_, _, _, ha, _⟩
   · exact Nat.le_of_eq hf.symm
   · rcases ha with ha | ⟨_, _, ha⟩ <;>
-    · obtain ⟨_, _, _, _, _, hf, _⟩ := ha
+    · have hf : st.fresh = (resultOf node.expression entry.names entry.store fresh).2 := by
+        rcases ha with ⟨_, _, _, _, _, hf, _⟩ | ⟨_, _, _, _, _, _, hf, _⟩ <;> exact hf
       rcases resultOf_cases node.expression entry.names entry.store fresh with
         ⟨_, _, _, hr⟩ | ⟨_, _, _, _, _, _, hr⟩ | ⟨_, hr⟩
       · exact Nat.le_of_eq (hf.trans hr).symm

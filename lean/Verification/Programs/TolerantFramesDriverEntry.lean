@@ -72,9 +72,9 @@ by `passBack` into the entry's names and the result) to the entry's store
 or to its heap-free part (`dropHeap_cover`, `dropHeap_below`). -/
 theorem checkedStep_store {pool fuel suggestions index codes aliases pc undefTy l} {node : Node}
     {c : PointClaim ι} {entry : SinglePass.State} {ms : List Nat} {fresh : Nat} {answers : Answered G}
-    {st : SinglePass.Stepped ι} {stats : SinglePass.StepStats} {ans : Answered G}
+    {allowPoly : Bool} {st : SinglePass.Stepped ι} {stats : SinglePass.StepStats} {ans : Answered G}
     (h : SinglePass.checkedStep G I pool fuel suggestions index codes aliases pc undefTy l node c entry ms fresh
-      answers = (.ok st, stats, ans))
+      answers allowPoly = (.ok st, stats, ans))
     (w : StoreWF entry.store) (hn : ∀ x ∈ entry.names, x < fresh) (hs : FactsBelow entry.store fresh) :
     StoreWF st.store ∧ FactsBelow st.store st.fresh ∧ st.result < st.fresh ∧ fresh ≤ st.fresh := by
   have hle := checkedStep_fresh h
@@ -82,8 +82,9 @@ theorem checkedStep_store {pool fuel suggestions index codes aliases pc undefTy 
   · obtain ⟨i, -, -, hx⟩ := copiedOf_some hc
     rw [hstore, hfr, hr]
     exact ⟨w, hs, hn x (List.mem_of_getElem? hx), Nat.le_refl _⟩
-  · obtain ⟨out, pre, -, -, hres, hfresh, -, -, hpres, hwrit⟩ := hacc
-    have hrl : st.result < st.fresh := by
+  · have hres_lt : ∀ (hres : st.result = (resultOf node.expression entry.names entry.store fresh).1)
+        (hfresh : st.fresh = (resultOf node.expression entry.names entry.store fresh).2), st.result < st.fresh := by
+      intro hres hfresh
       rw [hres, hfresh]
       rcases resultOf_cases node.expression entry.names entry.store fresh with
         ⟨_, -, hx, hf⟩ | ⟨_, _, _, -, -, hy, hf⟩ | ⟨hr, hf⟩
@@ -94,21 +95,30 @@ theorem checkedStep_store {pool fuel suggestions index codes aliases pc undefTy 
       · rw [hr, hf]; exact Nat.lt_succ_self _
     have hn' : ∀ x ∈ entry.names, x < st.fresh := fun x hx => Nat.lt_of_lt_of_le (hn x hx) hle
     have hs' := factsBelow_mono hs hle
-    refine ⟨?_, ?_, hrl, hle⟩ <;> cases hp : ((pc.withAnswered a1).2.checker.normal (jOf G c node entry ms)
-      (kOf G c entry ms (wholeOf G c.context entry.store node.expression)) effect codes a1.summaries.toList == Footprints.Closed.empty)
-    · obtain ⟨out', -, -, hst, -⟩ := hwrit hp
+    rcases hacc with ⟨out, pre, -, -, hres, hfresh, -, -, hpres, hwrit⟩ |
+      ⟨-, -, -, -, -, hres, hfresh, -, -, -, hst, -, -⟩
+    · have hrl := hres_lt hres hfresh
+      refine ⟨?_, ?_, hrl, hle⟩ <;> cases hp : ((pc.withAnswered a1).2.checker.normal (jOf G c node entry ms)
+        (kOf G c entry ms (wholeOf G c.context entry.store node.expression)) effect codes a1.summaries.toList == Footprints.Closed.empty)
+      · obtain ⟨out', -, -, hst, -⟩ := hwrit hp
+        rw [hst]
+        exact applyDelta_wf (dropHeap_cover w _).1 _ _ _ _
+      · obtain ⟨hst, -⟩ := hpres hp
+        rw [hst]
+        exact applyDelta_wf w _ _ _ _
+      · obtain ⟨out', -, -, hst, -⟩ := hwrit hp
+        rw [hst]
+        exact applyDelta_below (dropHeap_below w hs' _) _ _ _
+          (passBack_below hn' hrl (materialize_table_keys _ _ _ _ _))
+      · obtain ⟨hst, -⟩ := hpres hp
+        rw [hst]
+        exact applyDelta_below hs' _ _ _ (passBack_below hn' hrl (materialize_table_keys _ _ _ _ _))
+    · have hrl := hres_lt hres hfresh
       rw [hst]
-      exact applyDelta_wf (dropHeap_cover w _).1 _ _ _ _
-    · obtain ⟨hst, -⟩ := hpres hp
-      rw [hst]
-      exact applyDelta_wf w _ _ _ _
-    · obtain ⟨out', -, -, hst, -⟩ := hwrit hp
-      rw [hst]
-      exact applyDelta_below (dropHeap_below w hs' _) _ _ _
-        (passBack_below hn' hrl (materialize_table_keys _ _ _ _ _))
-    · obtain ⟨hst, -⟩ := hpres hp
-      rw [hst]
-      exact applyDelta_below hs' _ _ _ (passBack_below hn' hrl (materialize_table_keys _ _ _ _ _))
+      exact ⟨applyDelta_wf (dropHeap_cover w _).1 _ _ _ _,
+        applyDelta_below (dropHeap_below w hs' _) _ _ _
+          (passBack_below hn' hrl (materialize_table_keys _ _ _ _ _)),
+        hrl, hle⟩
 
 end Step
 

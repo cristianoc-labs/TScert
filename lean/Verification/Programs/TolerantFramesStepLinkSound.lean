@@ -335,13 +335,13 @@ selection those of the final answers `ans`, where the summaries of `a0` and
 reads, without the searches' results. -/
 def StepChecked (G : NormalGraph ι) (images : InstanceImageCheck G) (pc : PassChecker G images)
     (codes : CodeEntry ι → Bool) (c : PointClaim ι) (node : Node) (entry : SinglePass.State) (ms : List Nat)
-    (fresh : Nat) (answers ans : Answered G) (st : Stepped ι) : Prop :=
+    (fresh : Nat) (answers ans : Answered G) (st : Stepped ι) (allowPoly : Bool := false) : Prop :=
   (∃ x, copiedOf G c entry node.expression = some x ∧ st.result = x ∧ st.store = entry.store ∧
       st.fresh = fresh ∧ st.copied = true ∧ st.stepK = {} ∧ st.stepOut = {} ∧ ans = answers) ∨
     (copiedOf G c entry node.expression = none ∧ ∃ (effect : StepEvidence ι) (a0 : Answered G),
-      (StepAccepted G images pc codes c node entry ms fresh effect ans.summaries.toList st ∨
+      (StepAccepted G images pc codes c node entry ms fresh effect ans.summaries.toList st allowPoly ∨
         ∃ images', KnownExt images images' ∧
-          StepAccepted G images' .ordinary codes c node entry ms fresh effect ans.summaries.toList st) ∧
+          StepAccepted G images' .ordinary codes c node entry ms fresh effect ans.summaries.toList st allowPoly) ∧
       (SummariesSound G images answers.summaries.toList →
         SummariesSound G images a0.summaries.toList ∧ SummariesSound G images ans.summaries.toList))
 
@@ -364,18 +364,18 @@ theorem stepChecked_of_step {G : NormalGraph ι} {images : InstanceImageCheck G}
     {suggestions : List (Sequent ι)} {index : KnownIndex ι} {codes : CodeEntry ι → Bool}
     {aliases : List (ι × ι)} {pc : PassChecker G images} {undefTy : Option (Ty ι)}
     {l : Nat} {node : Node} {c : PointClaim ι} {entry : SinglePass.State} {ms : List Nat} {fresh : Nat}
-    {answers : Answered G} {st : Stepped ι} {stats : StepStats} {ans : Answered G}
+    {answers : Answered G} {allowPoly : Bool} {st : Stepped ι} {stats : StepStats} {ans : Answered G}
     (h : checkedStep G images pool fuel suggestions index codes aliases pc undefTy l node c entry ms fresh
-      answers = (Except.ok st, stats, ans))
+      answers allowPoly = (Except.ok st, stats, ans))
     (hdir : DirectKeepsSummaries G images undefTy)
     (hsrch : SearchKeepsSummaries G images pool fuel suggestions index codes aliases pc.checker) :
-    StepChecked G images pc codes c node entry ms fresh answers ans st := by
+    StepChecked G images pc codes c node entry ms fresh answers ans st allowPoly := by
   rcases checkedStep_ok h with hcopy | ⟨hc, effect, a0, a1, ha0, ha1, hacc, hans⟩
   · exact .inl hcopy
   · subst hans
-    have hacc' : StepAccepted G images pc codes c node entry ms fresh effect ans.summaries.toList st ∨
+    have hacc' : StepAccepted G images pc codes c node entry ms fresh effect ans.summaries.toList st allowPoly ∨
         ∃ images', KnownExt images images' ∧
-          StepAccepted G images' .ordinary codes c node entry ms fresh effect ans.summaries.toList st := by
+          StepAccepted G images' .ordinary codes c node entry ms fresh effect ans.summaries.toList st allowPoly := by
       cases pc with
       | ordinary => exact .inr ⟨ans.images images, ans.images_knownExt images, hacc⟩
       | qualified _ _ => exact .inl hacc
@@ -446,7 +446,9 @@ theorem stepChecked_parts {G : NormalGraph ι} {images : InstanceImageCheck G} {
       rcases hacc with hacc | ⟨images', hext, hacc⟩
       · exact ⟨images, pc, hs1, hacc⟩
       · exact ⟨images', .ordinary, summariesSound_knownExt hext hs1, hacc⟩
-    obtain ⟨images', pc', hs1', out, pre, hsel, htree, hres, hfresh, -, -, hpres, hwrit⟩ := hacc'
+    obtain ⟨images', pc', hs1', hacc''⟩ := hacc'
+    rcases hacc'' with ⟨out, pre, hsel, htree, hres, hfresh, -, -, hpres, hwrit⟩ | ⟨hpoly, -⟩
+    case inr => cases hpoly
     -- The result's name: a slot's name its value holds, or the fresh one.
     have hkv : ∀ k h' v, Steps k s.h (instantiate 0 ρ node.expression) h' v → isVal v = true →
         NamesBelow entry I start st.result ∨ η st.result = v := by

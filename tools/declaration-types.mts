@@ -148,19 +148,41 @@ export type EffectSpec = {
   readonly entries: readonly { readonly region: EffectRegion; readonly change: Change }[];
   readonly else: Change;
 };
+/** Precondition on a callback parameter (`CallbackParamSpec.callbackPre`). */
+export type CallbackPre = {
+  readonly arity: number;
+  readonly facts: readonly IndexFact[];
+};
+/** One bounded callback parameter in a polymorphic effect (`CallEffects.CallbackParamSpec`). */
+export type CallbackParamSpec = {
+  readonly param: number;
+  readonly effectVar: number;
+  readonly nonEscaping: boolean;
+  readonly callbackPre: CallbackPre | null;
+};
+/** Polymorphic effect specification (`CallEffects.PolyEffect`): effect-variable
+ * bounds, the function's own closed effect specification, and bounded callback
+ * parameters. */
+export type PolyEffect = {
+  readonly bounds: readonly EffectSpec[];
+  readonly own: EffectSpec;
+  readonly callbacks: readonly CallbackParamSpec[];
+};
 /** **A callable's effect** (`CallEffects.Effect`, REQUEST-PROTOCOL.md, "The
  * serialized effect"): its two exits, a normal return's and a throw's,
  * read at the call's entry positions (`0` the receiver, `i + 1` the `i`-th
  * actual) and at the exit's (`0` the returned or thrown value, `1` the
  * receiver, `i + 2` the `i`-th actual); an optional promise; a precondition
- * on the receiver's elements; preconditions on the call's values; and an
- * optional closed effect specification (`spec`, omitted when absent). */
+ * on the receiver's elements; preconditions on the call's values; an
+ * optional closed effect specification (`spec`, omitted when absent); and an
+ * optional polymorphic effect (`poly`, omitted when absent). */
 export type CallEffect = {
   readonly exits: Exits<ExitSchema>;
   readonly promise: CallPromise | null;
   readonly requires: ElementKinds | null;
   readonly pre: readonly IndexFact[];
   readonly spec?: EffectSpec;
+  readonly poly?: PolyEffect;
 };
 /** What a typed array's element write keeps (`CallEffects.ElementWrite`):
  * every location holding no spine and every spine's length (`"spines"`);

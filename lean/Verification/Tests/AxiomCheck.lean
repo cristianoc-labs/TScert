@@ -28,6 +28,7 @@ import all Verification.Programs.ObjectMerge
 import all Verification.Programs.OperatorTyping
 import all Verification.Programs.Parametricity
 import all Verification.Programs.PointClaims
+import all Verification.Programs.PolyCalls
 import all Verification.Programs.ProgramCertificates
 import all Verification.Programs.ProgramTyping
 import all Verification.Programs.PromiseCalls
@@ -98,6 +99,7 @@ import all Verification.Programs.TolerantFramesMergeGuarded
 import all Verification.Programs.TolerantFramesMergeHead
 import all Verification.Programs.TolerantFramesMergeHolds
 import all Verification.Programs.TolerantFramesMergeJoin
+import all Verification.Programs.TolerantFramesPoly
 import all Verification.Programs.TolerantFramesMergeMeet
 import all Verification.Programs.TolerantFramesMergeMirror
 import all Verification.Programs.TolerantFramesMergeNames

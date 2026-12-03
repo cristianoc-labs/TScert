@@ -139,8 +139,9 @@ theorem instance_body (G : NormalGraph ι) (η : MixedAssignment ι) (s : Scheme
     semWithArgs (excOf G) (mixedValues G (assign η s.binders As)) (mixedArgs G (assign η s.binders As)) s.body := by
   unfold instanceTWithArgs sigsT SchemeRow.body instanceSigs instanceRestsWithArgs
   cases s.construct
-  · rfl
-  · simp only [ite_true, semWithArgs, List.map_map]
+  · simp only [Bool.false_eq_true, ite_false, semWithArgs, semWithArgsWith,
+      CallEffects.callsTWith_eq_callsT_of_false]; rfl
+  · simp only [ite_true, semWithArgs, semWithArgsWith, List.map_map]
     -- A scheme body states no static field: its empty bag holds of every class value.
     refine Eq.trans ?_ (bag_nil_absorb ?_).symm
     · rfl
@@ -225,7 +226,7 @@ theorem splitClause_row (G : NormalGraph ι) (A X : List ι → Fam) (P : List �
     simp only [builtinInvariant_of_withoutInvariant (G := G) (X := A) (show (Clause.bool : Clause (List ι)).carriesInvariant = false from rfl),
       builtinInvariant_of_withoutInvariant (G := G) (X := A) (show (Clause.boolLit true : Clause (List ι)).carriesInvariant = false from rfl),
       builtinInvariant_of_withoutInvariant (G := G) (X := A) (show (Clause.boolLit false : Clause (List ι)).carriesInvariant = false from rfl),
-      and_true, semWithArgs, boolT]
+      and_true, semWithArgsWith, boolT]
     constructor
     · rintro (h | h) <;> simp [h]
     · rintro (h | h) <;> simp [h]
@@ -234,9 +235,9 @@ theorem splitClause_row (G : NormalGraph ι) (A X : List ι → Fam) (P : List �
 /-- Rows sharing a value through one clause each are compatible, whatever the
 clauses' operands mean. -/
 theorem compatible_of_clauses {G : NormalGraph ι} {i k : ι} {a b : Clause (List ι)}
-    {X Y : List ι → Fam} {P Q : List ι → ArgFam} {n m W U v}
-    (ha : a ∈ G i) (hb : b ∈ G k) (hva : semWithArgs Ξ X P a n W v)
-    (hvb : semWithArgs Ξ Y Q b m U v) : compatible G i k = true := by
+    {X Y : List ι → Fam} {P Q : List ι → ArgFam} {C₁ C₂ : List ι → Fam → ArgFam → Prop} {n m W U v}
+    (ha : a ∈ G i) (hb : b ∈ G k) (hva : semWithArgsWith Ξ X P C₁ a n W v)
+    (hvb : semWithArgsWith Ξ Y Q C₂ b m U v) : compatible G i k = true := by
   simp only [compatible, NormalGraph.plain_of_clauses ha, NormalGraph.plain_of_clauses hb,
     Bool.not_true, Bool.false_or, List.any_eq_true]
   refine ⟨a, ha, b, hb, ?_⟩
@@ -561,9 +562,10 @@ inductive CallArrow (compat : ι → ι → Bool) (elem : List ι → Option (Li
   | empty : [] ∈ q.arguments → CallArrow compat elem R L S q
   | source : p ∈ L → R q.receiver p.receiver → Domains R q.arguments p.arguments →
       (p.result = [] ∨ R p.result q.result) → p.effect.covers q.effect = true →
+      (∀ pe, p.effect.poly = some pe → ∀ c ∈ pe.callbacks, q.arguments[c.param]? = p.arguments[c.param]?) →
       CallArrow compat elem R L S q
-  | rest : s ∈ S → RestFixed elem R s q → CallArrow compat elem R L S q
-  | union : q.arguments = pre ++ (a ++ b) :: suffix →
+  | rest : s ∈ S → RestFixed elem R s q → q.effect.poly = none → CallArrow compat elem R L S q
+  | union : q.arguments = pre ++ (a ++ b) :: suffix → q.effect.poly = none →
       CallArrow compat elem R L S { q with arguments := pre ++ a :: suffix } →
       CallArrow compat elem R L S { q with arguments := pre ++ b :: suffix } →
       CallArrow compat elem R L S q
@@ -584,48 +586,89 @@ theorem arrow_result {G : NormalGraph ι} {η : MixedAssignment ι} {R : List ι
   · obtain ⟨i, hi, _⟩ := hu; simp [he] at hi
   · exact hr m hm _ _ he V u hu
 
-theorem CallArrow.sound {G : NormalGraph ι} {η : MixedAssignment ι} {R L S q}
+theorem CallArrow.sound {G : NormalGraph ι} {η : MixedAssignment ι} {C : List ι → Fam → ArgFam → Prop} {R L S q}
     (hc : CallArrow (compatible G) (restElem G) R L S q) (n : Nat)
     (hr : ∀ j, j < n → ∀ a b, R a b → FamLeAt G η a b j)
     (W : WorldT n) (v : Val)
-    (hv : CallEffects.callsT Ξ (L.map (Arrow.map (mixedValues G η))) n W v ∧
+    (hv : CallEffects.callsTWith Ξ L (mixedValues G η) C n W v ∧
       CallEffects.restsT Ξ (S.map (RestArrow.mapWith (mixedValues G η) (mixedArgs G η))) n W v) :
     PromiseWith Ξ q.effect (ArgsShort (q.arguments.map (mixedValues G η)))
-      (mixedValues G η q.receiver) (mixedValues G η q.result) n W v := by
+      (mixedValues G η q.receiver) (mixedValues G η q.result) n W v
+      (fun i rc acc => ∃ a, q.arguments[i]? = some a ∧ C a rc acc) := by
   induction hc with
   | emptyRecv he =>
-    intro j hj U hx hu heap hh hvr r hrv hrm
-    obtain ⟨i, hi, _⟩ := hrm
-    simp [he] at hi
+    rename_i q
+    cases hp : q.effect.poly with
+    | none =>
+      simp only [PromiseWith, hp]
+      intro j hj U hx hu heap hh hvr r hrv hrm
+      obtain ⟨i, hi, _⟩ := hrm
+      simp [he] at hi
+    | some pe =>
+      simp only [PromiseWith, PolyPromiseWith, hp]
+      intro _ _ j hj U hx hu heap hh hvr r hrv hrm
+      obtain ⟨i, hi, _⟩ := hrm
+      simp [he] at hi
   | empty he =>
-    intro j hj U hx hu heap hh hvr r hrv hrm hrr args hvals har ha
-    exact False.elim (short_empty he ha)
-  | source hm hrecv hd hres he =>
-    exact (hv.1.2 _ (List.mem_map_of_mem hm)).weaken (Effect.covers_sound he)
+    rename_i q
+    cases hp : q.effect.poly with
+    | none =>
+      simp only [PromiseWith, hp]
+      intro j hj U hx hu heap hh hvr r hrv hrm hrr args hvals har ha
+      exact False.elim (short_empty he ha)
+    | some pe =>
+      simp only [PromiseWith, PolyPromiseWith, hp]
+      intro _ _ j hj U hx hu heap hh hvr r hrv hrm hrr args hvals har ha
+      exact False.elim (short_empty he ha)
+  | source hm hrecv hd hres he hcb =>
+    rename_i p q
+    have hcov := Effect.covers_sound he
+    refine (hv.1.2 p hm).weakenWith' hcov (fun _ _ _ _ h => h)
       (fun j hj U r hrm => hr j hj _ _ hrecv U r hrm)
-      (fun j hj U args ha => Domains.short (hr j hj) hd ha) (arrow_result hr hres)
-  | rest hs hrf =>
+      (fun j hj U args ha => Domains.short (hr j hj) hd ha) (arrow_result hr hres) ?_
+    intro pe hp c hc rc₂ acc₂ ⟨a, ha, hca⟩
+    exact ⟨rc₂, acc₂, ⟨a, (hcb pe hp c hc).symm.trans ha, hca⟩, fun _ _ _ _ h => h, fun _ _ _ _ h => h⟩
+  | rest hs hrf hqn =>
+    rename_i s q
     obtain ⟨hrecv, hd, hel, hres, he⟩ := hrf
     unfold ElemRest at hel
     split at hel
     · rename_i El hE
-      exact (hv.2.2 _ (List.mem_map_of_mem hs)).weaken (Effect.covers_sound he)
+      have hcov := Effect.covers_sound he
+      refine (hv.2.2 _ (List.mem_map_of_mem hs)).weakenWith' hcov (fun _ _ _ _ h => h)
         (fun j hj U r hrm => hr j hj _ _ hrecv U r hrm)
-        (fun j hj U args ha => rest_short (hr j hj) hE hd hel ha) (arrow_result hr hres)
+        (fun j hj U args ha => rest_short (hr j hj) hE hd hel ha) (arrow_result hr hres) ?_
+      intro pe hp
+      have hpeq : s.effect.poly = q.effect.poly := hcov.2.2.2
+      rw [hp, hqn] at hpeq
+      cases hpeq
     · exact hel.elim
-  | union he _ _ hl hh =>
+  | union he hqn _ _ hl hh =>
+    simp only [PromiseWith, hqn] at hl hh ⊢
     intro j hj U hx hu heap hok hvr r hrv hrm hrr args hvals har ha
     rw [he] at ha
     rcases short_union _ _ _ _ ha with ha | ha
     · exact hl j hj U hx hu heap hok hvr r hrv hrm hrr args hvals har ha
     · exact hh j hj U hx hu heap hok hvr r hrv hrm hrr args hvals har ha
   | recvUnion he _ _ hl hh =>
-    intro j hj U hx hu heap hok hvr r hrv hrm hrr args hvals har ha
-    obtain ⟨i, hi, hvi⟩ := hrm
-    rw [he] at hi
-    rcases List.mem_append.mp hi with hi | hi
-    · exact hl j hj U hx hu heap hok hvr r hrv ⟨i, hi, hvi⟩ hrr args hvals har ha
-    · exact hh j hj U hx hu heap hok hvr r hrv ⟨i, hi, hvi⟩ hrr args hvals har ha
+    rename_i a b q _ _
+    cases hp : q.effect.poly with
+    | none =>
+      simp only [PromiseWith, hp] at hl hh ⊢
+      intro j hj U hx hu heap hok hvr r hrv hrm hrr args hvals har ha
+      obtain ⟨i, hi, hvi⟩ := hrm
+      rw [he] at hi
+      rcases List.mem_append.mp hi with hi | hi
+      · exact hl j hj U hx hu heap hok hvr r hrv ⟨i, hi, hvi⟩ hrr args hvals har ha
+      · exact hh j hj U hx hu heap hok hvr r hrv ⟨i, hi, hvi⟩ hrr args hvals har ha
+    | some pe =>
+      simp only [PromiseWith, PolyPromiseWith, hp] at hl hh ⊢
+      intro cbSigs hcbSigs j hj U hx hu heap hok hvr r hrv hrm hrr args hvals har ha I hanch hinst hcbOk
+      obtain ⟨i, hi, hvi⟩ := hrm
+      rw [he] at hi
+      rcases List.mem_append.mp hi with hi | hi
+      · exact hl cbSigs hcbSigs j hj U hx hu heap hok hvr r hrv ⟨i, hi, hvi⟩ hrr args hvals har ha I hanch hinst hcbOk
+      · exact hh cbSigs hcbSigs j hj U hx hu heap hok hvr r hrv ⟨i, hi, hvi⟩ hrr args hvals har ha I hanch hinst hcbOk
   | combine _ _ hg hs he hl hh =>
     exact hl.combine hs he hh (fun j hj r hb V V' heap h1 h2 u hv1 hv2 => by
       obtain ⟨i, hi, hv1⟩ := hv1
@@ -1297,23 +1340,26 @@ within the source's parameters, and results are covariant. -/
     (p : Arrow (List ι)) (t : RestArrow (List ι)) : Prop :=
   match expand G t.arguments.2 with
   | [.pack τ []] => τ.optional = [] ∧ τ.rest = none ∧
-      R t.receiver p.receiver ∧ Domains R (t.arguments.1 ++ τ.required) p.arguments ∧ R p.result t.result ∧ p.effect.covers t.effect = true
+      R t.receiver p.receiver ∧ Domains R (t.arguments.1 ++ τ.required) p.arguments ∧
+      R p.result t.result ∧ p.effect.covers t.effect = true ∧ t.effect.poly = none
   | _ => False
 
 /-- A fixed signature meets a variadic one whose rest is an exact tuple: at
 every level the list's actuals are at their positions, so the call is one the
 fixed signature admits. -/
 theorem fixed_calls_pack_sound {G : NormalGraph ι} {η : MixedAssignment ι} {R : List ι → List ι → Prop}
-    {p : Arrow (List ι)} {t : RestArrow (List ι)}
+    {p : Arrow (List ι)} {t : RestArrow (List ι)} {cbSig : CbSigMap}
     (hc : FixedCallsPack G R p t) (n : Nat)
     (hr : ∀ j, j < n → ∀ S T, R S T → FamLeAt G η S T j) (W : WorldT n) (v : Val)
-    (hv : PromiseWith Ξ p.effect (ArgsShort (p.arguments.map (mixedValues G η))) (mixedValues G η p.receiver) (mixedValues G η p.result) n W v) :
+    (hv : PromiseWith Ξ p.effect (ArgsShort (p.arguments.map (mixedValues G η))) (mixedValues G η p.receiver) (mixedValues G η p.result) n W v cbSig) :
     PromiseWith Ξ t.effect (ArgsRest (t.arguments.1.map (mixedValues G η)) (mixedArgs G η t.arguments.2)) (mixedValues G η t.receiver)
       (mixedValues G η t.result) n W v := by
   unfold FixedCallsPack at hc
   split at hc
   · rename_i τ hP
-    obtain ⟨hopt, hrest, hrecv, hd, hres, heff⟩ := hc
+    obtain ⟨hopt, hrest, hrecv, hd, hres, heff, htpoly⟩ := hc
+    have hppoly : p.effect.poly = none := (Effect.covers_sound heff).2.2.2.trans htpoly
+    simp only [PromiseWith, hppoly, htpoly] at hv ⊢
     intro j hj U hx hu heap hh hvr r hrv hrm hrr args hvals har ha hq
     obtain ⟨hshort, hpack⟩ := ha
     simp only [List.length_map] at hshort hpack
@@ -1338,7 +1384,7 @@ theorem fixed_calls_pack_sound {G : NormalGraph ι} {η : MixedAssignment ι} {R
         exact ArgsShort_of_exact this
     obtain ⟨result, hi, hsafe⟩ := hv j hj U hx hu heap hh hvr r hrv
       (hr j hj _ _ hrecv U r hrm) hrr args hvals har (Domains.short (hr j hj) hd hall)
-      ((Effect.covers_sound heff).2.2 r args heap hq)
+      ((Effect.covers_sound heff).2.2.1 r args heap hq)
     exact ⟨result, hi,
       HeapObservations.SafePostExcV.consequence_below' (fun _ _ _ _ h => h) (fun m hm V u hu =>
         (Effect.covers_sound heff).2.1 _ args m V u (Effect.result_mono p.effect
@@ -1993,15 +2039,82 @@ theorem clauseArguments_congr_on [DecidableEq ι] {D : List ι} {c : Clause (Lis
   exact exists_congr fun l => and_congr_right fun hl =>
     h l (by simpa using (List.mem_filter.mp hl).2) W v
 
-/-- Local operand agreement for a clause read in a row: its operands; the
+/-- Local operand agreement for a clause read in a row: its operands (plus the
+operands of any plain callback-parameter clauses read by `cbSigOf`); the
 builtins's prototype type is read by the same family on both sides. -/
 theorem rowSem_congr_on [DecidableEq ι] {G : NormalGraph ι} {D : List ι} {c : Clause (List ι)}
     (hops : ∀ S ∈ c.operands, ∀ l ∈ S, l ∈ D) (A : List ι → Fam)
     (X Y : ι → Fam) (P Q : List ι → ArgFam) (n : Nat)
     (h : ∀ l ∈ D, Agree (X l) (Y l) n)
+    (hcb : ∀ S ∈ c.operands, (S.all fun i => G.plain i) = true →
+      ∀ i ∈ S, ∀ c' ∈ G.clauses i, ∀ S' ∈ c'.operands, ∀ l ∈ S', Agree (X l) (Y l) n)
     (ha : ∀ S, (∀ l ∈ S, l ∈ D) → Agree (P S) (Q S) n) (W : WorldT n) (v : Val) :
-    rowSem G A (setSem X) P c n W v ↔ rowSem G A (setSem Y) Q c n W v :=
-  and_congr (semWithArgs_congr_on hops X Y P Q n h ha W v) Iff.rfl
+    rowSem G A (setSem X) P c n W v ↔ rowSem G A (setSem Y) Q c n W v := by
+  refine and_congr ?_ Iff.rfl
+  let r : List ι → List ι := fun S => if S ∈ c.operands then S else []
+  have hcr : c.map r = c := map_of_operands fun S hS => by simp [r, hS]
+  rw [← hcr, semWithArgsWith_map, semWithArgsWith_map]
+  have hX : ∀ S, Agree (setSem X (r S)) (setSem Y (r S)) n := by
+    intro S m hm U u
+    by_cases hS : S ∈ c.operands
+    · simp only [r, hS, ite_true]
+      exact exists_congr fun l => and_congr_right fun hl => h l (hops S hS l hl) m hm U u
+    · simp [r, hS, setSem]
+  have hP' : ∀ S, Agree (P (r S)) (Q (r S)) n := by
+    intro S
+    by_cases hS : S ∈ c.operands
+    · simp only [r, hS, ite_true]; exact ha S (hops S hS)
+    · simp only [r, hS, ite_false]; exact ha [] (by simp)
+  have hC : ∀ S,
+      (∀ rc₁ acc₁, cbSigOf G (setSem X) (r S) rc₁ acc₁ → ∃ rc₂ acc₂, cbSigOf G (setSem Y) (r S) rc₂ acc₂ ∧
+        Agree rc₁ rc₂ n ∧ ∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args) ∧
+      (∀ rc₂ acc₂, cbSigOf G (setSem Y) (r S) rc₂ acc₂ → ∃ rc₁ acc₁, cbSigOf G (setSem X) (r S) rc₁ acc₁ ∧
+        Agree rc₁ rc₂ n ∧ ∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args) := by
+    intro S
+    by_cases hS : S ∈ c.operands
+    · simp only [r, hS, ite_true]
+      have agreeOf : ∀ (c' : Clause (List ι)), (∃ i ∈ S, c' ∈ G.clauses i) → (S.all fun i => G.plain i) = true →
+          ∀ S' ∈ c'.operands, Agree (setSem X S') (setSem Y S') n := by
+        intro c' ⟨i, hi, hc'⟩ hpl S' hS' m hm U u
+        exact exists_congr fun l => and_congr_right fun hl => hcb S hS hpl i hi c' hc' S' hS' l hl m hm U u
+      have hd : ∀ (c' : Clause (List ι)), (∃ i ∈ S, c' ∈ G.clauses i) → (S.all fun i => G.plain i) = true →
+          ∀ As : List (List ι), (∀ S' ∈ As, S' ∈ c'.operands) →
+            ArgsAgree n (As.map (setSem X)) (As.map (setSem Y)) := by
+        intro c' hc' hpl As hAs
+        induction As with
+        | nil => exact .nil
+        | cons a As ih =>
+          exact .cons (agreeOf c' hc' hpl a (hAs a List.mem_cons_self))
+            (ih fun b hb => hAs b (List.mem_cons_of_mem _ hb))
+      have aOps : ∀ (c' : Clause (List ι)) (a : Arrow (List ι)),
+          (c' = .arrs [a] [] ∨ ∃ p r m, c' = .callable p r [a] [] m) →
+          a.receiver ∈ c'.operands ∧ ∀ S' ∈ a.arguments, S' ∈ c'.operands := by
+        intro c' a hca
+        rcases hca with rfl | ⟨p, r, m, rfl⟩
+        · constructor
+          · simp [Clause.operands, Arrow.operands]
+          · intro S' hS'; simp [Clause.operands, Arrow.operands, hS']
+        · constructor
+          · simp [Clause.operands, Arrow.operands]
+          · intro S' hS'; simp [Clause.operands, Arrow.operands, hS']
+      constructor
+      · rintro rc₁ acc₁ ⟨hpl, hall, c', hc', a, hca, rfl, rfl⟩
+        have hc'm : ∃ i ∈ S, c' ∈ G.clauses i := List.mem_flatMap.mp hc'
+        obtain ⟨hrec, harg⟩ := aOps c' a hca
+        exact ⟨interT undefT (setSem Y a.receiver), ArgsShort (a.arguments.map (setSem Y)),
+          ⟨hpl, hall, c', hc', a, hca, rfl, rfl⟩,
+          fun m hm W v => and_congr Iff.rfl (agreeOf c' hc'm hpl a.receiver hrec m hm W v),
+          fun m hm V args => ArgsShort_congr (hd c' hc'm hpl a.arguments harg) hm V args⟩
+      · rintro rc₂ acc₂ ⟨hpl, hall, c', hc', a, hca, rfl, rfl⟩
+        have hc'm : ∃ i ∈ S, c' ∈ G.clauses i := List.mem_flatMap.mp hc'
+        obtain ⟨hrec, harg⟩ := aOps c' a hca
+        exact ⟨interT undefT (setSem X a.receiver), ArgsShort (a.arguments.map (setSem X)),
+          ⟨hpl, hall, c', hc', a, hca, rfl, rfl⟩,
+          fun m hm W v => and_congr Iff.rfl (agreeOf c' hc'm hpl a.receiver hrec m hm W v),
+          fun m hm V args => ArgsShort_congr (hd c' hc'm hpl a.arguments harg) hm V args⟩
+    · simp only [r, hS, ite_false]
+      constructor <;> rintro _ _ ⟨_, _, c', hc', _⟩ <;> simp at hc'
+  exact semWithArgs_congrWith _ _ _ _ _ _ n (fun _ _ _ _ => Iff.rfl) hX hP' hC c W v
 
 theorem freeOk_row [DecidableEq ι] {G : NormalGraph ι} {D : List ι} {V : FreeMap ι}
     (hF : FreeOk G D V = true) {i : ι} (hi : i ∈ D) :
@@ -2241,15 +2354,35 @@ theorem partSem_support [DecidableEq ι] {G : NormalGraph ι} {D : ι → Prop} 
         intro c hc S hS l hl
         simp only [reads, hq]
         exact List.mem_flatMap.mpr ⟨c, hc, List.mem_flatten.mpr ⟨S, hS, hl⟩⟩
+      have hcb_ag : ∀ c ∈ G i ++ meetClauses G i, ∀ S ∈ c.operands, (S.all fun j => G.plain j) = true →
+          ∀ j ∈ S, ∀ c' ∈ G.clauses j, ∀ S' ∈ c'.operands, ∀ l ∈ S',
+            Agree (X (η, l)) (X (η', l)) n := by
+        intro c hc S hS hpl j hj c' hc' S' hS' l hl
+        have hjr : j ∈ reads G i := hops c hc S hS j hj
+        have hDj : D j := (hreads j hjr).1
+        have hplj : G.plain j = true := List.all_eq_true.mp hpl j hj
+        have hschj : G.schemes j = none := by
+          simp only [NormalGraph.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at hplj; exact hplj.1.2
+        have hlr : l ∈ reads G j := by
+          simp only [reads, hschj]
+          exact List.mem_flatMap.mpr ⟨c', List.mem_append_left _ hc', List.mem_flatten.mpr ⟨S', hS', hl⟩⟩
+        have hreadj := (hF.row hDj).2.1 l hlr
+        have hagl : ∀ p ∈ V l, I.parameter p (η.1 p) = I.parameter p (η'.1 p) := by
+          intro p hp
+          rcases hreadj.2 p hp with h1 | ⟨s', hs', _⟩
+          · exact hag j hjr p h1
+          · rw [hschj] at hs'; cases hs'
+        rw [hX η η' l hreadj.1 hagl]
+        exact fun _ _ _ _ => Iff.rfl
       have cl : ∀ cs, (∀ c ∈ cs, c ∈ G i ++ meetClauses G i) →
           (setSem (rowSem G (setSem fun l => X (I.builtinsAt, l)) (setSem fun l => X (η, l)) (I.arguments η (setSem fun l => X (η, l)))) cs n W v ↔
             setSem (rowSem G (setSem fun l => X (I.builtinsAt, l)) (setSem fun l => X (η', l)) (I.arguments η' (setSem fun l => X (η', l)))) cs n W v) := by
         intro cs hcs
         constructor
         · rintro ⟨c, hc, h⟩
-          exact ⟨c, hc, (rowSem_congr_on (hops c (hcs c hc)) _ _ _ _ _ n hag' hpack W v).mp h⟩
+          exact ⟨c, hc, (rowSem_congr_on (hops c (hcs c hc)) _ _ _ _ _ n hag' (hcb_ag c (hcs c hc)) hpack W v).mp h⟩
         · rintro ⟨c, hc, h⟩
-          exact ⟨c, hc, (rowSem_congr_on (hops c (hcs c hc)) _ _ _ _ _ n hag' hpack W v).mpr h⟩
+          exact ⟨c, hc, (rowSem_congr_on (hops c (hcs c hc)) _ _ _ _ _ n hag' (hcb_ag c (hcs c hc)) hpack W v).mpr h⟩
       exact cl _ fun c hc => List.mem_append_left _ hc
   · simp only [ite_true]
     rw [I.value_parameter i _ _ (hag i (hself hp))]
@@ -2302,14 +2435,34 @@ theorem qLayer_support [DecidableEq ι] {G : NormalGraph ι} {D : ι → Prop} {
     simp only [reads, hq]
     exact List.mem_flatMap.mpr ⟨c, List.mem_append_right _ (by simp [meetClauses, hm, hc]),
       List.mem_flatten.mpr ⟨S, hS, hl⟩⟩
+  have hcb_ag : ∀ c ∈ cs, ∀ S ∈ c.operands, (S.all fun j => G.plain j) = true →
+      ∀ j ∈ S, ∀ c' ∈ G.clauses j, ∀ S' ∈ c'.operands, ∀ l ∈ S',
+        Agree (X (η, l)) (X (η', l)) n := by
+    intro c hc S hS hpl j hj c' hc' S' hS' l hl
+    have hjr : j ∈ reads G i := hops c hc S hS j hj
+    have hDj : D j := (hreads j hjr).1
+    have hplj : G.plain j = true := List.all_eq_true.mp hpl j hj
+    have hschj : G.schemes j = none := by
+      simp only [NormalGraph.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at hplj; exact hplj.1.2
+    have hlr : l ∈ reads G j := by
+      simp only [reads, hschj]
+      exact List.mem_flatMap.mpr ⟨c', List.mem_append_left _ hc', List.mem_flatten.mpr ⟨S', hS', hl⟩⟩
+    have hreadj := (hF.row hDj).2.1 l hlr
+    have hagl : ∀ r ∈ V l, I.parameter r (η.1 r) = I.parameter r (η'.1 r) := by
+      intro r hr
+      rcases hreadj.2 r hr with h1 | ⟨s', hs', _⟩
+      · exact hag2 j hjr r h1
+      · rw [hschj] at hs'; cases hs'
+    rw [hX η η' l hreadj.1 hagl]
+    exact fun _ _ _ _ => Iff.rfl
   refine and_congr (and_congr ?_ (forall_congr' fun q => imp_congr_right fun hqm => ?_)) ?_
   · rw [hpart p List.mem_cons_self]
   · rw [hpart q (List.mem_cons_of_mem _ hqm)]
   · constructor
     · rintro ⟨c, hc, h⟩
-      exact ⟨c, hc, (rowSem_congr_on (hops c hc) _ _ _ _ _ n hag' hpack W v).mp h⟩
+      exact ⟨c, hc, (rowSem_congr_on (hops c hc) _ _ _ _ _ n hag' (hcb_ag c hc) hpack W v).mp h⟩
     · rintro ⟨c, hc, h⟩
-      exact ⟨c, hc, (rowSem_congr_on (hops c hc) _ _ _ _ _ n hag' hpack W v).mpr h⟩
+      exact ⟨c, hc, (rowSem_congr_on (hops c hc) _ _ _ _ _ n hag' (hcb_ag c hc) hpack W v).mpr h⟩
 
 /-- Independence for the shared recursive interpretation, including mixed pack
 parameters and bounds. It follows from one approximation invariant. -/
@@ -2379,9 +2532,9 @@ theorem covers_arrows_sound {G : NormalGraph ι} {η : MixedAssignment ι}
   · obtain ⟨t', ht', rfl⟩ := List.mem_map.mp hx
     obtain ⟨t, ht, rfl⟩ := List.mem_map.mp ht'
     rcases hcalls t ht with ⟨s, hs, hsr, hd, hres, heff⟩ | ⟨s, hs, hsr, hd, hel, hres, heff⟩
-    · exact ((hsem.1.2 _ (List.mem_map_of_mem hs)).weaken (Effect.covers_sound heff) (fun _ _ _ r h => h)
+    · exact ((hsem.1.2 s hs).weakenWith' (Effect.covers_sound heff) (fun _ _ _ _ h => h) (fun _ _ _ r h => h)
         (fun j' hj' U' args ha => by simpa [Arrow.map, RestArrow.mapWith, MethodArrow.map, MethodRestArrow.mapWith, Contract.map, Contract.withReceiver] using Domains.short (hr j' (by omega)) hd (by simpa [Contract.withReceiver, MethodArrow.map, MethodRestArrow.mapWith, Contract.map] using ha))
-        (fun m hm U' w hw => hr m (by omega) _ _ hres U' w hw)).weaken_recv
+        (fun m hm U' w hw => hr m (by omega) _ _ hres U' w hw) (fun _ _ _ _ _ _ hf => hf.elim)).weaken_recv
         (fun j' hj' U' hU' r hr' => host s.receiver hsr j' hj' U' hU' r hr')
     · unfold ElemRest at hel
       split at hel
@@ -2460,6 +2613,7 @@ theorem bound_sigs_sound [DecidableEq ι] {G : NormalGraph ι} {θ : MixedAssign
   have hargsAdm : ∀ (S : List ι), Adm (mixedArgs G θ S) :=
     fun S => graphArguments_adm G θ (mixedValues G θ) hadm S
   obtain ⟨hsig, hvar⟩ := hsig
+  simp only [semWithArgs, semWithArgsWith, CallEffects.callsTWith_eq_callsT_of_false] at hi ⊢
   refine ⟨CallEffects.callsT_of_signatures hinvB fun x hx => ?_, CallEffects.restsT_of_signatures hinvB fun x hx => ?_⟩
   · obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hx
     obtain ⟨p, hp, hd, hres, heff⟩ := hsig t ht
@@ -2570,8 +2724,14 @@ theorem covers_by_scheme_sound [DecidableEq ι] {G : NormalGraph ι} {sub : Opti
           semWithArgs (excOf G) (mixedValues G (assign η s.binders As)) (mixedArgs G (assign η s.binders As))
             (.arrs L M) qlevel (trunc qlevel hlevel U) (.objAt [] (.bound u v []) oid) := by
         intro qlevel hlevel oid As hl hal hb' L M hc
+        have hall' := hall qlevel hlevel As hl hal hb'
+        have hall_sem : semWithArgs (excOf G) (mixedValues G (assign η s.binders As)) (mixedArgs G (assign η s.binders As))
+            (.arrs s.signatures s.variadic) qlevel (trunc qlevel hlevel U) u := by
+          dsimp only [semWithArgs, semWithArgsWith]
+          rw [CallEffects.callsTWith_eq_callsT_of_false]
+          exact hall'
         exact bound_sigs_sound hc (fun k hk => (hre i s As hs).1 k (by omega))
-          (fun k hk => (hre i s As hs).2 k (by omega)) (hall qlevel hlevel As hl hal hb') hval
+          (fun k hk => (hre i s As hs).2 k (by omega)) hall_sem hval
           (fun r hrm => (setSem_adm (fun l => qDenoteWithArgs_adm G (mixedParameters G) _) r).down_le j qlevel hlevel U v (hhost r hrm As)) (hinvB oid)
       refine ⟨⟨hinv, fun p hp => ?_⟩, ⟨hinv, fun p hp => ?_⟩, fun oid B hB => ?_⟩
       · simp [MethodMembers.Member.of, hcalls] at hp
@@ -2592,8 +2752,11 @@ theorem covers_by_scheme_sound [DecidableEq ι] {G : NormalGraph ι} {sub : Opti
             Bool.false_eq_true, ite_false]
           refine ⟨hinvB oid, fun qlevel hlevel As hl _hal hbd => ?_⟩
           have hal := (sameShape_allowed G.domain hord As).mpr _hal
-          show semWithArgs (excOf G) (mixedValues G (assign η s'.binders As)) (mixedArgs G (assign η s'.binders As))
-              (.arrs s'.signatures s'.variadic) qlevel (trunc qlevel hlevel U) (.objAt [] (.bound u v []) oid)
+          suffices hsuff : semWithArgs (excOf G) (mixedValues G (assign η s'.binders As)) (mixedArgs G (assign η s'.binders As))
+              (.arrs s'.signatures s'.variadic) qlevel (trunc qlevel hlevel U) (.objAt [] (.bound u v []) oid) by
+            dsimp only [semWithArgs, semWithArgsWith] at hsuff
+            rw [CallEffects.callsTWith_eq_callsT_of_false] at hsuff
+            exact hsuff
           rcases hcase with ⟨hbs, hbnd, hcov⟩ | hren
           · have hb' : Bounded (fun θ S => (mixedParameters G).bound θ
                 (setSem (fun l => qDenoteWithArgs G (mixedParameters G) (θ, l))) S) η s As qlevel := by
@@ -3377,8 +3540,8 @@ theorem Covers.sound_raw [DecidableEq ι] {G : NormalGraph ι} {sub : Option (Re
     (W : WorldT n) (v : Val)
     (hself : ∀ j (hj : j < n) (U : WorldT j), WExt (trunc j (Nat.le_of_lt hj) W) U →
       mixedValues G η self j U v) :
-    semWithArgs (excOf G) (mixedValues G η) (mixedArgs G η) a n W v →
-      semWithArgs (excOf G) (mixedValues G η) (mixedArgs G η) b n W v := by
+    semWithArgsWith (excOf G) (mixedValues G η) (mixedArgs G η) (cbSigOf G (mixedValues G η)) a n W v →
+      semWithArgsWith (excOf G) (mixedValues G η) (mixedArgs G η) (cbSigOf G (mixedValues G η)) b n W v := by
   by_cases hb : b = .top
   · subst hb; exact fun hv => semWithArgs_value hv
   by_cases hjs : b = .source
@@ -3457,13 +3620,11 @@ theorem Covers.sound_raw [DecidableEq ι] {G : NormalGraph ι} {sub : Option (Re
       exact ⟨c, hw, hxs ▸ hrl, fun j hj W' u => ⟨fun hu => hr j hj x.2.2 y.2.2 hxy W' u ((hag j hj W' u).mp hu),
         fun hu => (hag j hj W' u).mpr (hr j hj y.2.2 x.2.2 hyx W' u hu)⟩⟩
   · intro hv
-    refine ⟨⟨hv.1.1, fun p hp => ?_⟩, ⟨hv.1.1, fun t ht => ?_⟩⟩
-    · obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
-      exact CallArrow.sound (hc.1 q hq) n hr W v hv
-    · obtain ⟨t0, ht0, rfl⟩ := List.mem_map.mp ht
-      rcases hc.2 t0 ht0 with ⟨s, hs, hst⟩ | ⟨p, hp, hfp⟩
-      · exact rest_covers_sound hst n hr hpa W v (hv.2.2 _ (List.mem_map_of_mem hs))
-      · exact fixed_calls_pack_sound hfp n hr W v (hv.1.2 _ (List.mem_map_of_mem hp))
+    refine ⟨⟨hv.1.1, fun q hq => CallArrow.sound (hc.1 q hq) n hr W v hv⟩, ⟨hv.1.1, fun t ht => ?_⟩⟩
+    obtain ⟨t0, ht0, rfl⟩ := List.mem_map.mp ht
+    rcases hc.2 t0 ht0 with ⟨s, hs, hst⟩ | ⟨p, hp, hfp⟩
+    · exact rest_covers_sound hst n hr hpa W v (hv.2.2 _ (List.mem_map_of_mem hs))
+    · exact fixed_calls_pack_sound hfp n hr W v (hv.1.2 p hp)
   · rename_i b
     cases b <;> intro hv <;> cases hv
     · exact Or.inr rfl
@@ -3479,25 +3640,22 @@ theorem Covers.sound_raw [DecidableEq ι] {G : NormalGraph ι} {sub : Option (Re
   · exact id
   · intro hv
     have hv := hv.1
-    refine ⟨⟨hv.1.2.1, fun p hp => ?_⟩, ⟨hv.1.2.1, fun t ht => ?_⟩⟩
-    · obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
-      exact CallArrow.sound (hc.1 q hq) n hr W v ⟨hv.1.2, hv.2⟩
-    · obtain ⟨t0, ht0, rfl⟩ := List.mem_map.mp ht
-      rcases hc.2 t0 ht0 with ⟨s, hs, hst⟩ | ⟨p, hp, hfp⟩
-      · exact rest_covers_sound hst n hr hpa W v (hv.2.2 _ (List.mem_map_of_mem hs))
-      · exact fixed_calls_pack_sound hfp n hr W v (hv.1.2.2 _ (List.mem_map_of_mem hp))
+    refine ⟨⟨hv.1.2.1, fun q hq => CallArrow.sound (hc.1 q hq) n hr W v ⟨hv.1.2, hv.2⟩⟩, ⟨hv.1.2.1, fun t ht => ?_⟩⟩
+    obtain ⟨t0, ht0, rfl⟩ := List.mem_map.mp ht
+    rcases hc.2 t0 ht0 with ⟨s, hs, hst⟩ | ⟨p, hp, hfp⟩
+    · exact rest_covers_sound hst n hr hpa W v (hv.2.2 _ (List.mem_map_of_mem hs))
+    · exact fixed_calls_pack_sound hfp n hr W v (hv.1.2.2 p hp)
   · rename_i a bs L S ms c ds M T ns
     intro hv
     have hm := hv.2
     have hv := hv.1
-    refine ⟨⟨⟨covers_bags_sound hc.1 n hr W v hv.1.1, hv.1.2.1, fun p hp => ?_⟩,
+    refine ⟨⟨⟨covers_bags_sound hc.1 n hr W v hv.1.1, hv.1.2.1, fun q hq =>
+        CallArrow.sound (hc.2.1 q hq) n hr W v ⟨hv.1.2, hv.2⟩⟩,
       ⟨hv.1.2.1, fun t ht => ?_⟩⟩, ?_⟩
-    · obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
-      exact CallArrow.sound (hc.2.1 q hq) n hr W v ⟨hv.1.2, hv.2⟩
     · obtain ⟨t0, ht0, rfl⟩ := List.mem_map.mp ht
       rcases hc.2.2.1 t0 ht0 with ⟨s, hs, hst⟩ | ⟨p, hp, hfp⟩
       · exact rest_covers_sound hst n hr hpa W v (hv.2.2 _ (List.mem_map_of_mem hs))
-      · exact fixed_calls_pack_sound hfp n hr W v (hv.1.2.2 _ (List.mem_map_of_mem hp))
+      · exact fixed_calls_pack_sound hfp n hr W v (hv.1.2.2 p hp)
     · -- Each target method, by the source's method of its key.
       intro mq hmq
       obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hmq
@@ -4188,13 +4346,11 @@ theorem covers_arrs_sound [DecidableEq ι] {G : NormalGraph ι} {sub : Option (R
   unfold Covers CoversWith at hc
   simp only at hc
   intro hv
-  refine ⟨⟨hv.1.1, fun p hp => ?_⟩, ⟨hv.1.1, fun t ht => ?_⟩⟩
-  · obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
-    exact CallArrow.sound (hc.1 q hq) n hr W v hv
-  · obtain ⟨t0, ht0, rfl⟩ := List.mem_map.mp ht
-    rcases hc.2 t0 ht0 with ⟨s, hs, hst⟩ | ⟨p, hp, hfp⟩
-    · exact rest_covers_sound hst n hr hpa W v (hv.2.2 _ (List.mem_map_of_mem hs))
-    · exact fixed_calls_pack_sound hfp n hr W v (hv.1.2 _ (List.mem_map_of_mem hp))
+  refine ⟨⟨hv.1.1, fun q hq => CallArrow.sound (hc.1 q hq) n hr W v hv⟩, ⟨hv.1.1, fun t ht => ?_⟩⟩
+  obtain ⟨t0, ht0, rfl⟩ := List.mem_map.mp ht
+  rcases hc.2 t0 ht0 with ⟨s, hs, hst⟩ | ⟨p, hp, hfp⟩
+  · exact rest_covers_sound hst n hr hpa W v (hv.2.2 _ (List.mem_map_of_mem hs))
+  · exact fixed_calls_pack_sound hfp n hr W v (hv.1.2 p hp)
 
 /-- **A scheme body, soundly.** A scheme's body covers a clause of its own
 kind, call signatures by call signatures and construct signatures by

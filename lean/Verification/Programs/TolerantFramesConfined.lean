@@ -289,7 +289,7 @@ theorem nodesChecked_confined {k₀ : Nat} {G : NormalGraph ι} {images : Instan
       have hroles' := roles_transfer hadm hm₀ hroles
       by_cases hk : na.node.continuation = .ret
       · rw [hk]
-        exact ⟨hY.ret hk ρ s' v hv hF he' hy, trivial⟩
+        exact ⟨hY.ret hk ρ s' v hv hF hK he' hy, trivial⟩
       · refine normalTarget_of_exits
           (Fn := fun ρ' m' s'' => ρ' = push v ρ ∧ s'' = s' ∧
             (StateHolds G ⟨na.st.result :: na.entry.names, na.st.store, na.entry.fresh⟩ (w.implies l)
@@ -325,6 +325,73 @@ theorem nodesChecked_confined {k₀ : Nat} {G : NormalGraph ι} {images : Instan
           roles_transfer hadm hm₀ hroles, hcf', hold'⟩)
   exact ⟨_, _, cn, ce, _, _, hj, ho.toPlain (fun _ => trivial) (fun _ => trivial)⟩
 
+/-- `NodesKeep` for `ensures` over `confinedPreA`, keeping framed facts at return nodes. -/
+private theorem returnsEnsured_confined [Instantiates ι] {k₀ : Nat} {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {pc : PassChecker G images} {P : Program}
+    {claims : List (PointClaim ι)} {w : Walk ι} {startNames : List Nat}
+    {ctx : Nat → List (Ty ι)} {stated : Nat → Option HeapKnowledge.Knowledge}
+    {conf : LocalConfinement.Table} {W₀ : WorldT k₀} {ε : HeapKnowledge.EntryState} {m : Nat}
+    {goal : ControlFlow.Goal ι} {ens : List HeapKnowledge.IndexFact}
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (htbP : ∀ node ∈ P, Confinement.TmRefsBelow ε.heap.length node.expression)
+    (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l,
+      claims[l]? = some r.c ∧
+      LocalConfinement.checkNode G images codes sums claims conf l r.node r.c r.st.stepK r.st.stepDeriv = true ∧
+      ReturnChecked r goal ens (SinglePass.framedAt conf.framed l)) :
+    NodesKeep P (confinedPreA G w startNames W₀ ε ctx stated conf
+        (fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0))
+      (fun _ _ _ => True) (fun h' v => GraphCode.EnsuresAt ens ε h' (push v ε.env)) (fun _ => True) m := by
+  let widthFn : Nat → Nat := fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0
+  intro l ρ s ⟨⟨hp, _⟩, hm₀, hroles, hcf, hold⟩ _
+  obtain ⟨na, hcl, hchk, hrc⟩ := hacc l hp.1.1.1
+  have hS : StateHolds G na.entry (w.implies l) startNames ε ρ m s := na.hentry ▸ hp.1.1.2
+  have he : EnvOk G na.c.context ρ s.n s.W := na.hctx ▸ hp.1.2
+  have hwl : widthFn l = na.c.context.length := by simp [widthFn, hcl]
+  refine ⟨na.node, na.hP, fun hr hρ k h' t' hst hk => ?_⟩
+  obtain ⟨-, hkS, -, cn, ce, hj, hn, hx⟩ :=
+    stepChecked_parts na.hstep hS na.wf na.below na.width he hcodes na.sums
+  have hex := (stepExits_of (hj hr hρ) hn hx).2
+  refine ⟨fun hv => ?_, fun _ _ => by cases na.node.handler <;> trivial⟩
+  obtain ⟨s', ha, hh, -, hT, -, hF⟩ := (hex k h' t' hst hk).1 hv
+  refine contKeeps_of (fun _ _ _ => trivial) fun hret => ?_
+  obtain ⟨start, argName, yields, debugNode, answers, hr'⟩ := hrc hret
+  have he' := envOk_admissible ha.1 he
+  have he_push : EnvOk G (na.c.type :: na.c.context) (push t' ρ) s'.n s'.W := he'.push hT
+  have hρ' : ∀ i, RefsOk s'.W (ρ i) := RootsOk.admissible ha.1 hρ
+  have htb : Confinement.TmRefsBelow ε.heap.length na.node.expression :=
+    htbP na.node (List.mem_of_getElem? na.hP)
+  have hsteps : Steps k s.h (instantiate 0 ρ na.node.expression) s'.h t' := hh ▸ hst
+  obtain ⟨hfr, hout_cf, _⟩ := LocalConfinement.checkNode_sound_normal hchk hcodes hsums hwl he he_push
+    hρ hρ' hkS hm₀ htb hcf hv hr hsteps hk
+  obtain ⟨hmod_cf, _⟩ := LocalConfinement.checkNode_sound_oldPublic hchk hcodes hsums he he_push
+    hρ hρ' hkS hm₀ hroles hcf hold hv hr hsteps hk
+  have hK : framedK (ε := ε) (framedFOf conf.framed) (framedSOf conf.framed) l na.st.stepK (push t' ρ) s'.h := by
+    intro hFl
+    unfold framedFOf at hFl
+    cases hfa : SinglePass.framedAt conf.framed l with
+    | none => rw [hfa] at hFl; cases hFl
+    | some Ss =>
+      have hsupp : ∀ S ∈ framedSOf conf.framed l, S.SupportedIn na.st.stepK ρ s.h s'.h := by
+        intro S hSmem
+        simp only [framedSOf, hfa, Option.getD_some] at hSmem
+        rcases framedAt_confined hfa S hSmem with ⟨hmem_fr, rfl⟩ | ⟨w, hmem_out, rfl⟩ | ⟨sp, hmem_mod, hne, rfl⟩
+        · exact hfr hmem_fr
+        · exact hout_cf w hmem_out na.st.stepK
+        · exact hmod_cf sp hmem_mod hne
+      exact framedKept_holds hkS hsupp
+  have hF_kept : StateHolds G ⟨na.st.result :: na.entry.names,
+      (SinglePass.keptStep (SinglePass.framedAt conf.framed l) na.entry na.st).store, na.entry.fresh⟩
+      (w.implies l) startNames ε (push t' ρ) m s' :=
+    stateHolds_keep hF (keptHolds_of_framedK hK)
+  rcases returnCheck_ensures hr' with hnil | hempty | hctxe | hc
+  · subst hnil; intro F hF'; cases hF'
+  · exact (ExpressionEffects.emptyType_sound hempty hT).elim
+  · obtain ⟨A, hA, hnil⟩ := List.any_eq_true.mp hctxe
+    obtain ⟨i, hi⟩ := List.getElem?_of_mem hA
+    exact (ExpressionEffects.emptyType_sound hnil (he'.2 i A hi)).elim
+  · rw [← hh]
+    exact pass_return_ensures hF_kept he' passTracked_names hc
+
 omit [DecidableEq ι] [Hashable ι] in
 /-- Lift `NodesChecked` from `confinedPreA` to `confinedPreU` by adjoining
 `StableNow`. -/
@@ -354,7 +421,7 @@ and `checkWalkConfinement` on every visited node. Threading `ConfinedAt` and
 theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYield ι) (hnear : LinearNearFuelEq)
     (hreg : RegionsHeld ι) {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Target.RunCall G I}
     {after : Answered G} {admits : MixedAssignment ι → Prop} {conf : LocalConfinement.Table}
-    (hacc : c.AcceptsWalk after) (hconf : c.confinement = some conf)
+    (hacc : c.AcceptsWalk after) (hconf : c.confinement = some conf) (hpoly : c.poly = none)
     (hscope : Target.CheckerScope G I c.passChecker admits)
     (hcodes : CodesSound G c.codes) (hsums : SummariesSound G I after.summaries.toList)
     (hfields : ∀ Φ regions exc, Target.regionOf c.regional = some (Φ, regions, exc) →
@@ -365,6 +432,8 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
   obtain ⟨r, hchk⟩ := hrun G I c after hacc hsums
   obtain ⟨dead, hd, hgiven, hmerging, σ, reach, hw, hweq, hst_eq⟩ := hchk
   obtain ⟨hfr_eq, hwc⟩ := confinement_of_accepts hacc hconf hw
+  simp only [hpoly, SinglePass.combinedFramed] at hfr_eq hwc
+  have hpf : c.poly.isSome = false := by simp [hpoly]
   have hstart_ok := start_ok_of_walkConfinement hwc
   let widthFn : Nat → Nat := fun lbl => ((c.claims[lbl]?).map (·.context.length)).getD 0
   have hnode_conf : ∀ l (hl : r.w.visited l),
@@ -406,7 +475,7 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
     obtain ⟨ys, hY⟩ := hyield G I c after admits hp r
       ⟨dead, hd, hgiven, hmerging, σ, reach, hw, hweq, hst_eq⟩ η hη ε m l hl
     obtain ⟨hcl, hchk_l⟩ := hnode_conf l hl
-    refine ⟨nodeChecked_reassign hpc (r.node l hl), ys, ?_, hcl, ?_⟩
+    refine ⟨(nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf, ys, ?_, hcl, ?_⟩
     · rw [hfr_eq] at hY; exact hY
     · exact (LocalConfinement.checkNode_reassign G η I c.codes after.summaries.toList c.claims conf l
         (r.node l hl).node (r.node l hl).c (r.node l hl).st.stepK (r.node l hl).st.stepDeriv).trans hchk_l
@@ -450,7 +519,7 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
         obtain ⟨hv, hs, hi, ha, ho⟩ := he
         have htbP : ∀ node ∈ c.P, Confinement.TmRefsBelow h.length node.expression :=
           fun node hm => Confinement.refsOk_tmRefsBelow ho ((GraphCode.goto_refs hgo).1 node.expression (mem_program_expr (hP.symm ▸ hm)))
-        have hkeep := footprintKept_of_walk hp (fun l hl => (hd l hl).1) hη hb ⟨envOf L d, h⟩ h
+        have hkeep := footprintKept_of_walk hp (fun l hl => (hd l hl).1) hpoly hη hb ⟨envOf L d, h⟩ h
         exact keeps_postExc (hP ▸ nodesChecked_confined_U (hwalk_of η hη W ⟨envOf L d, h⟩ h.length htbP)
             (regionFields (Target.regionOf c.regional)) h)
           confinedPreU_adminClosed (nodesKeep_anti (fun _ _ _ hu => hu.1.1.1.1) (hP ▸ hkeep)) (fun _ _ _ h => h)
@@ -461,20 +530,27 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
         obtain ⟨hv, hs, hi, ha, ho⟩ := he
         have htbP : ∀ node ∈ c.P, Confinement.TmRefsBelow h.length node.expression :=
           fun node hm => Confinement.refsOk_tmRefsBelow ho ((GraphCode.goto_refs hgo).1 node.expression (mem_program_expr (hP.symm ▸ hm)))
-        have hret := returnsEnsured_of_walk hp (fun l hl => (hd l hl).1) hη hne ⟨envOf L d, h⟩ 0
-        unfold ReturnsEnsured at hret
-        rw [← hP] at hret
+        obtain ⟨pc', hpc⟩ := scope_reassign hscope hη
+        have hret := returnsEnsured_confined (pc := pc') (goal := c.goal) (ens := c.ensures)
+          (W₀ := W) (ε := ⟨envOf L d, h⟩) (m := 0) (stated := r.stated) (conf := conf)
+          (codesSound_reassign hcodes η) (Parametricity.summariesSound_reassign G η I hsums) htbP (fun l hl => by
+            obtain ⟨hcl, hchk_l⟩ := hnode_conf l hl
+            have hrc_k := ((hd l hl).1.ret hne).reassign hpc
+            rw [hfr_eq] at hrc_k
+            refine ⟨(nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf, hcl, ?_, fun hret => hrc_k hret⟩
+            exact (LocalConfinement.checkNode_reassign G η I c.codes after.summaries.toList c.claims conf l
+              (r.node l hl).node (r.node l hl).c (r.node l hl).st.stepK (r.node l hl).st.stepDeriv).trans hchk_l)
         exact (keeps_postExc (hP ▸ nodesChecked_confined_U (hwalk_of η hη W ⟨envOf L d, h⟩ 0 htbP)
             (regionFields (Target.regionOf c.regional)) h)
-          confinedPreU_adminClosed (nodesKeep_anti (fun _ _ _ hu => hu.1.1.1.1) hret) (fun _ _ _ h => h)
+          confinedPreU_adminClosed (nodesKeep_anti (fun _ _ _ hu => hu.1) (hP ▸ hret)) (fun _ _ _ h => h)
           n W h _ _ .goto ha ho (GraphCode.goto_refs hgo).1 (GraphCode.goto_refs hgo).2
           (fun hq ha' ho' => hstartU η hη (s := ⟨n, W, h, hq, ha', ho'⟩) hv hs hi hpub (by simp))
-          trivial).post
+          (by simp [StateKeeps])).post
       regionally := fun Φ regions exc hr E K hP η hη n W h L d _ he hpub hgo => by
         obtain ⟨hv, hs, hi, ha, ho⟩ := he
         have htbP : ∀ node ∈ c.P, Confinement.TmRefsBelow h.length node.expression :=
           fun node hm => Confinement.refsOk_tmRefsBelow ho ((GraphCode.goto_refs hgo).1 node.expression (mem_program_expr (hP.symm ▸ hm)))
-        obtain ⟨X, hX⟩ := hreg G I c after admits hp r
+        obtain ⟨X, hX⟩ := hreg G I c after admits hpoly hp r
           ⟨dead, hd, hgiven, hmerging, σ, reach, hw, hweq, hst_eq⟩ η hη Φ regions exc hr
         have hcat : GraphCode.ArgumentRegionGraph.InitHeapOk (envOf L d) h := ⟨n, W, ho, (GraphCode.goto_refs hgo).2⟩
         have hf : regionFields (Target.regionOf c.regional) = GraphCode.ArgumentPathTracking.stableFields regions := by
@@ -485,7 +561,7 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
           (fun _ _ _ h => h) n W h _ _ .goto ha ho (GraphCode.goto_refs hgo).1 (GraphCode.goto_refs hgo).2
           (fun hq ha' ho' => hstartU η hη (s := ⟨n, W, h, hq, ha', ho'⟩) hv hs hi hpub (by simp))
           (hX ⟨envOf L d, h⟩ h hcat).1
-      specd := specd_of_walk (publicEntry := conf.modHolders) hp ⟨dead, hd, hgiven, hmerging, σ, reach, hw, hweq, hst_eq⟩
+      specd := specd_of_walk (publicEntry := conf.modHolders) hp ⟨dead, hd, hgiven, hmerging, σ, reach, hw, hweq, hst_eq⟩ hpoly
         (pre := fun η _ W₀ ε _ => confinedPreU (reassign G η) r.w (List.range c.inputs.length) W₀ ε r.ctx r.stated conf widthFn
           (regionFields (Target.regionOf c.regional)) ε.heap)
         (fun η hη _ W₀ ε htb => nodesChecked_confined_U (hwalk_of η hη W₀ ε ε.heap.length htb)
@@ -511,18 +587,18 @@ between the checked local-confinement walk (`run_sound_checked_confined`) and
 the unframed walk (`run_sound_checked_unframed`). -/
 theorem run_sound_pass (hrec : RecordsSound ι) (hchk : RecordsChecked ι) (hyield : NodesYield ι)
     (hnear : LinearNearFuelEq) (hreg : RegionsHeld ι) : Target.RunSound ι := by
-  intro G I c after admits ⟨hacc, hmode⟩ hscope hcodes hsums hfields
+  intro G I c after admits ⟨hacc, hmode, hpoly⟩ hscope hcodes hsums hfields
   cases hconf : c.confinement with
   | some conf =>
     simp only [Target.publicEntryOf]
-    exact run_sound_checked_confined (run_traversedC hrec hchk) hyield hnear hreg hacc hconf hscope hcodes hsums hfields
+    exact run_sound_checked_confined (run_traversedC hrec hchk) hyield hnear hreg hacc hconf hpoly hscope hcodes hsums hfields
   | none =>
     have hnf : c.framed = [] := by
       rcases hmode with hcf | hnf
       · rw [hconf] at hcf; cases hcf
       · exact hnf
     simp only [Target.publicEntryOf]
-    exact run_sound_checked_unframed (run_traversedC hrec hchk) hyield hnear hreg hacc hnf hscope hcodes hsums hfields
+    exact run_sound_checked_unframed (run_traversedC hrec hchk) hyield hnear hreg hacc hnf hpoly hscope hcodes hsums hfields
 
 end ConfinedSound
 

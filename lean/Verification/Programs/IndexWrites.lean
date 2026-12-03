@@ -455,13 +455,13 @@ theorem intClause_sound {G : NormalGraph ι} {c : Clause (List ι)} {n W v}
     ∃ b, v = .num b ∧ (SafeIntegers.safeIntOfBits b).isSome := by
   replace hv := hv.1
   cases c <;> simp only [intClause, reduceCtorEq] at hc
-  case numLit b => exact ⟨b, by simpa [semWithArgs] using hv, hc⟩
+  case numLit b => exact ⟨b, by simpa [semWithArgsWith] using hv, hc⟩
   case numIn S =>
-    obtain ⟨b, hb, rfl⟩ : ∃ b ∈ S, v = .num b := by simpa [semWithArgs] using hv
+    obtain ⟨b, hb, rfl⟩ : ∃ b ∈ S, v = .num b := by simpa [semWithArgsWith] using hv
     exact ⟨b, rfl, List.all_eq_true.mp hc b hb⟩
   case int =>
     obtain ⟨b, rfl, hb⟩ : ∃ b, v = .num b ∧ SafeIntegers.safeIntOfBits b ≠ none := by
-      simpa [semWithArgs, PositiveNormalization.intT] using hv
+      simpa [semWithArgsWith, PositiveNormalization.intT] using hv
     exact ⟨b, rfl, Option.isSome_iff_ne_none.mpr hb⟩
 
 /-- **A slot's type states its value a safe integer**, and, at one literal,
@@ -486,7 +486,7 @@ theorem typeInt_sound {G : NormalGraph ι} {Γ : List (Ty ι)} {a : Nat} {r : Op
           rw [hx] at hcm
           simp only [List.mem_singleton] at hcm
           subst hcm
-          exact ⟨b', by simpa [clauseSem, rowSem, semWithArgs] using hsem.1, SafeIntegers.safeIntOfBits_sound hr⟩
+          exact ⟨b', by simpa [clauseSem, rowSem, semWithArgsWith] using hsem.1, SafeIntegers.safeIntOfBits_sound hr⟩
         · cases hr
       · cases hc
     · cases hc
@@ -528,9 +528,9 @@ theorem strLitClause_sound {G : NormalGraph ι} {c : Clause (List ι)} {n W v}
   replace hv := hv.1
   cases c <;> simp only [strLitClause, reduceCtorEq] at hc
   case strLit s =>
-    exact ⟨s, by simpa [semWithArgs] using hv, of_decide_eq_true hc⟩
+    exact ⟨s, by simpa [semWithArgsWith] using hv, of_decide_eq_true hc⟩
   case strIn ss =>
-    obtain ⟨s, hs, rfl⟩ : ∃ s ∈ ss, v = .str s := by simpa [semWithArgs] using hv
+    obtain ⟨s, hs, rfl⟩ : ∃ s ∈ ss, v = .str s := by simpa [semWithArgsWith] using hv
     exact ⟨s, rfl, of_decide_eq_true (List.all_eq_true.mp hc s hs)⟩
 
 theorem nonEmptyStrClause_sound {G : NormalGraph ι} {c : Clause (List ι)} {n W s}
@@ -538,10 +538,10 @@ theorem nonEmptyStrClause_sound {G : NormalGraph ι} {c : Clause (List ι)} {n W
   replace hv := hv.1
   cases c <;> simp only [nonEmptyStrClause, reduceCtorEq] at hc
   case strLit t =>
-    have hst : s = t := by simpa [semWithArgs] using hv
+    have hst : s = t := by simpa [semWithArgsWith] using hv
     subst hst; exact bne_iff_ne.mp hc
   case strIn ss =>
-    obtain ⟨t, ht, hst⟩ : ∃ t ∈ ss, Tm.str s = .str t := by simpa [semWithArgs] using hv
+    obtain ⟨t, ht, hst⟩ : ∃ t ∈ ss, Tm.str s = .str t := by simpa [semWithArgsWith] using hv
     cases hst; exact bne_iff_ne.mp (List.all_eq_true.mp hc s ht)
 
 /-- **A slot's type states its string's UTF-16 length**: exact at a single
@@ -572,7 +572,7 @@ theorem typeStrLen_sound {G : NormalGraph ι} {Γ : List (Ty ι)} {a : Nat} {r :
           have hseq : s = s0 := by
             have := hsem.1
             rw [hs] at this
-            simpa [semWithArgs] using this
+            simpa [semWithArgsWith] using this
           subst hseq
           exact ⟨s, hs, hmax, rfl⟩
         · split at hc

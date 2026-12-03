@@ -111,12 +111,27 @@ private theorem DomainRegion.row {G : NormalGraph ι}
       (setSem fun j => X (η,j)) (graphArguments G η (setSem fun j => X (η,j))) c := by
   funext n W v
   apply propext
-  unfold rowSem
-  rw [R.builtins_eq h c, R.exc h]
-  apply and_congr _ Iff.rfl
-  apply semWithArgs_congr_on hc _ _ _ _ n
-    (fun j hj => ?_) (fun S hS => ?_) W v
+  have h1 : rowSem { G with domain := domain }
+      (setSem fun j => Y (ParameterAssignment.empty .mixed, j))
+      (setSem fun j => Y (η, j)) (graphArguments G η (setSem fun j => Y (η, j))) c n W v ↔
+    rowSem G (setSem fun j => X (ParameterAssignment.empty .mixed, j))
+      (setSem fun j => Y (η, j)) (graphArguments G η (setSem fun j => Y (η, j))) c n W v := by
+    unfold rowSem
+    rw [R.builtins_eq h c, R.exc h]
+    rfl
+  rw [h1]
+  refine rowSem_congr_on hc _ _ _ _ _ n (fun j hj => ?_) (fun S hS hpl j hj c' hc' S' hS' l hl => ?_)
+    (fun S hS => ?_) W v
   · rw [h η j (R.reads i hi j hj)]
+    exact fun _ _ _ _ => Iff.rfl
+  · have hDj : D j := R.reads i hi j (hc S hS j hj)
+    have hplj : G.plain j = true := List.all_eq_true.mp hpl j hj
+    have hschj : G.schemes j = none := by
+      simp only [NormalGraph.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at hplj; exact hplj.1.2
+    have hlr : l ∈ PositiveRules.reads G j := by
+      simp only [PositiveRules.reads, hschj]
+      exact List.mem_flatMap.mpr ⟨c', List.mem_append_left _ hc', List.mem_flatten.mpr ⟨S', hS', hl⟩⟩
+    rw [h η l (R.reads j hDj l hlr)]
     exact fun _ _ _ _ => Iff.rfl
   · rw [R.arguments h η S (fun j hj => R.reads i hi j (hS j hj))]
     exact fun _ _ _ _ => Iff.rfl

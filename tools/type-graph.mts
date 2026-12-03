@@ -3,7 +3,7 @@
  * A row and a label list both denote unions. Contracts within one clause are
  * simultaneous requirements (including all arrows of an overload).
  */
-import type { AccPath, Arith, BodyFact, BodyVariable, CallEffect, CallPromise, CanonicalValue, Change, ClosedFootprint, EffectRegion, EffectSpec, ElementKind, ElementKinds, ElementWrite, ElemTarget, ExactElementWrite, Exits, ExitSchema, Formula, Frame, GuardTag, IndexBound, IndexFact, IndexShift, Integer, Key, LinearFactOf, LinearTerm, LinearTermKind, Literal, OperationPost, Path, PropertyKey, Region, Selector, StepVar, TransportSchema, Witness, WitnessSeq } from "./declaration-types.mts";
+import type { AccPath, Arith, BodyFact, BodyVariable, CallbackParamSpec, CallEffect, CallPromise, CanonicalValue, Change, ClosedFootprint, EffectRegion, EffectSpec, ElementKind, ElementKinds, ElementWrite, ElemTarget, ExactElementWrite, Exits, ExitSchema, Formula, Frame, GuardTag, IndexBound, IndexFact, IndexShift, Integer, Key, LinearFactOf, LinearTerm, LinearTermKind, Literal, OperationPost, Path, PolyEffect, PropertyKey, Region, Selector, StepVar, TransportSchema, Witness, WitnessSeq } from "./declaration-types.mts";
 import { requireWellFormed } from "./wire-strings.mts";
 import {
   hasExactly,
@@ -162,10 +162,10 @@ export function exitSchema(frame: Frame, ensures: readonly Formula[] = []): Modi
 /** **An effect of its exits** (`CallEffects.Effect`), its promise and its
  * preconditions. */
 export function effect(exits: Exits<ExitSchema>,
-    o?: { readonly promise?: CallPromise | null; readonly requires?: ElementKinds | null; readonly pre?: readonly IndexFact[]; readonly spec?: EffectSpec }):
+    o?: { readonly promise?: CallPromise | null; readonly requires?: ElementKinds | null; readonly pre?: readonly IndexFact[]; readonly spec?: EffectSpec; readonly poly?: PolyEffect }):
     Modifies<{}, CallEffect> {
   const base: CallEffect = { exits, promise: o?.promise ?? null, requires: o?.requires ?? null, pre: [...(o?.pre ?? [])] };
-  return o?.spec !== undefined ? { ...base, spec: o.spec } : base;
+  return { ...base, ...(o?.spec !== undefined ? { spec: o.spec } : {}), ...(o?.poly !== undefined ? { poly: o.poly } : {}) };
 }
 /** A postcondition stating an index fact in phase `phase`, its positions
  * raised by `lift`. */
@@ -255,7 +255,7 @@ export function statedExits(s: StatedFrame): Modifies<{}, Exits<ExitSchema>> {
 }
 /** An effect with a replacement promise and every other guarantee retained. */
 export function withPromise(e: CallEffect, promise: CallPromise | null): Modifies<{}, CallEffect> {
-  return effect(e.exits, { promise, requires: e.requires, pre: e.pre, ...(e.spec !== undefined ? { spec: e.spec } : {}) });
+  return effect(e.exits, { promise, requires: e.requires, pre: e.pre, ...(e.spec !== undefined ? { spec: e.spec } : {}), ...(e.poly !== undefined ? { poly: e.poly } : {}) });
 }
 /** An effect with further postconditions at one exit, every other guarantee
  * retained. */
@@ -263,7 +263,7 @@ export function withPosts(e: CallEffect, exit: "normal" | "exceptional", posts: 
   const at = (q: ExitSchema): ExitSchema => exitSchema(q.frame, [...q.ensures, ...posts]);
   return effect(exit === "normal" ? { normal: at(e.exits.normal), exceptional: e.exits.exceptional }
     : { normal: e.exits.normal, exceptional: at(e.exits.exceptional) },
-    { promise: e.promise, requires: e.requires, pre: e.pre, ...(e.spec !== undefined ? { spec: e.spec } : {}) });
+    { promise: e.promise, requires: e.requires, pre: e.pre, ...(e.spec !== undefined ? { spec: e.spec } : {}), ...(e.poly !== undefined ? { poly: e.poly } : {}) });
 }
 /** An effect with further preconditions and further facts a normal return
  * states (`fact after 0`), every other guarantee retained: a declaration's
@@ -272,7 +272,7 @@ export function withConditions(e: CallEffect, pre: readonly IndexFact[], ensures
     Modifies<{}, CallEffect> {
   const posted = withPosts(e, "normal", ensures.map(f => factPost("after", 0, f)));
   return effect(posted.exits, { promise: posted.promise, requires: posted.requires, pre: [...posted.pre, ...pre],
-    ...(posted.spec !== undefined ? { spec: posted.spec } : {}) });
+    ...(posted.spec !== undefined ? { spec: posted.spec } : {}), ...(posted.poly !== undefined ? { poly: posted.poly } : {}) });
 }
 function isCanonicalList(v: CanonicalValue): v is Modifies<{}, readonly CanonicalValue[]> {
   return Array.isArray(v);
@@ -565,6 +565,31 @@ function effectSpecText(sp: EffectSpec): Modifies<{}, string> {
   }
   return `{"else":${JSON.stringify(sp.else)},"entries":${entries}]}`;
 }
+function callbackParamText(c: CallbackParamSpec): Modifies<{}, string> {
+  let pre = "null";
+  if (c.callbackPre !== null) {
+    let facts = "[";
+    for (let i = 0; i < c.callbackPre.facts.length; i++) {
+      const f = c.callbackPre.facts[i];
+      if (f !== undefined) facts += `${i === 0 ? "" : ","}${indexFactText(f)}`;
+    }
+    pre = `{"arity":${JSON.stringify(c.callbackPre.arity)},"facts":${facts}]}`;
+  }
+  return `{"callbackPre":${pre},"effectVar":${JSON.stringify(c.effectVar)},"nonEscaping":${JSON.stringify(c.nonEscaping)},"param":${JSON.stringify(c.param)}}`;
+}
+function polyEffectText(pe: PolyEffect): Modifies<{}, string> {
+  let bounds = "[";
+  for (let i = 0; i < pe.bounds.length; i++) {
+    const b = pe.bounds[i];
+    if (b !== undefined) bounds += `${i === 0 ? "" : ","}${effectSpecText(b)}`;
+  }
+  let callbacks = "[";
+  for (let i = 0; i < pe.callbacks.length; i++) {
+    const c = pe.callbacks[i];
+    if (c !== undefined) callbacks += `${i === 0 ? "" : ","}${callbackParamText(c)}`;
+  }
+  return `{"bounds":${bounds}],"callbacks":${callbacks}],"own":${effectSpecText(pe.own)}}`;
+}
 /** **An effect's text**, the one serialization of an effect's syntax
  * (`canonicalText`): type identity and the comparison of effects read it. */
 export function effectText(e: CallEffect): Modifies<{}, string> {
@@ -573,8 +598,9 @@ export function effectText(e: CallEffect): Modifies<{}, string> {
     const item = e.pre[i];
     if (item !== undefined) pre += `${i === 0 ? "" : ","}${indexFactText(item)}`;
   }
+  const poly = e.poly !== undefined ? `,"poly":${polyEffectText(e.poly)}` : "";
   const spec = e.spec !== undefined ? `,"spec":${effectSpecText(e.spec)}` : "";
-  return `{"exits":{"exceptional":${exitSchemaText(e.exits.exceptional)},"normal":${exitSchemaText(e.exits.normal)}},"pre":${pre}],"promise":${promiseText(e.promise)},"requires":${e.requires === null ? "null" : stringsText(e.requires)}${spec}}`;
+  return `{"exits":{"exceptional":${exitSchemaText(e.exits.exceptional)},"normal":${exitSchemaText(e.exits.normal)}}${poly},"pre":${pre}],"promise":${promiseText(e.promise)},"requires":${e.requires === null ? "null" : stringsText(e.requires)}${spec}}`;
 }
 /** **Whether two effects are the same**: the same text (`effectText`). */
 export function sameEffect(a: CallEffect, b: CallEffect): Modifies<{}, boolean> { return effectText(a) === effectText(b); }
@@ -708,12 +734,15 @@ const grammar: { readonly [name: string]: Shape } = {
     pathFields: record({ x: "nat", fields: strings }), pathCells: record({ x: "nat", fields: strings }),
     spine: record({ x: "nat", fields: strings }),
     elemSpines: record({ x: "nat", fields: strings }),
-    reach: record({ x: "nat", acc: list(ref("accPath")) }) }, ["all"]),
+    reach: record({ x: "nat", acc: list(ref("accPath")) }) }, ["all", "modState"]),
   effectSpec: record({
     entries: list(record({ region: ref("effectRegion"), change: names(["keep", "init", "scalar", "extend", "grow", "any"]) })),
     else: names(["keep", "init", "scalar", "extend", "grow", "any"]) }),
+  callbackPre: record({ arity: "nat", facts: list(ref("fact")) }),
+  callbackParam: record({ param: "nat", effectVar: "nat", nonEscaping: "bool", callbackPre: nullable(ref("callbackPre")) }),
+  polyEffect: record({ bounds: list(ref("effectSpec")), own: ref("effectSpec"), callbacks: list(ref("callbackParam")) }),
   effect: record({ exits: ref("exits"), promise: nullable(ref("promise")),
-    requires: nullable(ref("kinds")), pre: list(ref("fact")) }, { spec: ref("effectSpec") }),
+    requires: nullable(ref("kinds")), pre: list(ref("fact")) }, { spec: ref("effectSpec"), poly: ref("polyEffect") }),
 };
 const grammarEntries: readonly [string, Shape][] = Object.entries(grammar);
 /** The recursive shapes: each layer of one takes a unit of the nesting

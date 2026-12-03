@@ -284,7 +284,7 @@ def Exits.ofClosed (c : Footprints.Closed) (bounded : Bool) : Exits ExitSchema :
 
 /-- **An effect of a closed frame** (`Exits.ofClosed`), with no promise and
 no precondition. -/
-def Effect.ofClosed (c : Footprints.Closed) (bounded : Bool) : Effect := ⟨Exits.ofClosed c bounded, none, none, [], none⟩
+def Effect.ofClosed (c : Footprints.Closed) (bounded : Bool) : Effect := ⟨Exits.ofClosed c bounded, none, none, [], none, none⟩
 
 theorem Effect.ofClosed_frame (c : Footprints.Closed) (bounded : Bool) : (Effect.ofClosed c bounded).frame = c.fp := rfl
 
@@ -306,8 +306,8 @@ def Exits.ofStated (c : Footprints.Closed) (bounded fresh : Bool) («ensures» :
 precondition `pre`, and optional closed `EffectSpec`. -/
 def Effect.ofStated (c : Footprints.Closed) (promise : Option TypePromise) (bounded fresh : Bool)
     (pre «ensures» : List HeapKnowledge.IndexFact) (regions : List Footprints.ArgumentSpineRegion)
-    (spec : Option EffectSpec := none) : Effect :=
-  ⟨Exits.ofStated c bounded fresh ensures regions, promise, none, pre, spec⟩
+    (spec : Option EffectSpec := none) (poly : Option PolyEffect := none) : Effect :=
+  ⟨Exits.ofStated c bounded fresh ensures regions, promise, none, pre, spec, poly⟩
 
 /-- **A frame with its class entries those of `c`**: `c`'s class entries,
 and the frame's entries over other regions. -/

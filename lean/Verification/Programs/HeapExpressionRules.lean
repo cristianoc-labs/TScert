@@ -311,10 +311,10 @@ views other than `length` (`clauseField`). -/
 (`clauseField`): the object, its location at `fld`, and that location's
 stored contract, which admits only members of a type the alternatives `cs`
 state for the field. -/
-theorem clauseField_typed [DecidableEq ι] {G : NormalGraph ι} {cs : List (PositiveNormalization.Clause (Ty ι))}
+theorem clauseField_typed [DecidableEq ι] {G : NormalGraph ι} {C} {cs : List (PositiveNormalization.Clause (Ty ι))}
     {c : PositiveNormalization.Clause (Ty ι)} {fld n W v}
     (hm : c ∈ cs) (hb : clauseField c fld = true)
-    (hc : semWithArgs (builtinExc G (builtinValues G)) (meaning G) (argMeaning G) c n W v) :
+    (hc : semWithArgsWith (builtinExc G (builtinValues G)) (meaning G) (argMeaning G) C c n W v) :
     ∃ (El : Ty ι) (flds : List (PropKey × Nat)) (code : CallCode) (oid l : Nat) (c : Ctr n), v = .objAt flds code oid ∧ flds.lookup fld = some l ∧
       lookup W l = some c ∧ (∀ (j : Nat) (hj : j < n) (W' : WorldT j) (u : Val), c j hj W' u → meaning G El j W' u) ∧
       El ∈ fieldTys cs fld := by
@@ -1794,8 +1794,8 @@ theorem valueShape_objAt (fs : List (PropKey × Nat)) (cd : CallCode) (o : Nat) 
   split <;> simp_all
 
 /-- A member of a clause is altered by the clause's change. -/
-theorem clauseChanges_alters {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {c : PositiveNormalization.Clause α} {n W v}
-    (h : semWithArgs Ξ X P c n W v) : (clauseChanges c).alters v = true := by
+theorem clauseChanges_alters {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C} {c : PositiveNormalization.Clause α} {n W v}
+    (h : semWithArgsWith Ξ X P C c n W v) : (clauseChanges c).alters v = true := by
   by_cases ht : c = .top
   · subst ht; cases v <;> simp [clauseChanges, clauseObj, clauseNum, clauseArr, shape, Changes.alters]
   by_cases hs : c = .source
@@ -1971,9 +1971,9 @@ def clauseArrayOrNonObj {α : Type} : PositiveNormalization.Clause α → Bool
   | .list _ _ | .pack _ _ => true
   | c => clauseField c arraySpineKey
 
-theorem clauseArrayOrNonObj_sound [DecidableEq ι] {G : NormalGraph ι} {c : PositiveNormalization.Clause (Ty ι)}
+theorem clauseArrayOrNonObj_sound [DecidableEq ι] {G : NormalGraph ι} {C} {c : PositiveNormalization.Clause (Ty ι)}
     {n W w st} (hc : clauseArrayOrNonObj c = true)
-    (hsem : PositiveNormalization.semWithArgs (builtinExc G (builtinValues G)) (meaning G) (argMeaning G) c n W w)
+    (hsem : PositiveNormalization.semWithArgsWith (builtinExc G (builtinValues G)) (meaning G) (argMeaning G) C c n W w)
     (he : HeapKnowledge.elementsOf w = some st) : Footprints.spineOf w = some st := by
   cases c with
   | nul => rw [hsem] at he; simp [HeapKnowledge.elementsOf] at he
@@ -2025,9 +2025,9 @@ def clauseViewOrNonObj {α : Type} : PositiveNormalization.Clause α → Bool
   | .list _ _ | .pack _ _ | .view _ _ => true
   | _ => false
 
-theorem clauseViewOrNonObj_sound [DecidableEq ι] {G : NormalGraph ι} {c : PositiveNormalization.Clause (Ty ι)}
+theorem clauseViewOrNonObj_sound [DecidableEq ι] {G : NormalGraph ι} {C} {c : PositiveNormalization.Clause (Ty ι)}
     {n W w st} (hc : clauseViewOrNonObj c = true)
-    (hsem : PositiveNormalization.semWithArgs (builtinExc G (builtinValues G)) (meaning G) (argMeaning G) c n W w)
+    (hsem : PositiveNormalization.semWithArgsWith (builtinExc G (builtinValues G)) (meaning G) (argMeaning G) C c n W w)
     (hr : RefsOk W w) (he : HeapKnowledge.elementsOf w = some st) :
     ∃ f N buf o, roleAt W st = some (.owned o (.spine (.view f N buf))) := by
   cases c with
@@ -2668,16 +2668,16 @@ private theorem clauseSem_nonPrimitive_of_obj {G : NormalGraph ι} {c : Positive
     {m : Nat} {W : WorldT m} {fs : List (PropKey × Nat)} {cd : CallCode} {oid : Nat}
     (h : clauseSem G c m W (.objAt fs cd oid)) : nonPrimitiveClause c = true := by
   cases c with
-  | nul => exact absurd h.1 (by simp [semWithArgs, nulT])
-  | undef => exact absurd h.1 (by simp [semWithArgs, undefT])
-  | bool => exact absurd h.1 (by simp [semWithArgs, boolT])
-  | boolLit b => cases b <;> exact absurd h.1 (by simp [semWithArgs])
-  | num => exact absurd h.1 (by simp [semWithArgs, numT])
-  | numLit _ => exact absurd h.1 (by simp [semWithArgs])
-  | str => exact absurd h.1 (by simp [semWithArgs, strT])
-  | strLit _ => exact absurd h.1 (by simp [semWithArgs])
-  | bigint => exact absurd h.1 (by simp [semWithArgs, bigintT])
-  | symbol => exact absurd h.1 (by simp [semWithArgs, symbolT])
+  | nul => exact absurd h.1 (by simp [semWithArgsWith, nulT])
+  | undef => exact absurd h.1 (by simp [semWithArgsWith, undefT])
+  | bool => exact absurd h.1 (by simp [semWithArgsWith, boolT])
+  | boolLit b => cases b <;> exact absurd h.1 (by simp [semWithArgsWith])
+  | num => exact absurd h.1 (by simp [semWithArgsWith, numT])
+  | numLit _ => exact absurd h.1 (by simp [semWithArgsWith])
+  | str => exact absurd h.1 (by simp [semWithArgsWith, strT])
+  | strLit _ => exact absurd h.1 (by simp [semWithArgsWith])
+  | bigint => exact absurd h.1 (by simp [semWithArgsWith, bigintT])
+  | symbol => exact absurd h.1 (by simp [semWithArgsWith, symbolT])
   | _ => rfl
 
 /-- The homogeneous element type of a writable or readonly array type (including

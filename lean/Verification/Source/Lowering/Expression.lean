@@ -711,7 +711,7 @@ slots are introduced only after the operand supplying their type is checked. -/
         | .error msg, [] => throw msg
       | _ => throw "a method call's target requires one callable contract"
     pure (saveOperands (saved ++ [method]) call)
-  | .call _ f args spreads _ => do
+  | .call _ f args spreads _ _ => do
     -- Reading a spread operand's elements is an array operation, which a
     -- closed expression does not have.
     if !spreads.isEmpty then throw "a spread argument inside a closed expression is outside the fragment"

@@ -329,10 +329,12 @@ private theorem mapped_sem_agree (G : NormalGraph ι) (η θ : MixedAssignment �
 operands changes neither its shape nor the fixed built-in array requirement. -/
 private theorem mapped_clause_agree (G : NormalGraph ι) (η θ : MixedAssignment ι)
     (f g : α → List ι) (h : ∀ e, Agree (mixedMeaning G η (f e)) (mixedMeaning G θ (g e)) n)
-    (c : Clause α) (W : WorldT n) (v : Val) :
+    (c : Clause α) (hnp : c.noPoly = true) (W : WorldT n) (v : Val) :
     mixedSem G η (c.map f) n W v ↔ mixedSem G θ (c.map g) n W v := by
   apply and_congr
-  · exact mapped_sem_agree G η θ f g h c W v
+  · rw [semWithArgsWith_eq_of_noPoly (by rwa [Clause.noPoly_map]),
+        semWithArgsWith_eq_of_noPoly (by rwa [Clause.noPoly_map])]
+    exact mapped_sem_agree G η θ f g h c W v
   · unfold builtinInvariant
     simp only [Clause.carriesInvariant_map]
 
@@ -353,9 +355,24 @@ theorem Equations.clauses_step (equations : Equations) (apps : equations.Applica
       (θ, (Scope.mk head B hb).label) n W v := by
   let a : Scope equations.signature := ⟨head, A, ha⟩
   let b : Scope equations.signature := ⟨head, B, hb⟩
-  have empty : equations.signature[head].binders = [] := by
-    have h := (equations.body head).2
-    simpa [body, RowTemplate.wellBound] using h
+  have hwb := (equations.body head).2
+  simp only [body, RowTemplate.wellBound, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
+    List.isEmpty_iff, List.all_eq_true] at hwb
+  have empty : equations.signature[head].binders = [] := hwb.1
+  rcases hwb.2 with hzero | hnp
+  · have hA0 : A = [] := List.eq_nil_of_length_eq_zero (by omega)
+    have hB0 : B = [] := List.eq_nil_of_length_eq_zero (by omega)
+    subst hA0; subst hB0
+    have hab : (Scope.mk head [] ha).label = (Scope.mk head [] hb).label := rfl
+    have hfree : (Scope.mk head [] ha).label.free = [] := rfl
+    have hmeq := equations.agree_free η θ [(Scope.mk head [] ha).label] (by
+      intro l hl p hp
+      simp only [List.mem_singleton] at hl; subst hl
+      rw [hfree] at hp; cases hp)
+    have hval := congrFun (congrFun (congrFun hmeq n) W) (.inl v)
+    simp only [mixedMeaning, mixedParameters, Tower.setSem, List.mem_singleton, exists_eq_left] at hval
+    rw [← hab]
+    exact eq_iff_iff.mp hval
   have exprs : ∀ es : List (Expression equations.signature equations.signature[head]),
       Agree (mixedMeaning equations.graph η (es.flatMap (Expression.instantiate a)))
         (mixedMeaning equations.graph θ (es.flatMap (Expression.instantiate b))) n := by
@@ -381,10 +398,10 @@ theorem Equations.clauses_step (equations : Equations) (apps : equations.Applica
   constructor
   · rintro ⟨c', hc', hv⟩
     obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hc'
-    exact ⟨_, List.mem_map.mpr ⟨c, hc, rfl⟩, (mapped_clause_agree _ η θ _ _ exprs c W v).mp hv⟩
+    exact ⟨_, List.mem_map.mpr ⟨c, hc, rfl⟩, (mapped_clause_agree _ η θ _ _ exprs c (hnp c hc) W v).mp hv⟩
   · rintro ⟨c', hc', hv⟩
     obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hc'
-    exact ⟨_, List.mem_map.mpr ⟨c, hc, rfl⟩, (mapped_clause_agree _ η θ _ _ exprs c W v).mpr hv⟩
+    exact ⟨_, List.mem_map.mpr ⟨c, hc, rfl⟩, (mapped_clause_agree _ η θ _ _ exprs c (hnp c hc) W v).mpr hv⟩
 
 /-- The quantified value step compares bounds outside local assignment, then
 compares every instance at matching local families. Both fixed and variadic
@@ -710,7 +727,8 @@ theorem Equations.arguments_step (equations : Equations) (apps : equations.Appli
   | clauses cs =>
     have empty : equations.signature[ha].binders = [] := by
       have h := (equations.body ha).2
-      simpa [body, RowTemplate.wellBound] using h
+      simp only [body, RowTemplate.wellBound, Bool.and_eq_true, List.isEmpty_iff] at h
+      exact h.1
     have exprs (es : List (Expression equations.signature equations.signature[ha])) (v : Val) :
         mixedValues equations.graph η (es.flatMap (Expression.instantiate a)) n W v ↔
           mixedValues equations.graph θ (es.flatMap (Expression.instantiate b)) n W v := by

@@ -18,6 +18,10 @@ def propsT (A : Fields) (Bs : List Fields) : Fam := fun n W v =>
 def objectsT (Ξ : Fam) (A : Fields) (Bs : List Fields) (L : List (Arrow Fam)) : Fam :=
   interT (propsT A Bs) (CallEffects.callsT Ξ L)
 
+def objectsTWith {α : Type} (Ξ : Fam) (A : Fields) (Bs : List Fields) (L : List (Arrow α))
+    (X : α → Fam) (C : α → Fam → ArgFam → Prop) : Fam :=
+  interT (propsT A Bs) (CallEffects.callsTWith Ξ L X C)
+
 /-- Readonly fields of an object whatever its code: views of its own fields,
 as a record's (`viewT`) are of a plain object's. -/
 def viewsT (vs : Views) : Fam := fun n W v =>
@@ -124,5 +128,39 @@ theorem congr_below {Ξ Ξ' : Fam} {α : Type} (X Y : α → Fam) (a : List (Sto
   exact and_congr (props_congr_below X Y a bs n h W v)
     (CallEffects.callsT_congr L (Arrow.map X) (Arrow.map Y) hexc (fun _ _ => rfl)
       (fun p _ => ⟨h p.receiver, hd p.arguments, h p.result⟩) W v)
+
+theorem mergeWith {α : Type} (A C : Fields) (Bs Ds : List Fields) (L M : List (Arrow α))
+    (X : α → Fam) (Cb : α → Fam → ArgFam → Prop) (n W v) :
+    objectsTWith Ξ A (Bs ++ C :: Ds) (L ++ M) X Cb n W v ↔
+      interT (objectsTWith Ξ A Bs L X Cb) (objectsTWith Ξ C Ds M X Cb) n W v := by
+  simp only [objectsTWith, interT, props_merge, CallEffects.callsTWith_append]
+  exact ⟨fun h => ⟨⟨h.1.1, h.2.1⟩, h.1.2, h.2.2⟩,
+    fun h => ⟨⟨h.1.1, h.2.1⟩, h.1.2, h.2.2⟩⟩
+
+theorem calls_mergeWith {α : Type} (A : Fields) (Bs : List Fields) (L M : List (Arrow α))
+    (X : α → Fam) (Cb : α → Fam → ArgFam → Prop) (n W v) :
+    objectsTWith Ξ A Bs (L ++ M) X Cb n W v ↔
+      interT (objectsTWith Ξ A Bs L X Cb) (CallEffects.callsTWith Ξ M X Cb) n W v := by
+  simp only [objectsTWith, interT, CallEffects.callsTWith_append]
+  exact and_assoc.symm
+
+theorem admWith {α : Type} (A : Fields) (Bs : List Fields) (L : List (Arrow α))
+    (X : α → Fam) (Cb : α → Fam → ArgFam → Prop) : Adm (objectsTWith Ξ A Bs L X Cb) :=
+  interT_adm _ _ (props_adm A Bs) (CallEffects.callsTWith_adm L X Cb)
+
+theorem congr_belowWith {Ξ Ξ' : Fam} {α : Type} (X Y : α → Fam) (C₁ C₂ : α → Fam → ArgFam → Prop)
+    (a : List (Stored α)) (bs : List (List (Stored α))) (L : List (Arrow α))
+    (n : Nat) (hexc : Agree Ξ Ξ' n) (h : ∀ a, Agree (X a) (Y a) n)
+    (hC : ∀ a,
+      (∀ rc₁ acc₁, C₁ a rc₁ acc₁ → ∃ rc₂ acc₂, C₂ a rc₂ acc₂ ∧ Agree rc₁ rc₂ n ∧
+        ∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args) ∧
+      (∀ rc₂ acc₂, C₂ a rc₂ acc₂ → ∃ rc₁ acc₁, C₁ a rc₁ acc₁ ∧ Agree rc₁ rc₂ n ∧
+        ∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args))
+    (W : WorldT n) (v : Val) :
+    objectsTWith Ξ (ReferenceConjunctions.famsOf X a) (bs.map (ReferenceConjunctions.famsOf X)) L X C₁ n W v ↔
+      objectsTWith Ξ' (ReferenceConjunctions.famsOf Y a) (bs.map (ReferenceConjunctions.famsOf Y)) L Y C₂ n W v := by
+  simp only [objectsTWith, interT]
+  exact and_congr (props_congr_below X Y a bs n h W v)
+    (CallEffects.callsTWith_congr L X Y C₁ C₂ hexc h hC W v)
 
 end Verification.CallableConjunctions
