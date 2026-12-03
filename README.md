@@ -144,20 +144,21 @@ Excluded constructs are listed in
 At [v1.1.0](https://github.com/cristianoc/TScert/releases/tag/v1.1.0), TScert
 verifies two nontrivial TypeScript codebases:
 
-- **TScert's own front end (`tools/`, proved mode):** of 1,174 top-level
-  functions, all 1,155 verifiable functions (25,656 of 25,656 verifiable
-  statements) pass per-function verification against their declared module
-  interfaces (*shallow verification*, [CENSUS.md](docs/CENSUS.md); census of
-  `ff653a638`, 2026-12-03). The remaining 19 are minimal, hand-audited
-  host-boundary wrappers
+- **TScert's own front end (`tools/`, ~47,000 lines of TypeScript, proved
+  mode):** all 46,638 lines of verifiable code across 52 modules (1,155
+  top-level functions; 25,656 of 25,656 verifiable statements) pass
+  per-function verification against their declared module interfaces (*shallow
+  verification*, [CENSUS.md](docs/CENSUS.md); census of `ff653a638`,
+  2026-12-03). The remaining 504 lines (4 files; 19 of 1,174 top-level
+  functions) are minimal, hand-audited host-boundary wrappers
   ([trusted externs](docs/SOURCE-REWRITES.md#host-boundaries)). CI requires
   100% coverage of verifiable code on `main`. Current status lives in
   [WORK.md](WORK.md#status).
-- **[Pretext](https://github.com/chenglou/pretext) (a TypeScript text-layout
-  library, experimental paper-rules mode):** all 267 code units across its 12
-  library modules are accepted with every array read (`a[i]`) left bare—proved
-  in bounds statically, without runtime bounds checks
-  ([chenglou/pretext#538](https://github.com/chenglou/pretext/pull/538),
+- **[Pretext](https://github.com/chenglou/pretext) (~9,700 lines of
+  TypeScript, experimental paper-rules mode):** all 12 library modules (267
+  code units) of this text-layout library are accepted with every array read
+  (`a[i]`) left bare—proved in bounds statically, without runtime bounds
+  checks ([chenglou/pretext#538](https://github.com/chenglou/pretext/pull/538),
   mirrored in [`dev/paper-rules/pretext/`](dev/paper-rules/pretext/)). Explicit
   API and domain runtime checks remain and are audited separately
   ([guard audit](dev/pretext-guard-audit.mts)). Verifying Pretext uncovered
