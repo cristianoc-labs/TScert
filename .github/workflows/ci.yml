@@ -306,7 +306,7 @@ jobs:
         run: make test-cases
   test:
     needs: [test-checks, test-shapes, test-cases]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: linux-32
     steps:
       - name: Every part passed
@@ -453,7 +453,7 @@ jobs:
           node dev/paper-rules.mts --check dev/paper-rules/expected.json
   pretext:
     needs: [pretext-tier, pretext-paper]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: linux-32
     steps:
       - name: Every part passed
