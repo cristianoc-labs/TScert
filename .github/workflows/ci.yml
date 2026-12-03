@@ -21,7 +21,7 @@ env:
 
 jobs:
   lean-build:
-    runs-on: linux-32
+    runs-on: linux-16
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -61,7 +61,7 @@ jobs:
 
   package-linux:
     needs: lean-build
-    runs-on: linux-32
+    runs-on: linux-16
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
@@ -113,7 +113,7 @@ jobs:
     if: >-
       github.repository == 'cristianoc/TScert' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: linux-32
+    runs-on: linux-16
     timeout-minutes: 10
     permissions:
       contents: read
@@ -160,7 +160,7 @@ jobs:
   # `make test` runs as three jobs at once; `test` passes when all three do.
   test-checks:
     needs: lean-build
-    runs-on: linux-32
+    runs-on: linux-16
     timeout-minutes: 60
     env:
       TSCERT_STAGE_MEMORY: "4"
@@ -218,7 +218,7 @@ jobs:
   # C3 and C4 over the corpus (tests/compiler-api-shapes.mts).
   test-shapes:
     needs: lean-build
-    runs-on: linux-32
+    runs-on: linux-16
     timeout-minutes: 60
     env:
       TSCERT_STAGE_MEMORY: "4"
@@ -260,7 +260,7 @@ jobs:
         run: make compiler-api-shapes
   test-cases:
     needs: lean-build
-    runs-on: linux-32
+    runs-on: linux-16
     timeout-minutes: 60
     env:
       TSCERT_STAGE_MEMORY: "4"
@@ -307,7 +307,7 @@ jobs:
   test:
     needs: [test-checks, test-shapes, test-cases]
     if: ${{ !cancelled() }}
-    runs-on: linux-32
+    runs-on: linux-16
     steps:
       - name: Every part passed
         env:
@@ -327,7 +327,7 @@ jobs:
   # passes when both do.
   pretext-tier:
     needs: lean-build
-    runs-on: linux-32
+    runs-on: linux-16
     timeout-minutes: 60
     env:
       TSCERT_STAGE_MEMORY: "4"
@@ -380,7 +380,7 @@ jobs:
         run: make test-pretext PRETEXT=pretext
   pretext-paper:
     needs: lean-build
-    runs-on: linux-32
+    runs-on: linux-16
     timeout-minutes: 60
     env:
       TSCERT_STAGE_MEMORY: "4"
@@ -454,7 +454,7 @@ jobs:
   pretext:
     needs: [pretext-tier, pretext-paper]
     if: ${{ !cancelled() }}
-    runs-on: linux-32
+    runs-on: linux-16
     steps:
       - name: Every part passed
         env:

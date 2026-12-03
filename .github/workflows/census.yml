@@ -40,7 +40,7 @@ env:
 jobs:
   # The whole census on one 32-vCPU machine.
   census:
-    runs-on: linux-32
+    runs-on: linux-16
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
@@ -95,7 +95,7 @@ jobs:
 
   report:
     needs: census
-    runs-on: linux-32
+    runs-on: linux-16
     timeout-minutes: 30
     permissions:
       contents: write
