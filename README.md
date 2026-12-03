@@ -127,7 +127,7 @@ Exact statement and complete TCB:
   [docs/ARITHMETIC.md](docs/ARITHMETIC.md), and
   [docs/SINGLE-PASS.md](docs/SINGLE-PASS.md).
 
-## Supported subset and benchmark
+## Supported subset
 
 TScert checks strict TypeScript covering `const`/`let`, destructuring,
 control flow (`if`, `switch`, loops including `for...of`/`for...in`, labels,
@@ -139,22 +139,33 @@ contracts. `any` is refused, and `e as T` / `e!` generate checked obligations.
 Excluded constructs are listed in
 [SOURCE-FRAGMENT.md](docs/SOURCE-FRAGMENT.md#fragment-boundary).
 
-Benchmark ([CENSUS.md](docs/CENSUS.md)): at
-[v1.1.0](https://github.com/cristianoc/TScert/releases/tag/v1.1.0), TScert's
-own front end in `tools/` verifies in full: 1,155 of its 1,174 top-level
-functions shallow-verify and the other 19 are trusted externs, so 25,656 of
-25,656 verifiable statements verify (census of `ff653a638`, 2026-12-03). The
-census workflow requires 100% of the verifiable code. Current status lives in
-[WORK.md](WORK.md#status).
+## Verified codebases
 
-Pretext: in paper-rules mode, TScert accepts all 267 units of
-[Pretext](https://github.com/chenglou/pretext)'s 12 library modules with
-every array element read left bare, no bounds check in the code
-([chenglou/pretext#538](https://github.com/chenglou/pretext/pull/538);
-TScert's copy is `dev/paper-rules/pretext/`, its remaining run-time checks
-audited by `dev/pretext-guard-audit.mts`). The work found two upstream bounds
-bugs, reproduced by `dev/pretext-bug-repros.mts`. Paper-rules verdicts rest on
-one stated axiom ([paper-rules mode](#paper-rules-mode-bounded-effect-variables-and-pretext)).
+At [v1.1.0](https://github.com/cristianoc/TScert/releases/tag/v1.1.0), TScert
+verifies two nontrivial TypeScript codebases:
+
+- **TScert's own front end (`tools/`, proved mode):** of 1,174 top-level
+  functions, all 1,155 verifiable functions (25,656 of 25,656 verifiable
+  statements) pass per-function verification against their declared module
+  interfaces (*shallow verification*, [CENSUS.md](docs/CENSUS.md); census of
+  `ff653a638`, 2026-12-03). The remaining 19 are minimal, hand-audited
+  host-boundary wrappers
+  ([trusted externs](docs/SOURCE-REWRITES.md#host-boundaries)). CI requires
+  100% coverage of verifiable code on `main`. Current status lives in
+  [WORK.md](WORK.md#status).
+- **[Pretext](https://github.com/chenglou/pretext) (a TypeScript text-layout
+  library, experimental paper-rules mode):** all 267 code units across its 12
+  library modules are accepted with every array read (`a[i]`) left bare—proved
+  in bounds statically, without runtime bounds checks
+  ([chenglou/pretext#538](https://github.com/chenglou/pretext/pull/538),
+  mirrored in [`dev/paper-rules/pretext/`](dev/paper-rules/pretext/)). Explicit
+  API and domain runtime checks remain and are audited separately
+  ([guard audit](dev/pretext-guard-audit.mts)). Verifying Pretext uncovered
+  two upstream out-of-bounds bugs
+  ([reproductions](dev/pretext-bug-repros.mts)). Paper-rules mode applies
+  experimental effect rules whose integration into the main pass assumes one
+  named axiom (`paperKeptFactsSurvive`), separate from `mode8Accepted_sound`
+  ([paper-rules mode](#paper-rules-mode-bounded-effect-variables-and-pretext)).
 
 ## Install the CLI
 
