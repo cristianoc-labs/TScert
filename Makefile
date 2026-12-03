@@ -46,8 +46,8 @@ test-checks: build ## build, then the fast checks and the controls no case can m
 test-infra: build ## build, then the tests of the test infrastructure: the stage store, the runner, replay, observed stages, declaration sessions (CI runs them when their code changes)
 	@./test-all.sh --infra
 
-test-cases: build ## build, then the pipeline cases
-	node pipeline/run-cases.mts
+test-cases: build ## build, then the pipeline cases [SHARD=i/n: every n-th case from the i-th]
+	node pipeline/run-cases.mts $(if $(SHARD),--shard $(SHARD))
 
 cases: ## the pipeline cases whose file names contain P (all of them when P is empty)
 	node pipeline/run-cases.mts $(P)
