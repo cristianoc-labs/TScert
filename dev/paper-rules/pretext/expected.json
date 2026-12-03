@@ -64,6 +64,7 @@
       "prepareSingleLineData": "accepted",
       "measureAtomicItem": "accepted",
       "findItemIndex": "accepted",
+      "padItemSegmentsTo": "accepted",
       "padItemSegments": "accepted",
       "findItemEnd": "accepted",
       "findFirstContent": "accepted",
