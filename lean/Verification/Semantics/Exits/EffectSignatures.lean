@@ -1,6 +1,7 @@
 module
 
 public import Verification.Semantics.Exits.ExitPosts
+public import Verification.Semantics.Exits.EffectSpec
 public import Verification.Semantics.Safety.ExceptionalPosts
 public import Verification.Semantics.Calculus.Purity
 public import Verification.Semantics.Footprints.ClosedFootprints
@@ -62,6 +63,7 @@ structure Effect where
   promise : Option TypePromise
   «requires» : Option ElemPred := none
   pre : List HeapKnowledge.IndexFact := []
+  spec : Option EffectSpec := none
   deriving Repr, DecidableEq
 
 /-- **A signature's specification schema**: its exits. -/
@@ -70,7 +72,35 @@ abbrev Effect.schema (e : Effect) : Exits ExitSchema := e.exits
 /-- A signature with a closed frame on a normal return, `⊤` on a throw, and
 no promise. -/
 def Effect.ofFootprint (c : Footprints.Closed) : Effect :=
-  ⟨⟨⟨c.fp, []⟩, ⟨Parity.topEffect, []⟩⟩, none, none, []⟩
+  ⟨⟨⟨c.fp, []⟩, ⟨Parity.topEffect, []⟩⟩, none, none, [], none⟩
+
+/-- What a signature's optional closed `EffectSpec` states of a normal return:
+when `spec = some sp`, the entry and exit heaps meet `sp.Holds` at `callEnv`. -/
+def Effect.specHolds (e : Effect) (r : Tm) (args : List Tm) (before after : Heap) : Prop :=
+  ∀ sp, e.spec = some sp → sp.Holds (callEnv r args) before after
+
+theorem Effect.specHolds_none {e : Effect} (h : e.spec = none) (r : Tm) (args : List Tm)
+    (before after : Heap) : e.specHolds r args before after :=
+  fun _ hsp => by rw [h] at hsp; cases hsp
+
+/-- Whether every `reach` tree in `e.spec` (if present) is prefix-closed. -/
+def Effect.specWf (e : Effect) : Bool :=
+  match e.spec with
+  | none => true
+  | some sp => sp.wf
+
+/-- Whether every position named by `e.spec` (if present) is at most `n`. -/
+def Effect.specBelow (n : Nat) (e : Effect) : Bool :=
+  match e.spec with
+  | none => true
+  | some sp => sp.belowRow n
+
+/-- The effective closed specification of a signature: its explicit `spec` if
+present, otherwise its normal frame lifted with default `keep`. -/
+def Effect.effectiveSpec (e : Effect) : EffectSpec :=
+  match e.spec with
+  | some sp => sp
+  | none => EffectSpec.ofFootprint e.exits.normal.frame
 
 /-- Trailing `undefined` actuals are the positions a call passes none at. -/
 theorem callEnv_pad (r : Tm) (args : List Tm) {pad : List Tm} (hpad : ∀ a ∈ pad, a = .undef) :
@@ -310,14 +340,17 @@ theorem Effect.within_changeBound {e : Effect} {r : Tm} {args : List Tm} {before
   Footprints.Closed.holds_iff.mpr (Footprints.Closed.post_iff.mp (Footprints.Footprint.close_sound hc h))
 
 /-- **Whether a signature's frame admits every change** (sufficient): its
-class bound (`Footprint.classBound`) is `⊤`, so every change keeping the
-heap's prefix meets the frame (`Effect.within_of_admitsAll`). -/
-def Effect.admitsAll (e : Effect) : Bool := e.frame.classBound == .top
+class bound (`Footprint.classBound`) is `⊤` and it carries no closed `spec`, so
+every change keeping the heap's prefix meets the frame (`Effect.within_of_admitsAll`). -/
+def Effect.admitsAll (e : Effect) : Bool := e.frame.classBound == .top && e.spec.isNone
+
+theorem Effect.admitsAll_spec_none {e : Effect} (h : e.admitsAll = true) : e.spec = none := by
+  simp only [Effect.admitsAll, Bool.and_eq_true, Option.isNone_iff_eq_none] at h; exact h.2
 
 theorem Effect.within_of_admitsAll {e : Effect} (h : e.admitsAll = true) {r : Tm} {args : List Tm}
     {before after : Heap} (hl : before.length ≤ after.length) : e.within r args before after := by
-  simp only [Effect.admitsAll, beq_iff_eq] at h
-  exact Footprints.Footprint.classBound_sound (by rw [h]; exact Footprints.Closed.holds_top.mpr hl)
+  simp only [Effect.admitsAll, Bool.and_eq_true, beq_iff_eq] at h
+  exact Footprints.Footprint.classBound_sound (by rw [h.1]; exact Footprints.Closed.holds_top.mpr hl)
 
 
 /-- Whether the signature's result operand is the result's type and it

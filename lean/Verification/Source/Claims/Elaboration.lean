@@ -42,15 +42,18 @@ footprint. -/
 abbrev QualifiedEffect := EffectJson.StatedEffect × Footprints.Closed
 
 def QualifiedEffect.ofClosed (fp : Footprints.Closed) (onThrow : Bool)
-    (ret : Footprints.Closed := .top) (retAlias : Option Nat := none) (fresh : Bool := false) : QualifiedEffect :=
-  (⟨fp, onThrow, fresh, [], retAlias⟩, ret)
+    (ret : Footprints.Closed := .top) (retAlias : Option Nat := none) (fresh : Bool := false)
+    (spec : Option CallEffects.EffectSpec := none) (freshRegion : Bool := false) : QualifiedEffect :=
+  (⟨fp, onThrow, fresh, [], retAlias, spec, freshRegion⟩, ret)
 
 /-- The entry effect a module function publishes, matching `ordinarySlots`. -/
 def publishedEffect (f : Fragment.Fn) (c : Function Tree) : QualifiedEffect :=
   let stated : EffectJson.StatedEffect := match f.stated with
-    | some s => if !s.regions.isEmpty then ⟨s.closed, s.onThrow, false, s.regions, c.returnAlias⟩
-      else ⟨c.footprint, c.onThrow, s.fresh || c.fresh, [], c.returnAlias⟩
-    | none => ⟨c.footprint, c.onThrow, c.fresh, [], c.returnAlias⟩
+    | some s =>
+      if s.spec.isSome then ⟨s.closed, s.onThrow, false, [], c.returnAlias, s.spec, false⟩
+      else if !s.regions.isEmpty then ⟨s.closed, s.onThrow, false, s.regions, c.returnAlias, none, false⟩
+      else ⟨c.footprint, c.onThrow, s.fresh || c.fresh, [], c.returnAlias, none, c.freshRegion⟩
+    | none => ⟨c.footprint, c.onThrow, c.fresh, [], c.returnAlias, none, c.freshRegion⟩
   (stated, c.resultFootprint)
 
 /-- An import a certified unit stands for, read as the unit's module reads
@@ -70,7 +73,7 @@ def importedArrow (T : EquationStore.State) (U : List Tree) (q : QualifiedEffect
   let params : List Fragment.Param := receiver ++ a.arguments.zipIdx.map fun (A, i) => ⟨s!"p{i}", graphClaim A, false⟩
   let ret ← resultWithFootprint T (graphClaim a.result) result
   moduleArrow ⟨"", (0, 0), params, ret, [], false, guard, false, none, a.effect.pre, a.effect.schema.normal.facts⟩
-    s.closed s.onThrow s.fresh s.regions s.retAlias
+    s.closed s.onThrow s.fresh s.regions s.retAlias s.spec s.freshRegion
 
 /-- Whether a declaration's module is one with a body, whose functions a
 module check certifies: a source file, not a declaration file. -/
@@ -379,11 +382,20 @@ def ordinarySlots (d : Document EquationStore.State Tree) (ordinary : List Fragm
     let r ← returning u
     let c := claimOf u
     let retAlias := c.bind (·.returnAlias)
-    match u.stated.bind fun (s : EffectJson.StatedEffect) => if s.regions.isEmpty then none else some s with
-    | some s => moduleArrow r s.closed s.onThrow false s.regions retAlias
+    match u.stated with
+    | some s =>
+      if s.spec.isSome then
+        moduleArrow r s.closed s.onThrow false [] retAlias s.spec false
+      else if !s.regions.isEmpty then
+        moduleArrow r s.closed s.onThrow false s.regions retAlias none false
+      else
+        let fresh := s.fresh || (c.map (·.fresh)).getD false
+        let freshRegion := (c.map (·.freshRegion)).getD false
+        moduleArrow r ((c.map (·.footprint)).getD .top) ((c.map (·.onThrow)).getD false) fresh [] retAlias none freshRegion
     | none =>
-      let fresh := u.stated.any (·.fresh : EffectJson.StatedEffect → Bool) || (c.map (·.fresh)).getD false
-      moduleArrow r ((c.map (·.footprint)).getD .top) ((c.map (·.onThrow)).getD false) fresh [] retAlias
+      let fresh := (c.map (·.fresh)).getD false
+      let freshRegion := (c.map (·.freshRegion)).getD false
+      moduleArrow r ((c.map (·.footprint)).getD .top) ((c.map (·.onThrow)).getD false) fresh [] retAlias none freshRegion
   names.filterMap fun name => do
     let units := overloads.getD name []
     let g ← units.head?
@@ -530,7 +542,7 @@ def fileFrontFrom (ast : Json) (prepared : Thunk (Except String Prepared))
         throw "the module initialization's binders are not its generic classes'"
       -- Nothing calls the initialization unit with a receiver.
       pure [(⟨"", span, [], undefinedType, init, false, none, false, none, [], []⟩, binders,
-        ⟨"", span, [], .labels [Labels.undef], c.entries, c.expressions, c.contracts, .top, false, .top, none, false, c.arrows⟩)]
+        ⟨"", span, [], .labels [Labels.undef], c.entries, c.expressions, c.contracts, .top, false, .top, none, false, false, c.arrows⟩)]
   -- Initialization order is the initialization unit's own obligation.
   let initOrder := if initUnit.isEmpty then none else match checkInitializationOrder d.types all init with
     | .ok () => none

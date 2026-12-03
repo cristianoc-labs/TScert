@@ -121,7 +121,7 @@ structure PassWalkSound (G : NormalGraph ι) (P : Program) (start : Nat) (goal :
   returns : «ensures» ≠ [] → ∀ ε m, ReturnsEnsured P G w (List.range inputs.length) ε ctx «ensures» m
   regions : ∀ Φ regions exc, regional = some (Φ, regions, exc) →
     ∃ X : HeapKnowledge.EntryState → Heap → Nat → Env → Heap → Prop, ∀ ε h₀,
-      Footprints.ClassOk Footprints.intrinsicClasses ε.env h₀ →
+      GraphCode.ArgumentRegionGraph.InitHeapOk ε.env h₀ →
       X ε h₀ start ε.env h₀ ∧
       RegionsKeptS P G w (List.range inputs.length) ε ctx (X ε h₀) Φ regions h₀ exc
   labelled : ∀ l k, (l, k) ∈ assertions → w.visited l → stated l = some k
@@ -196,7 +196,7 @@ theorem run_guarantee {G : NormalGraph ι} {admits : MixedAssignment ι → Prop
     obtain ⟨w, given, ctx, edgesIn, fresh, stated, hp⟩ := hall η hη
     obtain ⟨hv, hs, hi, ha, ho⟩ := he
     obtain ⟨X, hX⟩ := hp.regions Φ regions exc hr
-    have hcat := Footprints.intrinsicClasses_ok ho (GraphCode.goto_refs hgo).2
+    have hcat : GraphCode.ArgumentRegionGraph.InitHeapOk (envOf L d) h := ⟨n, W, ho, (GraphCode.goto_refs hgo).2⟩
     subst hP
     have hf : regionFields regional = ArgumentPathTracking.stableFields regions := by simp [regionFields, hr]
     exact keeps_postExc (nodesChecked_of_walk (hp.walk ⟨envOf L d, h⟩ h.length) (regionFields regional) h)
@@ -265,7 +265,7 @@ structure PassWalkSoundR (G : NormalGraph ι) (P : Program) (start : Nat) (goal 
     (fun _ _ _ => True) (EnsuresQ «ensures» ε) (fun _ => True) m
   regions : ∀ Φ regions exc, regional = some (Φ, regions, exc) →
     ∃ X : HeapKnowledge.EntryState → Heap → Nat → Env → Heap → Prop, ∀ ε h₀,
-      Footprints.ClassOk Footprints.intrinsicClasses ε.env h₀ →
+      GraphCode.ArgumentRegionGraph.InitHeapOk ε.env h₀ →
       X ε h₀ start ε.env h₀ ∧
       NodesKeepR P (passPreS G w (List.range inputs.length) ε ctx regions h₀) F Ret RetE (X ε h₀)
         (RegionQ Φ regions ε h₀) (RegionR Φ regions ε h₀ exc) h₀.length
@@ -425,7 +425,7 @@ theorem run_guaranteeR {G : NormalGraph ι} {admits : MixedAssignment ι → Pro
     obtain ⟨w, ctx, stated, hp⟩ := hall η hη
     obtain ⟨hv, hs, hi, ha, ho⟩ := he
     obtain ⟨X, hX⟩ := hp.regions Φ regions exc hr
-    have hcat := Footprints.intrinsicClasses_ok ho (GraphCode.goto_refs hgo).2
+    have hcat : GraphCode.ArgumentRegionGraph.InitHeapOk (envOf L d) h := ⟨n, W, ho, (GraphCode.goto_refs hgo).2⟩
     subst hP
     have hf : regionFields regional = ArgumentPathTracking.stableFields regions := by simp [regionFields, hr]
     exact keeps_postExcR (J := fun _ _ => True)

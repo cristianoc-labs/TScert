@@ -1194,10 +1194,11 @@ def checkFile (units : Std.HashMap String HeapExpressionRules.PaperRules.Unit) (
           for dl in diagLines do IO.eprintln s!"diag {unit}: {dl}"
         let msg := if fullTrace then reason else (reason.take 400).toString
         IO.println (Json.compress (Json.mkObj [("unit", unit), ("refusal", msg)]))
+    let mut results : Array (String × List HeapExpressionRules.PaperRules.Assume × List String × Except String (List String)) := #[]
     if prof then
       for (unit, i, planned, assumes, knownMs, planMs) in plannedItems do
         match planned with
-        | .error reason => IO.println (Json.compress (Json.mkObj [("unit", unit), ("refusal", reason)]))
+        | .error reason => results := results.push (unit, assumes, [], .error reason)
         | .ok f =>
           let t0 ← IO.monoNanosNow
           let (diagLines, verdict, _, _) := runCheck unit i f
@@ -1205,7 +1206,7 @@ def checkFile (units : Std.HashMap String HeapExpressionRules.PaperRules.Unit) (
           let passMs := (t1 - t0) / 1000000
           totalPassMs := totalPassMs + passMs
           IO.eprintln s!"profile unit {unit}: known={knownMs}ms plan={planMs}ms pass={passMs}ms"
-          emitVerdict unit assumes diagLines verdict
+          results := results.push (unit, assumes, diagLines, verdict)
       IO.eprintln s!"profile totals: known={totalKnownMs}ms plan={totalPlanMs}ms pass={totalPassMs}ms"
     else
       let tasks := plannedItems.map fun (unit, i, planned, assumes, _, _) =>
@@ -1216,10 +1217,33 @@ def checkFile (units : Std.HashMap String HeapExpressionRules.PaperRules.Unit) (
           (unit, assumes, Sum.inr t)
       for (unit, assumes, work) in tasks do
         match work with
-        | .inl reason => IO.println (Json.compress (Json.mkObj [("unit", unit), ("refusal", reason)]))
+        | .inl reason => results := results.push (unit, assumes, [], .error reason)
         | .inr t =>
           let (diagLines, verdict, _, _) := t.get
-          emitVerdict unit assumes diagLines verdict
+          results := results.push (unit, assumes, diagLines, verdict)
+    -- Close acceptance under same-file dependencies: a unit accepted under an
+    -- assumed callee whose own unit in this file was refused is refused too.
+    let localUnits : Std.HashSet String := results.foldl (init := {}) fun s (u, _, _, _) => s.insert u
+    let mut okUnits : Std.HashSet String := {}
+    for _ in List.range (results.size + 1) do
+      let mut changed := false
+      for (unit, _, _, verdict) in results do
+        if !okUnits.contains unit then
+          match verdict with
+          | .ok deps =>
+            if deps.all fun d => !localUnits.contains d || okUnits.contains d then
+              okUnits := okUnits.insert unit
+              changed := true
+          | .error _ => pure ()
+      if !changed then break
+    for (unit, assumes, diagLines, verdict) in results do
+      let finalVerdict := match verdict with
+        | .ok deps =>
+          match deps.find? fun d => localUnits.contains d && !okUnits.contains d with
+          | some bad => .error s!"depends on refused unit {bad}"
+          | none => .ok deps
+        | .error reason => .error reason
+      emitVerdict unit assumes diagLines finalVerdict
     return 0
 
 /-- Prototype module-interface step mirroring `SourceClaimJson.establishStep`,

@@ -36,7 +36,7 @@ def CodeRunAccepted (G : NormalGraph ι) (I : InstanceImageCheck G) (r : SourceR
     c.inputs = codeFrame q.entry.arity q.entry.row q.entry.captures q.entry.spine ∧ c.goal = q.entry.goal ∧ c.assertions = (codeHintsAt r ci).requirements ∧
     c.entryIndices = GraphCode.codeEntryIndices q.entry ∧ c.codes = GraphCode.admits table ∧
     c.passChecker = .ordinary ∧ c.answers = a ∧ c.bound = codeBound q.entry ∧ c.ensures = [] ∧
-    c.entrySeparation = {} ∧ c.regional = none ∧ c.Accepts a'
+    c.entrySeparation = {} ∧ c.regional = none ∧ c.effectSpec = none ∧ c.Accepts a'
 
 /-- The code requests `rest` (with their positions) accepted in order, each
 against `table` and the codes accepted before it, the answers threaded from
@@ -182,7 +182,7 @@ theorem codeSpec_of_clauses {G : NormalGraph ι} {c : CodeEntry ι}
     unfold codeObligations at ho'
     split at ho' <;> cases ho'
     rfl
-  refine ⟨harity, hbelow, fun hs => allocStable_of_established hx (hfr hs), ?_⟩
+  refine ⟨harity, hbelow, fun hs => ⟨allocStable_of_established hx (hfr hs), framesAtLocation_spec_none (hfr hs)⟩, ?_⟩
   intro n W heap L comp he hw hh href hvalues hpre r args _hframe
   have hrun := codeRun_of_clauses (c := c) (inputs := codeFrame c.arity c.row c.captures c.spine)
     (sep := {}) (indices := GraphCode.codeEntryIndices c) (goal := c.goal) (comp := comp) hsafeG
@@ -240,7 +240,7 @@ theorem codesAccepted_keeps {G : NormalGraph ι} {I : InstanceImageCheck G} {r :
   | _, [], a, a', h => by
     simp only [CodesAccepted] at h; subst h; exact fun _ hs => hs
   | table, (q, ci) :: rest, a, a', h => by
-    obtain ⟨a₁, ⟨_, _, c, -, -, -, -, -, -, -, -, -, hans, -, -, -, -, ⟨counts, trace, hres⟩, -⟩, hrest⟩ := h
+    obtain ⟨a₁, ⟨_, _, c, -, -, -, -, -, -, -, -, -, hans, -, -, -, -, -, ⟨counts, trace, hres⟩, -⟩, hrest⟩ := h
     intro s hs
     have h1 := hkeep G I c s (hans ▸ hs)
     rw [hres] at h1
@@ -262,14 +262,14 @@ theorem codesAccepted_sound {G : NormalGraph ι} {I : InstanceImageCheck G} {r :
       ProgramCertificates.CodesSound G (GraphCode.admits (table ++ rest.map (·.1.entry)))
   | table, [], a, a', _, _, ht => by simpa using ht
   | table, (q, ci) :: rest, a, a', h, hsub, ht => by
-    obtain ⟨a₁, ⟨hcond, -, c, hP, -, hst, hin, hgoal, has, hidx, hcodes, hchk, hans, hbd, hens, hsep, hreg, hacc⟩,
+    obtain ⟨a₁, ⟨hcond, -, c, hP, -, hst, hin, hgoal, has, hidx, hcodes, hchk, hans, hbd, hens, hsep, hreg, hsp, hacc⟩,
       hrest⟩ := h
     have hsums : ProgramCertificates.SummariesSound G I a₁.summaries.toList :=
       summariesSound_sub (fun s hs => hsub s (codesAccepted_keeps hkeep hrest s hs)) hfinal
     have hscope : CheckerScope G I c.passChecker (fun _ => True) := hchk ▸ Verification.TolerantFrames.Target.CheckerScope.ordinary
     have hg := hrun G I c a₁ _ hacc hscope (hcodes ▸ ht) hsums
       (fun _ _ _ h => by rw [hreg] at h; cases h)
-    rw [hP, hgoal, hst, hin, hsep, hidx, hbd, hens, hreg] at hg
+    rw [hP, hgoal, hst, hin, hsep, hidx, hbd, hens, hreg, hsp] at hg
     have hspec := codeSpec_of_guarantee hcond hg
     have := codesAccepted_sound hrun hkeep hfinal hrest hsub (codesSound_snoc ht hspec)
     simpa [List.append_assoc] using this
@@ -286,17 +286,17 @@ theorem codesAccepted_guarantees {G : NormalGraph ι} {I : InstanceImageCheck G}
       ProgramCertificates.CodesSound G (GraphCode.admits table) →
       ∀ p ∈ rest, GraphGuarantee G (fun _ => True) (GraphCode.program p.1.entry.exprs p.1.entry.conts)
         p.1.entry.start p.1.entry.goal (codeFrame p.1.entry.arity p.1.entry.row p.1.entry.captures p.1.entry.spine)
-        {} (GraphCode.codeEntryIndices p.1.entry) (codeHintsAt r p.2).requirements (codeBound p.1.entry) [] none
+        {} (GraphCode.codeEntryIndices p.1.entry) (codeHintsAt r p.2).requirements (codeBound p.1.entry) [] none none
   | _, [], _, _, _, _, _ => fun _ hp => nomatch hp
   | table, (q, ci) :: rest, a, a', h, hsub, ht => by
-    obtain ⟨a₁, ⟨hcond, -, c, hP, -, hst, hin, hgoal, has, hidx, hcodes, hchk, hans, hbd, hens, hsep, hreg, hacc⟩,
+    obtain ⟨a₁, ⟨hcond, -, c, hP, -, hst, hin, hgoal, has, hidx, hcodes, hchk, hans, hbd, hens, hsep, hreg, hsp, hacc⟩,
       hrest⟩ := h
     have hsums : ProgramCertificates.SummariesSound G I a₁.summaries.toList :=
       summariesSound_sub (fun s hs => hsub s (codesAccepted_keeps hkeep hrest s hs)) hfinal
     have hscope : CheckerScope G I c.passChecker (fun _ => True) := hchk ▸ Verification.TolerantFrames.Target.CheckerScope.ordinary
     have hg := hrun G I c a₁ _ hacc hscope (hcodes ▸ ht) hsums
       (fun _ _ _ h => by rw [hreg] at h; cases h)
-    rw [hP, hgoal, hst, hin, hsep, hidx, hbd, hens, hreg, has] at hg
+    rw [hP, hgoal, hst, hin, hsep, hidx, hbd, hens, hreg, hsp, has] at hg
     intro p hp
     rcases List.mem_cons.mp hp with rfl | hp
     · exact hg

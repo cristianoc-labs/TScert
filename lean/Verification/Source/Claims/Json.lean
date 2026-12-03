@@ -319,6 +319,32 @@ def summariesChecked {σ ι : Type} [Labels ι] [StoreView σ ι] (r : SourceReq
   sums.all (RequestJson.validSummary (StoreView.valid r.types)) &&
     (ProgramCertificates.checkReadSummariesResult (RequestJson.graph r.toRequest) (StoreView.images r.types) sums).accepted
 
+/-- The closed `EffectSpec` and fresh-region obligation a source request checks
+through `EffectSpecCheck`, if any. -/
+def specGoalOf {σ ι : Type} [Labels ι] [StoreView σ ι] (r : SourceRequest σ ι) :
+    Option (CallEffects.EffectSpec × Bool × Bool) :=
+  match r.effectSpec with
+  | some (sp, ot) => some (sp, ot, r.freshRegion)
+  | none => if r.freshRegion then some ({ entries := [], dflt := .any }, false, true) else none
+
+/-- Build the untrusted `EffectSpecCheck.Goal` (with proposed table) for a
+source request's `specGoalOf`. -/
+def buildSpecGoal {σ ι : Type} [Labels ι] [StoreView σ ι]
+    (G : NormalGraph ι) (r : SourceRequest σ ι) : Option EffectSpecCheck.Goal :=
+  (specGoalOf r).map fun (sp, ot, fr) =>
+    { spec := sp, onThrow := ot, freshRegion := fr,
+      table := EffectSpecCheck.proposeTable G r.program r.claims r.start sp }
+
+/-- Build the `EffectSpecCheck.Goal` fallback for a regional request when
+`ArgumentRegionGraph` does not certify it (e.g. nullable-array reassignment
+through a local cell). -/
+def regionalSpecFallbackGoal {σ ι : Type} [Labels ι] [StoreView σ ι]
+    (G : NormalGraph ι) (r : SourceRequest σ ι) (Φ : Footprints.Closed)
+    (regions : List Footprints.ArgumentSpineRegion) : EffectSpecCheck.Goal :=
+  let sp := CallEffects.EffectSpec.ofFootprint (Φ.fp ++ regions.map Footprints.ArgumentSpineRegion.entry)
+  { spec := sp, onThrow := r.stated.any (·.onThrow), freshRegion := false,
+    table := EffectSpecCheck.proposeTable G r.program r.claims r.start sp }
+
 /-- How the main graph's footprint is established (`effectResult`): by the
 walk at its bound and stated regions; or, the walk refusing the bound at a
 node for a result that is not fresh, by the footprint's regional fallback
@@ -415,6 +441,26 @@ structure MainRun (ι α : Type) where
   after : α
   trace : SinglePass.Trace
   fallbackAfter : Option α
+
+/-- When a regional request's primary walk did not accept (and did not hit
+`outsideBound`), try certifying it via `EffectSpecCheck` with
+`regionalSpecFallbackGoal`, keeping the primary refusal unless that walk
+accepts. -/
+def tryRegionalSpec {σ ι α : Type} [Labels ι] [StoreView σ ι]
+    (G : NormalGraph ι) (r : SourceRequest σ ι) (fb : Bool) (o : SinglePass.Outcome ι)
+    (base : MainRun ι α)
+    (run : EffectSpecCheck.Goal → SinglePass.Outcome ι × SinglePass.Counts × α × SinglePass.Trace) :
+    MainRun ι α :=
+  match o, r.regional with
+  | .accepted, _ => base
+  | _, some (Φ, regions) =>
+    if fb && !r.fresh && !r.freshRegion && r.effectSpec.isNone && r.footprint == .top && !r.onThrow then
+      match run (regionalSpecFallbackGoal G r Φ regions) with
+      | (.accepted, c, a, t) =>
+        { route := .direct, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
+      | _ => base
+    else base
+  | _, none => base
 
 /-- **What the wrapper checked and concluded of one member**
 (`FilePlans.passMember`): its name; the first of the request's own
@@ -854,6 +900,7 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
   if let some q := r.qualification then
     if !(r.footprint == .top && !r.onThrow && !r.fresh) then return .before name (.refused "the declared effect")
     if r.regional.isSome then return .before name (.refused "spine regions of a qualified body")
+    if r.effectSpec.isSome || r.freshRegion then return .before name (.refused "effect spec of a qualified body")
     if !r.codes.isEmpty then return .before name (.notHandled "codes of a qualified body")
     let G' := RequestJson.graph r.toRequest
     let I' := StoreView.images r.types
@@ -984,7 +1031,8 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
   if let some (_, regions) := r.regional then
     if r.async || r.fresh || !GraphCode.ArgumentPathTracking.checkEntryFields (RequestJson.graph r.toRequest) r.inputs regions then
       return { name, codes := codeRuns, outcome := .refused "spine regions" }
-  let walk := fun (k : WalkKind) (bound : Option RunBound) (regional : Option SinglePass.Regional) =>
+  let walk := fun (k : WalkKind) (bound : Option RunBound) (regional : Option SinglePass.Regional)
+      (specG : Option EffectSpecCheck.Goal) =>
     -- (each run recorded: more than one per member run is a regional
     -- check beside the first, `mainRun`)
     SinglePass.work "check: main graph run" (f.fr.workItem i) fun _ =>
@@ -997,31 +1045,31 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
         SinglePass.run G I pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts r.candidates
           r.entryIndices [] (e ++ rendered) codes r.aliases (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap)) sumsAnswers reference debugNode bound
           givenImplies givenArgs r.ensures givenInputs r.entrySeparation (observedIn observe k observed) tracing false regional grading
-          fr conf givenFresh)
+          fr conf givenFresh specG)
       framed
       (probeTrace (framedProbeOf observe) fun L =>
         let framedAt := fun (cands : List (Nat × List HeapKnowledge.Candidate)) =>
           match (SinglePass.run G I pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts
             cands r.entryIndices [] (e ++ rendered) codes r.aliases (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap)) sumsAnswers reference debugNode bound
-            givenImplies givenArgs r.ensures givenInputs r.entrySeparation (some L) false false regional false [] none givenFresh).1 with
+            givenImplies givenArgs r.ensures givenInputs r.entrySeparation (some L) false false regional false [] none givenFresh specG).1 with
           | .observed o => [(L, o.before.indices.filterMap fun a => (a.fact.support? {}).map Confinement.FrameSpec.footprint)]
           | _ => []
         let runAt := fun (cands : List (Nat × List HeapKnowledge.Candidate)) (fr : List (Nat × List Confinement.FrameSpec))
             (ob : Option Nat) => (SinglePass.run G I pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts
             cands r.entryIndices [] (e ++ rendered) codes r.aliases (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap)) sumsAnswers reference debugNode bound
-            givenImplies givenArgs r.ensures givenInputs r.entrySeparation ob false false regional false fr none givenFresh).1
+            givenImplies givenArgs r.ensures givenInputs r.entrySeparation ob false false regional false fr none givenFresh specG).1
         framedProbeReport runAt framedAt r.candidates L observed)
       (proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start framed)
-  let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional
+  let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional (buildSpecGoal G r)
   -- A footprint the walk refuses node by node, checked regionally with no
   -- regions where the result is not fresh; then the unit's own regions,
   -- the fallback's answers kept for their read summaries' check.
   let mainRun : MainRun _ _ := match o with
     | .outsideBound l => if !r.fresh && fallback then
         let fallback := regionalOf "footprintRegional" r.footprint [] r.onThrow
-        match walk .fallback none (some fallback) with
+        match walk .fallback none (some fallback) (buildSpecGoal G r) with
         | (.accepted, c, a, t) => match regional with
-          | some rg => let (o', c', a', t') := walk .regions none (some rg)
+          | some rg => let (o', c', a', t') := walk .regions none (some rg) (buildSpecGoal G r)
             { route := .fallbackThenRegions, outcome := o'.asRefusal, counts := c', after := a', trace := t', fallbackAfter := some a }
           | none => { route := .fallback, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
         | (.refused w' lacks pre, c, a, t) =>
@@ -1029,7 +1077,8 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
             counts := c, after := a, trace := t, fallbackAfter := none }
         | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
       else { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
-    | _ => { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
+    | _ => tryRegionalSpec G r fallback o { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
+        fun sg => walk .regions none none (some sg)
   let counts := mainRun.counts
   let trace := mainRun.trace
   -- The unit's own expression claims, as the check reads them.
@@ -1269,7 +1318,8 @@ def FilePlans.passMemberGraphPrepared (f : FilePlans) (fuel : Nat) (i : Nat)
         if r.async || r.fresh || !GraphCode.ArgumentPathTracking.checkEntryFields (RequestJson.graph r.toRequest) r.inputs regions then
           .ok { name, codes := prep.codeRuns, outcome := .refused "spine regions" }
         else
-          let walk := fun (_ : WalkKind) (bound : Option RunBound) (regional : Option SinglePass.Regional) =>
+          let walk := fun (_ : WalkKind) (bound : Option RunBound) (regional : Option SinglePass.Regional)
+              (specG : Option EffectSpecCheck.Goal) =>
             SinglePass.work "check: main graph run" (f.fr.workItem i) fun _ =>
             SinglePass.runRecorded "main" (match regional with
                 | none => "direct"
@@ -1280,15 +1330,15 @@ def FilePlans.passMemberGraphPrepared (f : FilePlans) (fuel : Nat) (i : Nat)
                 SinglePass.run G I prep.pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts r.candidates
                   r.entryIndices [] (prep.e ++ prep.rendered) codes r.aliases .ordinary prep.sumsAnswers #[] 1000000000 bound
                   main.implies main.args r.ensures main.inputs r.entrySeparation none false false regional grading
-                  fr conf prep.givenFresh)
+                  fr conf prep.givenFresh specG)
               [] [] prep.confinement
-          let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional
+          let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional (buildSpecGoal G r)
           let mainRun : MainRun _ _ := match o with
             | .outsideBound l => if !r.fresh then
                 let fallback := regionalOf "footprintRegional" r.footprint [] r.onThrow
-                match walk .fallback none (some fallback) with
+                match walk .fallback none (some fallback) (buildSpecGoal G r) with
                 | (.accepted, c, a, t) => match regional with
-                  | some rg => let (o', c', a', t') := walk .regions none (some rg)
+                  | some rg => let (o', c', a', t') := walk .regions none (some rg) (buildSpecGoal G r)
                     { route := .fallbackThenRegions, outcome := o'.asRefusal, counts := c', after := a', trace := t', fallbackAfter := some a }
                   | none => { route := .fallback, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
                 | (.refused w' lacks pre, c, a, t) =>
@@ -1296,7 +1346,8 @@ def FilePlans.passMemberGraphPrepared (f : FilePlans) (fuel : Nat) (i : Nat)
                     counts := c, after := a, trace := t, fallbackAfter := none }
                 | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
               else { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
-            | _ => { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
+            | _ => tryRegionalSpec G r true o { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
+                fun sg => walk .regions none none (some sg)
           let counts := mainRun.counts
           let obligations := SinglePass.timedKind "outside: expression claims checked" fun _ => ExpressionClaims.checkAllResult (RequestJson.graph r.toRequest) (StoreView.images r.types)
             (StoreView.valid r.types) r.obligations prep.e codes mainRun.after.summaries.toList
@@ -1326,7 +1377,8 @@ def FilePlans.passMemberGraphPrepared (f : FilePlans) (fuel : Nat) (i : Nat)
             .ok (checked (.notHandled "observed") (observationLine "observation: " record))
           | _ => .ok (checked o (countsLine counting name counts))
       | none =>
-        let walk := fun (_ : WalkKind) (bound : Option RunBound) (regional : Option SinglePass.Regional) =>
+        let walk := fun (_ : WalkKind) (bound : Option RunBound) (regional : Option SinglePass.Regional)
+            (specG : Option EffectSpecCheck.Goal) =>
           SinglePass.work "check: main graph run" (f.fr.workItem i) fun _ =>
           SinglePass.runRecorded "main" (match regional with
               | none => "direct"
@@ -1337,15 +1389,15 @@ def FilePlans.passMemberGraphPrepared (f : FilePlans) (fuel : Nat) (i : Nat)
               SinglePass.run G I prep.pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts r.candidates
                 r.entryIndices [] (prep.e ++ prep.rendered) codes r.aliases .ordinary prep.sumsAnswers #[] 1000000000 bound
                 main.implies main.args r.ensures main.inputs r.entrySeparation none false false regional grading
-                fr conf prep.givenFresh)
+                fr conf prep.givenFresh specG)
             [] [] prep.confinement
-        let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional
+        let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional (buildSpecGoal G r)
         let mainRun : MainRun _ _ := match o with
           | .outsideBound l => if !r.fresh then
               let fallback := regionalOf "footprintRegional" r.footprint [] r.onThrow
-              match walk .fallback none (some fallback) with
+              match walk .fallback none (some fallback) (buildSpecGoal G r) with
               | (.accepted, c, a, t) => match regional with
-                | some rg => let (o', c', a', t') := walk .regions none (some rg)
+                | some rg => let (o', c', a', t') := walk .regions none (some rg) (buildSpecGoal G r)
                   { route := .fallbackThenRegions, outcome := o'.asRefusal, counts := c', after := a', trace := t', fallbackAfter := some a }
                 | none => { route := .fallback, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
               | (.refused w' lacks pre, c, a, t) =>
@@ -1353,7 +1405,8 @@ def FilePlans.passMemberGraphPrepared (f : FilePlans) (fuel : Nat) (i : Nat)
                   counts := c, after := a, trace := t, fallbackAfter := none }
               | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
             else { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
-          | _ => { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
+          | _ => tryRegionalSpec G r true o { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
+              fun sg => walk .regions none none (some sg)
         let counts := mainRun.counts
         let obligations := SinglePass.timedKind "outside: expression claims checked" fun _ => ExpressionClaims.checkAllResult (RequestJson.graph r.toRequest) (StoreView.images r.types)
           (StoreView.valid r.types) r.obligations prep.e codes mainRun.after.summaries.toList
@@ -1605,8 +1658,8 @@ theorem passMemberGraphPrepared_eq {f g : FilePlans} {fuel i : Nat}
         unfold regional regionalp; rw [hregOf_eq]
       have hfb_eq : fallback = fallbackp := by
         unfold fallback fallbackp; rw [hregOf_eq]
-      have hwalk_eq : ∀ k bnd rg', walk k bnd rg' = walkp k bnd rg' := by
-        intro k bnd rg'
+      have hwalk_eq : ∀ k bnd rg' sg', walk k bnd rg' sg' = walkp k bnd rg' sg' := by
+        intro k bnd rg' sg'
         simp only [walk, walkp, SinglePass.work, SinglePass.runRecorded, SinglePass.PassChecker.ofLayer,
           probeTrace, framedProbeOf, observedIn, hobs, htr, Option.bind_none, Bool.not_false, ↓reduceIte,
           hpool, hpe, hrend, hcodes_eq, hcio, reference, givenImplies, givenArgs, givenInputs, hfresh, hconf,
@@ -1717,6 +1770,12 @@ def FilePlans.locatedRefusal (f : FilePlans) (i : Nat) (w : String) : Option Loc
   if w.startsWith "spine regions at node " then
     let o ← at_ (← refusalLabel w "spine regions at node ")
     return ⟨"source effect refusal", o.pos, s!"the frame stated for {what} is not established by its body: a step changes a location outside its spine regions beyond the statement's bound"⟩
+  if w.startsWith "effect spec at node " then
+    let o ← at_ (← refusalLabel w "effect spec at node ")
+    return ⟨"source effect refusal", o.pos, s!"the effect stated for {what} is not established by its body: a step changes a location outside its declared effect"⟩
+  if w == "effect spec" then
+    let pos := (f.fr.units[i]?.map (·.1.namePos)).getD (0, 0)
+    return ⟨"source effect refusal", pos, s!"the effect stated for {what} is not established by its body"⟩
   -- The regions' entry conditions, refused before the walk (`passMember`),
   -- at the declaration, as `effectRefusal` words them.
   if w == "spine regions" then

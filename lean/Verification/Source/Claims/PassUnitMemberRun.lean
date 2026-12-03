@@ -82,6 +82,12 @@ theorem asRefusal_accepted {ι : Type} {o : SinglePass.Outcome ι} (h : o.asRefu
     o = .accepted := by
   cases o <;> simp_all [SinglePass.Outcome.asRefusal]
 
+private theorem ite_eq_left_of {α : Type _} {c : Prop} [Decidable c] {a b : α} (h : c) :
+    (if c then a else b) = a := ite_eq_left_iff.mpr fun hc => absurd h hc
+
+private theorem ite_eq_right_of {α : Type _} {c : Prop} [Decidable c] {a b : α} (h : ¬ c) :
+    (if c then a else b) = b := ite_eq_right_iff.mpr fun hc => absurd hc h
+
 /-- **What an accepted graph run establishes** (proved): `passMemberGraph`,
 its walks framing the nodes `fr` and the footprint's fallback allowed where
 `fb`, the member's plan, conditions, code runs and main runs as
@@ -113,16 +119,18 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
   rename_i name' pos' r' heq
   cases heq
   extract_lets bounded bound labels vocabBase pool main givenImplies givenArgs givenInputs givenFresh G' I' pool' observed regionalOf regional fallback claimAt place at h
-  split at h
-  · simp only [pure, Except.pure, Except.ok.injEq] at h; subst h; simp [MemberRun.accepted, MemberRun.before] at hacc
-  rename_i hdecl
+  by_cases hdecl : (!(RequestJson.asyncEffects r.async r.footprint && (!r.async || !r.fresh) &&
+      RequestJson.statedWithin r.async r.footprint r.onThrow r.fresh r.stated)) = true
+  · rw [ite_eq_left_of hdecl] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h; simp [MemberRun.accepted, MemberRun.before] at hacc
+  rw [ite_eq_right_of hdecl] at h
   have hdecl' : declaredEffect r = true := by
     simpa only [declaredEffect, Bool.not_eq_true', Bool.not_eq_false] using hdecl
-  split at h
-  · simp only [pure, Except.pure, Except.ok.injEq] at h; subst h; simp [MemberRun.accepted, MemberRun.before] at hacc
-  split at h
-  · simp only [pure, Except.pure, Except.ok.injEq] at h; subst h; simp [MemberRun.accepted, MemberRun.before] at hacc
-  rename_i hens
+  by_cases hbd : (bounded && !(r.footprint != .top || r.fresh)) = true
+  · rw [ite_eq_left_of hbd] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h; simp [MemberRun.accepted, MemberRun.before] at hacc
+  rw [ite_eq_right_of hbd] at h
+  by_cases hens : (!r.ensures.isEmpty && r.qualification.isSome) = true
+  · rw [ite_eq_left_of hens] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h; simp [MemberRun.accepted, MemberRun.before] at hacc
+  rw [ite_eq_right_of hens] at h
   obtain ⟨en, hen, h⟩ := except_bind_ok h
   split at h
   rename_i e next
@@ -136,6 +144,9 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
     split at h
     · have := except_pure_ok h; subst this; simp [MemberRun.accepted, MemberRun.before] at hacc
     rename_i hreg
+    split at h
+    · have := except_pure_ok h; subst this; simp [MemberRun.accepted, MemberRun.before] at hacc
+    rename_i hspfr
     split at h
     · have := except_pure_ok h; subst this; simp [MemberRun.accepted, MemberRun.before] at hacc
     rename_i hcodes
@@ -156,6 +167,9 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
       Bool.not_eq_true, not_or, ne_eq, Decidable.not_not] at hfp
     obtain ⟨⟨hfp, hot⟩, hfr⟩ := hfp
     simp only [Bool.not_eq_true, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hreg
+    simp only [Bool.or_eq_true, not_or, Bool.not_eq_true, Option.isSome_eq_false_iff,
+      Option.isNone_iff_eq_none] at hspfr
+    obtain ⟨hspNone, hfrReg⟩ := hspfr
     simp only [Bool.not_eq_true', List.isEmpty_eq_false_iff, ne_eq, Decidable.not_not] at hcodes
     simp only [hq, Option.isSome_some, Bool.and_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, ne_eq,
       Decidable.not_not] at hens
@@ -168,9 +182,9 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
         answers := { summaries := next'.summaries, summaryAnswers := next'.summaryAnswers },
         reference := #[], debugNode, bound := none, givenImplies := givenImplies, givenArgs := givenArgs,
         ensures := r.ensures, givenInputs := givenInputs, entrySeparation := r.entrySeparation, observe := none,
-        tracing := false, observeEntry := false, regional := none }
-      _ after hplanAt hq hdecl' hfp hot hfr hens hreg hcodes
-      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl rfl ⟨⟨counts, tr, ?_⟩, Or.inr rfl⟩ hsok
+        tracing := false, observeEntry := false, regional := none, effectSpec := none }
+      _ after hplanAt hq hdecl' hfp hot hfr hens hreg hspNone hfrReg hcodes
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl rfl rfl ⟨⟨counts, tr, ?_⟩, Or.inr rfl⟩ hsok
     unfold RunCall.result
     dsimp only
     exact hrun
@@ -220,8 +234,8 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
           codes := GraphCode.admits table, aliases := r.aliases, passChecker := .ordinary, answers := a,
           reference := #[], debugNode := 1000000000, bound := codeBound', givenImplies := codeImplies,
           givenArgs := codeArgs, ensures := [], givenInputs := #[], entrySeparation := {}, observe := none,
-          tracing := false, observeEntry := false, regional := none },
-        rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, ⟨⟨cnt, tr, ?_⟩, Or.inr rfl⟩⟩
+          tracing := false, observeEntry := false, regional := none, effectSpec := none },
+        rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, ⟨⟨cnt, tr, ?_⟩, Or.inr rfl⟩⟩
       unfold RunCall.result
       dsimp only
       exact hrun
@@ -283,10 +297,11 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
           mainRun.fallbackAfter.all (fun a => SourceClaimJson.summariesChecked r a.summaries.toList) = true := by
         simpa only [sumsOk, Bool.and_eq_true] using hsok
       have hcodesEq : codes = GraphCode.admits (r.codes.map (·.entry)) := by simp only [codes, htable']
-      have mk : ∀ k bnd rg, ∃ c : RunCall G I,
+      have mk : ∀ k bnd rg sg, ∃ c : RunCall G I,
           MainCall r c (GraphCode.admits (r.codes.map (·.entry))) .ordinary sumsAnswers ∧
-          c.bound = bnd ∧ c.regional = rg ∧ (c.confinement.isSome ∨ c.framed = fr) ∧ c.result = walk k bnd rg := by
-        intro k bnd rg
+          c.bound = bnd ∧ c.regional = rg ∧ c.effectSpec = sg ∧
+          (c.confinement.isSome ∨ c.framed = fr) ∧ c.result = walk k bnd rg sg := by
+        intro k bnd rg sg
         let mkCall : List (Nat × List Confinement.FrameSpec) → Option LocalConfinement.Table → RunCall G I :=
           fun fr' conf' =>
             { pool := pool, fuel := fuel, P := r.program, claims := r.claims, start := r.start, inputs := r.inputs,
@@ -296,10 +311,10 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
               bound := bnd, givenImplies := givenImplies, givenArgs := givenArgs, ensures := r.ensures,
               givenInputs := givenInputs,
               entrySeparation := r.entrySeparation, observe := SourceClaimJson.observedIn observe k observed, tracing := tracing, observeEntry := false,
-              regional := rg, framed := fr', confinement := conf', givenFresh := givenFresh }
+              regional := rg, framed := fr', confinement := conf', givenFresh := givenFresh, effectSpec := sg }
         have hmain : ∀ fr' conf', MainCall r (mkCall fr' conf') (GraphCode.admits (r.codes.map (·.entry))) .ordinary sumsAnswers :=
           fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcodesEq, rfl, rfl, rfl, rfl⟩
-        have hwalk_eq : walk k bnd rg = SourceClaimJson.runWithConfinement
+        have hwalk_eq : walk k bnd rg sg = SourceClaimJson.runWithConfinement
             (fun fr' conf' => (mkCall fr' conf').result) fr []
             (SourceClaimJson.proposeConfinement (f.fr.isInitialization j) G r.program r.claims r.start fr) := by
           simp only [walk, SinglePass.work, SinglePass.runRecorded, probeTrace_nil, mkCall, RunCall.result,
@@ -308,12 +323,12 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
         unfold SourceClaimJson.runWithConfinement
         cases hcf : SourceClaimJson.proposeConfinement (f.fr.isInitialization j) G r.program r.claims r.start fr with
         | none =>
-          exact ⟨mkCall fr none, hmain fr none, rfl, rfl, Or.inr rfl, by simp only [List.append_nil]⟩
+          exact ⟨mkCall fr none, hmain fr none, rfl, rfl, rfl, Or.inr rfl, by simp only [List.append_nil]⟩
         | some conf =>
           simp only [List.append_nil]
           split
-          · exact ⟨mkCall fr none, hmain fr none, rfl, rfl, Or.inr rfl, rfl⟩
-          · exact ⟨mkCall conf.framed (some conf), hmain conf.framed (some conf), rfl, rfl, Or.inl rfl, rfl⟩
+          · exact ⟨mkCall fr none, hmain fr none, rfl, rfl, rfl, Or.inr rfl, rfl⟩
+          · exact ⟨mkCall conf.framed (some conf), hmain conf.framed (some conf), rfl, rfl, rfl, Or.inl rfl, rfl⟩
       have hrof : ∀ k Φ R ex, regionOf (some (regionalOf k Φ R ex)) = some (Φ, R, ex) := by
         intro k Φ R ex; simp only [regionOf, regionalOf, Option.map_some]
       have hspec : regionOf regional = regionalSpec r := by
@@ -321,7 +336,12 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
         cases r.regional with
         | none => rfl
         | some p => obtain ⟨Φ, R⟩ := p; exact hrof _ _ _ _
-      have hrun0 : walk .footprint bound regional = (o₀, counts₀, after₀, trace₀) := hwalk
+      have hsof : specOf (buildSpecGoal G r) = specGoalOf r := by
+        simp only [buildSpecGoal, specOf, Option.map_map]
+        cases specGoalOf r with
+        | none => rfl
+        | some x => rfl
+      have hrun0 : walk .footprint bound regional (buildSpecGoal G r) = (o₀, counts₀, after₀, trace₀) := hwalk
       refine GraphAccepted.ordinary name pos r _ sumsAnswers hplanAt hq' hdecl' hregs hcodesAcc ?_
       have hs1 := hsok'.1
       have hs2 := hsok'.2
@@ -334,10 +354,11 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
         · rename_i hfr
           have hfr' : r.fresh = false := by simp only [Bool.and_eq_true, Bool.not_eq_true'] at hfr; exact hfr.1
           have hfb : fb = true := by simp only [Bool.and_eq_true] at hfr; exact hfr.2
-          obtain ⟨c₁, hm₁, hb₁, hrg₁, hf₁, hres₁⟩ := mk .fallback none (some fallback)
+          obtain ⟨c₁, hm₁, hb₁, hrg₁, hsg₁, hf₁, hres₁⟩ := mk .fallback none (some fallback) (buildSpecGoal G r)
           have hreg₁ : regionOf c₁.regional = some (r.footprint, [], r.onThrow) := by
             rw [hrg₁]; exact hrof _ _ _ _
-          generalize hw1 : walk .fallback none (some fallback) = W1
+          have hsp₁ : specOf c₁.effectSpec = specGoalOf r := by rw [hsg₁]; exact hsof
+          generalize hw1 : walk .fallback none (some fallback) (buildSpecGoal G r) = W1
           obtain ⟨o1, n1, a1, t1⟩ := W1
           cases o1 with
           | accepted =>
@@ -348,17 +369,18 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
               intro hs1 hs2 hmo'
               dsimp only at hs1 hs2 hmo'
               have ho2 := asRefusal_accepted hmo'
-              obtain ⟨c₂, hm₂, hb₂, hrg₂, hf₂, hres₂⟩ := mk .regions none (some rg)
-              have hw2 : walk .regions none (some rg) = (.accepted, (walk .regions none (some rg)).2.1, (walk .regions none (some rg)).2.2.1,
-                  (walk .regions none (some rg)).2.2.2) := Prod.ext ho2 rfl
-              refine MainAcceptedAt.fallback c₁ a1 hfb hfr' hm₁ hb₁ hreg₁ hacc₁ ?_
-                (Or.inr ⟨c₂, _, hm₂, hb₂, by rw [hrg₂, ← hspec], ⟨⟨_, _, by rw [hres₂]; exact hw2⟩, hf₂⟩,
-                  by rw [summariesChecked_eq]; exact hs1⟩)
+              obtain ⟨c₂, hm₂, hb₂, hrg₂, hsg₂, hf₂, hres₂⟩ := mk .regions none (some rg) (buildSpecGoal G r)
+              have hw2 : walk .regions none (some rg) (buildSpecGoal G r) = (.accepted, (walk .regions none (some rg) (buildSpecGoal G r)).2.1,
+                  (walk .regions none (some rg) (buildSpecGoal G r)).2.2.1,
+                  (walk .regions none (some rg) (buildSpecGoal G r)).2.2.2) := Prod.ext ho2 rfl
+              refine MainAcceptedAt.fallback c₁ a1 hfb hfr' hm₁ hb₁ hreg₁ hsp₁ hacc₁ ?_
+                (Or.inr ⟨c₂, _, hm₂, hb₂, by rw [hrg₂, ← hspec], by rw [hsg₂]; exact hsof,
+                  ⟨⟨_, _, by rw [hres₂]; exact hw2⟩, hf₂⟩, by rw [summariesChecked_eq]; exact hs1⟩)
               rw [summariesChecked_eq]; simpa only [Option.all_some] using hs2
             | none =>
               intro hs1 _ _
               dsimp only at hs1
-              refine MainAcceptedAt.fallback c₁ a1 hfb hfr' hm₁ hb₁ hreg₁ hacc₁ hs1 (Or.inl ?_)
+              refine MainAcceptedAt.fallback c₁ a1 hfb hfr' hm₁ hb₁ hreg₁ hsp₁ hacc₁ hs1 (Or.inl ?_)
               cases h' : r.regional with
               | none => rfl
               | some p => simp only [regional, h', Option.map_some, reduceCtorEq] at hR
@@ -367,11 +389,36 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
         · intro _ _ hmo'; simp [SinglePass.Outcome.asRefusal] at hmo'
       · rename_i o₀' hne
         intro hs1 _ hmo'
-        dsimp only at hs1 hmo'
-        have ho := asRefusal_accepted hmo'
-        obtain ⟨c, hm, hb, hrg, hf, hres⟩ := mk .footprint bound regional
-        exact MainAcceptedAt.direct c after₀ hm (hb.trans rfl) (by rw [hrg]; exact hspec)
-          ⟨⟨counts₀, trace₀, by rw [hres, hrun0, ho]⟩, hf⟩ hs1
+        unfold SourceClaimJson.tryRegionalSpec at hs1 hmo'
+        cases o₀ with
+        | accepted =>
+          dsimp only at hs1
+          obtain ⟨c, hm, hb, hrg, hsg, hf, hres⟩ := mk .footprint bound regional (buildSpecGoal G r)
+          exact MainAcceptedAt.direct c after₀ hm (hb.trans rfl) (by rw [hrg]; exact hspec) (by rw [hsg]; exact hsof)
+            ⟨⟨counts₀, trace₀, by rw [hres, hrun0]⟩, hf⟩ hs1
+        | _ =>
+          cases hrr : r.regional with
+          | none =>
+            simp [hrr, SinglePass.Outcome.asRefusal] at hmo'
+          | some p =>
+            obtain ⟨Φ, regions⟩ := p
+            simp only [hrr] at hs1 hmo'
+            by_cases hcond : (fb && !r.fresh && !r.freshRegion && r.effectSpec.isNone &&
+                r.footprint == Footprints.Closed.top && !r.onThrow) = true
+            · simp only [hcond, ↓reduceIte] at hs1 hmo'
+              simp only [Bool.and_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none, beq_iff_eq] at hcond
+              obtain ⟨⟨⟨⟨⟨hfb, hfr⟩, hfrReg⟩, hspNone⟩, hfp⟩, hot⟩ := hcond
+              obtain ⟨c, hm, hb, hrg, hsg, hf, hres⟩ := mk .regions none none (some (regionalSpecFallbackGoal G r Φ regions))
+              generalize hw2 : walk .regions none none (some (regionalSpecFallbackGoal G r Φ regions)) = W2 at hs1 hmo'
+              obtain ⟨o2, n2, a2, t2⟩ := W2
+              cases o2 with
+              | accepted =>
+                dsimp only at hs1
+                exact MainAcceptedAt.regionalSpec Φ regions c a2 hfb hrr hfr hfrReg hspNone hfp hot hm hb hrg
+                  (by rw [hsg]; rfl) ⟨⟨n2, t2, by rw [hres, hw2]⟩, hf⟩ hs1
+              | _ =>
+                simp [SinglePass.Outcome.asRefusal] at hmo'
+            · simp [hcond, SinglePass.Outcome.asRefusal] at hmo'
     split at h
     · rename_i Φ regions hr
       split at h
@@ -393,8 +440,8 @@ theorem passMemberGraph_sound (f : FilePlans) (fuel : Nat) (compare : Bool) (deb
     MemberAccepted f j := by
   cases passMemberGraph_accepted f fuel compare debugNode repeats given observe counting j [] true m h hacc with
   | ordinary name pos r a₀ a₁ hp hq hd hr hc hm => exact .ordinary name pos r a₀ a₁ hp hq hd hr hc hm
-  | qualified name pos r q c a₀ after hp hq hd hf ho hfr he hr hc hm hb hrg hacc hs =>
-    exact .qualified name pos r q c a₀ after hp hq hd hf ho hfr he hr hc hm hb hrg hacc hs
+  | qualified name pos r q c a₀ after hp hq hd hf ho hfr he hr hsp hfrReg hc hm hb hrg hspC hacc hs =>
+    exact .qualified name pos r q c a₀ after hp hq hd hf ho hfr he hr hsp hfrReg hc hm hb hrg hspC hacc hs
 
 /-- **What an accepted member run establishes** (proved): a member's run
 is `passMemberGraph`'s. -/

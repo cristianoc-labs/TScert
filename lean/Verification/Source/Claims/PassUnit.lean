@@ -28,7 +28,7 @@ guarantees and the two run-level statements (`RunSound`,
 (`Verification.TolerantFrames.Target`). -/
 
 export Verification.TolerantFrames.Target (ReachesIn EntryHolds GraphGuarantee CheckerScope RunCall
-  RunCall.result RunCall.Accepts regionOf RunSound RunKeepsSummaries)
+  RunCall.result RunCall.Accepts regionOf specOf RunSound RunKeepsSummaries)
 
 
 /-- The term that runs a program graph from `start`, frame `L`, receiver `d`,
@@ -109,17 +109,37 @@ def CodeAssertionsClause (r : SourceRequest σ ι) : Prop :=
       ReachesIn (codeRequest r q).program j h (.at (codeRequest r q).start ρ) h' (.at l ρ') →
       HeapKnowledge.Holds k ⟨ρ, h⟩ ρ' h'
 
+/-- Within the stated closed `EffectSpec` and returning a fresh array region
+where promised (`EffectSpecCheck`). -/
+def SpecClause (r : SourceRequest σ ι) : Prop :=
+  (∀ sp ot, r.effectSpec = some (sp, ot) → ∀ η n W h (L : List Tm) (d : Tm),
+    EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
+      (envOf L d) n W h → RootsOk W (envOf L d) →
+    HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
+      (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
+      (fun h' _ => sp.Holds (envOf L d) h h')
+      (fun h' => ot = true → sp.Holds (envOf L d) h h')
+      n W h (gotoOf r.program r.start L d r.comp)) ∧
+  (r.freshRegion = true → ∀ η n W h (L : List Tm) (d : Tm),
+    EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
+      (envOf L d) n W h → RootsOk W (envOf L d) →
+    HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
+      (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
+      (fun h' v => Footprints.FreshRegionAt h.length h' v)
+      (fun _ => True)
+      n W h (gotoOf r.program r.start L d r.comp))
+
 /-- **A request is safe** (`RequestsSafe`'s semantic conjuncts, no
 certificate): at every admitted assignment its graph is safe from every
 entry meeting its inputs, separation and index facts (`EntryHolds`: its
 contracts, an admissible kinded world and a heap that world types) whose
 bindings have valid references (`RootsOk`); it meets its claimed
-footprint, fresh result, postcondition and regional bound; each stated
-assertion of its graph and of each of its codes holds at every state reached
-at its label within the budget. -/
+footprint, fresh result, postcondition, regional bound and closed effect
+specification; each stated assertion of its graph and of each of its codes
+holds at every state reached at its label within the budget. -/
 def RequestSafe (r : SourceRequest σ ι) : Prop :=
   SafeClause r ∧ FootprintClause r ∧ EnsuresClause r ∧ RegionalClause r ∧ AssertionsClause r ∧
-    CodeAssertionsClause r
+    CodeAssertionsClause r ∧ SpecClause r
 end
 
 /-! ## Assertions at reached states -/

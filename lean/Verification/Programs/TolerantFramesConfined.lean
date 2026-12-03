@@ -279,7 +279,7 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
     (hfields : ∀ Φ regions exc, Target.regionOf c.regional = some (Φ, regions, exc) →
       GraphCode.ArgumentPathTracking.checkEntryFields G c.inputs regions = true) :
     Target.GraphGuarantee G admits c.P c.start c.goal c.inputs c.entrySeparation c.entryIndices c.assertions
-      c.bound c.ensures (Target.regionOf c.regional) := by
+      c.bound c.ensures (Target.regionOf c.regional) (Target.specOf c.effectSpec) := by
   have hp : RunPremises G I c after admits := ⟨hacc, hscope, hcodes, hsums, hfields⟩
   obtain ⟨r, hchk⟩ := hrun G I c after hacc hsums
   obtain ⟨dead, hd, hgiven, hmerging, σ, reach, hw, hweq, hst_eq⟩ := hchk
@@ -393,7 +393,7 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
           fun node hm => Confinement.refsOk_tmRefsBelow ho ((GraphCode.goto_refs hgo).1 node.expression (mem_program_expr (hP.symm ▸ hm)))
         obtain ⟨X, hX⟩ := hreg G I c after admits hp r
           ⟨dead, hd, hgiven, hmerging, σ, reach, hw, hweq, hst_eq⟩ η hη Φ regions exc hr
-        have hcat := Footprints.intrinsicClasses_ok ho (GraphCode.goto_refs hgo).2
+        have hcat : GraphCode.ArgumentRegionGraph.InitHeapOk (envOf L d) h := ⟨n, W, ho, (GraphCode.goto_refs hgo).2⟩
         have hf : regionFields (Target.regionOf c.regional) = GraphCode.ArgumentPathTracking.stableFields regions := by
           simp [regionFields, hr]
         exact keeps_postExc (hP ▸ nodesChecked_confined_U (hwalk_of η hη ⟨envOf L d, h⟩ h.length htbP)
@@ -415,6 +415,14 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
             confinedPreU_adminClosed (hstartU η hη (s := s) hv hs hi (by simp)) hPn hρ hrun hj
           exact he' ▸ hp'.1.1.1.2 k (hlabelled l k hl hp'.1.1.1.1.1.1) }
   exact GraphGuarantee.toTarget (accepts_source hacc) hgg
+    (specd_of_walk hp ⟨dead, hd, hgiven, hmerging, σ, reach, hw, hweq, hst_eq⟩
+      (pre := fun η ε _ => confinedPreU (reassign G η) r.w (List.range c.inputs.length) ε r.ctx r.stated conf widthFn
+        (regionFields (Target.regionOf c.regional)) ε.heap)
+      (fun η hη ε htb => nodesChecked_confined_U (hwalk_of η hη ε ε.heap.length htb)
+        (regionFields (Target.regionOf c.regional)) ε.heap)
+      (fun _ _ => confinedPreU_adminClosed)
+      (fun _ _ _ _ _ hu => hu.1.1.1.1)
+      (fun η hη ρ s hv hs hi => hstartU η hη hv hs hi (Nat.le_refl _)))
 
 /-- **THE GRAPH THEOREM of the single pass**: dispatches `Target.RunCall.Accepts`
 between the unframed walk (`run_sound_checked_unframed`) and the checked

@@ -2,6 +2,7 @@ module
 
 public import Verification.Programs.TolerantFramesComposeRunSound
 public import Verification.Programs.TolerantFramesNodeRefined
+public import Verification.Programs.TolerantFramesSpec
 
 @[expose] public section
 
@@ -527,29 +528,40 @@ theorem run_sound_checked_unframed (hrun : RunTraversedC ι) (hyield : NodesYiel
     (hfields : ∀ Φ regions exc, Target.regionOf c.regional = some (Φ, regions, exc) →
       GraphCode.ArgumentPathTracking.checkEntryFields G c.inputs regions = true) :
     Target.GraphGuarantee G admits c.P c.start c.goal c.inputs c.entrySeparation c.entryIndices c.assertions
-      c.bound c.ensures (Target.regionOf c.regional) := by
+      c.bound c.ensures (Target.regionOf c.regional) (Target.specOf c.effectSpec) := by
   have hp : RunPremises G I c after admits := ⟨hacc, hscope, hcodes, hsums, hfields⟩
   obtain ⟨r, hchk⟩ := hrun G I c after hacc hsums
   obtain ⟨dead, hd, hgiven, hmerging, hrecord⟩ := hchk
-  refine GraphGuarantee.toTarget (accepts_source hacc) (run_guarantee fun η hη => ?_)
-  obtain ⟨pc', hpc⟩ := scope_reassign hscope hη
-  refine ⟨r.w, r.given, r.ctx, r.edgesIn, r.fresh, r.stated,
-    { walk := fun ε m => ?_
-      entered := r.start.entered η
-      stable := fun Φ regions exc hr ρ s he =>
-        GraphCode.ArgumentPathTracking.checkEntryFields_sound
-          ((checkEntryFields_reassign G η c.inputs regions).trans (hfields Φ regions exc hr)) he s.pos s.ok
-      footprint := fun Φ Ψ fr hbd => ⟨dead, footprintKept_of_walk hp (fun l hl => (hd l hl).1) hη hbd⟩
-      returns := fun hne => returnsEnsured_of_walk hp (fun l hl => (hd l hl).1) hη hne
-      regions := hreg G I c after admits hp r ⟨dead, hd, hgiven, hmerging, hrecord⟩ η hη
-      labelled := assertionsLabelled_of_checked labelsChecked G I c after admits hp r }⟩
-  exact nodesChecked_of_walkJ (r.traversed.reassign η)
-    (stepEdgesSound_of_yields
-      (fun l hl => ⟨nodeChecked_reassign hpc (r.node l hl), by
-        obtain ⟨ys, hY⟩ := hyield G I c after admits hp r ⟨dead, hd, hgiven, hmerging, hrecord⟩ η hη ε m l hl
-        exact ⟨ys, hY.toPlain fun _ _ hF => by simp [framedFOf, SinglePass.framedAt, hnf] at hF⟩⟩)
-      (codesSound_reassign hcodes η))
-    (headsEntered_of_recorded r.heads) hnear
+  have hwalk_of : ∀ (η : MixedAssignment ι), admits η → ∀ (ε : HeapKnowledge.EntryState) (m : Nat),
+      NodesChecked c.P (marked (passPreA (reassign G η) r.w (List.range c.inputs.length) ε r.ctx r.stated))
+        (excOf (reassign G η)) (GoalHolds (reassign G η) c.goal (c.goal.argument ε.env))
+        (fun _ => True) (fun _ => True) m := by
+    intro η hη ε m
+    obtain ⟨pc', hpc⟩ := scope_reassign hscope hη
+    exact nodesChecked_of_walkJ (r.traversed.reassign η)
+      (stepEdgesSound_of_yields
+        (fun l hl => ⟨nodeChecked_reassign hpc (r.node l hl), by
+          obtain ⟨ys, hY⟩ := hyield G I c after admits hp r ⟨dead, hd, hgiven, hmerging, hrecord⟩ η hη ε m l hl
+          exact ⟨ys, hY.toPlain fun _ _ hF => by simp [framedFOf, SinglePass.framedAt, hnf] at hF⟩⟩)
+        (codesSound_reassign hcodes η))
+      (headsEntered_of_recorded r.heads) hnear
+  refine GraphGuarantee.toTarget (accepts_source hacc) (run_guarantee fun η hη => ?_) ?_
+  · refine ⟨r.w, r.given, r.ctx, r.edgesIn, r.fresh, r.stated,
+      { walk := hwalk_of η hη
+        entered := r.start.entered η
+        stable := fun Φ regions exc hr ρ s he =>
+          GraphCode.ArgumentPathTracking.checkEntryFields_sound
+            ((checkEntryFields_reassign G η c.inputs regions).trans (hfields Φ regions exc hr)) he s.pos s.ok
+        footprint := fun Φ Ψ fr hbd => ⟨dead, footprintKept_of_walk hp (fun l hl => (hd l hl).1) hη hbd⟩
+        returns := fun hne => returnsEnsured_of_walk hp (fun l hl => (hd l hl).1) hη hne
+        regions := hreg G I c after admits hp r ⟨dead, hd, hgiven, hmerging, hrecord⟩ η hη
+        labelled := assertionsLabelled_of_checked labelsChecked G I c after admits hp r }⟩
+  · exact specd_of_walk hp ⟨dead, hd, hgiven, hmerging, hrecord⟩
+      (pre := fun η ε _ => marked (passPreA (reassign G η) r.w (List.range c.inputs.length) ε r.ctx r.stated))
+      (fun η hη ε _ => hwalk_of η hη ε ε.heap.length)
+      (fun η ε l ρ s s' ha hh ⟨hp1, hm⟩ => ⟨passPreA_adminClosed l ρ s s' ha hh hp1, Nat.le_trans hm ha.length_le⟩)
+      (fun _ _ _ _ _ hu => hu.1.1)
+      (fun η _ ρ s hv hs hi => ⟨r.start.entered η ρ s.h.length s hv hs hi, Nat.le_refl _⟩)
 
 variable (ι) in
 /-- **(Named hypothesis) The driver checked every node its record visits**:

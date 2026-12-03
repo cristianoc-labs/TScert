@@ -85,6 +85,14 @@ structure SourceRequest (σ ι : Type) [Labels ι] [StoreView σ ι] extends Req
   (`"x[*]": "any"`, `"x.f[*]": "any"`), which its graph must establish off
   those spines (`regionalResult`). -/
   regional : Option (Footprints.Closed × List Footprints.ArgumentSpineRegion) := none
+  /-- The closed effect specification the declaration states (`Effects<P, T>`
+  with declared reach `x.**` or non-`keep` `else`), shifted to input slots,
+  together with whether it also bounds throws, certified by `EffectSpecCheck`. -/
+  effectSpec : Option (CallEffects.EffectSpec × Bool) := none
+  /-- Whether the declaration promises a fresh array region (spine and every
+  present element cell allocated during the call, `FreshRegionAt`), certified
+  by `EffectSpecCheck`. -/
+  freshRegion : Bool := false
   /-- The facts the declaration states at its returns (`Fragment.Fn.ensures`),
   position `0` the result and `q + 1` input slot `q`'s entry value, which
   each return of its graph must establish (`ensuresResult`). -/
@@ -476,7 +484,7 @@ def SourceRequest.over (F : Frozen) (r : SourceRequest EquationStore.State Tree)
   return { toRequest := request, sourceScheme, qualification, obligations := obligations, sourceMap := r.sourceMap,
            assertions := r.assertions, candidates := r.candidates, cuts := r.cuts, hints := hints, codeSources := r.codeSources,
            nodePlans := nodePlans, footprint := r.footprint, onThrow := r.onThrow, fresh := r.fresh, regional := r.regional,
-           ensures := r.ensures,
+           effectSpec := r.effectSpec, freshRegion := r.freshRegion, ensures := r.ensures,
            async := r.async, stated := r.stated, contractReads := r.contractReads, comp := r.comp, siblings := r.siblings, receiver := r.receiver,
            restParam := r.restParam }
 

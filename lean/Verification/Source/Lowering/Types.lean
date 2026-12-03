@@ -809,7 +809,8 @@ also meets its signature extended by a rest of `unknown` elements: the
 further actuals a caller writes may be any values. -/
 def moduleArrow (g : Fragment.Fn) (footprint : Footprints.Closed := .top) (onThrow : Bool := false)
     (fresh : Bool := false) (regions : List Footprints.ArgumentSpineRegion := [])
-    (retAlias : Option Nat := none) : Except String Json := do
+    (retAlias : Option Nat := none) (spec : Option CallEffects.EffectSpec := none)
+    (freshRegion : Bool := false) : Except String Json := do
   let top := Json.mkObj [("top", toJson true), ("atoms", toJson ([] : List Json))]
   let (receiver, params) := match g.params with
     | p :: ps => if p.name == "this" then (p.ty, ps) else (top, g.params)
@@ -829,7 +830,7 @@ def moduleArrow (g : Fragment.Fn) (footprint : Footprints.Closed := .top) (onThr
   -- result the promise's type.
   let promised : List (Json × List (String × Json)) ← match g.guard with
     | some guard => pure [(guard.type, [("effect", ← EffectJson.effectJson (CallEffects.Effect.ofStated footprint
-        (some (if guard.asserts then .asserts guard.param else .guards guard.param)) onThrow false g.requires [] regions))])]
+        (some (if guard.asserts then .asserts guard.param else .guards guard.param)) onThrow false g.requires [] regions spec))])]
     | none => pure []
   -- The plain signature states the footprint the declaration's claim
   -- proposes, which the declaration's own unit certifies; its extension
@@ -840,9 +841,15 @@ def moduleArrow (g : Fragment.Fn) (footprint : Footprints.Closed := .top) (onThr
   -- `withReturnAlias`), which its unit certifies at each return
   -- (`SourceRequests.ensuresResult`).
   let ensures := withReturnAlias g.ensures retAlias
-  let eff := CallEffects.Effect.ofStated footprint none onThrow fresh g.requires ensures regions
+  let baseEff := CallEffects.Effect.ofStated footprint none onThrow fresh g.requires ensures regions spec
+  let eff := if freshRegion then
+      { baseEff with exits := { baseEff.exits with
+          normal := { baseEff.exits.normal with
+            ensures := baseEff.exits.normal.ensures ++ [.operation (.freshRegion 0)] } } }
+    else baseEff
   let plain : List (String × Json) ←
-    if footprint = .top ∧ onThrow = false ∧ fresh = false ∧ g.requires.isEmpty ∧ ensures.isEmpty ∧ regions = [] then pure [] else
+    if footprint = .top ∧ onThrow = false ∧ fresh = false ∧ freshRegion = false ∧ spec = none ∧
+        g.requires.isEmpty ∧ ensures.isEmpty ∧ regions = [] then pure [] else
       pure [("effect", ← EffectJson.effectJson eff)]
   let extra := promised.map (fun (result, effect) => Json.mkObj (signature rest result effect)) ++
     if params.any (·.rest) then []

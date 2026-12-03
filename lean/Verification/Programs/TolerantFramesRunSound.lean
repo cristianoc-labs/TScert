@@ -46,14 +46,24 @@ theorem GraphGuarantee.toTarget {G : NormalGraph ι} {admits : MixedAssignment �
     {idx : List HeapKnowledge.IndexAtom} {assertions : List (Nat × HeapKnowledge.Knowledge)}
     {bound : Option RunBound} {ensures : List HeapKnowledge.IndexFact}
     {regional : Option (Footprints.Closed × List Footprints.ArgumentSpineRegion × Bool)}
+    {effectSpec : Option (CallEffects.EffectSpec × Bool × Bool)}
     (hsrc : P.all (fun node => ObjectCoherence.sourceTerm node.expression) = true)
-    (g : GraphGuarantee G admits P start goal inputs sep idx assertions bound ensures regional) :
-    Target.GraphGuarantee G admits P start goal inputs sep idx assertions bound ensures regional where
+    (g : GraphGuarantee G admits P start goal inputs sep idx assertions bound ensures regional)
+    (hspec : ∀ sp onThrow freshRegion, effectSpec = some (sp, onThrow, freshRegion) →
+      ∀ E K, GraphCode.program E K = P → ∀ η, admits η → ∀ n W h L d comp,
+      EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h → RefsOk W (.goto E K start L d comp) →
+      HeapObservations.SafePostExc (excOf (reassign G η))
+        (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
+        (fun h' v => sp.Holds (envOf L d) h h' ∧ (freshRegion = true → Footprints.FreshRegionAt h.length h' v))
+        (fun h' => onThrow = true → sp.Holds (envOf L d) h h')
+        n W h (.goto E K start L d comp)) :
+    Target.GraphGuarantee G admits P start goal inputs sep idx assertions bound ensures regional effectSpec where
   source := hsrc
   safe := g.safe
   bounded := g.bounded
   ensured := g.ensured
   regionally := g.regionally
+  specd := hspec
   asserted η hη n W h ρ he hPn hρ l k hl j h' ρ' hj hr := g.asserted η hη n W h ρ he hPn hρ l k hl j h' ρ' hj
     (transitions_of_reachesIn hr)
 

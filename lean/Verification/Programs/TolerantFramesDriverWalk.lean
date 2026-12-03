@@ -98,6 +98,23 @@ def RunCall.walk {G : NormalGraph ι} {I : InstanceImageCheck G} (c : Target.Run
     c.bound c.givenImplies c.givenArgs c.ensures c.givenInputs c.entrySeparation c.observe c.tracing
     c.observeEntry c.regional false c.framed c.givenFresh
 
+omit [Labels ι] in
+private theorem outcome_after_effectSpec {out : SinglePass.Outcome ι} {es : Option EffectSpecCheck.Goal}
+    {chk : EffectSpecCheck.Goal → Bool} {msg : EffectSpecCheck.Goal → String}
+    (h : (match out, es with
+      | .accepted, some g => if chk g = true then SinglePass.Outcome.accepted else SinglePass.Outcome.refused (msg g)
+      | out, _ => out) = SinglePass.Outcome.accepted) :
+    out = .accepted ∧ ∀ g, es = some g → chk g = true := by
+  cases out with
+  | accepted =>
+    refine ⟨rfl, fun g hg => ?_⟩
+    rw [hg] at h
+    dsimp only at h
+    split at h
+    · rename_i hc; exact hc
+    · cases h
+  | _ => cases es <;> cases h
+
 /-- **An accepted call's walk**: either it stopped with an accepted
 outcome, or it returned a record that visited at least the nodes the start
 reaches, its answers those the call leaves (`run` is the record's
@@ -112,22 +129,33 @@ theorem walk_of_accepts' {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Ta
   | error stop =>
     unfold RunCall.walk at hw
     rw [hw] at h
-    simp only [Prod.mk.injEq] at h
-    exact .inl ⟨stop, rfl, h.1⟩
+    exact .inl ⟨stop, rfl, (Prod.mk.inj h).1⟩
   | ok p =>
     obtain ⟨σ, reach⟩ := p
     unfold RunCall.walk at hw
     rw [hw] at h
-    simp only [Prod.mk.injEq] at h
-    obtain ⟨ho, -, ha, -⟩ := h
+    have ho : (match (match c.confinement with
+        | none => σ.walk.outcome reach
+        | some conf =>
+          if c.framed == conf.framed &&
+              SinglePass.checkWalkConfinement G I c.codes σ.answers.summaries.toList c.P c.claims c.start conf σ.walk then
+            σ.walk.outcome reach
+          else SinglePass.Outcome.refused "local confinement"), c.effectSpec with
+      | .accepted, some g =>
+          if SinglePass.checkWalkEffectSpec G I c.codes σ.answers.summaries.toList c.P c.claims c.start g σ.walk then
+            SinglePass.Outcome.accepted
+          else SinglePass.Outcome.refused (SinglePass.effectSpecRefusalMsg G I c.codes σ.answers.summaries.toList c.P c.claims g σ.walk)
+      | out, _ => out) = SinglePass.Outcome.accepted := (Prod.mk.inj h).1
+    have ha : σ.answers = after := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj h).2).2).1
+    have hconf_out := (outcome_after_effectSpec ho).1
     have hout : σ.walk.outcome reach = .accepted := by
       cases hc : c.confinement with
-      | none => simpa [hc] using ho
+      | none => simpa [hc] using hconf_out
       | some conf =>
-        simp only [hc] at ho
-        split at ho
-        · exact ho
-        · cases ho
+        simp only [hc] at hconf_out
+        split at hconf_out
+        · exact hconf_out
+        · cases hconf_out
     refine .inr ⟨σ, reach, rfl, ?_, ha⟩
     unfold SinglePass.Walk.outcome at hout
     split at hout
@@ -146,14 +174,49 @@ theorem confinement_of_accepts {G : NormalGraph ι} {I : InstanceImageCheck G} {
   unfold Target.RunCall.result SinglePass.run at h
   unfold RunCall.walk at hw
   rw [hw, hc] at h
-  simp only [Prod.mk.injEq] at h
-  obtain ⟨ho, -, ha, -⟩ := h
+  have ho : (match (if c.framed == conf.framed &&
+      SinglePass.checkWalkConfinement G I c.codes σ.answers.summaries.toList c.P c.claims c.start conf σ.walk then
+      σ.walk.outcome reach else SinglePass.Outcome.refused "local confinement"), c.effectSpec with
+    | .accepted, some g =>
+        if SinglePass.checkWalkEffectSpec G I c.codes σ.answers.summaries.toList c.P c.claims c.start g σ.walk then
+          SinglePass.Outcome.accepted
+        else SinglePass.Outcome.refused (SinglePass.effectSpecRefusalMsg G I c.codes σ.answers.summaries.toList c.P c.claims g σ.walk)
+    | out, _ => out) = SinglePass.Outcome.accepted := (Prod.mk.inj h).1
+  have ha : σ.answers = after := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj h).2).2).1
   subst ha
-  split at ho
+  have hconf_out := (outcome_after_effectSpec ho).1
+  split at hconf_out
   · rename_i hcond
     simp only [Bool.and_eq_true, beq_iff_eq] at hcond
     exact hcond
-  · cases ho
+  · cases hconf_out
+
+/-- **An accepted call with an effect-spec goal** passed
+`SinglePass.checkWalkEffectSpec` on the walk it returned. -/
+theorem effectSpec_of_accepts {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Target.RunCall G I}
+    {after : Answered G} {g : EffectSpecCheck.Goal}
+    (h : c.AcceptsWalk after) (hes : c.effectSpec = some g)
+    {σ reach} (hw : RunCall.walk c = .ok (σ, reach)) :
+    SinglePass.checkWalkEffectSpec G I c.codes after.summaries.toList c.P c.claims c.start g σ.walk = true := by
+  obtain ⟨counts, trace, h⟩ := h
+  unfold Target.RunCall.result SinglePass.run at h
+  unfold RunCall.walk at hw
+  rw [hw] at h
+  have ho : (match (match c.confinement with
+      | none => σ.walk.outcome reach
+      | some conf =>
+        if c.framed == conf.framed &&
+            SinglePass.checkWalkConfinement G I c.codes σ.answers.summaries.toList c.P c.claims c.start conf σ.walk then
+          σ.walk.outcome reach
+        else SinglePass.Outcome.refused "local confinement"), c.effectSpec with
+    | .accepted, some g' =>
+        if SinglePass.checkWalkEffectSpec G I c.codes σ.answers.summaries.toList c.P c.claims c.start g' σ.walk then
+          SinglePass.Outcome.accepted
+        else SinglePass.Outcome.refused (SinglePass.effectSpecRefusalMsg G I c.codes σ.answers.summaries.toList c.P c.claims g' σ.walk)
+    | out, _ => out) = SinglePass.Outcome.accepted := (Prod.mk.inj h).1
+  have ha : σ.answers = after := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj h).2).2).1
+  subst ha
+  exact (outcome_after_effectSpec ho).2 g hes
 
 variable (ι) in
 /-- **A stopped walk is never accepted**: every outcome `runWalk` stops

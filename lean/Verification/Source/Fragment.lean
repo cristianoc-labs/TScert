@@ -848,11 +848,20 @@ frame with the spine regions the frame lets change arbitrarily
 and a fresh result (`EffectJson.StatedEffect.ofExits`). A statement of
 `top` without a fresh result states nothing, and is refused. With regions,
 a fresh result beside them and a bound of `top` are refused. -/
-def decodeStated : Json → Except String (Option EffectJson.StatedEffect)
-  | .null => pure none
+def decodeStated (j : Json) (specJ : Option Json := none) : Except String (Option EffectJson.StatedEffect) :=
+  match j with
+  | .null =>
+    if specJ.isSome then throw "a stated effect specification requires stated exits"
+    else pure none
   | j => do
     let s ← EffectJson.StatedEffect.ofExits (← EffectCodec.decodeExits j)
-    if s.regions.isEmpty then
+    let spec ← specJ.mapM EffectCodec.decodeSpec
+    let s := { s with spec }
+    if spec.isSome then
+      if !s.regions.Nodup then
+        throw "a stated effect with regions states distinct positions"
+      pure (some s)
+    else if s.regions.isEmpty then
       if s.closed == .top && !s.fresh then
         throw "a stated effect states a footprint below `top` or a fresh result"
       pure (some s)
@@ -1164,7 +1173,9 @@ partial def decodeExpr (j : Json) : Except String Expr := do
     let spreads ← decodeSpreads j args.length (typeArgsField typeArgs)
     return .construct p (← decodeExpr (← jField j "callee")) args spreads typeArgs
   | "lambda" => do
-    fieldsExactly j ["k","pos","typeParams","receiver","params","result","guard","stated","completion","requires","body"]
+    let hasSpec := (j.getObjVal? "statedSpec").isOk
+    fieldsExactly j (["k","pos","typeParams","receiver","params","result","guard","stated","completion","requires","body"] ++
+      (if hasSpec then ["statedSpec"] else []))
     -- An ordinary function records its receiver annotation and whether its
     -- code is strict, which decides its code's kind below.
     let receiver ← match ← jField j "receiver" with
@@ -1208,7 +1219,7 @@ partial def decodeExpr (j : Json) : Except String Expr := do
     let guard ← match (j.getObjVal? "guard").toOption with
       | some g => decodeGuard g
       | none => pure none
-    let stated ← (decodeStated (← jField j "stated")).mapError
+    let stated ← (decodeStated (← jField j "stated") (j.getObjVal? "statedSpec").toOption).mapError
       fun m => s!"the function at [{p.1},{p.2}): stated: {m}"
     return .lambda p receiver typeParams params defaults (!restAt.isEmpty)
       (if result == .null then none else some result) guard stated async (← fromJson? (← jField j "requires")) body
@@ -1358,12 +1369,13 @@ end
 
 
 def decodeFn (j : Json) : Except String (Fn × List TypeParam) := do
-  fieldsExactly j ["name", "namePos", "typeParams", "params", "retType", "guard", "stated", "requires", "ensures",
-    "completion", "body", "strict"]
+  let hasSpec := (j.getObjVal? "statedSpec").isOk
+  fieldsExactly j (["name", "namePos", "typeParams", "params", "retType", "guard", "stated", "requires", "ensures",
+    "completion", "body", "strict"] ++ (if hasSpec then ["statedSpec"] else []))
   let typeParams ← decodeTypeParams (← jArr j "typeParams")
   let name ← jStr (← jField j "name")
   let namePos ← jSpan j "namePos"
-  let stated ← (decodeStated (← jField j "stated")).mapError
+  let stated ← (decodeStated (← jField j "stated") (j.getObjVal? "statedSpec").toOption).mapError
     fun m => s!"the function {name} at [{namePos.1},{namePos.2}): stated: {m}"
   let fn : Fn := ⟨name, namePos,
     ← (← jArr j "params").mapM (fun p => do

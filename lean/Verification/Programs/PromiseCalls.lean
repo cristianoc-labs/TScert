@@ -3317,19 +3317,360 @@ missing the check fails. -/
   let c : Footprints.ReadContext := { (Footprints.ReadContext.ofFirst stable) with arrayPath }
   a.fact.keepsUnder k c (callerFrame eff t) [] || a.fact.keeps (callQuery G Γ k) c (callerFrame eff t)
 
+/-- The call's closed `EffectSpec` renamed to the caller's slots (`actualSlot`),
+gated on prefix-closedness (`EffectSpec.wf`). -/
+def callerSpec (eff : Effect) (t : Tm) : Option CallEffects.EffectSpec :=
+  eff.spec.bind fun sp0 =>
+    let sp := sp0.renameM (actualSlot t)
+    if sp.wf then some sp else none
+
+theorem callerSpec_wf {eff : Effect} {t : Tm} {sp : CallEffects.EffectSpec}
+    (hs : callerSpec eff t = some sp) : sp.wf = true := by
+  unfold callerSpec at hs
+  cases hsp0 : eff.spec with
+  | none => rw [hsp0] at hs; simp at hs
+  | some sp0 =>
+    rw [hsp0] at hs; simp only [Option.bind_some] at hs
+    split at hs
+    · rename_i hwf; cases hs; exact hwf
+    · cases hs
+
+theorem callerSpec_holds {eff : Effect} {t : Tm} {sp : CallEffects.EffectSpec} {ρ : Env} {h h' : Heap} {v : Tm}
+    (hs : callerSpec eff t = some sp)
+    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v) :
+    sp.Holds ρ h h' := by
+  unfold callerSpec at hs
+  cases hsp0 : eff.spec with
+  | none => rw [hsp0] at hs; simp at hs
+  | some sp0 =>
+    rw [hsp0] at hs; simp only [Option.bind_some] at hs
+    split at hs
+    · cases hs
+      exact CallEffects.EffectSpec.holds_renameM (fun _ _ hij => (actualSlot_sound hij ρ).symm)
+        (CallEffects.Effect.callPost_spec hsp0 hq)
+    · cases hs
+
+/-- Reach entries `(x, acc)` of `sp` whose change is `keep` and which are
+disjoint from every non-`keep` entry of `sp`, so `sp.bnd` is `keep` on every
+location in `reach x acc` (`EffectSpec.bnd_keep_of_reach`). -/
+def specKeptReaches (sp : CallEffects.EffectSpec) : List (Nat × List CallEffects.AccPath) :=
+  sp.entries.filterMap fun (R, c) =>
+    match R with
+    | .reach x acc =>
+      if c == .keep && sp.entries.all fun (R', c') => c' == .keep || R'.disjoint (.reach x acc) then
+        some (x, acc)
+      else none
+    | .base _ => none
+
+theorem specKeptReaches_bnd {sp : CallEffects.EffectSpec} {x : Nat} {acc : List CallEffects.AccPath}
+    (hwf : sp.wf = true) (hm : (x, acc) ∈ specKeptReaches sp) {ρ : Env} {nw : Nat} {W : WorldT nw} {h : Heap}
+    (hok : HeapOk nw W h) (hρ : RootsOk W ρ) {l : Nat} (hlt : l < h.length)
+    (hl : CallEffects.reachMem acc ρ h x l = true) :
+    sp.bnd ρ h l = .keep := by
+  simp only [specKeptReaches, List.mem_filterMap] at hm
+  obtain ⟨⟨R, c⟩, hmem, hres⟩ := hm
+  cases R with
+  | base _ => simp at hres
+  | reach x' acc' =>
+    simp only at hres
+    split at hres
+    · rename_i hcond
+      cases hres
+      simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Bool.or_eq_true] at hcond
+      obtain ⟨rfl, hdisj⟩ := hcond
+      exact CallEffects.EffectSpec.bnd_keep_of_reach hok hρ hwf hmem hdisj hlt hl
+    · cases hres
+
+/-- One expansion step of caller reach-pairs along `k.links` (aliases and
+required field reads) and `k.indices` (`same`, `fieldRead`, non-`undefined`
+`element`). -/
+def reachPairStep (k : HeapKnowledge.Knowledge)
+    (pairs : List (Nat × List CallEffects.AccPath × List String)) :
+    List (Nat × List CallEffects.AccPath × List String) :=
+  let gtags := HeapKnowledge.guardTags k
+  let fromLinks := pairs.flatMap fun (s, acc, a) =>
+    k.links.filterMap fun g =>
+      if g.alias && g.cell == s then some (g.value, acc, a)
+      else if g.alias && g.value == s then some (g.cell, acc, a)
+      else if !g.alias && !g.optional && g.cell == s then
+        match g.field with
+        | .str f => if f != "[*]" then some (g.value, acc, a ++ [f]) else none
+        | .sym _ => none
+      else none
+  let fromIndices := pairs.flatMap fun (s, acc, a) =>
+    k.indices.filterMap fun atom =>
+      if atom.cond.isSome then none
+      else match atom.fact with
+      | .same x y =>
+        if x == s then some (y, acc, a)
+        else if y == s then some (x, acc, a)
+        else none
+      | .fieldRead v o f =>
+        if o == s && f != "[*]" then some (v, acc, a ++ [f]) else none
+      | .element v arr _ =>
+        if arr == s && gtags v [] .notUndef then some (v, acc, a ++ ["[*]"]) else none
+      | _ => none
+  (pairs ++ fromLinks ++ fromIndices).eraseDups
+
+/-- Iterate `reachPairStep` for `fuel` rounds. -/
+def reachPairsLoop (k : HeapKnowledge.Knowledge) :
+    Nat → List (Nat × List CallEffects.AccPath × List String) →
+    List (Nat × List CallEffects.AccPath × List String)
+  | 0, pairs => pairs
+  | fuel + 1, pairs => reachPairsLoop k fuel (reachPairStep k pairs)
+
+/-- All caller `(slot, acc, path)` triples reachable from `specKeptReaches sp`
+through `k.links` and `k.indices` (up to 6 steps of aliasing / field-read /
+element destructuring). -/
+def knowledgeReachPairs (roots : List (Nat × List CallEffects.AccPath)) (k : HeapKnowledge.Knowledge) :
+    List (Nat × List CallEffects.AccPath × List String) :=
+  reachPairsLoop k 6 (roots.map fun (x, acc) => (x, acc, []))
+
+private theorem reachPairStep_sound {roots : List (Nat × List CallEffects.AccPath)}
+    {k : HeapKnowledge.Knowledge} {pairs : List (Nat × List CallEffects.AccPath × List String)}
+    {ρ : Env} {h : Heap} (hk : HeapKnowledge.Holds k ε ρ h)
+    (hp : ∀ s acc a, (s, acc, a) ∈ pairs → ∃ root, (root, acc) ∈ roots ∧ ρ s ∈ CallEffects.reachVals h (ρ root) a) :
+    ∀ s acc a, (s, acc, a) ∈ reachPairStep k pairs →
+      ∃ root, (root, acc) ∈ roots ∧ ρ s ∈ CallEffects.reachVals h (ρ root) a := by
+  intro s acc a hm
+  unfold reachPairStep at hm
+  have hm' := List.mem_eraseDups.mp hm
+  simp only [List.mem_append] at hm'
+  rcases hm' with (hm' | hm') | hm'
+  · exact hp s acc a hm'
+  · obtain ⟨⟨s0, acc0, a0⟩, hp0, hl⟩ := List.mem_flatMap.mp hm'
+    obtain ⟨g, hg, hres⟩ := List.mem_filterMap.mp hl
+    obtain ⟨root, hroot, hrv⟩ := hp s0 acc0 a0 hp0
+    have hlink := hk.2.2.1 g hg
+    dsimp only at hres
+    split at hres
+    · rename_i hc
+      simp only [Option.some.injEq, Prod.mk.injEq] at hres
+      obtain ⟨rfl, rfl, rfl⟩ := hres
+      simp only [Bool.and_eq_true, beq_iff_eq] at hc
+      obtain ⟨hal, rfl⟩ := hc
+      simp only [hal, ite_true] at hlink
+      exact ⟨root, hroot, hlink ▸ hrv⟩
+    · split at hres
+      · rename_i hc
+        simp only [Option.some.injEq, Prod.mk.injEq] at hres
+        obtain ⟨rfl, rfl, rfl⟩ := hres
+        simp only [Bool.and_eq_true, beq_iff_eq] at hc
+        obtain ⟨hal, rfl⟩ := hc
+        simp only [hal, ite_true] at hlink
+        exact ⟨root, hroot, hlink.symm ▸ hrv⟩
+      · split at hres
+        · rename_i hc
+          simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hc
+          obtain ⟨⟨hnal, hnopt⟩, rfl⟩ := hc
+          cases hgf : g.field with
+          | sym _ => rw [hgf] at hres; cases hres
+          | str f =>
+            rw [hgf] at hres
+            dsimp only at hres
+            split at hres
+            · rename_i hne
+              simp only [Option.some.injEq, Prod.mk.injEq] at hres
+              obtain ⟨rfl, rfl, rfl⟩ := hres
+              have hne' : (f == "[*]") = false := by simpa using hne
+              simp only [hnal, hnopt, Bool.false_eq_true, ite_false, hgf] at hlink
+              obtain ⟨flds, cd, oid, l, hobj, hlk, hval⟩ := hlink
+              refine ⟨root, hroot, (CallEffects.reachVals_snoc h (ρ root) a0 f (ρ g.value)).mpr ⟨ρ g.cell, hrv, ?_⟩⟩
+              simp [CallEffects.stepVal, hne', hobj, Footprints.fieldsOf, hlk, hval]
+            · cases hres
+        · cases hres
+  · obtain ⟨⟨s0, acc0, a0⟩, hp0, hi⟩ := List.mem_flatMap.mp hm'
+    obtain ⟨atom, ha, hres⟩ := List.mem_filterMap.mp hi
+    obtain ⟨root, hroot, hrv⟩ := hp s0 acc0 a0 hp0
+    dsimp only at hres
+    split at hres
+    · cases hres
+    · rename_i hnone
+      have hcnone : atom.cond = none := by
+        cases hc : atom.cond with
+        | none => rfl
+        | some _ => simp [hc] at hnone
+      have hfact := hk.2.2.2.2.2 atom ha (fun b hb => by rw [hcnone] at hb; cases hb)
+      cases hfa : atom.fact with
+      | same x y =>
+        rw [hfa] at hres hfact
+        dsimp only at hres
+        simp only [HeapKnowledge.IndexFact.HoldsAt] at hfact
+        split at hres
+        · rename_i hx
+          simp only [Option.some.injEq, Prod.mk.injEq] at hres
+          obtain ⟨rfl, rfl, rfl⟩ := hres
+          have hx' : x = s0 := by simpa using hx
+          subst hx'
+          exact ⟨root, hroot, hfact ▸ hrv⟩
+        · split at hres
+          · rename_i hy
+            simp only [Option.some.injEq, Prod.mk.injEq] at hres
+            obtain ⟨rfl, rfl, rfl⟩ := hres
+            have hy' : y = s0 := by simpa using hy
+            subst hy'
+            exact ⟨root, hroot, hfact.symm ▸ hrv⟩
+          · cases hres
+      | fieldRead v o f =>
+        rw [hfa] at hres hfact
+        dsimp only at hres
+        split at hres
+        · rename_i hc
+          simp only [Option.some.injEq, Prod.mk.injEq] at hres
+          obtain ⟨rfl, rfl, rfl⟩ := hres
+          simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at hc
+          obtain ⟨rfl, hne⟩ := hc
+          simp only [HeapKnowledge.IndexFact.HoldsAt] at hfact
+          exact ⟨root, hroot, (CallEffects.reachVals_append h (ρ root) a0 [f] (ρ v)).mpr
+            ⟨ρ o, hrv, CallEffects.readPath_mem_reachVals h (by simp [hne.symm]) hfact⟩⟩
+        · cases hres
+      | element v arr idx =>
+        rw [hfa] at hres hfact
+        dsimp only at hres
+        split at hres
+        · rename_i hc
+          simp only [Option.some.injEq, Prod.mk.injEq] at hres
+          obtain ⟨rfl, rfl, rfl⟩ := hres
+          simp only [Bool.and_eq_true, beq_iff_eq] at hc
+          obtain ⟨rfl, hnu⟩ := hc
+          have hnotu : ρ v ≠ .undef := by
+            have htag := HeapKnowledge.guardTags_sound hk v [] .notUndef hnu
+            simpa [HeapKnowledge.GuardTag.holds, HeapKnowledge.readGuard] using htag
+          simp only [HeapKnowledge.IndexFact.HoldsAt] at hfact
+          obtain ⟨st, ls, idx', hsp, hls, _, hlt, hsome, hnone'⟩ := hfact
+          cases hl : ls[idx']? with
+          | none => exact absurd (List.getElem?_eq_none_iff.mp hl) (by omega)
+          | some o =>
+            cases o with
+            | none => exact absurd (hnone' hl) hnotu
+            | some l =>
+              have hv := hsome l hl
+              refine ⟨root, hroot, (CallEffects.reachVals_snoc h (ρ root) a0 "[*]" (ρ v)).mpr ⟨ρ arr, hrv, ?_⟩⟩
+              simp only [CallEffects.stepVal, beq_self_eq_true, ite_true, List.mem_filterMap]
+              refine ⟨some l, ?_, by simpa using hv⟩
+              exact Footprints.elementsOf_entries_sub hsp (by simp [Footprints.entriesAt, hls, List.mem_of_getElem? hl])
+        · cases hres
+      | _ => rw [hfa] at hres; simp at hres
+
+theorem knowledgeReachPairs_sound {roots : List (Nat × List CallEffects.AccPath)}
+    {k : HeapKnowledge.Knowledge} {ρ : Env} {h : Heap} (hk : HeapKnowledge.Holds k ε ρ h) :
+    ∀ s acc a, (s, acc, a) ∈ knowledgeReachPairs roots k →
+      ∃ root, (root, acc) ∈ roots ∧ ρ s ∈ CallEffects.reachVals h (ρ root) a := by
+  have hloop : ∀ fuel pairs,
+      (∀ s acc a, (s, acc, a) ∈ pairs → ∃ root, (root, acc) ∈ roots ∧ ρ s ∈ CallEffects.reachVals h (ρ root) a) →
+      ∀ s acc a, (s, acc, a) ∈ reachPairsLoop k fuel pairs →
+        ∃ root, (root, acc) ∈ roots ∧ ρ s ∈ CallEffects.reachVals h (ρ root) a := by
+    intro fuel
+    induction fuel with
+    | zero => intro pairs hp; exact hp
+    | succ fuel ih => intro pairs hp; exact ih _ (reachPairStep_sound hk hp)
+  apply hloop
+  intro s acc a hm
+  simp only [List.mem_map] at hm
+  obtain ⟨⟨x, acc'⟩, hx, heq⟩ := hm
+  cases heq
+  exact ⟨x, hx, by simp [CallEffects.reachVals]⟩
+
+/-- Whether `sp` keeps every location in concrete region `r` unchanged, either
+because `r` lies inside a kept reach region (`inReachPairs`), or because every
+non-`keep` entry of `sp` is disjoint from `r` and either `sp.dflt = .keep` or
+some `keep` entry of `sp` covers `r`. -/
+def specKeepsRegion (sp : CallEffects.EffectSpec)
+    (pairs : List (Nat × List CallEffects.AccPath × List String)) (r : Footprints.Region) : Bool :=
+  CallEffects.inReachPairs pairs r ||
+  ((sp.entries.all fun (R', c') => c' == .keep || R'.disjointBase r) &&
+    (sp.dflt == .keep || sp.entries.any fun (R, c) => c == .keep && (CallEffects.EffectRegion.base r).sub R))
+
+private theorem maxChanges_eq_keep {cs : List Footprints.Change} (h : ∀ c ∈ cs, c = .keep) :
+    CallEffects.maxChanges cs = .keep := by
+  induction cs with
+  | nil => rfl
+  | cons c t ih =>
+    have hc : c = .keep := h c List.mem_cons_self
+    have ht : CallEffects.maxChanges t = .keep := ih fun x hx => h x (List.mem_cons_of_mem c hx)
+    simp only [CallEffects.maxChanges, List.foldr_cons] at ht ⊢
+    rw [hc, ht]; rfl
+
+theorem specKeepsRegion_bnd {sp : CallEffects.EffectSpec} {k : HeapKnowledge.Knowledge} {r : Footprints.Region}
+    (hwf : sp.wf = true) (hk_reg : specKeepsRegion sp (knowledgeReachPairs (specKeptReaches sp) k) r = true)
+    {ρ : Env} {nw : Nat} {W : WorldT nw} {h : Heap}
+    (hk : HeapKnowledge.Holds k ε ρ h) (hok : HeapOk nw W h) (hρ : RootsOk W ρ)
+    {l : Nat} (hl : l < h.length) (hm : r.mem ρ h l = true) :
+    sp.bnd ρ h l = .keep := by
+  simp only [specKeepsRegion, Bool.or_eq_true, Bool.and_eq_true, List.all_eq_true, List.any_eq_true,
+    beq_iff_eq] at hk_reg
+  rcases hk_reg with hir | ⟨hdisj, hdflt | ⟨⟨R, c⟩, hmem, rfl, hsub⟩⟩
+  · obtain ⟨root, acc, hroot, hrm⟩ :=
+      CallEffects.inReachPairs_mem (knowledgeReachPairs_sound hk) hir hm
+    exact specKeptReaches_bnd hwf hroot hok hρ hl hrm
+  · unfold CallEffects.EffectSpec.bnd
+    cases hcov : sp.cov ρ h l with
+    | nil => exact hdflt
+    | cons c cs =>
+      apply maxChanges_eq_keep
+      intro c' hc'
+      rw [← hcov] at hc'
+      simp only [CallEffects.EffectSpec.cov, List.mem_map, List.mem_filter] at hc'
+      obtain ⟨⟨R', c''⟩, ⟨hmem', hrm'⟩, rfl⟩ := hc'
+      rcases hdisj (R', c'') hmem' with hk' | hd'
+      · exact hk'
+      · have hwf' : R'.wf = true := List.all_eq_true.mp hwf (R', c'') hmem'
+        exact False.elim (CallEffects.EffectRegion.disjointBase_sound hok hρ hρ hwf' hd' hl hm hrm')
+  · have hRm : R.mem ρ h l = true :=
+      CallEffects.EffectRegion.sub_sound (Footprints.intrinsicClasses_ok hok hρ) hsub hl hm
+    have hcov_mem : Footprints.Change.keep ∈ sp.cov ρ h l := by
+      simp only [CallEffects.EffectSpec.cov, List.mem_map, List.mem_filter]
+      exact ⟨(R, .keep), ⟨hmem, hRm⟩, rfl⟩
+    unfold CallEffects.EffectSpec.bnd
+    cases hcov : sp.cov ρ h l with
+    | nil => rw [hcov] at hcov_mem; cases hcov_mem
+    | cons c cs =>
+      apply maxChanges_eq_keep
+      intro c' hc'
+      rw [← hcov] at hc'
+      simp only [CallEffects.EffectSpec.cov, List.mem_map, List.mem_filter] at hc'
+      obtain ⟨⟨R', c''⟩, ⟨hmem', hrm'⟩, rfl⟩ := hc'
+      rcases hdisj (R', c'') hmem' with hk' | hd'
+      · exact hk'
+      · have hwf' : R'.wf = true := List.all_eq_true.mp hwf (R', c'') hmem'
+        exact False.elim (CallEffects.EffectRegion.disjointBase_sound hok hρ hρ hwf' hd' hl hm hrm')
+
+/-- Whether `sp` keeps every region of support `S` unchanged. -/
+def specKeepsFootprint (sp : CallEffects.EffectSpec) (k : HeapKnowledge.Knowledge) (S : Footprints.Footprint) : Bool :=
+  let pairs := knowledgeReachPairs (specKeptReaches sp) k
+  S.all fun (r, _) => specKeepsRegion sp pairs r
+
+theorem specKeepsFootprint_supported {sp : CallEffects.EffectSpec} {k : HeapKnowledge.Knowledge}
+    {S : Footprints.Footprint} {ρ : Env} {nw : Nat} {W : WorldT nw} {h h' : Heap}
+    (hwf : sp.wf = true) (hs : specKeepsFootprint sp k S = true) (hsp : sp.Holds ρ h h')
+    (hk : HeapKnowledge.Holds k ε ρ h) (hok : HeapOk nw W h) (hρ : RootsOk W ρ) :
+    Footprints.Supported S ρ h h' := by
+  intro ⟨r, δ⟩ he l v hm hv
+  have hlt : l < h.length := (List.getElem?_eq_some_iff.mp hv).1
+  have hr : specKeepsRegion sp (knowledgeReachPairs (specKeptReaches sp) k) r = true :=
+    List.all_eq_true.mp hs (r, δ) he
+  have hbnd : sp.bnd ρ h l = .keep := specKeepsRegion_bnd hwf hr hk hok hρ hlt hm
+  obtain ⟨v', hv', hch⟩ := hsp.2 l v hv
+  rw [hbnd] at hch
+  simp only [Footprints.Change.Holds] at hch
+  exact ⟨v', hv', hch ▸ Footprints.Change.Holds.refl δ h.length v⟩
+
 /-- **A call's cell facts kept by its frame** (the note's Frame, at cell
 facts): those of the call's entry whose support in the call's read context
 (`FactKind.supportIn` at `ReadContext.ofFirst stable`: the field location
 they read at `keep`, left out where the call keeps that first field), the
 call's frame at the caller's slots respects under the entry's query
-(`respects`, the note's Definition "Respect"), renamed past the result. -/
+(`respects`, the note's Definition "Respect") or its closed `EffectSpec`
+keeps, renamed past the result. -/
 def frameCells (stable : Nat → String → Bool) (eff : Effect) (t : Tm) (k : HeapKnowledge.Knowledge) :
     HeapFacts.Facts :=
   let q := Footprints.knowledgeQuery k
   let c := Footprints.ReadContext.ofFirst stable
   let Φ := callerFrame eff t
-  (k.cells.filter fun f => Footprints.respects q
-    ((Footprints.FactKind.cell f).supportIn c) Φ).map
+  let sp := callerSpec eff t
+  (k.cells.filter fun f =>
+    let supp := (Footprints.FactKind.cell f).supportIn c
+    Footprints.respects q supp Φ || sp.any (specKeepsFootprint · k supp)).map
     fun f => { f with slot := f.slot + 1 }
 
 /-- **The frame keeps the cell facts it respects** (the note's Theorem
@@ -3346,27 +3687,42 @@ theorem frameCells_holds {stable : Nat → String → Bool} {eff : Effect} {t : 
   obtain ⟨hfm, hr⟩ := List.mem_filter.mp hf
   have hF : (Footprints.FactKind.cell f).Holds ρ h := fun f' hf' => by
     rw [List.mem_singleton.mp hf']; exact hk.1 f hfm
-  obtain ⟨flds, c, oid, w, hρs, hrd, hm⟩ :=
-    Footprints.frame_step (D := Footprints.heaps) (m := 0)
-      (Footprints.FactKind.supportsIn (.ofFirst stable) (.cell f)) hr
-      (Footprints.knowledgeQuery_sound hk hok hρ)
-      (callerFrame_post (CallEffects.Effect.callPost_within hq)) trivial
-      (Footprints.ReadContext.ofFirst_holds hstable) hF f (List.mem_singleton_self _)
-  exact ⟨flds, c, oid, w, by simpa [push] using hρs, hrd, hm⟩
+  simp only [Bool.or_eq_true] at hr
+  rcases hr with hr | hsp
+  · obtain ⟨flds, c, oid, w, hρs, hrd, hm⟩ :=
+      Footprints.frame_step (D := Footprints.heaps) (m := 0)
+        (Footprints.FactKind.supportsIn (.ofFirst stable) (.cell f)) hr
+        (Footprints.knowledgeQuery_sound hk hok hρ)
+        (callerFrame_post (CallEffects.Effect.callPost_within hq)) trivial
+        (Footprints.ReadContext.ofFirst_holds hstable) hF f (List.mem_singleton_self _)
+    exact ⟨flds, c, oid, w, by simpa [push] using hρs, hrd, hm⟩
+  · cases hcs : callerSpec eff t with
+    | none => rw [hcs] at hsp; simp at hsp
+    | some sp =>
+      rw [hcs] at hsp
+      simp only [Option.any_some] at hsp
+      have hsup := specKeepsFootprint_supported (callerSpec_wf hcs) hsp (callerSpec_holds hcs hq) hk hok hρ
+      obtain ⟨flds, c, oid, w, hρs, hrd, hm⟩ :=
+        Footprints.FactKind.supportsIn (.ofFirst stable) (.cell f) ρ 0 h h' trivial
+          (Footprints.ReadContext.ofFirst_holds hstable) hF hsup f (List.mem_singleton_self _)
+      exact ⟨flds, c, oid, w, by simpa [push] using hρs, hrd, hm⟩
 
 /-- **A call's read links kept by its frame** (the note's Frame, at read
 links): those of the call's entry whose support in the call's read context
 (`FactKind.supportIn` at `ReadContext.ofFirst stable`: the field location
 they read at `keep`, left out where the call keeps that first field), the
 call's frame at the caller's slots respects under the entry's query
-(`respects`, the note's Definition "Respect"), renamed past the result. -/
+(`respects`, the note's Definition "Respect") or its closed `EffectSpec`
+keeps, renamed past the result. -/
 def frameLinks (stable : Nat → String → Bool) (eff : Effect) (t : Tm) (k : HeapKnowledge.Knowledge) :
     HeapLinks.Links :=
   let q := Footprints.knowledgeQuery k
   let c := Footprints.ReadContext.ofFirst stable
   let Φ := callerFrame eff t
-  (k.links.filter fun g => !g.alias && Footprints.respects q
-    ((Footprints.FactKind.link g).supportIn c) Φ).map
+  let sp := callerSpec eff t
+  (k.links.filter fun g => !g.alias &&
+    let supp := (Footprints.FactKind.link g).supportIn c
+    (Footprints.respects q supp Φ || sp.any (specKeepsFootprint · k supp))).map
     fun g => { g with cell := g.cell + 1, value := g.value + 1 }
 
 /-- **The frame keeps the read links it respects** (the note's Theorem
@@ -3381,16 +3737,27 @@ theorem frameLinks_holds {stable : Nat → String → Bool} {eff : Effect} {t : 
   intro g hg
   obtain ⟨g0, hg0, rfl⟩ := List.mem_map.mp hg
   obtain ⟨hgm, hr⟩ := List.mem_filter.mp hg0
-  simp only [Bool.and_eq_true, Bool.not_eq_true'] at hr
+  simp only [Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_true] at hr
   have hF : (Footprints.FactKind.link g0).Holds ρ h := fun g' hg' => by
     rw [List.mem_singleton.mp hg']; exact hk.2.2.1 g0 hgm
-  have hres :=
-    Footprints.frame_step (D := Footprints.heaps) (m := 0)
-      (Footprints.FactKind.supportsIn (.ofFirst stable) (.link g0)) hr.2
-      (Footprints.knowledgeQuery_sound hk hok hρ)
-      (callerFrame_post (CallEffects.Effect.callPost_within hq)) trivial
-      (Footprints.ReadContext.ofFirst_holds hstable) hF g0 (List.mem_singleton_self _)
-  simpa [push] using hres
+  rcases hr.2 with hr2 | hsp
+  · have hres :=
+      Footprints.frame_step (D := Footprints.heaps) (m := 0)
+        (Footprints.FactKind.supportsIn (.ofFirst stable) (.link g0)) hr2
+        (Footprints.knowledgeQuery_sound hk hok hρ)
+        (callerFrame_post (CallEffects.Effect.callPost_within hq)) trivial
+        (Footprints.ReadContext.ofFirst_holds hstable) hF g0 (List.mem_singleton_self _)
+    simpa [push] using hres
+  · cases hcs : callerSpec eff t with
+    | none => rw [hcs] at hsp; simp at hsp
+    | some sp =>
+      rw [hcs] at hsp
+      simp only [Option.any_some] at hsp
+      have hsup := specKeepsFootprint_supported (callerSpec_wf hcs) hsp (callerSpec_holds hcs hq) hk hok hρ
+      have hres :=
+        Footprints.FactKind.supportsIn (.ofFirst stable) (.link g0) ρ 0 h h' trivial
+          (Footprints.ReadContext.ofFirst_holds hstable) hF hsup g0 (List.mem_singleton_self _)
+      simpa [push] using hres
 
 /-- The change of a typed array's element write: spines keep their lengths,
 nothing else changes. -/
@@ -3498,10 +3865,15 @@ keeps the heap, whose output keeps every atom (`call-keep`). -/
   if keepsHeap eff then [] else
   let c : Footprints.ReadContext := { (Footprints.ReadContext.ofFirst stable) with arrayPath }
   let Φ := callerFrame eff t
+  let sp := callerSpec eff t
   let ctx := Footprints.KeepsUnderCtx.ofKnowledge k
   let typeQ := HeapExpressionRules.typeSpineQuery G Γ
   HeapKnowledge.shiftIndices (k.indices.filter fun a =>
-    !a.fact.envOnly && a.fact.keepsUnderCtxWith ctx typeQ c Φ [])
+    !a.fact.envOnly &&
+      (a.fact.keepsUnderCtxWith ctx typeQ c Φ [] ||
+        sp.any fun sp' => match a.fact.support? c with
+          | some S => specKeepsFootprint sp' k S
+          | none => false))
 
 theorem effectKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {stable : Nat → String → Bool}
     {arrayPath : Nat → List String → Bool} {eff : Effect} {t : Tm} {k : HeapKnowledge.Knowledge}
@@ -3519,12 +3891,25 @@ theorem effectKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {stable : Nat 
   · exact HeapKnowledge.indexHolds_nil _ _
   · refine HeapKnowledge.shiftIndices_holds fun a ha hcd => ?_
     obtain ⟨ha, hkeep⟩ := List.mem_filter.mp ha
-    simp only [Bool.and_eq_true] at hkeep
+    simp only [Bool.and_eq_true, Bool.or_eq_true] at hkeep
     have hF := hk.2.2.2.2.2 a ha hcd
-    exact Footprints.IndexFact.keepsUnderCtxWith_sound
-      (c := { (Footprints.ReadContext.ofFirst stable) with arrayPath }) hk hok hρ
-      (HeapExpressionRules.typeSpineQuery_sound he hok hρ)
-      (callerFrame_post hw) ⟨(Footprints.ReadContext.ofFirst_holds hst).1, harr⟩ a.fact [] (by simp) hkeep.2 hF
+    rcases hkeep.2 with hk1 | hsp
+    · exact Footprints.IndexFact.keepsUnderCtxWith_sound
+        (c := { (Footprints.ReadContext.ofFirst stable) with arrayPath }) hk hok hρ
+        (HeapExpressionRules.typeSpineQuery_sound he hok hρ)
+        (callerFrame_post hw) ⟨(Footprints.ReadContext.ofFirst_holds hst).1, harr⟩ a.fact [] (by simp) hk1 hF
+    · cases hcs : callerSpec eff t with
+      | none => rw [hcs] at hsp; simp at hsp
+      | some sp =>
+        rw [hcs] at hsp
+        simp only [Option.any_some] at hsp
+        cases hsupp : a.fact.support? { (Footprints.ReadContext.ofFirst stable) with arrayPath } with
+        | none => rw [hsupp] at hsp; cases hsp
+        | some S =>
+          rw [hsupp] at hsp
+          have hsup := specKeepsFootprint_supported (callerSpec_wf hcs) hsp (callerSpec_holds hcs hq) hk hok hρ
+          exact Footprints.IndexFact.support?_supports { (Footprints.ReadContext.ofFirst stable) with arrayPath }
+            a.fact hsupp ρ 0 h h' trivial ⟨(Footprints.ReadContext.ofFirst_holds hst).1, harr⟩ hF hsup
 
 /-! ### Quantified facts across a growth (ARITHMETIC.md, "Quantified clauses") -/
 

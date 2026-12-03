@@ -208,26 +208,32 @@ theorem Footprint.spinesExtendOnly_preserves_spineCells {Φ : Footprint} {ρ₀ 
         simp only [spineEntries, Option.some.injEq] at hsp; subst hsp
         obtain ⟨more, rfl, -, -⟩ := hch.spine_extended hle
         exact List.any_eq_true.mpr ⟨.arr (ms ++ more), hmem_h, by simp [spineEntries, List.mem_append, hcontain]⟩
-      | viewSpine f cs =>
+      | viewSpine f buf cs =>
         rw [hv₀_eq] at hsp hch
         simp only [spineEntries, Option.some.injEq] at hsp; subst hsp
         have rfl_v := hch.extend_view hle
         subst rfl_v
-        exact List.any_eq_true.mpr ⟨.viewSpine f cs, hmem_h, by simp [spineEntries]; simpa using hcontain⟩
+        exact List.any_eq_true.mpr ⟨.viewSpine f buf cs, hmem_h, by simp [spineEntries]; simpa using hcontain⟩
       | _ => rw [hv₀_eq] at hsp; simp [spineEntries] at hsp
 
 /-- The evidence of a rebasing: for a step position, the entry position and
 path whose read at the entry heap is its value; the step position's paths
 whose read at the step's heap is its read at the entry heap; the positions and
-paths whose value's spine, where it has one, is fresh; whether non-spine field
-locations at the step cannot be entry spine cells (`allFieldsOk`); whether
-prior steps keep all spines within `extend` (`spinesExtendOnly`); and an
-optional hint to widen linked non-spine fields directly to `allFields`
-(`widenToAllFields`). -/
+paths whose value's spine, where it has one, is fresh; the positions and paths
+whose element cells are all fresh (`FreshCells`); the positions and paths whose
+element cells came from the entry heap (`CellsFrom`); positions holding either
+an entry path with cell provenance or a fresh array region (`OrFreshPath`);
+whether non-spine field locations at the step cannot be entry spine cells
+(`allFieldsOk`); whether prior steps keep all spines within `extend`
+(`spinesExtendOnly`); and an optional hint to widen linked non-spine fields
+directly to `allFields` (`widenToAllFields`). -/
 structure RebaseEvidence where
   link : Nat → Option (Nat × List String)
   agree : Nat → List String → Bool
   fresh : Nat → List String → Bool := fun _ _ => false
+  freshCells : Nat → List String → Bool := fun _ _ => false
+  cellsFrom : Nat → List String → Bool := fun _ _ => false
+  orFreshPath : Nat → Option (Nat × List String) := fun _ => none
   allFieldsOk : Bool := false
   spinesExtendOnly : Bool := false
   widenToAllFields : Region → Bool := fun _ => false
@@ -237,6 +243,14 @@ structure RebaseEvidence where
 such slot (`null`, a number, an object of no spine field) meets it. -/
 def FreshIfSpine (b : Nat) (v : Tm) : Prop :=
   ∀ s, (fieldsOf v).lookup arraySpineKey = some s → b ≤ s
+
+/-- **Disjunctive provenance or freshness**: `v` is either the value read at
+entry path `(xVal, q)` with cell provenance (`CellsFrom h₀ h v`), or a fresh
+array whose spine (if any) and every element cell are at or above `h₀.length`.
+Covers nullable lazy allocation (`arr ??= zeros(n); arr[i] = v`). -/
+def OrFreshPath (h₀ h : Heap) (xVal : Val) (q : List String) (v : Val) : Prop :=
+  (HeapKnowledge.readPath h₀ xVal q = some v ∧ CellsFrom h₀ h v) ∨
+    (FreshIfSpine h₀.length v ∧ FreshCells h₀.length h v)
 
 theorem FreshAt.ifSpine {b : Nat} {v : Tm} (h : FreshAt b v) : FreshIfSpine b v := by
   obtain ⟨s, hs, hle⟩ := h
@@ -254,6 +268,12 @@ structure RebaseOk (ev : RebaseEvidence) (σ ρ₀ : Env) (h₀ h : Heap) : Prop
     HeapKnowledge.readPath h₀ (σ s) p = some v
   fresh : ∀ s p, ev.fresh s p = true → ∀ v, HeapKnowledge.readPath h (σ s) p = some v →
     FreshIfSpine h₀.length v
+  freshCells : ∀ s p, ev.freshCells s p = true → ∀ v, HeapKnowledge.readPath h (σ s) p = some v →
+    FreshCells h₀.length h v := by intro _ _ hf; cases hf
+  cellsFrom : ∀ s p, ev.cellsFrom s p = true → ∀ v, HeapKnowledge.readPath h (σ s) p = some v →
+    CellsFrom h₀ h v := by intro _ _ hf; cases hf
+  orFreshPath : ∀ s x q, ev.orFreshPath s = some (x, q) →
+    OrFreshPath h₀ h (ρ₀ x) q (σ s) := by intro _ _ _ hf; cases hf
   categories : ClassOk intrinsicClasses σ h
   nonSpineField : ev.allFieldsOk = true → ∀ (r : Region) (l : Nat), r.isNonSpineField = true →
     r.mem σ h l = true → l < h₀.length → isSpineCell h₀ l = false
@@ -300,7 +320,13 @@ def rebase (ev : RebaseEvidence) : Region → List Region
     else if k != arraySpineKey && ev.allFieldsOk && ev.widenToAllFields (.field s k) then [.allFields]
     else match ev.path s [] with
       | some (x, q) => [.path x q k]
-      | none => if k != arraySpineKey && ev.allFieldsOk then [.allFields] else [.cls (keyClass k)]
+      | none =>
+        if k == arraySpineKey then
+          match ev.orFreshPath s with
+          | some (x, q) => [.path x q k]
+          | none => [.cls (keyClass k)]
+        else if ev.allFieldsOk then [.allFields]
+        else [.cls (keyClass k)]
   | .fields s =>
     if ev.allFieldsOk && ev.widenToAllFields (.fields s) then [.allFields]
     else match ev.path s [] with
@@ -311,7 +337,13 @@ def rebase (ev : RebaseEvidence) : Region → List Region
     else if k != arraySpineKey && ev.allFieldsOk && ev.widenToAllFields (.path s p k) then [.allFields]
     else match ev.path s p with
       | some (x, q) => [.path x q k]
-      | none => if k != arraySpineKey && ev.allFieldsOk then [.allFields] else [.cls (keyClass k)]
+      | none =>
+        if p.isEmpty && k == arraySpineKey then
+          match ev.orFreshPath s with
+          | some (x, q) => [.path x q k]
+          | none => [.cls (keyClass k)]
+        else if k != arraySpineKey && ev.allFieldsOk then [.allFields]
+        else [.cls (keyClass k)]
   | .pathFields s p =>
     if ev.allFieldsOk && ev.widenToAllFields (.pathFields s p) then [.allFields]
     else match ev.path s p with
@@ -319,8 +351,21 @@ def rebase (ev : RebaseEvidence) : Region → List Region
       | none => if ev.allFieldsOk then [.allFields] else [.cls .values]
   | .cls c => [.cls c]
   | .allFields => if ev.spinesExtendOnly then [.allFields] else [.cls .values]
-  | .cells _ => [.cls .values]
-  | .pathCells _ _ => [.cls .values]
+  | .cells s =>
+    if ev.freshCells s [] then []
+    else match ev.path s [] with
+    | some (x, q) => if ev.cellsFrom s [] then [.pathCells x q] else [.cls .values]
+    | none => match ev.orFreshPath s with
+      | some (x, q) => [.pathCells x q]
+      | none => [.cls .values]
+  | .pathCells s p =>
+    if ev.freshCells s p then []
+    else match ev.path s p with
+    | some (x, q) => if ev.cellsFrom s p then [.pathCells x q] else [.cls .values]
+    | none => if p.isEmpty then match ev.orFreshPath s with
+      | some (x, q) => [.pathCells x q]
+      | none => [.cls .values]
+      else [.cls .values]
   | .all => [.all]
   | .spine s p => match ev.path s p with
     | some (x, q) => [.spine x q]
@@ -355,24 +400,32 @@ theorem RebaseOk.path {ev σ ρ₀ h₀ h} (hk : RebaseOk ev σ ρ₀ h₀ h) {s
       simpa using h₀v
   · cases he
 
-/-- **Fresh-spine erasure erases the spine's own location only**: a
-selected spine's cells, old or fresh, rebase to the value class, and a class
-region, the all-views one among them, to itself, whatever the evidence
-states fresh. Only a `[]` field location the evidence states fresh is
-erased. -/
-theorem rebase_erases_spine_only (ev : RebaseEvidence) (s : Nat) (p : List String) (c : Selector) :
+/-- **Fresh-spine erasure erases the spine's own location only** (without cell
+freshness or cell provenance evidence): a selected spine's cells rebase to the
+value class, and a class region, the all-views one among them, to itself,
+whatever the evidence states fresh. Only a `[]` field location the evidence
+states fresh is erased. -/
+theorem rebase_erases_spine_only (ev : RebaseEvidence)
+    (hfc : ∀ s p, ev.freshCells s p = false) (hcf : ∀ s p, ev.cellsFrom s p = false)
+    (hof : ∀ s, ev.orFreshPath s = none) (s : Nat) (p : List String) (c : Selector) :
     rebase ev (.cells s) = [.cls .values] ∧ rebase ev (.pathCells s p) = [.cls .values] ∧
       rebase ev (.cls c) = [.cls c] ∧ ∀ k, rebase ev (.path s p k) = [] → k = arraySpineKey := by
-  refine ⟨rfl, rfl, rfl, fun k hk => ?_⟩
-  by_cases hf : ev.freshPath s p k = true
-  · simp only [RebaseEvidence.freshPath, Bool.and_eq_true, beq_iff_eq] at hf
-    exact hf.1
-  · simp only [rebase, hf, Bool.false_eq_true, ite_false] at hk
-    split at hk
-    · cases hk
-    · split at hk
+  refine ⟨?_, ?_, rfl, fun k hk => ?_⟩
+  · simp only [rebase, hfc, Bool.false_eq_true, ite_false, hcf, hof]
+    split <;> simp
+  · simp only [rebase, hfc, Bool.false_eq_true, ite_false, hcf, hof]
+    split <;> simp
+  · by_cases hf : ev.freshPath s p k = true
+    · simp only [RebaseEvidence.freshPath, Bool.and_eq_true, beq_iff_eq] at hf
+      exact hf.1
+    · simp only [rebase, hf, Bool.false_eq_true, ite_false, hof] at hk
+      split at hk
       · cases hk
-      · split at hk <;> cases hk
+      · split at hk
+        · cases hk
+        · split at hk
+          · cases hk
+          · split at hk <;> cases hk
 
 /-- A location of the step's heap in a region is in the region's intrinsic
 class at the entry heap, or an entry of the first action at `any` covers it. -/
@@ -425,14 +478,29 @@ theorem rebase_sound {Φp ρ₀ σ h₀ h ev l} (hp : Post Φp ρ₀ h₀ h) (hk
     · simp only [Bool.not_eq_true] at hw
       cases he : ev.path s [] with
       | none =>
-        by_cases ha : (k != arraySpineKey && ev.allFieldsOk) = true
-        · simp only [Bool.and_eq_true, bne_iff_ne] at ha
-          have hcats : (Region.field s k).cats = .values := by simp [Region.cats, keyClass, ha.1]
-          have hns : isSpineCell h₀ l = false :=
-            hk.nonSpineField ha.2 (.field s k) l (by simp [Region.isNonSpineField, ha.1]) hm hl
-          simpa [rebase, hf, hw, he, ha.1, ha.2] using allFields_back hp hk.categories hl hcats hm hns
-        · simp only [Bool.not_eq_true] at ha
-          simpa [rebase, hf, hw, he, ha, Region.cats] using cats_back hp hk.categories hl hm
+        by_cases hka : k == arraySpineKey
+        · have hkeq : k = arraySpineKey := beq_iff_eq.mp hka
+          cases ho : ev.orFreshPath s with
+          | none =>
+            simpa [rebase, hf, hw, he, hka, ho, Region.cats] using cats_back hp hk.categories hl hm
+          | some xq =>
+            obtain ⟨x, q⟩ := xq
+            rcases hk.orFreshPath s x q ho with ⟨hrp, -⟩ | ⟨hfsp, -⟩
+            · refine .inl ⟨.path x q k, by simp [rebase, hf, hw, he, hka, ho], ?_⟩
+              simp only [Region.mem, hrp]
+              simpa [Region.mem] using hm
+            · have := hfsp l (by simpa [Region.mem, hkeq] using hm)
+              omega
+        · have hkf : (k == arraySpineKey) = false := Bool.eq_false_iff.mpr hka
+          have hne : k ≠ arraySpineKey := by intro h; exact hka (beq_iff_eq.mpr h)
+          cases ha : ev.allFieldsOk with
+          | true =>
+            have hcats : (Region.field s k).cats = .values := by simp [Region.cats, keyClass, hne]
+            have hns : isSpineCell h₀ l = false :=
+              hk.nonSpineField ha (.field s k) l (by simp [Region.isNonSpineField, hne]) hm hl
+            simpa [rebase, hf, hw, he, hkf, ha] using allFields_back hp hk.categories hl hcats hm hns
+          | false =>
+            simpa [rebase, hf, hw, he, hkf, ha, Region.cats] using cats_back hp hk.categories hl hm
       | some xq =>
         obtain ⟨x, q⟩ := xq
         refine .inl ⟨.path x q k, by simp [rebase, hf, hw, he], ?_⟩
@@ -472,14 +540,29 @@ theorem rebase_sound {Φp ρ₀ σ h₀ h ev l} (hp : Post Φp ρ₀ h₀ h) (hk
     · simp only [Bool.not_eq_true] at hw
       cases he : ev.path s p with
       | none =>
-        by_cases ha : (k != arraySpineKey && ev.allFieldsOk) = true
-        · simp only [Bool.and_eq_true, bne_iff_ne] at ha
-          have hcats : (Region.path s p k).cats = .values := by simp [Region.cats, keyClass, ha.1]
-          have hns : isSpineCell h₀ l = false :=
-            hk.nonSpineField ha.2 (.path s p k) l (by simp [Region.isNonSpineField, ha.1]) hm hl
-          simpa [rebase, hf, hw, he, ha.1, ha.2] using allFields_back hp hk.categories hl hcats hm hns
-        · simp only [Bool.not_eq_true] at ha
-          simpa [rebase, hf, hw, he, ha, Region.cats] using cats_back hp hk.categories hl hm
+        by_cases hpka : (p.isEmpty && (k == arraySpineKey)) = true
+        · simp only [Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at hpka
+          obtain ⟨rfl, rfl⟩ := hpka
+          cases ho : ev.orFreshPath s with
+          | none =>
+            simpa [rebase, hf, hw, he, ho, Region.cats] using cats_back hp hk.categories hl hm
+          | some xq =>
+            obtain ⟨x, q⟩ := xq
+            rcases hk.orFreshPath s x q ho with ⟨hrp, -⟩ | ⟨hfsp, -⟩
+            · refine .inl ⟨.path x q arraySpineKey, by simp [rebase, hf, he, ho], ?_⟩
+              simp only [Region.mem, hrp]
+              simpa [Region.mem, HeapKnowledge.readPath] using hm
+            · have := hfsp l (by simpa [Region.mem, HeapKnowledge.readPath] using hm)
+              omega
+        · have hpf : (p.isEmpty && (k == arraySpineKey)) = false := Bool.eq_false_iff.mpr hpka
+          by_cases ha : (k != arraySpineKey && ev.allFieldsOk) = true
+          · simp only [Bool.and_eq_true, bne_iff_ne] at ha
+            have hcats : (Region.path s p k).cats = .values := by simp [Region.cats, keyClass, ha.1]
+            have hns : isSpineCell h₀ l = false :=
+              hk.nonSpineField ha.2 (.path s p k) l (by simp [Region.isNonSpineField, ha.1]) hm hl
+            simpa [rebase, hf, hw, he, hpf, ha.1, ha.2] using allFields_back hp hk.categories hl hcats hm hns
+          · simp only [Bool.not_eq_true] at ha
+            simpa [rebase, hf, hw, he, hpf, ha, Region.cats] using cats_back hp hk.categories hl hm
       | some xq =>
         obtain ⟨x, q⟩ := xq
         refine .inl ⟨.path x q k, by simp [rebase, hf, hw, he], ?_⟩
@@ -529,9 +612,71 @@ theorem rebase_sound {Φp ρ₀ σ h₀ h ev l} (hp : Post Φp ρ₀ h₀ h) (hk
     | false =>
       simpa [rebase, hs, Region.cats] using cats_back hp hk.categories hl hm
   | cells s =>
-    simpa [rebase, Region.cats] using cats_back hp hk.categories hl hm
+    by_cases hfc : ev.freshCells s [] = true
+    · have := hk.freshCells s [] hfc (σ s) rfl l (List.contains_iff_mem.mp (by simpa [Region.mem] using hm))
+      omega
+    simp only [Bool.not_eq_true] at hfc
+    cases he : ev.path s [] with
+    | some xq =>
+      obtain ⟨x, q⟩ := xq
+      by_cases hcf : ev.cellsFrom s [] = true
+      · refine .inl ⟨.pathCells x q, by simp [rebase, hfc, he, hcf], ?_⟩
+        have hrp := hk.path he (show HeapKnowledge.readPath h (σ s) [] = some (σ s) from rfl)
+        have hfrom := hk.cellsFrom s [] hcf (σ s) rfl l (List.contains_iff_mem.mp (by simpa [Region.mem] using hm)) hl
+        simp [Region.mem, hrp, hfrom]
+      · simp only [Bool.not_eq_true] at hcf
+        simpa [rebase, hfc, he, hcf, Region.cats] using cats_back hp hk.categories hl hm
+    | none =>
+      cases ho : ev.orFreshPath s with
+      | none =>
+        simpa [rebase, hfc, he, ho, Region.cats] using cats_back hp hk.categories hl hm
+      | some xq =>
+        obtain ⟨x, q⟩ := xq
+        rcases hk.orFreshPath s x q ho with ⟨hrp, hfrom⟩ | ⟨-, hfcells⟩
+        · refine .inl ⟨.pathCells x q, by simp [rebase, hfc, he, ho], ?_⟩
+          have hmem₀ := hfrom l (List.contains_iff_mem.mp (by simpa [Region.mem] using hm)) hl
+          simp [Region.mem, hrp, hmem₀]
+        · have := hfcells l (List.contains_iff_mem.mp (by simpa [Region.mem] using hm))
+          omega
   | pathCells s p =>
-    simpa [rebase, Region.cats] using cats_back hp hk.categories hl hm
+    by_cases hfc : ev.freshCells s p = true
+    · simp only [Region.mem] at hm
+      split at hm
+      · rename_i v hv
+        have := hk.freshCells s p hfc v hv l (List.contains_iff_mem.mp hm)
+        omega
+      · cases hm
+    simp only [Bool.not_eq_true] at hfc
+    cases he : ev.path s p with
+    | some xq =>
+      obtain ⟨x, q⟩ := xq
+      by_cases hcf : ev.cellsFrom s p = true
+      · refine .inl ⟨.pathCells x q, by simp [rebase, hfc, he, hcf], ?_⟩
+        simp only [Region.mem] at hm ⊢
+        split at hm
+        · rename_i v hv
+          rw [hk.path he hv]
+          exact List.contains_iff_mem.mpr (hk.cellsFrom s p hcf v hv l (List.contains_iff_mem.mp hm) hl)
+        · cases hm
+      · simp only [Bool.not_eq_true] at hcf
+        simpa [rebase, hfc, he, hcf, Region.cats] using cats_back hp hk.categories hl hm
+    | none =>
+      by_cases hpe : p.isEmpty = true
+      · have hpNil : p = [] := List.isEmpty_iff.mp hpe
+        subst hpNil
+        cases ho : ev.orFreshPath s with
+        | none =>
+          simpa [rebase, hfc, he, ho, Region.cats] using cats_back hp hk.categories hl hm
+        | some xq =>
+          obtain ⟨x, q⟩ := xq
+          rcases hk.orFreshPath s x q ho with ⟨hrp, hfrom⟩ | ⟨-, hfcells⟩
+          · refine .inl ⟨.pathCells x q, by simp [rebase, hfc, he, ho], ?_⟩
+            have hmem₀ := hfrom l (List.contains_iff_mem.mp (by simpa [Region.mem, HeapKnowledge.readPath] using hm)) hl
+            simp [Region.mem, hrp, hmem₀]
+          · have := hfcells l (List.contains_iff_mem.mp (by simpa [Region.mem, HeapKnowledge.readPath] using hm))
+            omega
+      · simp only [Bool.not_eq_true] at hpe
+        simpa [rebase, hfc, he, hpe, Region.cats] using cats_back hp hk.categories hl hm
   | all => exact .inl ⟨.all, by simp [rebase], by simpa [Region.mem] using hl⟩
   | spine s p =>
     cases he : ev.path s p with

@@ -304,9 +304,15 @@ theorem rebaseAll_labels {ev : RebaseEvidence} {Ψ : Footprint} {e : Region × C
   obtain ⟨r, -, rfl⟩ := List.mem_map.mp hm
   exact ⟨e', he', rfl⟩
 
-/-- Rebasing widens a step's element cells to the value class, which the
-step heap's contents categories justify (`rebase_sound`). -/
-theorem rebase_cells (ev : RebaseEvidence) (x : Nat) : rebase ev (.cells x) = [.cls .values] := rfl
+/-- Without fresh-cell or entry-cell evidence (`freshCells = false`,
+`cellsFrom = false`, `orFreshPath = none`), rebasing widens a step's element
+cells to the value class, which the step heap's contents categories justify
+(`rebase_sound`). -/
+theorem rebase_cells (ev : RebaseEvidence) (x : Nat)
+    (hfc : ev.freshCells x [] = false) (hcf : ev.cellsFrom x [] = false)
+    (hof : ev.orFreshPath x = none) : rebase ev (.cells x) = [.cls .values] := by
+  simp only [rebase, hfc, Bool.false_eq_true, ↓reduceIte, hcf, hof]
+  cases ev.path x [] <;> rfl
 
 /-- **Seq-Eff**: the entry effect so far, a step's effect at its own
 positions, its rebasing to the entry, and `Φ ∪ Ψ' ⊑_cl Φ` with the class

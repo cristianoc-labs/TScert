@@ -214,7 +214,7 @@ def regionKindOk [DecidableEq ι] (G : PositiveGraphs.NormalGraph ι) (inputs : 
   if r.allFields then r.path.isEmpty
   else match inputs[r.position]? with
   | none => false
-  | some A => if r.key = some arraySpineKey then match r.path with
+  | some A => if r.key = some arraySpineKey || r.cells then match r.path with
       | [] => arrayType G A
       | [f] => (HeapExpressionRules.fieldTys (presentClauses G A) (.str f)).all (arrayType G)
       | _ => false

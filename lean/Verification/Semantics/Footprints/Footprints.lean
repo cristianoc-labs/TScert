@@ -1166,6 +1166,53 @@ theorem CellsFrom.of_post {Φ : Footprint} {ρ : Env} {h₀ h : Heap} {v : Val} 
   · exact CellsFrom.of_change (δ := .keep) rfl hs hd hw hw' rfl
   · exact CellsFrom.of_change (hΦ e he hm) hs hd hw hw' hh
 
+/-- A footprint letting every spine slot of `v` (array spine or view descriptor
+spine) change at most within `grow` gives cell provenance for `v`. -/
+theorem CellsFrom.of_post_any {Φ : Footprint} {ρ : Env} {h₀ h : Heap} {v : Val}
+    (hp : Post Φ ρ h₀ h)
+    (harr : ∀ s, (fieldsOf v).lookup arraySpineKey = some s →
+      s < h₀.length ∧ ∀ e ∈ Φ, e.1.mem ρ h₀ s = true → e.2.le .grow = true)
+    (hdesc : ∀ s, HeapKnowledge.descriptorSpine v = some s →
+      s < h₀.length ∧ ∀ e ∈ Φ, e.1.mem ρ h₀ s = true → e.2.le .grow = true) :
+    CellsFrom h₀ h v := by
+  have one : ∀ (o : Option Nat),
+      (∀ s, o = some s → s < h₀.length ∧ ∀ e ∈ Φ, e.1.mem ρ h₀ s = true → e.2.le .grow = true) →
+      ∀ m, some m ∈ entriesAt h o → m < h₀.length → some m ∈ entriesAt h₀ o := by
+    intro o ho m hm hm₀
+    cases o with
+    | none => simp [entriesAt] at hm
+    | some s =>
+      obtain ⟨hs₀, hΦ⟩ := ho s rfl
+      simp only [entriesAt] at hm ⊢
+      cases hls' : h[s]?.bind spineEntries with
+      | none => rw [hls'] at hm; simp at hm
+      | some ls' =>
+        rw [hls'] at hm
+        obtain ⟨w, hw⟩ : ∃ w, h₀[s]? = some w := ⟨h₀[s], List.getElem?_eq_getElem hs₀⟩
+        obtain ⟨w', hw', ha⟩ := hp.2 s w hw
+        have hgrow : Change.grow.Holds h₀.length w w' := by
+          rcases ha with rfl | ⟨e, he, hem, hh⟩
+          · exact Change.Holds.refl .grow h₀.length _
+          · exact hh.mono (hΦ e he hem)
+        rw [hw'] at hls'
+        simp only [Option.bind_some] at hls'
+        rcases hgrow with rfl | ⟨ls, ls'', rfl, rfl, -, hl, -⟩ | hsc | ⟨f, buf, cs, cs', rfl, rfl, -, hl⟩
+        · rw [hw]; simp only [Option.bind_some, hls']; exact hm
+        · cases hls'
+          rcases hl m hm with hm' | hle
+          · rw [hw]; simpa [spineEntries] using hm'
+          · omega
+        · cases w' <;> simp_all [isArr, spineEntries, ScalarStep]
+        · cases hls'
+          rcases hl m (by simpa using hm) with hm' | hle
+          · rw [hw]; simpa [spineEntries] using hm'
+          · omega
+  intro m hm hm₀
+  simp only [spineCells, List.mem_append] at hm ⊢
+  rcases hm with hm | hm
+  · exact .inl (one _ harr m hm hm₀)
+  · exact .inr (one _ hdesc m hm hm₀)
+
 def FreshOk (fresh : Nat → Bool) (ρ : Env) (b : Nat) : Prop :=
   ∀ x, fresh x = true → ∀ l, l ∈ (fieldsOf (ρ x)).map Prod.snd → b ≤ l
 

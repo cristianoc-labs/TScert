@@ -326,13 +326,18 @@ gives of the names it read. -/
   -- that holds it on entry.
   let regionSlot : Nat → Option Nat := fun p => if receiverInput then some p else if p = 0 then none else some (p - 1)
   let some regional := (f.stated.bind fun (s : EffectJson.StatedEffect) =>
-      if s.regions.isEmpty then none else some (s.closed, s.regions)).mapM
+      if s.regions.isEmpty || s.spec.isSome then none else some (s.closed, s.regions)).mapM
         fun ((c, rs) : Footprints.Closed × List Footprints.ArgumentSpineRegion) =>
           (rs.mapM fun (r : Footprints.ArgumentSpineRegion) =>
             if r.allFields then some r
             else (regionSlot r.position).map fun q =>
               ({ r with position := q } : Footprints.ArgumentSpineRegion)).map (c, ·)
     | throw "a stated spine region names the receiver, which the function does not declare"
+  let some effectSpec := (f.stated.bind fun (s : EffectJson.StatedEffect) =>
+      s.spec.map fun sp => (sp, s.onThrow)).mapM
+        fun ((sp, ot) : CallEffects.EffectSpec × Bool) =>
+          (if receiverInput then some sp else EffectJson.effectSpecPastReceiver sp).map (·, ot)
+    | throw "a stated effect specification names the receiver, which the function does not declare"
   let (program, claims, source, start, mainPlans) := compactLowered built.program built.claims built.source entry.label built.graphPlans
   let hasRestParam := match f.params.getLast? with
     | some p => p.rest && (Fragment.arrayElement p.ty (readonly := true)).isNone
@@ -352,6 +357,8 @@ gives of the names it read. -/
     onThrow := fc.onThrow
     fresh := f.stated.any (·.fresh) || fc.fresh
     regional := regional
+    effectSpec := effectSpec
+    freshRegion := fc.freshRegion
     ensures := ensures
     async := f.async
     stated := f.stated

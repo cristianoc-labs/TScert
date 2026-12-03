@@ -7,7 +7,7 @@ import type { Identifier, Node, SourceFile, TypeAliasDeclaration, TypeElement, T
 import type { Span } from "./span.mts";
 import { clauseParameterName, functionTypeRequiresTags, statesTag } from "./bound-annotations.mts";
 import { childrenOf, isTypeAlias, unparenthesized } from "./syntax.mts";
-import type { ClosedFootprint, PropertyKey, ResolutionSlots, TypeTerm } from "./declaration-types.mts";
+import type { AccPath, ClosedFootprint, DeclarationIdentity, EffectRegion, EffectSpec, PropertyKey, ResolutionSlots, TypeDefinition, TypeTerm } from "./declaration-types.mts";
 import { withPromise, classFrame, frameEffect, footprintEffect, ordinaryEffect, promiseEffect, sameEffect } from "./type-graph.mts";
 import type { CallEffect, CallPromise, StatedFrame, SpineRegion } from "./type-graph.mts";
 
@@ -221,10 +221,14 @@ export type TermScope = {
   fail: (node: Node | null, message: string) => never;
   /** A type reference: a binder in scope or a declaration. */
   named: (node: TypeReferenceNode, span: Span, read: (node: TypeNode) => TypeTerm) => TypeTerm;
-  /** Whether a reference names the verifier's `Modifies` (`resolvable.d.ts`),
-   * by the declaration TypeScript binds it to: a signature's statement of
-   * its effect (`statedResult`). A scope without it reads no statement. */
+  /** Whether a reference names the verifier's `Modifies` or `Effects`
+   * (`resolvable.d.ts`), by the declaration TypeScript binds it to: a
+   * signature's statement of its effect (`statedResult`). A scope without it
+   * reads no statement. */
   stated?: (node: TypeReferenceNode) => boolean;
+  /** Purely type-directed declared reach `Acc(T)` for a parameter's `"x.**"`
+   * or `"x.f.**"` region key in `Effects<P, T>` / `Modifies<P, T>`. */
+  reach?: (root: string, path: readonly string[], at: Node, member: Node) => AccPath[];
   /** Whether a reference names the verifier's `Fresh` (`resolvable.d.ts`). */
   fresh?: (node: TypeReferenceNode) => boolean;
   /** Whether a reference names the verifier's `SafeInt` (`resolvable.d.ts`),
@@ -1580,12 +1584,190 @@ export const FRESH_PLACE = "`Fresh` states a written signature's fresh result, a
  * letting every location change (`StatedEffect.footprint`): the
  * regions are read only from a unit's own statement. */
 export function statedEffect(stated: StatedFrame): Modifies<{ values: "any"; spines: "grow" }, CallEffect> {
+  if (stated.spec !== undefined) {
+    const base = footprintEffect({ value: "any", spine: "any" }, { onThrow: stated.onThrow, fresh: stated.fresh });
+    return { ...base, spec: stated.spec };
+  }
   if (stated.regions.length)
     return footprintEffect({ value: "any", spine: "any" }, { onThrow: stated.onThrow, fresh: stated.fresh });
   if (stated.allFields !== undefined && stated.allFields !== "keep")
     return frameEffect([...classFrame(stated.footprint), { region: "allFields", change: stated.allFields }],
       { onThrow: stated.onThrow, fresh: stated.fresh });
   return footprintEffect(stated.footprint, { onThrow: stated.onThrow, fresh: stated.fresh });
+}
+
+/** Substitute positional declaration parameters (`{ k: "parameter", index }`)
+ * inside a `TypeTerm` with concrete type arguments `args`. */
+function instantiateParams(term: TypeTerm, args: readonly TypeTerm[]): TypeTerm {
+  if (term.k === "parameter") return args[term.index] ?? term;
+  return mapTypeParts(term, part => instantiateParams(part, args));
+}
+
+/** Purely type-directed traversal of a `TypeTerm` (resolving named definitions
+ * through `lookup`) producing the finite, prefix-closed access tree `Acc(T)`
+ * for declared reach (`x.**`). Refuses open/unknown/index-signature/recursive
+ * types and symbol or internal keys. */
+export function accOfTypeTerm(
+    rootTerm: TypeTerm,
+    lookup: (id: DeclarationIdentity) => TypeDefinition | undefined,
+    initialPath: readonly string[] = []):
+    { ok: true; entries: AccPath[] } | { ok: false; reason: string } {
+  const map = new Map<string, { path: readonly string[]; keys: Set<string>; array: boolean }>();
+  const keyOf = (p: readonly string[]): string => JSON.stringify(p);
+  const touch = (p: readonly string[]): { path: readonly string[]; keys: Set<string>; array: boolean } => {
+    for (let i = 0; i < p.length; i++) {
+      const pre = p.slice(0, i);
+      const pk = keyOf(pre);
+      let entry = map.get(pk);
+      if (!entry) {
+        entry = { path: pre, keys: new Set<string>(), array: false };
+        map.set(pk, entry);
+      }
+      const seg = p[i];
+      if (seg === "[*]") entry.array = true;
+      else if (seg !== undefined) entry.keys.add(seg);
+    }
+    const k = keyOf(p);
+    let entry = map.get(k);
+    if (!entry) {
+      entry = { path: [...p], keys: new Set<string>(), array: false };
+      map.set(k, entry);
+    }
+    return entry;
+  };
+  const stepField = (term: TypeTerm, field: string, seen: ReadonlySet<string>):
+      { ok: true; parts: TypeTerm[] } | { ok: false; reason: string } => {
+    switch (term.k) {
+      case "atom":
+        if (term.name === "null" || term.name === "undefined" || term.name === "never") return { ok: true, parts: [] };
+        return { ok: false, reason: `declared reach path segment '${field}' cannot traverse '${term.name}'` };
+      case "object": {
+        const found = term.fields.find(f => typeof f.name === "string" && f.name === field);
+        if (!found) return { ok: false, reason: `declared reach path segment '${field}' is not a named field of the parameter's type` };
+        return { ok: true, parts: [found.type] };
+      }
+      case "union": case "intersection": {
+        const parts: TypeTerm[] = [];
+        for (const p of term.parts) {
+          const r = stepField(p, field, seen);
+          if (!r.ok) return r;
+          for (const x of r.parts) parts.push(x);
+        }
+        return { ok: true, parts };
+      }
+      case "reference": {
+        const def = lookup(term.reference.target);
+        if (!def) return { ok: false, reason: `declared reach cannot resolve type '${term.reference.name}'` };
+        const id = `${def.declaration.module}:${def.declaration.span[0]}:${def.declaration.span[1]}`;
+        if (seen.has(id)) return { ok: false, reason: `declared reach cannot cross recursive type '${term.reference.name}'` };
+        const next = new Set(seen);
+        next.add(id);
+        const candidates: TypeTerm[] = [];
+        if (def.expression !== null) candidates.push(instantiateParams(def.expression, term.args));
+        for (const b of def.bases) candidates.push(instantiateParams(b, term.args));
+        const parts: TypeTerm[] = [];
+        for (const c of candidates) {
+          const r = stepField(c, field, next);
+          if (r.ok) for (const x of r.parts) parts.push(x);
+        }
+        if (parts.length === 0)
+          return { ok: false, reason: `declared reach path segment '${field}' is not a named field of '${term.reference.name}'` };
+        return { ok: true, parts };
+      }
+      default:
+        return { ok: false, reason: `declared reach path segment '${field}' cannot traverse a '${term.k}' type` };
+    }
+  };
+  const walk = (term: TypeTerm, path: readonly string[], seen: ReadonlySet<string>): string | null => {
+    switch (term.k) {
+      case "atom":
+        if (term.name === "unknown" || term.name === "object" || term.name === "nonHost" || term.name === "nonHostObject")
+          return `declared reach cannot cross open or opaque type '${term.name}'`;
+        return null;
+      case "literal": case "unique": case "function": case "constructor": case "scheme": case "callable":
+        return null;
+      case "array":
+        touch(path).array = true;
+        return walk(term.element, [...path, "[*]"], seen);
+      case "tuple": {
+        touch(path).array = true;
+        const elems = [...term.required, ...term.optional, ...(term.rest ? [term.rest] : [])];
+        for (const e of elems) {
+          const err = walk(e, [...path, "[*]"], seen);
+          if (err !== null) return err;
+        }
+        return null;
+      }
+      case "object": {
+        if (term.view !== undefined) {
+          touch(path).array = true;
+          return null;
+        }
+        if (term.stringIndex !== null || term.numberIndex !== undefined || term.symbolIndex !== undefined)
+          return "declared reach cannot cross an index signature";
+        const entry = touch(path);
+        for (const f of term.fields) {
+          if (typeof f.name !== "string") return "declared reach does not support symbol-keyed fields";
+          if (f.name === "[*]" || f.name === "[]")
+            return `declared reach cannot traverse reserved key '${f.name}'`;
+          entry.keys.add(f.name);
+          const err = walk(f.type, [...path, f.name], seen);
+          if (err !== null) return err;
+        }
+        return null;
+      }
+      case "union": case "intersection":
+        for (const p of term.parts) {
+          const err = walk(p, path, seen);
+          if (err !== null) return err;
+        }
+        return null;
+      case "reference": {
+        const def = lookup(term.reference.target);
+        if (!def) return `declared reach cannot resolve type '${term.reference.name}'`;
+        const id = `${def.declaration.module}:${def.declaration.span[0]}:${def.declaration.span[1]}`;
+        if (seen.has(id)) return `declared reach cannot cross recursive type '${term.reference.name}'`;
+        if (def.expression === null && def.bases.length === 0)
+          return `declared reach cannot expand opaque type '${term.reference.name}'`;
+        const next = new Set(seen);
+        next.add(id);
+        for (const b of def.bases) {
+          const err = walk(instantiateParams(b, term.args), path, next);
+          if (err !== null) return err;
+        }
+        if (def.expression !== null) {
+          const err = walk(instantiateParams(def.expression, term.args), path, next);
+          if (err !== null) return err;
+        }
+        return null;
+      }
+      case "pack": case "self": case "parameter": case "binder":
+        return `declared reach cannot cross unresolved type '${term.k}'`;
+      default: { const exhaustive: never = term; return exhaustive; }
+    }
+  };
+  let targets: TypeTerm[] = [rootTerm];
+  for (const seg of initialPath) {
+    const nextTargets: TypeTerm[] = [];
+    for (const t of targets) {
+      const stepped = stepField(t, seg, new Set<string>());
+      if (!stepped.ok) return stepped;
+      for (const x of stepped.parts) nextTargets.push(x);
+    }
+    if (nextTargets.length === 0)
+      return { ok: false, reason: `declared reach path segment '${seg}' resolves to no object type` };
+    targets = nextTargets;
+  }
+  if (initialPath.length > 0) touch(initialPath);
+  for (const t of targets) {
+    const err = walk(t, initialPath, new Set<string>());
+    if (err !== null) return { ok: false, reason: err };
+  }
+  const entries: AccPath[] = [];
+  for (const v of map.values()) {
+    entries.push({ path: v.path, keys: [...v.keys].sort(), array: v.array });
+  }
+  return { ok: true, entries };
 }
 
 /** A result annotation's statement of its signature's frame,
@@ -1608,17 +1790,18 @@ export function statedResult(scope: TermScope, result: TypeNode | undefined, at:
   const modifies = scope.stated?.(node) ?? false;
   const fresh = !modifies && (scope.fresh?.(node) ?? false);
   if (!modifies && !fresh) return { stated: null, result };
-  placed(scope, node, at, modifies ? "Modifies" : "Fresh");
+  const aliasName = ts.isIdentifier(node.typeName) ? node.typeName.text : "Modifies";
+  placed(scope, node, at, modifies ? aliasName : "Fresh");
   if (fresh) {
     if (predicate) return scope.fail(node, "`Fresh` on a guard's promise states nothing: its result is a Boolean");
     return { stated: { footprint: { value: "any", spine: "any" }, onThrow: false, fresh: true, regions: [] }, result: freshResult(scope, node) };
   }
   const [footprint, type, ...others] = node.typeArguments ?? [];
   if (!footprint || !type || others.length)
-    return scope.fail(node, "`Modifies` takes a frame and a result: `Modifies<P, T>`");
+    return scope.fail(node, `\`${aliasName}\` takes a frame and a result: \`${aliasName}<P, T>\``);
   const variable = frameVariable(scope, footprint);
   const frame = variable ? variableFrame : statementOf(scope, footprint, at);
-  // `Modifies<P, Fresh<T>>` is the one order of a frame and a fresh result.
+  // `Modifies<P, Fresh<T>>` / `Effects<P, Fresh<T>>` is the one order of a frame and a fresh result.
   const inner = unwrap(type);
   const withFresh = ts.isTypeReferenceNode(inner) && (scope.fresh?.(inner) ?? false);
   if (withFresh && predicate)
@@ -1626,8 +1809,11 @@ export function statedResult(scope: TermScope, result: TypeNode | undefined, at:
   const stated = { ...frame, fresh: withFresh };
   if (withFresh && (stated.regions.length || (stated.allFields !== undefined && stated.allFields !== "keep")))
     return scope.fail(footprint, "a fresh result beside spine regions is outside the fragment: a frame with spine regions states no fresh result");
-  if (!variable && stated.footprint.value === "any" && stated.footprint.spine === "any" && (stated.footprint.view ?? stated.footprint.spine) === "any" && !stated.fresh)
-    return scope.fail(footprint, "`Modifies` letting every value and every spine change states nothing: a throw's heap is as unconstrained by it as a normal return's");
+  const trivialSpec = stated.spec !== undefined && stated.spec.entries.length === 0 && stated.spec.else === "any";
+  if (!variable && (stated.spec === undefined || trivialSpec) &&
+      stated.footprint.value === "any" && stated.footprint.spine === "any" &&
+      (stated.footprint.view ?? stated.footprint.spine) === "any" && !stated.fresh)
+    return scope.fail(footprint, `\`${aliasName}\` letting every value and every spine change states nothing: a throw's heap is as unconstrained by it as a normal return's`);
   return { stated, result: predicate ? result : withFresh && ts.isTypeReferenceNode(inner) ? freshResult(scope, inner) : type };
 }
 
@@ -1677,8 +1863,8 @@ const onValue = (c: Change): Modifies<{}, ClosedFootprint["value"]> => c === "ex
 const onSpine = (c: Change): Modifies<{}, ClosedFootprint["spine"]> => c === "init" || c === "scalar" ? "keep" : c;
 
 /** Whether a location key is one of the written form's: `cell(b)`, `R.f`,
- * `R[*]` or `R.*`, `R` a name or `this` followed by `.f` steps. */
-const LOCATION_KEY = /^(?:[A-Za-z_$][\w$]*)(?:\.(?:[A-Za-z_$][\w$]*))*(?:\.(?:[A-Za-z_$][\w$]*)|\[\*\]|\.\*)$/;
+ * `R[*]`, `R[#]`, `R.*`, or `R.**`, `R` a name or `this` followed by `.f` steps. */
+const LOCATION_KEY = /^(?:[A-Za-z_$][\w$]*)(?:\.(?:[A-Za-z_$][\w$]*))*(?:\.(?:[A-Za-z_$][\w$]*|\*|\*\*)|\[\*\]|\[#\])$/;
 const locationKey = (key: string): Modifies<{}, boolean> =>
   /^cell\([A-Za-z_$][\w$]*\)$/.test(key) || LOCATION_KEY.test(key);
 
@@ -1697,25 +1883,36 @@ function frameVariable(scope: TermScope, written: TypeNode): boolean {
  * and every body is within it (SOURCE-ELABORATION.md, "Stated effects"). */
 const variableFrame: StatedFrame = { footprint: { value: "any", spine: "any" }, onThrow: false, fresh: false, regions: [] };
 
-/** A statement's frame `P`, written in place as a type literal: `values`
- * and `spines` at a change, unquoted, `onThrow: true`, and quoted location
- * keys. An omitted class key is `keep`. A spine region `"x[*]": "any"` or
- * `"x.f[*]": "any"` of a function declaration's parameter `x` (`this` its
- * receiver parameter) is read as `x`'s call position (`regionPosition`) and
- * the path `[f]`, the field's stability decided by the unit's regional check;
- * any other location key is refused: the regions it names are read where
- * their certification reaches the source (docs/drafts/stated-effects.md,
- * §3.1). */
+/** Split a dotted prefix `".a.b"` (or `""`) into its field segments. */
+function splitMidPath(mid: string): Modifies<{ values: "any"; spines: "grow" }, string[]> {
+  return mid === "" ? [] : mid.slice(1).split(".");
+}
+
+/** A statement's frame `P`, written in place as a type literal: `values`,
+ * `spines`, `views`, `else` at a change, `onThrow: true`, and quoted location
+ * keys (`"x[*]"`, `"x[#]"`, `"x.f"`, `"x.*"`, `"x.**"`). An omitted class key
+ * or omitted `else` is `keep`. When `else` is non-`keep` or a declared-reach
+ * key `"x.**"` is present, the statement carries an `EffectSpec` with every
+ * entry and `else`; otherwise it uses the closed footprint and base regions
+ * directly. */
 function statementOf(scope: TermScope, written: TypeNode, at: Node | null): StatedFrame {
   const node = unwrap(written);
-  const shape = "a frame is written in place as a type literal `{ values?: c; fields?: c; spines?: c; views?: c; onThrow?: true; \"L\"?: c }`, each `c` one of \"keep\", \"init\", \"scalar\", \"extend\", \"grow\", \"any\"";
+  const shape = "a frame is written in place as a type literal `{ values?: c; fields?: c; spines?: c; views?: c; else?: c; onThrow?: true; \"L\"?: c }`, each `c` one of \"keep\", \"init\", \"scalar\", \"extend\", \"grow\", \"any\"";
   if (!ts.isTypeLiteralNode(node)) return scope.fail(written, shape);
   let value: ClosedFootprint["value"] = "keep";
   let spine: ClosedFootprint["spine"] = "keep";
   let view: ClosedFootprint["spine"] | undefined;
   let allFields: ClosedFootprint["value"] | undefined;
+  let explicitValues: Change | null = null;
+  let explicitFields: Change | null = null;
+  let explicitSpines: Change | null = null;
+  let explicitViews: Change | null = null;
+  let hasElse = false;
+  let dflt: Change = "keep";
+  let hasReach = false;
   let onThrow = false;
   const regions: SpineRegion[] = [];
+  const specEntries: { readonly region: EffectRegion; readonly change: Change }[] = [];
   const seen: string[] = [];
   for (const member of node.members) {
     if (!ts.isPropertySignatureDeclaration(member) || member.modifiers?.length || !member.type ||
@@ -1728,35 +1925,92 @@ function statementOf(scope: TermScope, written: TypeNode, at: Node | null): Stat
     const literal = ts.isLiteralTypeNode(type) ? type.literal : null;
     const text = literal && ts.isStringLiteral(literal) ? literal.text : null;
     const change = parseChange(text);
-    if (ts.isIdentifier(member.name) && key === "values" && change !== null) value = onValue(change);
-    else if (ts.isIdentifier(member.name) && key === "fields" && change !== null) allFields = onValue(change);
-    else if (ts.isIdentifier(member.name) && key === "spines" && change !== null) spine = onSpine(change);
-    else if (ts.isIdentifier(member.name) && key === "views" && change !== null) view = onSpine(change);
-    else if (ts.isIdentifier(member.name) && key === "onThrow" && literal?.kind === ts.SyntaxKind.TrueKeyword) onThrow = true;
-    else if (ts.isStringLiteral(member.name) && locationKey(key)) {
+    if (ts.isIdentifier(member.name) && key === "values" && change !== null) {
+      value = onValue(change);
+      explicitValues = change;
+    } else if ((ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) && key === "fields" && change !== null) {
+      allFields = onValue(change);
+      explicitFields = change;
+    } else if (ts.isIdentifier(member.name) && key === "spines" && change !== null) {
+      spine = onSpine(change);
+      explicitSpines = change;
+    } else if ((ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) && key === "views" && change !== null) {
+      view = onSpine(change);
+      explicitViews = change;
+    } else if ((ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) && key === "else" && change !== null) {
+      hasElse = true;
+      dflt = change;
+    } else if (ts.isIdentifier(member.name) && key === "onThrow" && literal?.kind === ts.SyntaxKind.TrueKeyword) {
+      onThrow = true;
+    } else if (ts.isStringLiteral(member.name) && locationKey(key)) {
       const classMap = ts.isTypeLiteralNode(type) && type.members.every(m =>
         ts.isPropertySignatureDeclaration(m) && ts.isIdentifier(m.name) && !m.postfixToken && m.type &&
         (m.name.text === "values" || m.name.text === "spines") && ts.isLiteralTypeNode(unwrap(m.type)) &&
         parseChange(literalText(unwrap(m.type))) !== null);
       if (change === null && !classMap)
         return scope.fail(member, `a location key's change is one of "keep", "init", "scalar", "extend", "grow", "any", or a class map \`{ values?: c; spines?: c }\``);
-      const spineMatch = /^([A-Za-z_$][\w$]*)(?:\.([A-Za-z_$][\w$]*))?\[\*\]$/.exec(key);
-      const fieldMatch = /^([A-Za-z_$][\w$]*)((?:\.[A-Za-z_$][\w$]*)?)\.([A-Za-z_$][\w$]*|\*)$/.exec(key);
-      const spineRoot = spineMatch?.[1], spineField = spineMatch?.[2];
+      const reachMatch = /^([A-Za-z_$][\w$]*)((?:\.[A-Za-z_$][\w$]*)*)\.\*\*$/.exec(key);
+      const cellsMatch = /^([A-Za-z_$][\w$]*)((?:\.[A-Za-z_$][\w$]*)*)\[#\]$/.exec(key);
+      const spineMatch = /^([A-Za-z_$][\w$]*)((?:\.[A-Za-z_$][\w$]*)*)\[\*\]$/.exec(key);
+      const fieldMatch = /^([A-Za-z_$][\w$]*)((?:\.[A-Za-z_$][\w$]*)*)\.([A-Za-z_$][\w$]*|\*)$/.exec(key);
+      const reachRoot = reachMatch?.[1], reachMid = reachMatch?.[2];
+      const cellsRoot = cellsMatch?.[1], cellsMid = cellsMatch?.[2];
+      const spineRoot = spineMatch?.[1], spineMid = spineMatch?.[2];
       const fieldRoot = fieldMatch?.[1], fieldMid = fieldMatch?.[2], fieldLeaf = fieldMatch?.[3];
-      if (spineRoot !== undefined && text === "any")
-        regions.push({ position: regionPosition(scope, member, spineRoot, at), path: spineField === undefined ? [] : [spineField],
-          key: "[]", change: "any" });
-      else if (spineMatch) return scope.fail(member, `a spine region "${key}" is stated at "any": its spine and cells may change arbitrarily`);
-      else if (fieldRoot !== undefined && fieldMid !== undefined && fieldLeaf !== undefined && change !== null)
-        regions.push({ position: regionPosition(scope, member, fieldRoot, at), path: fieldMid === "" ? [] : [fieldMid.slice(1)],
-          key: fieldLeaf === "*" ? null : fieldLeaf, change });
-      else if (fieldMatch) return scope.fail(member, `a field region "${key}" is stated at a change: a class map at a field region is outside the fragment`);
-      else return scope.fail(member, `the location key "${key}" names regions no source statement reaches yet: a frame states \`values\`, \`fields\`, \`spines\`, \`views\`, \`onThrow\`, a parameter's spine region \`"x[*]"\` or \`"x.f[*]"\`, and a parameter's field region \`"x.g"\`, \`"x.*"\`, \`"x.f.g"\` or \`"x.f.*"\``);
+      if (reachRoot !== undefined && reachMid !== undefined && change !== null) {
+        const pos = regionPosition(scope, member, reachRoot, at);
+        const midPath = splitMidPath(reachMid);
+        if (!scope.reach || !at)
+          return scope.fail(member, `declared reach "${key}" requires a declaration scope with type definitions`);
+        const acc = scope.reach(reachRoot, midPath, at, member);
+        hasReach = true;
+        specEntries.push({ region: { reach: { x: pos, acc } }, change });
+      } else if (reachMatch) {
+        return scope.fail(member, `declared reach "${key}" is stated at a change: a class map at a reach region is outside the fragment`);
+      } else if (cellsRoot !== undefined && cellsMid !== undefined && change !== null) {
+        const pos = regionPosition(scope, member, cellsRoot, at);
+        const midPath = splitMidPath(cellsMid);
+        regions.push({ position: pos, path: midPath, key: null, cells: true, change });
+        specEntries.push({ region: { pathCells: { x: pos, fields: midPath } }, change });
+      } else if (cellsMatch) {
+        return scope.fail(member, `an element-cells region "${key}" is stated at a change: a class map at a cells region is outside the fragment`);
+      } else if (spineRoot !== undefined && spineMid !== undefined && change !== null) {
+        const pos = regionPosition(scope, member, spineRoot, at);
+        const midPath = splitMidPath(spineMid);
+        regions.push({ position: pos, path: midPath, key: "[]", change });
+        specEntries.push({ region: { path: { x: pos, fields: midPath, key: "[]" } }, change });
+      } else if (spineMatch) {
+        return scope.fail(member, `a spine region "${key}" is stated at a change: a class map at a spine region is outside the fragment`);
+      } else if (fieldRoot !== undefined && fieldMid !== undefined && fieldLeaf !== undefined && change !== null) {
+        const pos = regionPosition(scope, member, fieldRoot, at);
+        const midPath = splitMidPath(fieldMid);
+        regions.push({ position: pos, path: midPath, key: fieldLeaf === "*" ? null : fieldLeaf, change });
+        specEntries.push(fieldLeaf === "*"
+          ? { region: { pathFields: { x: pos, fields: midPath } }, change }
+          : { region: { path: { x: pos, fields: midPath, key: fieldLeaf } }, change });
+      } else if (fieldMatch) {
+        return scope.fail(member, `a field region "${key}" is stated at a change: a class map at a field region is outside the fragment`);
+      } else {
+        return scope.fail(member, `the location key "${key}" names regions no source statement reaches yet: a frame states \`values\`, \`fields\`, \`spines\`, \`views\`, \`else\`, \`onThrow\`, a parameter's spine/cells region \`"x[*]"\` or \`"x[#]"\`, a parameter's field region \`"x.g"\` or \`"x.*"\`, and declared reach \`"x.**"\``);
+      }
     } else if (ts.isIdentifier(member.name) && (key === "value" || key === "store"))
       return scope.fail(member, `\`${key}\` is no key of a frame: the class keys are \`values\`, \`fields\`, \`spines\` and \`views\`, and a module cell is written \`"cell(${key})"\``);
-    else if (!ts.isIdentifier(member.name) || key === "values" || key === "fields" || key === "spines" || key === "views" || key === "onThrow") return scope.fail(member, shape);
-    else return scope.fail(member, `\`${key}\` is no key of a frame: a location is a quoted key (\`"x.f"\`, \`"x[*]"\`, \`"x.*"\`), and a module cell is written \`"cell(${key})"\``);
+    else if (!ts.isIdentifier(member.name) || key === "values" || key === "fields" || key === "spines" || key === "views" || key === "else" || key === "onThrow") return scope.fail(member, shape);
+    else return scope.fail(member, `\`${key}\` is no key of a frame: a location is a quoted key (\`"x.f"\`, \`"x[*]"\`, \`"x[#]"\`, \`"x.*"\`, \`"x.**"\`), and a module cell is written \`"cell(${key})"\``);
+  }
+  if (hasReach || (hasElse && dflt !== "keep")) {
+    const entries: { readonly region: EffectRegion; readonly change: Change }[] = [];
+    if (explicitValues !== null)
+      entries.push({ region: { cls: { value: true, array: false, view: false } }, change: onValue(explicitValues) });
+    if (explicitFields !== null)
+      entries.push({ region: "allFields", change: onValue(explicitFields) });
+    if (explicitSpines !== null)
+      entries.push({ region: { cls: { value: false, array: true, view: false } }, change: onSpine(explicitSpines) });
+    if (explicitViews !== null)
+      entries.push({ region: { cls: { value: false, array: false, view: true } }, change: onSpine(explicitViews) });
+    for (const e of specEntries) entries.push(e);
+    const spec: EffectSpec = { entries, else: dflt };
+    return { footprint: { value: "any", spine: "any" }, onThrow, fresh: false, regions: [], spec };
   }
   const footprint = view === undefined ? { value, spine } : { value, spine, view };
   return allFields === undefined ? { footprint, onThrow, fresh: false, regions } : { footprint, onThrow, fresh: false, regions, allFields };

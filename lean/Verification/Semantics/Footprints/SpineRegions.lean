@@ -13,22 +13,25 @@ namespace Verification.Footprints
 
 /-- **An argument or global field region**: a call position (`0` is the
 receiver), a path of own data fields, what it selects of the object the path
-reads (its field at `k` where `key = some k`, its spine at the spine key;
-every field of it where `key = none`), or when `allFields = true` every
-non-spine non-element field location (`Region.allFields`), and the change the
-selected locations may undergo. -/
+reads (its element cells where `cells = true`; otherwise its field at `k` where
+`key = some k`, its spine at the spine key, or every field of it where
+`key = none`), or when `allFields = true` every non-spine non-element field
+location (`Region.allFields`), and the change the selected locations may
+undergo. -/
 structure ArgumentSpineRegion where
   position : Nat
   path : List String
   key : Option PropKey := some arraySpineKey
   change : Change := .any
   allFields : Bool := false
+  cells : Bool := false
   deriving Repr, DecidableEq
 
 /-- The region's entry of the regional footprint: its selected locations at
 its change. -/
 def ArgumentSpineRegion.entry (r : ArgumentSpineRegion) : Region × Change :=
   if r.allFields then (.allFields, r.change)
+  else if r.cells then (.pathCells r.position r.path, r.change)
   else match r.key with
   | some k => (.path r.position r.path k, r.change)
   | none => (.pathFields r.position r.path, r.change)
@@ -71,7 +74,7 @@ change, and (when not `allFields`) entry value under `ρ₂`. -/
 theorem ArgumentSpineRegionsWithin.of_env {c : Closed} {qregs regs : List ArgumentSpineRegion}
     {ρ₁ ρ₂ : Env} {entry after : Heap}
     (hmatch : ∀ g' ∈ qregs, ∃ g ∈ regs,
-      g.allFields = g'.allFields ∧ g.path = g'.path ∧ g.key = g'.key ∧ g.change = g'.change ∧
+      g.allFields = g'.allFields ∧ g.cells = g'.cells ∧ g.path = g'.path ∧ g.key = g'.key ∧ g.change = g'.change ∧
       (g.allFields = false → ρ₂ g.position = ρ₁ g'.position))
     (h : ArgumentSpineRegionsWithin c qregs ρ₁ entry after) :
     ArgumentSpineRegionsWithin c regs ρ₂ entry after := by
@@ -91,7 +94,7 @@ theorem ArgumentSpineRegionsWithin.of_env {c : Closed} {qregs regs : List Argume
       cases er : e.1 <;> simp [Region.isClass, er] at hcls
       simpa [Region.mem, er] using hm
     · obtain ⟨g', hg', rfl⟩ := List.mem_map.mp hr
-      obtain ⟨g, hg, haf, hpath, hkey, hch, hpos⟩ := hmatch g' hg'
+      obtain ⟨g, hg, haf, hcells, hpath, hkey, hch, hpos⟩ := hmatch g' hg'
       refine .inr ⟨g.entry, List.mem_append_right _ (List.mem_map.mpr ⟨g, hg, rfl⟩), ?_, ?_⟩
       · cases hga : g'.allFields with
         | true =>
@@ -100,15 +103,27 @@ theorem ArgumentSpineRegionsWithin.of_env {c : Closed} {qregs regs : List Argume
         | false =>
           have hga' : g.allFields = false := haf.trans hga
           have hpos' := hpos hga'
-          cases hgk : g'.key with
-          | some k => simpa [ArgumentSpineRegion.entry, hga, hga', hkey, hgk, hpath, Region.mem, hpos'] using hm
-          | none => simpa [ArgumentSpineRegion.entry, hga, hga', hkey, hgk, hpath, Region.mem, hpos'] using hm
+          cases hgc : g'.cells with
+          | true =>
+            have hgc' : g.cells = true := hcells.trans hgc
+            simpa [ArgumentSpineRegion.entry, hga, hga', hgc, hgc', hpath, Region.mem, hpos'] using hm
+          | false =>
+            have hgc' : g.cells = false := hcells.trans hgc
+            cases hgk : g'.key with
+            | some k => simpa [ArgumentSpineRegion.entry, hga, hga', hgc, hgc', hkey, hgk, hpath, Region.mem, hpos'] using hm
+            | none => simpa [ArgumentSpineRegion.entry, hga, hga', hgc, hgc', hkey, hgk, hpath, Region.mem, hpos'] using hm
       · cases hga : g'.allFields with
         | true =>
           have hga' : g.allFields = true := haf.trans hga
           simpa [ArgumentSpineRegion.entry, hga, hga', hch] using hh
         | false =>
           have hga' : g.allFields = false := haf.trans hga
-          cases hgk : g'.key <;> simpa [ArgumentSpineRegion.entry, hga, hga', hkey, hgk, hch] using hh
+          cases hgc : g'.cells with
+          | true =>
+            have hgc' : g.cells = true := hcells.trans hgc
+            simpa [ArgumentSpineRegion.entry, hga, hga', hgc, hgc', hch] using hh
+          | false =>
+            have hgc' : g.cells = false := hcells.trans hgc
+            cases hgk : g'.key <;> simpa [ArgumentSpineRegion.entry, hga, hga', hgc, hgc', hkey, hgk, hch] using hh
 
 end Verification.Footprints

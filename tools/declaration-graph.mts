@@ -890,6 +890,9 @@ export interface TypeAnswers {
   /** The verifier's statement of a signature's effect, `Modifies`
    * (`resolvable.d.ts`), resolved at a source name. */
   within?: (span: Span) => void;
+  /** The verifier's closed effect statement, `Effects` (`resolvable.d.ts`),
+   * resolved at a source name. */
+  effects?: (span: Span) => void;
   /** The verifier's `Fresh` (`resolvable.d.ts`), at a source name. */
   fresh?: (span: Span) => void;
   /** The verifier's `SafeInt` (`resolvable.d.ts`), at a source name. */
@@ -1354,11 +1357,15 @@ function graphReadsErasedAnnotation(g: GraphState, node: Node, seen: Set<Node> =
 
 function graphStatement(g: GraphState, reading: DeclarationReading, reference: ts.TypeReferenceNode, owner: string | null,
     alias: "Modifies" | "Fresh" = "Modifies"): boolean {
-  if (!ts.isIdentifier(reference.typeName) || graphVerifierAlias(g, reference.typeName) !== alias) return false;
+  if (!ts.isIdentifier(reference.typeName)) return false;
+  const resolved = graphVerifierAlias(g, reference.typeName);
+  const matched = alias === "Modifies" ? (resolved === "Modifies" || resolved === "Effects") : resolved === alias;
+  if (!matched) return false;
+  const label = resolved ?? alias;
   if (!graphProgramFile(g, reference.getSourceFile()) || graphAmbient(reference))
-    throw Error(`\`${alias}\` outside the program's sources, or in an ambient declaration, states an effect of code no run checks`);
+    throw Error(`\`${label}\` outside the program's sources, or in an ambient declaration, states an effect of code no run checks`);
   if (reading.externalReads > 0)
-    throw Error(`a value declared outside the program's sources is typed by a statement (\`${alias}\`), an effect of code no run checks`);
+    throw Error(`a value declared outside the program's sources is typed by a statement (\`${label}\`), an effect of code no run checks`);
   const at = owner ?? reading.owner;
   if (at !== null) g.work.statedDefinitions.add(at);
   return true;
@@ -2099,7 +2106,9 @@ function graphRegisterFunctionRequires(g: GraphState, source: SourceFile, what: 
     const span: Span = [fnNode.getStart(source), fnNode.end];
     const out: Extract<TypeTerm, { k: "function" }>[] = [];
     for (const f of forms) {
-      const eff: CallEffect = { exits: f.effect.exits, promise: f.effect.promise, requires: f.effect.requires, pre: f.effect.pre };
+      const eff: CallEffect = f.effect.spec !== undefined
+        ? { exits: f.effect.exits, promise: f.effect.promise, requires: f.effect.requires, pre: f.effect.pre, spec: f.effect.spec }
+        : { exits: f.effect.exits, promise: f.effect.promise, requires: f.effect.requires, pre: f.effect.pre };
       g.work.pendingFunctionRequires.set(eff, { clauses, paramNames, hasReceiver, span, what });
       out.push({ k: "function", effect: eff, receiver: f.receiver, params: f.params, rest: f.rest, result: f.result, span: f.span });
     }
@@ -2604,7 +2613,9 @@ function graphDeclarationParts(g: GraphState, name: Identifier): Modifies<{ valu
 }
 
 function graphFrameArgument(g: GraphState, applied: ts.TypeReferenceNode, position: number): Modifies<{ values: "any"; spines: "grow" }, boolean> {
-  return position === 0 && ts.isIdentifier(applied.typeName) && graphVerifierAlias(g, applied.typeName) === "Modifies";
+  if (position !== 0 || !ts.isIdentifier(applied.typeName)) return false;
+  const alias = graphVerifierAlias(g, applied.typeName);
+  return alias === "Modifies" || alias === "Effects";
 }
 
 function graphKindsOf(g: GraphState, parts: readonly Node[]): Modifies<{ values: "any"; spines: "grow" }, readonly ParameterKind[]> {
@@ -3864,6 +3875,11 @@ function collectImportsAndRoots(g: GraphState): void {
       if (isTypeAlias(declaration) && graphVerifierFile(g, declaration.getSourceFile()) &&
           declaration.name.text === "Modifies") {
         typeAnswers.within?.(span);
+        continue;
+      }
+      if (isTypeAlias(declaration) && graphVerifierFile(g, declaration.getSourceFile()) &&
+          declaration.name.text === "Effects") {
+        typeAnswers.effects?.(span);
         continue;
       }
       if (isTypeAlias(declaration) && graphVerifierFile(g, declaration.getSourceFile()) &&
@@ -5706,7 +5722,8 @@ function sweepGraphApplications(g: GraphState): WrittenApplication[] {
       declaration: name => {
         const nodes = graphTypeDeclarationsOf(g, name);
         if (!nodes.some(isTypeDeclaration)) return null;
-        if (graphVerifierAlias(g, name) === "Modifies" || graphVerifierAlias(g, name) === "Fresh") return null;
+        const verifierAlias = graphVerifierAlias(g, name);
+        if (verifierAlias === "Modifies" || verifierAlias === "Effects" || verifierAlias === "Fresh") return null;
         if (!nodes.some(n => isTypeDeclaration(n) && n.typeParameters?.some(p => p.constraint))) return null;
         if (graphIsStatedType(g, name)) return null;
         const node = graphLookup(g, name, name.text);
@@ -8685,7 +8702,8 @@ function resolutionResolveDeclarations(checker: Checker, verifierFile: (file: So
   // signature's result (`statedResult`), and nowhere else. `Fresh` is read
   // nowhere: a fresh result is stated where its certification reaches the
   // source (docs/drafts/stated-effects.md, §3.1).
-  if (nodes.some(n => isTypeAlias(n) && verifierFile(n.getSourceFile()) && n.name.text === "Modifies"))
+  if (nodes.some(n => isTypeAlias(n) && verifierFile(n.getSourceFile()) &&
+      (n.name.text === "Modifies" || n.name.text === "Effects")))
     throw Error(`${WITHIN_PLACE}: ${what}`);
   if (nodes.some(n => isTypeAlias(n) && verifierFile(n.getSourceFile()) && n.name.text === "Fresh"))
     throw Error(`${FRESH_PLACE}: ${what}`);

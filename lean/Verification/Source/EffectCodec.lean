@@ -688,6 +688,58 @@ theorem frameOf_frameJ (Φ : Footprint) : frameOf (frameJ Φ) = .ok Φ := by
   intro e _
   simp [entryJ, entryOf, fields_obj, regionOf_regionJ]
 
+/-! ## Closed effect specifications (`EffectSpec`) -/
+
+def accPathJ (p : AccPath) : Json :=
+  obj ["path", "keys", "array"] [strsJ p.path, strsJ p.keys, Json.bool p.array]
+
+def accPathOf (j : Json) : Except String AccPath := do
+  let [p, k, a] ← fields j ["path", "keys", "array"] | throw "an access path"
+  pure ⟨← under "path" (listOf strOf p), ← under "keys" (listOf strOf k), ← under "array" (boolOf a)⟩
+
+@[simp] theorem accPathOf_accPathJ (p : AccPath) : accPathOf (accPathJ p) = .ok p := by
+  simp [accPathJ, accPathOf, fields_obj]
+
+def effectRegionJ : EffectRegion → Json
+  | .base r => regionJ r
+  | .reach x acc => tagged "reach" (obj ["x", "acc"] [natJ x, listJ accPathJ acc])
+
+def effectRegionOf (j : Json) : Except String EffectRegion := do
+  let (k, v) ← tagOf j
+  if k == "reach" then
+    under "reach" do
+      let [x, acc] ← fields v ["x", "acc"] | throw "a reach region"
+      pure (.reach (← under "x" (natOf x)) (← under "acc" (listOf accPathOf acc)))
+  else
+    .base <$> regionOf j
+
+@[simp] theorem effectRegionOf_effectRegionJ (r : EffectRegion) : effectRegionOf (effectRegionJ r) = .ok r := by
+  cases r with
+  | base r =>
+    cases r <;> simp [effectRegionJ, effectRegionOf, regionJ, regionOf, fields_obj] <;> try rfl
+  | reach x acc =>
+    have ha := listOf_listJ accPathOf accPathJ acc fun a _ => accPathOf_accPathJ a
+    simp [effectRegionJ, effectRegionOf, fields_obj, ha]
+
+def specEntryJ (e : EffectRegion × Change) : Json :=
+  obj ["region", "change"] [effectRegionJ e.1, changeJ e.2]
+
+def specEntryOf (j : Json) : Except String (EffectRegion × Change) := do
+  let [r, c] ← fields j ["region", "change"] | throw "an effect spec entry"
+  pure (← under "region" (effectRegionOf r), ← under "change" (changeOf c))
+
+def effectSpecJ (sp : EffectSpec) : Json :=
+  obj ["entries", "else"] [listJ specEntryJ sp.entries, changeJ sp.dflt]
+
+def effectSpecOf (j : Json) : Except String EffectSpec := do
+  let [es, d] ← fields j ["entries", "else"] | throw "an effect spec"
+  pure ⟨← under "entries" (listOf specEntryOf es), ← under "else" (changeOf d)⟩
+
+@[simp] theorem effectSpecOf_effectSpecJ (sp : EffectSpec) : effectSpecOf (effectSpecJ sp) = .ok sp := by
+  have he := listOf_listJ specEntryOf specEntryJ sp.entries fun e _ => by
+    simp [specEntryJ, specEntryOf, fields_obj]
+  simp [effectSpecJ, effectSpecOf, fields_obj, he]
+
 /-! ## Paths, witnesses and literals -/
 
 def pathJ (p : Path) : Json := obj ["root", "fields"] [natJ p.root, strsJ p.fields]
@@ -1377,9 +1429,10 @@ theorem promiseJ_ne_null (p : TypePromise) : promiseJ p ≠ Json.null := by
 
 /-- **Whether an effect serializes** (the serialization predicate): its
 formulas reference no assertion-arena node and state primitive literals,
+any closed `EffectSpec` it carries has prefix-closed reach trees (`specWf`),
 and its nesting is at most `nestingLimit`. -/
 def serializable (e : Effect) : Bool :=
-  e.exits.normal.ensures.all formulaOk && e.exits.exceptional.ensures.all formulaOk &&
+  e.exits.normal.ensures.all formulaOk && e.exits.exceptional.ensures.all formulaOk && e.specWf &&
     decide (max (max (exitDepth e.exits.normal) (exitDepth e.exits.exceptional)) (maxOf factDepth e.pre) ≤ nestingLimit)
 
 def Serializable (e : Effect) : Prop := serializable e = true
@@ -1391,29 +1444,67 @@ def exitsOf (j : Json) : Except String (Exits ExitSchema) := do
   let [nm, ex] ← fields j ["normal", "exceptional"] | throw "exits"
   pure ⟨← under "normal" (exitOf nestingLimit nm), ← under "exceptional" (exitOf nestingLimit ex)⟩
 
-/-- **The encoder**: an effect's exits, promise, elements precondition and
-preconditions. -/
+/-- **The encoder**: an effect's exits, promise, elements precondition,
+preconditions, and optional closed effect specification (`spec`, omitted when
+`none`). -/
 def encode (e : Effect) : Json :=
-  obj ["exits", "promise", "requires", "pre"]
-    [exitsJ e.exits, optJ promiseJ e.promise, optJ predJ e.requires, listJ factJ e.pre]
+  match e.spec with
+  | none =>
+    obj ["exits", "promise", "requires", "pre"]
+      [exitsJ e.exits, optJ promiseJ e.promise, optJ predJ e.requires, listJ factJ e.pre]
+  | some sp =>
+    obj ["exits", "promise", "requires", "pre", "spec"]
+      [exitsJ e.exits, optJ promiseJ e.promise, optJ predJ e.requires, listJ factJ e.pre, effectSpecJ sp]
 
 /-- The effect a document states, read within the nesting limit. -/
 def parse (j : Json) : Except String Effect := do
-  let [x, p, r, pre] ← fields j ["exits", "promise", "requires", "pre"] | throw "an effect"
-  pure ⟨← under "exits" (exitsOf x), ← under "promise" (optOf promiseOf p), ← under "requires" (optOf predOf r),
-    ← under "pre" (listOf (factOf nestingLimit) pre)⟩
+  match j.getObjVal? "spec" with
+  | .ok _ =>
+    let [x, p, r, pre, sp] ← fields j ["exits", "promise", "requires", "pre", "spec"] | throw "an effect"
+    pure ⟨← under "exits" (exitsOf x), ← under "promise" (optOf promiseOf p), ← under "requires" (optOf predOf r),
+      ← under "pre" (listOf (factOf nestingLimit) pre), some (← under "spec" (effectSpecOf sp))⟩
+  | .error _ =>
+    let [x, p, r, pre] ← fields j ["exits", "promise", "requires", "pre"] | throw "an effect"
+    pure ⟨← under "exits" (exitsOf x), ← under "promise" (optOf promiseOf p), ← under "requires" (optOf predOf r),
+      ← under "pre" (listOf (factOf nestingLimit) pre), none⟩
+
+private theorem getObjVal_obj_spec_none (a b c d : Json) :
+    (obj ["exits", "promise", "requires", "pre"] [a, b, c, d]).getObjVal? "spec" =
+      .error "property not found: spec" := by
+  have hget : (Std.TreeMap.Raw.ofList [("exits", a), ("promise", b), ("requires", c), ("pre", d)] compare)["spec"]? = none :=
+    Std.TreeMap.Raw.getElem?_ofList_of_contains_eq_false (by simp)
+  simp only [obj, List.zip_cons_cons, List.zip_nil_left, Json.mkObj, Json.getObjVal?,
+    Std.TreeMap.Raw.get?_eq_getElem?, hget]
+  rfl
+
+private theorem getObjVal_obj_spec_some (a b c d s : Json) :
+    (obj ["exits", "promise", "requires", "pre", "spec"] [a, b, c, d, s]).getObjVal? "spec" = .ok s := by
+  have hmap : ([("exits", a), ("promise", b), ("requires", c), ("pre", d), ("spec", s)].map Prod.fst).Nodup := by
+    simp
+  have hdist : [("exits", a), ("promise", b), ("requires", c), ("pre", d), ("spec", s)].Pairwise
+      (fun x y => ¬ compare x.1 y.1 = .eq) :=
+    (List.pairwise_map.mp hmap).imp fun h h' => h (Std.LawfulEqCmp.eq_of_compare h')
+  have hg := Std.TreeMap.Raw.getElem?_ofList_of_mem (k := "spec") (k' := "spec") (v := s)
+    Std.ReflCmp.compare_self hdist (by simp)
+  simp only [obj, List.zip_cons_cons, List.zip_nil_left, Json.mkObj, Json.getObjVal?,
+    Std.TreeMap.Raw.get?_eq_getElem?, hg]
+  rfl
 
 theorem parse_encode {e : Effect} (h : Serializable e) : parse (encode e) = .ok e := by
-  obtain ⟨⟨qn, qe⟩, p, r, pre⟩ := e
+  obtain ⟨⟨qn, qe⟩, p, r, pre, sp⟩ := e
   simp only [Serializable, serializable, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨hn, he⟩, hd⟩ := h
+  obtain ⟨⟨⟨hn, he⟩, _hsp⟩, hd⟩ := h
   have h1 := exitOf_exitJ qn hn nestingLimit (by simp at hd; omega)
   have h2 := exitOf_exitJ qe he nestingLimit (by simp at hd; omega)
   have h3 := optOf_optJ promiseOf promiseJ p promiseJ_ne_null (fun a _ => promiseOf_promiseJ a)
   have h4 := optOf_optJ predOf predJ r predJ_ne_null (fun a _ => predOf_predJ a)
   have h5 := listOf_listJ (factOf nestingLimit) factJ pre fun F hF =>
     factOf_factJ F nestingLimit (Nat.le_trans (le_maxOf factDepth hF) (by simp at hd; omega))
-  simp [encode, parse, exitsJ, exitsOf, fields_obj, h1, h2, h3, h4, h5]
+  cases sp with
+  | none =>
+    simp [encode, parse, getObjVal_obj_spec_none, exitsJ, exitsOf, fields_obj, h1, h2, h3, h4, h5]
+  | some s =>
+    simp [encode, parse, getObjVal_obj_spec_some, exitsJ, exitsOf, fields_obj, h1, h2, h3, h4, h5]
 
 /-- The first place two JSON values differ, by its path. -/
 partial def firstDifference (path : String) (a b : Json) : String :=
@@ -1493,7 +1584,7 @@ def exactly {α : Type} (enc : α → Json) (parse : Json → Except String α) 
   else throw s!"a value differs from its writing at {firstDifference "" (enc a) j}"
 
 /-- Whether a callable's exits serialize (`serializable`). -/
-def exitsSerializable (x : Exits ExitSchema) : Bool := serializable ⟨x, none, none, []⟩
+def exitsSerializable (x : Exits ExitSchema) : Bool := serializable ⟨x, none, none, [], none⟩
 
 /-- **A callable's exits, read exactly** (a statement's, a claim's): the
 exits of the serialized effect. -/
@@ -1502,20 +1593,30 @@ def decodeExits (j : Json) : Except String (Exits ExitSchema) := do
   if !exitsSerializable x then throw "exits beyond the nesting limit"
   pure x
 
+/-- **A closed effect specification, read exactly**: the specification of a
+stated effect (`EffectSpec`), refused unless every declared reach tree is
+prefix-closed (`EffectSpec.wf`). -/
+def decodeSpec (j : Json) : Except String EffectSpec := do
+  let sp ← exactly effectSpecJ effectSpecOf j
+  if !sp.wf then throw "an effect spec has a reach tree that is not prefix-closed"
+  pure sp
+
 /-- The fields of a serialized effect (`encode`). -/
 def effectFields : List String := ["exits", "promise", "requires", "pre"]
 
 /-- **Every effect a document holds reads back as an effect**: each object
-of exactly the effect's fields (`effectFields`, the shape `encode` writes
-at every effect) decodes (`decode`), or the document is refused whole,
-naming the first effect's place by its path and the decoder's reason. The
-encoder writes `null` at an assertion reference and at a term literal, and
-the decoder reads the nesting limit, so an effect outside the serialization
-predicate does not read back. -/
+of exactly the effect's fields (`effectFields`, optionally plus `"spec"`,
+the shape `encode` writes at every effect) decodes (`decode`), or the
+document is refused whole, naming the first effect's place by its path and
+the decoder's reason. The encoder writes `null` at an assertion reference
+and at a term literal, and the decoder reads the nesting limit and
+`specWf`, so an effect outside the serialization predicate does not read
+back. -/
 partial def effectsRead (path : String) : Json → Except String Unit
   | .obj kvs =>
     let ks := kvs.toArray.toList.map (·.1)
-    if ks.length == effectFields.length && effectFields.all ks.contains then
+    if (ks.length == effectFields.length || (ks.length == effectFields.length + 1 && ks.contains "spec")) &&
+        effectFields.all ks.contains then
       match decode (.obj kvs) with
       | .ok _ => .ok ()
       | .error m => .error s!"{if path.isEmpty then "/" else path}: an effect the document cannot write: {m}"
@@ -1601,7 +1702,7 @@ private def sample : Effect :=
       .guarded (.self []) .null (.guarded (.parallel 2 ["y"] ⟨[(.value 3, 1)], -1⟩ []) .null
         (.clause (.atom (.le [(.project .length [], 1), (.parallel 2 ["y"] ⟨[(.value 3, 1)], -1⟩ .length [], -1)] 0))))],
      .fieldRead 1 2 "f",
-      .apart 1 [] 2 [], .same 0 2]⟩
+      .apart 1 [] 2 [], .same 0 2], none⟩
 
 -- An assertion-arena reference does not serialize, at any depth.
 #guard !serializable { sample with exits := ⟨⟨[], [.and .truth (.at .after ⟨0⟩)]⟩, ⟨[], []⟩⟩ }
@@ -1612,5 +1713,20 @@ private def sample : Effect :=
 #guard (document (Json.mkObj [("rows", Json.arr #[Json.null,
     encode { sample with exits := ⟨⟨[], [.and .truth (.at .after ⟨0⟩)]⟩, ⟨[], []⟩⟩ }])])) matches .error _
 #guard (document (Json.mkObj [("rows", Json.arr #[encode sample, encode Effect.ordinary])])) matches .ok _
+-- A closed `EffectSpec` with prefix-closed reach trees serializes and decodes;
+-- a forged reach tree that is not prefix-closed is refused.
+private def sampleSpec : EffectSpec :=
+  ⟨[(.reach 1 [⟨[], ["widths"], false⟩, ⟨["widths"], [], true⟩], .keep),
+    (.base (.pathCells 2 []), .any)], .any⟩
+private def badSpec : EffectSpec :=
+  ⟨[(.reach 1 [⟨["widths"], [], true⟩], .keep)], .any⟩
+#guard serializable { sample with spec := some sampleSpec }
+#guard (match decode (encode { sample with spec := some sampleSpec }) with
+  | .ok e => e == { sample with spec := some sampleSpec }
+  | .error _ => false)
+#guard !serializable { sample with spec := some badSpec }
+#guard (decode (encode { sample with spec := some badSpec })) matches .error _
+#guard (match decodeSpec (effectSpecJ sampleSpec) with | .ok sp => sp == sampleSpec | .error _ => false)
+#guard (decodeSpec (effectSpecJ badSpec)) matches .error _
 
 end Verification.EffectCodec

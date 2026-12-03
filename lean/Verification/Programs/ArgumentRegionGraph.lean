@@ -14,12 +14,71 @@ open PositiveCertificates (InstanceImageCheck)
 open CertificateProducer (successors)
 open ArgumentRegionFresh (FreshValue FreshHold FreshTables FreshWithin FieldFresh FieldsHold)
 
+/-- An entry heap and environment with a well-formed world typing them. -/
+def InitHeapOk (entry : Env) (initial : Heap) : Prop :=
+  ∃ n₀ W₀, HeapOk n₀ W₀ initial ∧ RootsOk W₀ entry
+
+theorem InitHeapOk.classOk {entry : Env} {initial : Heap} (h : InitHeapOk entry initial) :
+    ClassOk intrinsicClasses entry initial := by
+  obtain ⟨_, _, hh, hρ⟩ := h
+  exact intrinsicClasses_ok hh hρ
+
+private theorem mem_of_lookup_some {α β : Type} [BEq α] [LawfulBEq α] :
+    ∀ {fs : List (α × β)} {k : α} {v : β}, fs.lookup k = some v → (k, v) ∈ fs
+  | [], _, _, h => by cases h
+  | (k', v') :: rest, k, v, h => by
+    simp only [List.lookup] at h
+    cases hk : (k == k') with
+    | true =>
+      rw [hk] at h; cases h
+      simp [eq_of_beq hk]
+    | false =>
+      rw [hk] at h
+      exact .tail _ (mem_of_lookup_some h)
+
+private theorem slot_mem_refs {fs : List (PropKey × Nat)} {cd : CallCode} {oid : Nat}
+    {k : PropKey} {l : Nat} (hlk : fs.lookup k = some l) :
+    Ref.slot k l ∈ refs (.objAt fs cd oid) := by
+  have hmem : Ref.slot k l ∈ objRefs fs oid := by
+    simp only [objRefs, List.mem_cons, List.mem_map]
+    exact .inr ⟨(k, l), mem_of_lookup_some hlk, rfl⟩
+  cases cd <;> simp [refs, hmem]
+
+private theorem readPath_refsOk {n₀ : Nat} {W₀ : WorldT n₀} {h : Heap}
+    (hh : HeapOk n₀ W₀ h) : ∀ {v : Tm} {q : List String} {u : Tm},
+    RefsOk W₀ v → HeapKnowledge.readPath h v q = some u → RefsOk W₀ u
+  | v, [], u, hv, hr => by
+    simp only [HeapKnowledge.readPath, Option.some.injEq] at hr
+    exact hr ▸ hv
+  | v, f :: q, u, hv, hr => by
+    cases v with
+    | objAt fs cd oid =>
+      simp only [HeapKnowledge.readPath] at hr
+      cases hlk : fs.lookup (.str f) with
+      | none => rw [hlk] at hr; cases hr
+      | some l =>
+        rw [hlk] at hr; dsimp only at hr
+        cases hl : h[l]? with
+        | none => rw [hl] at hr; cases hr
+        | some w =>
+          rw [hl] at hr; dsimp only at hr
+          have hmem : Ref.slot (.str f) l ∈ refs (.objAt fs cd oid) := slot_mem_refs hlk
+          have hsr : SlotRole (.str f) (roleAt W₀ l) := hv _ hmem
+          have ⟨role, hrole⟩ : ∃ role, roleAt W₀ l = some role := by
+            cases hr0 : roleAt W₀ l with
+            | none => rw [hr0] at hsr; cases hsr
+            | some r => exact ⟨r, rfl⟩
+          obtain ⟨w', hw', -, hwr⟩ := hh.2 l role hrole
+          rw [hl] at hw'; cases hw'
+          exact readPath_refsOk hh hwr hr
+    | _ => simp [HeapKnowledge.readPath] at hr
+
 def NodeWithin [DecidableEq ι] (G : NormalGraph ι) (Φ : Footprints.Closed)
     (regions : List ArgumentSpineRegion) (c : NodeEvidence ι) (t : Tm)
     (facts : List ArgumentPathTracking.Fact) (F : List Nat) (Fs : List (Nat × String))
     (origins : List ArgumentSpineRegion) (thr : Bool) : Prop :=
   ∀ ε n W h ρ initial entry,
-    ClassOk intrinsicClasses entry initial →
+    InitHeapOk entry initial →
     ArgumentSpineRegionsWithin Φ regions entry initial h → ArgumentPathTracking.Holds facts ρ entry initial →
     (∀ i ∈ F, FreshValue initial.length (ρ i)) → FieldsHold Fs initial.length ρ h →
     EnvOk G (ControlFlow.entry c) ρ n W → PromiseCalls.ImpliesOk G c.implies ρ n W →
@@ -94,16 +153,91 @@ def nodeFreshField (Fs : List (Nat × String)) (se : StepEffect) (p : Nat) (f : 
   | some s => Fs.contains (s, f)
   | none => false
 
+/-- Whether every entry of `Ψ` either changes at most by `grow` or is
+guaranteed by `intrinsicClasses` to exclude array and view spines (so every
+spine in the entry heap changes at most by `grow`, establishing `CellsFrom`). -/
+def frameSpinesGrow (Ψ : Footprint) : Bool :=
+  Ψ.all fun (r, δ) => δ.le .grow || match intrinsicClasses r with
+    | some c => !c.array && !c.view
+    | none => false
+
+theorem cellsFrom_of_frameSpinesGrow {Ψ : Footprint} {entry : Env} {initial h : Heap}
+    (hg : frameSpinesGrow Ψ = true) {n₀ : Nat} {W₀ : WorldT n₀}
+    (hh₀ : HeapOk n₀ W₀ initial) (hρ₀ : RootsOk W₀ entry)
+    (hp : Post Ψ entry initial h) {v : Tm} (hv : RefsOk W₀ v) :
+    CellsFrom initial h v := by
+  have hcat := intrinsicClasses_ok hh₀ hρ₀
+  have hgrow : ∀ (s : Nat) (w : Val), initial[s]? = some w →
+      (contentsCategory w = .array ∨ contentsCategory w = .view) →
+      ∀ e ∈ Ψ, e.1.mem entry initial s = true → e.2.le .grow = true := by
+    intro s w hs hw e hmem hrm
+    have h1 := List.all_eq_true.mp hg e hmem
+    simp only [Bool.or_eq_true] at h1
+    rcases h1 with hle | hcl
+    · exact hle
+    · cases hcr : intrinsicClasses e.1 with
+      | none => rw [hcr] at hcl; cases hcl
+      | some c =>
+        rw [hcr] at hcl
+        have hlt : s < initial.length := (List.getElem?_eq_some_iff.mp hs).1
+        have hcls := hcat e.1 c s hcr hrm hlt
+        simp only [Region.mem, hs, Selector.selects] at hcls
+        rcases hw with ha | hv'
+        · rw [ha] at hcls; simp [Selector.has] at hcls; simp [hcls] at hcl
+        · rw [hv'] at hcls; simp [Selector.has] at hcls; simp [hcls] at hcl
+  apply CellsFrom.of_post_any hp
+  · intro s hs
+    cases v with
+    | objAt fs cd oid =>
+      simp only [fieldsOf] at hs
+      have hmem : Ref.slot arraySpineKey s ∈ refs (.objAt fs cd oid) := slot_mem_refs hs
+      have hsr : SlotRole arraySpineKey (roleAt W₀ s) := hv _ hmem
+      have hrole : roleAt W₀ s = some (.spine .array) := by
+        rcases hr0 : roleAt W₀ s with _ | role
+        · rw [hr0] at hsr; cases hsr
+        · rw [hr0] at hsr
+          cases role with
+          | spine sp =>
+            cases sp with
+            | array => rfl
+            | view _ _ => simp [SlotRole] at hsr
+          | _ => simp [SlotRole] at hsr
+      obtain ⟨w, hw, hsh, -⟩ := hh₀.2 s (.spine .array) hrole
+      have hlt : s < initial.length := (List.getElem?_eq_some_iff.mp hw).1
+      obtain ⟨ls, rfl⟩ := hsh
+      exact ⟨hlt, hgrow s (.arr ls) hw (.inl rfl)⟩
+    | _ => simp [fieldsOf] at hs
+  · intro s hs
+    cases v with
+    | objAt fs cd oid =>
+      cases cd with
+      | view sp f m =>
+        simp only [HeapKnowledge.descriptorSpine, Option.some.injEq] at hs
+        subst hs
+        have hmem : Ref.view sp f m (fs.lookup arraySpineKey).isNone ∈ refs (.objAt fs (.view sp f m) oid) := by
+          simp [refs]
+        have hrole : roleAt W₀ sp = some (.spine (.view f m)) := (hv _ hmem).2
+        obtain ⟨w, hw, hsh, -⟩ := hh₀.2 sp (.spine (.view f m)) hrole
+        have hlt : sp < initial.length := (List.getElem?_eq_some_iff.mp hw).1
+        obtain ⟨cs, rfl, -⟩ := hsh
+        exact ⟨hlt, hgrow sp (.viewSpine f cs) hw (.inr rfl)⟩
+      | _ => simp [HeapKnowledge.descriptorSpine] at hs
+    | _ => simp [HeapKnowledge.descriptorSpine] at hs
+
 def nodeRebase (Φ : Footprints.Closed) (regions : List ArgumentSpineRegion)
     (facts : List ArgumentPathTracking.Fact) (F : List Nat)
     (Fs : List (Nat × String)) (se : StepEffect) : RebaseEvidence :=
   let frame := statedFrame Φ regions
   let base : RebaseEvidence :=
-    ⟨nodeLink facts se, nodeAgree regions facts se, fun p q => match q with
-      | [] => nodeFresh F se p
-      | [f] => nodeFreshField Fs se p f
-      | _ => false,
-      true, frame.spinesExtendOnly, fun _ => false⟩
+    { link := nodeLink facts se
+      agree := nodeAgree regions facts se
+      fresh := fun p q => match q with
+        | [] => nodeFresh F se p
+        | [f] => nodeFreshField Fs se p f
+        | _ => false
+      cellsFrom := fun p q => q.isEmpty && (nodeLink facts se p).isSome && frameSpinesGrow frame
+      allFieldsOk := true
+      spinesExtendOnly := frame.spinesExtendOnly }
   { base with
     widenToAllFields := fun r =>
       let rebased := match r with
@@ -131,9 +265,8 @@ theorem nodeRebase_ok {Φ : Footprints.Closed} {regions : List ArgumentSpineRegi
     {facts : List ArgumentPathTracking.Fact}
     {F : List Nat} {Fs : List (Nat × String)} {se : StepEffect} {σ ρ entry : Env} {initial h : Heap} {n : Nat}
     {W : WorldT n}
-    (hcat : ClassOk intrinsicClasses entry initial)
-    (hp : Post (statedFrame Φ regions) entry initial h)
     (hσ : ∀ p s, se.slot p = some s → σ p = ρ s) (hσr : RootsOk W σ)
+    (hinit : InitHeapOk entry initial) (hp : Post (statedFrame Φ regions) entry initial h)
     (hf : ArgumentPathTracking.Holds facts ρ entry initial)
     (hF : ∀ i ∈ F, FreshValue initial.length (ρ i)) (hFs : FieldsHold Fs initial.length ρ h)
     (hst : ArgumentPathTracking.StableNow (ArgumentPathTracking.stableFields regions) entry initial W)
@@ -149,8 +282,12 @@ theorem nodeRebase_ok {Φ : Footprints.Closed} {regions : List ArgumentSpineRegi
     have hslot : f.slot = s := by simpa using List.find?_some hfind
     rw [hσ p s hs, ← hslot]
     exact hf f (List.mem_of_find?_eq_some hfind)
-  refine ⟨hlink, fun p q hq v hv => ?_, fun p q hp' v hv => ?_, intrinsicClasses_ok hh hσr,
-    fun _ r l hnf hm hl => ?_, fun hsp l _ h0 => Footprint.spinesExtendOnly_preserves_spineCells hsp hcat hp h0⟩
+  refine ⟨hlink, fun p q hq v hv => ?_, fun p q hp' v hv => ?_,
+    (fun _ _ hf => by cases hf),
+    (fun p q hcf v hv => ?_),
+    (fun _ _ _ hf => by cases hf),
+    intrinsicClasses_ok hh hσr,
+    fun _ r l hnf hm hl => ?_, fun hsp l _ h0 => Footprint.spinesExtendOnly_preserves_spineCells hsp hinit.classOk hp h0⟩
   · simp only [nodeRebase] at hq
     unfold nodeAgree at hq
     split at hq
@@ -177,6 +314,12 @@ theorem nodeRebase_ok {Φ : Footprints.Closed} {regions : List ArgumentSpineRegi
         rw [hσ p s hs] at hv
         exact hFs (s, f) (List.contains_iff_mem.mp hp') v hv
       · cases hp'
+  · simp only [nodeRebase, Bool.and_eq_true, List.isEmpty_iff, Option.isSome_iff_exists] at hcf
+    obtain ⟨⟨rfl, ⟨⟨x, q'⟩, hl⟩⟩, hfg⟩ := hcf
+    simp only [HeapKnowledge.readPath, Option.some.injEq] at hv
+    subst hv
+    obtain ⟨n₀, W₀, hh₀, hρ₀⟩ := hinit
+    exact cellsFrom_of_frameSpinesGrow hfg hh₀ hρ₀ hp (readPath_refsOk hh₀ (hρ₀ x) (hlink p x q' hl))
   · cases hsp : isSpineCell initial l with
     | false => rfl
     | true =>
@@ -202,25 +345,25 @@ theorem nodeWithin_of_step [DecidableEq ι] {G : NormalGraph ι} {Φ : Footprint
     {thr : Bool}
     (hs : StepOk G c t se thr) (hc : stepWithin Φ regions facts F Fs se thr = true) :
     NodeWithin G Φ regions c t facts F Fs [] thr := by
-  intro ε n W h ρ initial entry hcat hb hf hF hFs he hi hk hw hh href hρ hst
+  intro ε n W h ρ initial entry hinit hb hf hF hFs he hi hk hw hh href hρ hst
   cases n with
   | zero => exact href
   | succ n =>
     simp only [stepWithin, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hc
     obtain ⟨σ, hσ, hσr, hrun⟩ := hs ε (n + 1) W h ρ he hi hk hw hh href hρ
     have hp := ArgumentSpineRegionsWithin.iff_post.mp hb
-    have hok := nodeRebase_ok (Φ := Φ) (regions := regions) hcat hp hσ hσr hf hF hFs (hst (Nat.succ_pos n)) (Nat.succ_pos n) hh
+    have hok := nodeRebase_ok (Φ := Φ) (regions := regions) hσ hσr hinit hp hf hF hFs (hst (Nat.succ_pos n)) (Nat.succ_pos n) hh
     apply HeapObservations.SafePostExc.weaken _ _ hrun
     · intro h' _ hq
       exact ⟨ArgumentSpineRegionsWithin.iff_post.mpr
-        (Post.compose_at hp hq hok hc.1 hcat), fun r hr => nomatch hr⟩
+        (Post.compose_at hp hq hok hc.1 hinit.classOk), fun r hr => nomatch hr⟩
     · intro h' hq hthr
       have hle : Footprint.le intrinsicClasses (statedFrame Φ regions ++
           rebaseAll (nodeRebase Φ regions facts F Fs se) se.raised) (statedFrame Φ regions) = true := by
         rcases hc.2 with hf | hle
         · rw [hthr] at hf; cases hf
         · exact hle
-      exact ArgumentSpineRegionsWithin.iff_post.mpr (Post.compose_at hp (hq hthr) hok hle hcat)
+      exact ArgumentSpineRegionsWithin.iff_post.mpr (Post.compose_at hp (hq hthr) hok hle hinit.classOk)
 
 /-! ## Fresh fields along edges -/
 
@@ -344,7 +487,7 @@ theorem bounded_step [DecidableEq ι] {G : NormalGraph ι} {Φ : Footprints.Clos
     {regions : List ArgumentSpineRegion} {Rty : Goal ι} {v0 : Tm} {P : Program}
     {C : Certificate ι} {table : List (List ArgumentPathTracking.Fact)} {ft : FreshTables} {exc : Bool}
     (hnodes : NodesWithin G Φ regions P C table ft exc)
-    {initial entry n W h s h' s'} (hcat : ClassOk intrinsicClasses entry initial) (hw : WorldAdm W) (hh : HeapOk (n+1) W h)
+    {initial entry n W h s h' s'} (hinit : InitHeapOk entry initial) (hw : WorldAdm W) (hh : HeapOk (n+1) W h)
     (hst : 0 < n + 1 → ArgumentPathTracking.StableNow (ArgumentPathTracking.stableFields regions) entry initial W)
     (hP : ∀ node ∈ P, RefsOk W node.expression)
     (hs : StateOk G Rty C v0 ε (n+1) W h s)
@@ -362,7 +505,7 @@ theorem bounded_step [DecidableEq ι] {G : NormalGraph ι} {Φ : Footprints.Clos
     have hi' := hi.transfer n (Nat.le_succ n) _ (WExt_refl _)
     have hk := entryFacts_holds he hf
     have hh' := HeapOk_trunc n W h hh
-    have hrun := ht ε n _ h ρ initial entry hcat hp.1 hp.2.1 hp.2.2.1.values hp.2.2.2 he' hi' hk
+    have hrun := ht ε n _ h ρ initial entry hinit hp.1 hp.2.1 hp.2.2.1.values hp.2.2.2 he' hi' hk
       (WorldAdm_trunc _ hw) hh' hexpr (fun i => RefsOk_trunc _ (hρr i))
       (fun _ => (hst (Nat.succ_pos n)).transfer (Nat.le_succ n) (WExt_refl _))
     have hfresh := hfr ε n _ h ρ initial.length (ArgumentSpineRegionsWithin.iff_post.mp hp.1).1 hp.2.2.1 he' hi' hk
@@ -431,7 +574,7 @@ theorem bounded_safe_of_sim [DecidableEq ι] {G : NormalGraph ι} {images : Inst
     {codes : CodeEntry ι → Bool} (hg : checkGraphUsing (sums := sums) G images Rty (program E K) C codes = true)
     (hcodes : ProgramCertificates.CodesSound G codes) (hsums : ProgramCertificates.SummariesSound G images sums)
     (hnodes : NodesWithin G Φ regions (program E K) C table ft exc) (hv0 : isVal v0 = true) :
-    ∀ n W h ts s initial entry, ClassOk intrinsicClasses entry initial → Sim E K ts s → WorldAdm W → HeapOk n W h → (∀ e ∈ E, RefsOk W e) →
+    ∀ n W h ts s initial entry, InitHeapOk entry initial → Sim E K ts s → WorldAdm W → HeapOk n W h → (∀ e ∈ E, RefsOk W e) →
       (0 < n → ArgumentPathTracking.StableNow (ArgumentPathTracking.stableFields regions) entry initial W) →
       StateOk G Rty C v0 ε n W h s → BoundState Φ regions table ft exc initial entry n h s →
       HeapObservations.SafePostExc (excOf G) (GoalHolds G Rty v0)
@@ -489,7 +632,7 @@ theorem goto_bounded [DecidableEq ι] {G : NormalGraph ι} {images : InstanceIma
         have hlt : s < inputs.length := by simpa using hslot
         exact (meaning_value (he.2 s inputs[s] (List.getElem?_eq_getElem hlt))).1
     apply bounded_safe_of_sim hc.1 hcodes hsums hnodes hv0 n W h _ _ h (envOf L d)
-      (intrinsicClasses_ok hh (GraphCode.goto_refs href).2) .goto hw hh
+      ⟨n, W, hh, (GraphCode.goto_refs href).2⟩ .goto hw hh
       (GraphCode.goto_refs href).1
       (fun hn => ArgumentPathTracking.checkEntryFields_sound hfields (by simpa only [hin] using he) hn hh)
     · refine ⟨(GraphCode.goto_refs href).2, c, hstart', ?_, ?_, ?_, ?_⟩

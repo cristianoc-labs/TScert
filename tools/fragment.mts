@@ -5,7 +5,7 @@
  * Every annotation is a source type term, the language of declaration bodies.
  */
 import type { Atom } from "./claim.mts";
-import type { Change, DeclarationDocument, ExitSchema, Exits, Frame, IndexFact, PropertyKey, SourceTypeParameter, TypeTerm } from "./declaration-types.mts";
+import type { Change, DeclarationDocument, EffectSpec, ExitSchema, Exits, Frame, IndexFact, PropertyKey, SourceTypeParameter, TypeTerm } from "./declaration-types.mts";
 // span.mts declares the source span every Fragment node carries, the one declaration the claims, the diagnostics and the reports share.
 import type { Span } from "./span.mts";
 import type { GuardUndefined } from "./host-families.mts";
@@ -233,9 +233,12 @@ export type Expr =
       /* A guard's promise, where the result annotation is `x is T` or
          `asserts x is T`; `result` is then its plain result. */
       guard: Guard | null;
-      /* The effect its result annotation states, `Modifies<P, T>`, of which
+      /* The effect its result annotation states, `Modifies<P, T>` or `Effects<P, T>`, of which
          `result` is `T`; null where it states none. */
       stated: Exits<ExitSchema> | null;
+      /* Optional closed effect specification (`EffectSpec`) when the stated
+         effect uses `else` or declared reach `x.**`; omitted when absent. */
+      statedSpec?: EffectSpec;
       requires: IndexFact[];
       /* How a call of it completes: its own `async` modifier. */
       completion: Completion;
@@ -399,9 +402,12 @@ export interface FunctionAst {
   /** The result annotation: a guard's plain result, `boolean` or `void`. */
   retType: TypeTerm;
   guard: Guard | null;
-  /** The effect the result annotation states, `Modifies<P, T>`, of which
+  /** The effect the result annotation states, `Modifies<P, T>` or `Effects<P, T>`, of which
    * `retType` is `T`; null where it states none. */
   stated: Exits<ExitSchema> | null;
+  /** Optional closed effect specification (`EffectSpec`) when the stated
+   * effect uses `else` or declared reach `x.**`; omitted when absent. */
+  statedSpec?: EffectSpec;
   /** The precondition, its `@requires` clauses elaborated to index
    * facts at the call's positions: 0 the receiver, i + 1 the i-th actual
    * (`bound-annotations.mts`; ARITHMETIC.md, "Preconditions"). */

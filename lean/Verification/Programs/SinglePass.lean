@@ -10,6 +10,7 @@ public import Verification.Semantics.Exits.ExitSummaries
 -- PointerEquality.lean gives the pointer-equality fast path at a type variable; without it the generic fast equality does not compile.
 public import Verification.Semantics.Calculus.PointerEquality
 public import Verification.Programs.LocalConfinement
+public import Verification.Programs.EffectSpecCheck
 
 @[expose] public section
 
@@ -5172,9 +5173,52 @@ def checkWalkConfinement (G : NormalGraph ι) (images : InstanceImageCheck G)
         else true
     | none => true
 
+/-- Check a closed effect-spec goal `g` (and optional `freshRegion` return
+obligation) against a completed walk `w`: `g.spec` is well-formed, the start
+entry holds trivially, and every visited node passes `EffectSpecCheck.checkNode`
+at its recorded `stepK` and `stepDeriv`. -/
+def checkWalkEffectSpec (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (codes : CodeEntry ι → Bool) (sums : List (ProgramCertificates.ReadSummary ι))
+    (P : Program) (claims : List (PointClaim ι)) (start : Nat)
+    (g : EffectSpecCheck.Goal) (w : Walk ι) : Bool :=
+  g.spec.wf &&
+  EffectSpecCheck.checkStartEntry g.table start &&
+  (List.range P.length).all fun l =>
+    match w.labels[l]? with
+    | some lw =>
+        if lw.visited then
+          match P[l]?, claims[l]?, lw.stepped with
+          | some node, some c, some st =>
+              EffectSpecCheck.checkNode G images codes sums g.spec g.onThrow g.freshRegion g.table l node c st.stepK st.stepDeriv
+          | _, _, _ => false
+        else true
+    | none => true
+
+/-- Format the refusal message for a failed `checkWalkEffectSpec`, naming the
+first visited node that refused `EffectSpecCheck.checkNode` when present. -/
+def effectSpecRefusalMsg (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (codes : CodeEntry ι → Bool) (sums : List (ProgramCertificates.ReadSummary ι))
+    (P : Program) (claims : List (PointClaim ι))
+    (g : EffectSpecCheck.Goal) (w : Walk ι) : String :=
+  let bad := (List.range P.length).find? fun l =>
+    match w.labels[l]? with
+    | some lw =>
+      if lw.visited then
+        match P[l]?, claims[l]?, lw.stepped with
+        | some node, some cl, some st =>
+          !EffectSpecCheck.checkNode G images codes sums
+            g.spec g.onThrow g.freshRegion g.table l node cl st.stepK st.stepDeriv
+        | _, _, _ => true
+      else false
+    | none => false
+  match bad with
+  | some l => s!"effect spec at node {l}"
+  | none => "effect spec"
+
 /-- The pass over one graph: its verdict a function of the walk's record
-(`Walk.outcome`), plus `checkWalkConfinement` when `confinement` is supplied;
-under `grading`, the visits' records in its counts. -/
+(`Walk.outcome`), plus `checkWalkConfinement` when `confinement` is supplied
+and `checkWalkEffectSpec` when `effectSpec` is supplied; under `grading`, the
+visits' records in its counts. -/
 def run (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty ι)) (fuel : Nat)
     (P : Program) (claims : List (PointClaim ι)) (start : Nat) (inputs : List (Ty ι)) (goal : Goal ι)
     (assertions : List (Nat × Knowledge)) (cuts : List Nat)
@@ -5190,7 +5234,8 @@ def run (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty ι
     (regional : Option Regional := none) (grading : Bool := false)
     (framed : List (Nat × List Confinement.FrameSpec) := [])
     (confinement : Option LocalConfinement.Table := none)
-    (givenFresh : Array (List Nat) := #[]) : Outcome ι × Counts × Answered G × Trace :=
+    (givenFresh : Array (List Nat) := #[])
+    (effectSpec : Option EffectSpecCheck.Goal := none) : Outcome ι × Counts × Answered G × Trace :=
   match runWalk G images pool fuel P claims start inputs goal assertions cuts candidates entryIndices suggestions known
       codes aliases passChecker answers reference debugNode bound givenImplies givenArgs ensures givenInputs
       entrySeparation observe tracing observeEntry regional grading framed givenFresh with
@@ -5205,6 +5250,13 @@ def run (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty ι
             σ.walk.outcome reachable
           else
             .refused "local confinement"
+    let out := match out, effectSpec with
+      | .accepted, some g =>
+          if checkWalkEffectSpec G images codes σ.answers.summaries.toList P claims start g σ.walk then
+            .accepted
+          else
+            .refused (effectSpecRefusalMsg G images codes σ.answers.summaries.toList P claims g σ.walk)
+      | out, _ => out
     (out, counts, σ.answers, σ.trace)
 
 

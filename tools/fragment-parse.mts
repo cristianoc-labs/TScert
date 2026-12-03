@@ -29,7 +29,7 @@ import type { DeclarationIdentity, IndexFact, ResolutionSlots, TypeDefinition, T
 import type { StatedFrame } from "./type-graph.mts";
 import { withConditions } from "./type-graph.mts";
 import { deepPartMap, mapDocument, mapFunctionParts } from "./fragment-parts.mts";
-import { computedAlias, computedForm, isTransformingMappedNode, literalDefaultName, optionalTerm, resolutionSlots, restPositions, restRefusal, restTerm, REST_PACK_BOUND, REST_PACK_VALUE, statedResult, substitute, typeTerm, visitType, mapTypeParts, type MappedMember, type TermScope } from "./type-term.mts";
+import { accOfTypeTerm, computedAlias, computedForm, isTransformingMappedNode, literalDefaultName, optionalTerm, resolutionSlots, restPositions, restRefusal, restTerm, REST_PACK_BOUND, REST_PACK_VALUE, statedResult, substitute, typeTerm, visitType, mapTypeParts, type MappedMember, type TermScope } from "./type-term.mts";
 import type { Ast, Expr, FunctionAst, ModuleAst, Stmt, TypeParamAst } from "./fragment.mts";
 import type { Span } from "./span.mts";
 import { requireWellFormedText, wellFormedTextRefusal } from "./wire-strings.mts";
@@ -207,6 +207,9 @@ export class Gate {
   /** The file names the verifier's `Modifies` (`resolvable.d.ts`), a
    * signature's statement of its frame. */
   standardWithin: boolean = false;
+  /** The file names the verifier's `Effects` (`resolvable.d.ts`), a
+   * signature's closed effect statement. */
+  standardEffects: boolean = false;
   /** The file names the verifier's `Fresh` (`resolvable.d.ts`). */
   standardFresh: boolean = false;
   /** The file names the verifier's `SafeInt` (`resolvable.d.ts`). */
@@ -758,11 +761,25 @@ export class Gate {
       awaited: (node: ts.TypeReferenceNode): boolean =>
         this.standardAwaited && ts.isIdentifier(node.typeName) &&
         node.typeName.text === "Awaited" && !this.hasTypeParam("Awaited") && !this.blockTypeAt(node),
-      // `Modifies`, where the file names the verifier's and no type parameter,
-      // block type or declaration of the file's shadows it.
+      // `Modifies` or `Effects`, where the file names the verifier's and no type
+      // parameter, block type or declaration of the file's shadows it.
       stated: (node: ts.TypeReferenceNode): boolean =>
-        this.standardWithin && ts.isIdentifier(node.typeName) && node.typeName.text === "Modifies" &&
-        !this.hasTypeParam("Modifies") && !this.blockTypeAt(node) && !this.declaredTypes.has("Modifies"),
+        ts.isIdentifier(node.typeName) &&
+        !this.hasTypeParam(node.typeName.text) && !this.blockTypeAt(node) && !this.declaredTypes.has(node.typeName.text) &&
+        ((this.standardWithin && node.typeName.text === "Modifies") ||
+          (this.standardEffects && node.typeName.text === "Effects")),
+      reach: (root: string, path: readonly string[], at: Node, member: Node) => {
+        if (!ts.isFunctionDeclaration(at))
+          return this.fail(member, "declared reach is stated on a function declaration, whose unit checks it");
+        const param = at.parameters.find(p => ts.isIdentifier(p.name) && p.name.text === root);
+        if (!param || !param.type)
+          return this.fail(member, `declared reach root \`${root}\` requires an annotated parameter of the declaration`);
+        const paramTerm = this.settled(this.typeOf(param.type, param), param);
+        const defs = this.recordDefinitions;
+        const res = accOfTypeTerm(paramTerm, id => defs?.get(definitionKey(id)), path);
+        if (!res.ok) return this.fail(member, res.reason);
+        return res.entries;
+      },
       // `Fresh`, likewise.
       fresh: (node: ts.TypeReferenceNode): boolean =>
         this.standardFresh && ts.isIdentifier(node.typeName) && node.typeName.text === "Fresh" &&
@@ -2927,6 +2944,7 @@ function buildDeclarationTypeAnswers(source: SourceFile, gate: Gate,
     resolvable: () => { gate.standardResolvable = true; },
     awaitable: () => { gate.standardAwaitable = true; },
     within: () => { gate.standardWithin = true; },
+    effects: () => { gate.standardEffects = true; },
     fresh: () => { gate.standardFresh = true; },
     safeInt: () => { gate.standardSafeInt = true; },
     dense: () => { gate.standardDense = true; },

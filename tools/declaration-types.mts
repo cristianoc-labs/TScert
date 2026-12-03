@@ -119,17 +119,46 @@ export type Formula =
 export type ExitSchema = { readonly frame: Frame; readonly ensures: readonly Formula[] };
 /** One datum per completion of a call (`Exits`). */
 export type Exits<A> = { readonly normal: A; readonly exceptional: A };
+/** One node of a finite, prefix-closed access tree (`CallEffects.AccPath`),
+ * derived purely from a parameter's declared type: field path from the root
+ * (with `"[*]"` stepping through array elements), own named string keys at
+ * this node, and whether this node may hold an array spine/cells. */
+export type AccPath = {
+  readonly path: readonly string[];
+  readonly keys: readonly string[];
+  readonly array: boolean;
+};
+/** A region in a closed effect specification (`CallEffects.EffectRegion`):
+ * either a base `Footprints.Region` or a declared-reach region `x.**` with
+ * its prefix-closed access tree `acc`. */
+export type EffectRegion =
+  | Region
+  | {
+      readonly reach: { readonly x: number; readonly acc: readonly AccPath[] };
+      readonly field?: never; readonly fields?: never; readonly cells?: never;
+      readonly cls?: never; readonly path?: never; readonly pathFields?: never;
+      readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never;
+    };
+/** A closed effect specification (`CallEffects.EffectSpec`): a list of
+ * `(region, change)` bindings with default `else` for locations outside every
+ * listed region. */
+export type EffectSpec = {
+  readonly entries: readonly { readonly region: EffectRegion; readonly change: Change }[];
+  readonly else: Change;
+};
 /** **A callable's effect** (`CallEffects.Effect`, REQUEST-PROTOCOL.md, "The
  * serialized effect"): its two exits, a normal return's and a throw's,
  * read at the call's entry positions (`0` the receiver, `i + 1` the `i`-th
  * actual) and at the exit's (`0` the returned or thrown value, `1` the
  * receiver, `i + 2` the `i`-th actual); an optional promise; a precondition
- * on the receiver's elements; and preconditions on the call's values. */
+ * on the receiver's elements; preconditions on the call's values; and an
+ * optional closed effect specification (`spec`, omitted when absent). */
 export type CallEffect = {
   readonly exits: Exits<ExitSchema>;
   readonly promise: CallPromise | null;
   readonly requires: ElementKinds | null;
   readonly pre: readonly IndexFact[];
+  readonly spec?: EffectSpec;
 };
 /** What a typed array's element write keeps (`CallEffects.ElementWrite`):
  * every location holding no spine and every spine's length (`"spines"`);

@@ -39,7 +39,7 @@ theorem main_guarantee {G : NormalGraph ι} {I : InstanceImageCheck G} {r : Sour
     (hreg : ∀ Φ regions exc, regionOf c.regional = some (Φ, regions, exc) →
       GraphCode.ArgumentPathTracking.checkEntryFields G r.inputs regions = true) :
     GraphGuarantee G admits r.program r.start r.goal r.inputs r.entrySeparation r.entryIndices r.assertions
-      c.bound r.ensures (regionOf c.regional) := by
+      c.bound r.ensures (regionOf c.regional) (specOf c.effectSpec) := by
   obtain ⟨hP, -, hst, hin, hgoal, has, hidx, hc, hchk, -, hens, hsep⟩ := hm
   have hg := hrun G I c after admits hacc (hchk ▸ hscope) (hc ▸ hcodes) hsums (hin ▸ hreg)
   rw [hP, hst, hin, hgoal, hsep, hidx, has, hens] at hg
@@ -73,8 +73,8 @@ theorem gotoOf_refsOk {P : Program} {start : Nat} {n : Nat} {W : WorldT n} {L : 
 omit [Labels ι] [StoreView σ ι] in
 /-- A guarantee's safety, as the term running the graph. -/
 theorem guarantee_goto {G : NormalGraph ι} {admits : MixedAssignment ι → Prop} {P : Program} {start : Nat}
-    {goal : Goal ι} {inputs sep idx assertions bound ensures regional} {comp : ComponentTag}
-    (g : GraphGuarantee G admits P start goal inputs sep idx assertions bound ensures regional)
+    {goal : Goal ι} {inputs sep idx assertions bound ensures regional effectSpec} {comp : ComponentTag}
+    (g : GraphGuarantee G admits P start goal inputs sep idx assertions bound ensures regional effectSpec)
     {η} (hη : admits η) {n W h L d}
     (he : EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h) (hroots : RootsOk W (envOf L d)) :
     Safe (excOf (reassign G η)) (GoalHolds (reassign G η) goal (goal.argument (envOf L d))) n W h
@@ -87,9 +87,9 @@ theorem guarantee_goto {G : NormalGraph ι} {admits : MixedAssignment ι → Pro
 /-- **A request's footprint from its main run** (proved): a guarantee at
 `mainBound` gives the claimed footprint, the bound's own clause where the
 run had one, the purity of the graph otherwise. -/
-theorem footprint_of_bound {G : NormalGraph ι} {r : SourceRequest σ ι} {regional}
+theorem footprint_of_bound {G : NormalGraph ι} {r : SourceRequest σ ι} {regional effectSpec}
     (g : GraphGuarantee G (fun _ => True) r.program r.start r.goal r.inputs r.entrySeparation r.entryIndices
-      r.assertions (mainBound r) r.ensures regional)
+      r.assertions (mainBound r) r.ensures regional effectSpec)
     (heffect : r.footprint ≠ .top ∨ r.onThrow = true ∨ r.fresh = true)
     (η : MixedAssignment ι) (n : Nat) (W : WorldT n) (h : Heap) (L : List Tm) (d : Tm)
     (he : EntryHolds (reassign G η) r.inputs r.entrySeparation r.entryIndices (envOf L d) n W h)
@@ -147,9 +147,9 @@ theorem footprint_of_bound {G : NormalGraph ι} {r : SourceRequest σ ι} {regio
 
 /-- **A request's footprint from the regional fallback** (proved): a run
 within the claimed footprint off no region is within it everywhere. -/
-theorem footprint_of_fallback {G : NormalGraph ι} {r : SourceRequest σ ι} {bound}
+theorem footprint_of_fallback {G : NormalGraph ι} {r : SourceRequest σ ι} {bound effectSpec}
     (g : GraphGuarantee G (fun _ => True) r.program r.start r.goal r.inputs r.entrySeparation r.entryIndices
-      r.assertions bound r.ensures (some (r.footprint, [], r.onThrow)))
+      r.assertions bound r.ensures (some (r.footprint, [], r.onThrow)) effectSpec)
     (hfr : r.fresh = false)
     (η : MixedAssignment ι) (n : Nat) (W : WorldT n) (h : Heap) (L : List Tm) (d : Tm)
     (he : EntryHolds (reassign G η) r.inputs r.entrySeparation r.entryIndices (envOf L d) n W h)

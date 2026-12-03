@@ -34,6 +34,7 @@ structure StandIn where
   resultFootprint : Footprints.Closed := .top
   returnAlias : Option Nat := none
   fresh : Bool := false
+  freshRegion : Bool := false
   deriving DecidableEq
 
 /-- **A stand-in in today's effect format**: its summary's projection
@@ -52,8 +53,8 @@ def StandIn.onThrow (s : StandIn) : Bool := s.summary.format.2
 /-- The stand-in of today's format: the summary of a closed footprint and a
 throw bound (`ClassSummary.ofFormat`). -/
 def StandIn.ofFormat (name : String) (c : Footprints.Closed) (t : Bool) (r : Footprints.Closed := .top)
-    (retAlias : Option Nat := none) (fresh : Bool := false) : StandIn :=
-  ⟨name, SourceElaboration.ClassSummary.ofFormat c t, r, retAlias, fresh⟩
+    (retAlias : Option Nat := none) (fresh : Bool := false) (freshRegion : Bool := false) : StandIn :=
+  ⟨name, SourceElaboration.ClassSummary.ofFormat c t, r, retAlias, fresh, freshRegion⟩
 
 /-- The stand-ins of a file: for the file's functions and for its imports. -/
 structure StandIns where
@@ -189,6 +190,7 @@ structure Established where
   result : Closed
   returnAlias : Option Nat := none
   fresh : Bool := false
+  freshRegion : Bool := false
   visits : Nat
 
 /-- The labels of a file's plans. -/
@@ -336,7 +338,7 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
   let answers : CertificateProducer.Answered G := {}
   let some (.ok plan) := f.plans[i]? | return none
   let .ok (.graph _ _ r) := plan.certify | return none
-  if r.qualification.isSome || r.async then return some ⟨⟨some .top, some .top⟩, .top, none, false, 0⟩
+  if r.qualification.isSome || r.async then return some ⟨⟨some .top, some .top⟩, .top, none, false, false, 0⟩
   let (paramCount, receiverless, aliasEligible) := match f.fr.units[i]? with
     | some (fn, tps, none) =>
       (fn.params.length, !r.receiver,
@@ -471,8 +473,24 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
     | some a, none => (a, false)
     | none, some b => (b, true)
     | none, none => (topS, false)
-  let fresh := read.fresh && !usedRegional && r.stated.all (·.regions.isEmpty)
-  return some ⟨S, if read.returns then read.result else .top, read.returnAlias, fresh, visits + visitsB⟩
+  let fresh := read.fresh && !usedRegional && r.stated.all (fun s => s.regions.isEmpty && s.spec.isNone)
+  let freshRegion : Bool :=
+    if (fresh || r.fresh) && r.regional.isNone && r.effectSpec.isNone &&
+        r.stated.all (fun s => s.regions.isEmpty && s.spec.isNone) then
+      match prepared.get with
+      | none => false
+      | some (walk, codes) =>
+        match walk none with
+        | .ok (σ, reach) =>
+          if σ.walk.visited < reach then false
+          else
+            let sp : CallEffects.EffectSpec := { entries := [], dflt := .any }
+            let tbl := EffectSpecCheck.proposeTable G r.program r.claims r.start sp
+            let goal : EffectSpecCheck.Goal := { spec := sp, onThrow := false, freshRegion := true, table := tbl }
+            SinglePass.checkWalkEffectSpec G I codes σ.answers.summaries.toList r.program r.claims r.start goal σ.walk
+        | .error _ => false
+    else false
+  return some ⟨S, if read.returns then read.result else .top, read.returnAlias, fresh, freshRegion, visits + visitsB⟩
 
 /-- A plan's request at `top` with no throw bound: its walk unbounded. -/
 def openAt (f : FilePlans) (i : Nat) : FilePlans :=
@@ -483,7 +501,7 @@ def openAt (f : FilePlans) (i : Nat) : FilePlans :=
 (`passMember`'s `bounded`): no fresh result stated. -/
 def openUnbounded (f : FilePlans) (i : Nat) : Bool :=
   match f.plans[i]? with
-  | some (.ok (.graph _ _ r)) => !r.fresh && r.regional.isNone
+  | some (.ok (.graph _ _ r)) => !r.fresh && !r.freshRegion && r.regional.isNone && r.effectSpec.isNone
   | _ => false
 
 /-- The implications listed in `given` for unit `u`, as `(label, test, target)`. -/
@@ -609,7 +627,7 @@ gives the function (`fragmentClaims`, a footprint and a throw flag, which
 `RequestJson.statedWithin` compares with the statement), and changes with
 that document's format. -/
 def written (f : Fragment.Fn) : Option SourceElaboration.ClassSummary :=
-  f.stated.map fun s => if s.regions.isEmpty then .ofFormat s.closed s.onThrow else .ofFormat .top false
+  f.stated.map fun s => if s.regions.isEmpty && s.spec.isNone then .ofFormat s.closed s.onThrow else .ofFormat .top false
 
 /-- Inference at one fixed front and member planner, shared across groups
 and proposal rounds. The index selects a member and list equality checks every
@@ -685,7 +703,8 @@ function's footprint keep/keep. -/
   -- functions with a conservative written bound (e.g. `values: "any"`) keep
   -- facts across recursive calls when their bodies actually preserve them.
   let canReturnFn := (resultWithFootprint fr.d.types f.ret keepAll).isOk
-  let hasRegions := f.stated.any (!·.regions.isEmpty)
+  let hasRegions := f.stated.any fun s => !s.regions.isEmpty || s.spec.isSome
+  let wantsFresh := f.stated.any (·.fresh)
   let inferRecursive (limit : Option SourceElaboration.ClassSummary) :
       StateM (RoundState σ) (Option Established × SettledDrops) := do
     -- A recursion assumption, per exit, found by a bounded search: first
@@ -716,7 +735,7 @@ function's footprint keep/keep. -/
     got.within S && gfp.le sfp && (!son || gon)
   let infer : StateM (RoundState σ) (Option Established × SettledDrops) := do
     if let some S := written f then
-      if (S.normal == some keepAll || hasRegions) && !canReturnFn then
+      if (S.normal == some keepAll || hasRegions) && !canReturnFn && !wantsFresh then
         pure (some { summary := S, result := .top, visits := 0 }, ([], []))
       else if S.normal == some keepAll || hasRegions then do
         let (got, drops) ← establish (some { name := f.name, summary := S })
@@ -726,12 +745,12 @@ function's footprint keep/keep. -/
         match got with
         | some got =>
           if tighterWithin got.summary S then return (some got, drops)
-          else if !canReturnFn then return (some { summary := S, result := .top, visits := 0 }, ([], []))
+          else if !canReturnFn && !wantsFresh then return (some { summary := S, result := .top, visits := 0 }, ([], []))
           else
             let (gotS, dropsS) ← establish (some { name := f.name, summary := S })
             return (gotS.map fun g => { g with summary := S }, dropsS)
         | none =>
-          if !canReturnFn then return (some { summary := S, result := .top, visits := 0 }, ([], []))
+          if !canReturnFn && !wantsFresh then return (some { summary := S, result := .top, visits := 0 }, ([], []))
           else
             let (gotS, dropsS) ← establish (some { name := f.name, summary := S })
             return (gotS.map fun g => { g with summary := S }, dropsS)
@@ -741,7 +760,8 @@ function's footprint keep/keep. -/
   return (r.map fun got =>
     let R := if force.contains "results" then keepAll else got.result
     let R := if (resultWithFootprint fr.d.types f.ret R).isOk then R else .top
-    { name := f.name, summary := got.summary, resultFootprint := R, returnAlias := got.returnAlias, fresh := got.fresh },
+    { name := f.name, summary := got.summary, resultFootprint := R, returnAlias := got.returnAlias,
+      fresh := got.fresh, freshRegion := got.freshRegion },
     drops)
 
 /-- Postorder over a finite graph with at most `size` vertices and
@@ -829,7 +849,8 @@ established summary is within its assumption (`ClassSummary.within`). -/
   let toStandIn (g : Fragment.Fn) (summary : SourceElaboration.ClassSummary) (got : Established) : StandIn :=
     let R := if force.contains "results" then keepAll else got.result
     let R := if (resultWithFootprint fr.d.types g.ret R).isOk then R else .top
-    { name := g.name, summary, resultFootprint := R, returnAlias := got.returnAlias, fresh := got.fresh }
+    { name := g.name, summary, resultFootprint := R, returnAlias := got.returnAlias,
+      fresh := got.fresh, freshRegion := got.freshRegion }
   let fixed : List (Nat × Fragment.Fn × SourceElaboration.ClassSummary) := members.filterMap fun (j, g) =>
     (written g).map (j, g, ·)
   let unwritten : List (Nat × Fragment.Fn) := members.filter fun (_, g) => (written g).isNone

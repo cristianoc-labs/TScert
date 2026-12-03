@@ -3,7 +3,7 @@
  * A row and a label list both denote unions. Contracts within one clause are
  * simultaneous requirements (including all arrows of an overload).
  */
-import type { Arith, BodyFact, BodyVariable, CallEffect, CallPromise, CanonicalValue, Change, ClosedFootprint, ElementKind, ElementKinds, ElementWrite, ElemTarget, ExactElementWrite, Exits, ExitSchema, Formula, Frame, GuardTag, IndexBound, IndexFact, IndexShift, Integer, Key, LinearFactOf, LinearTerm, LinearTermKind, Literal, OperationPost, Path, PropertyKey, Region, Selector, StepVar, TransportSchema, Witness, WitnessSeq } from "./declaration-types.mts";
+import type { AccPath, Arith, BodyFact, BodyVariable, CallEffect, CallPromise, CanonicalValue, Change, ClosedFootprint, EffectRegion, EffectSpec, ElementKind, ElementKinds, ElementWrite, ElemTarget, ExactElementWrite, Exits, ExitSchema, Formula, Frame, GuardTag, IndexBound, IndexFact, IndexShift, Integer, Key, LinearFactOf, LinearTerm, LinearTermKind, Literal, OperationPost, Path, PropertyKey, Region, Selector, StepVar, TransportSchema, Witness, WitnessSeq } from "./declaration-types.mts";
 import { requireWellFormed } from "./wire-strings.mts";
 import {
   hasExactly,
@@ -64,13 +64,19 @@ export const closedFootprints: readonly ClosedFootprint[] = [
  * `change` (`Footprints.ArgumentSpineRegion`). */
 export type SpineRegion = {
   readonly position: number; readonly path: readonly string[]; readonly key: string | null; readonly change: Change;
+  readonly cells?: boolean;
 };
-/** A written statement's frame (`Modifies<P, T>`, `Fresh<T>`,
+/** A written statement's frame (`Modifies<P, T>`, `Effects<P, T>`, `Fresh<T>`,
  * SOURCE-ELABORATION.md, "Stated effects"), an authoring form: its closed
- * footprint, off the spines its `regions` select, which may change
- * arbitrarily; whether it holds on a throw; whether the result is fresh.
- * The Fragment states its exits (`statedExits`). */
-export type StatedFrame = { footprint: ClosedFootprint; onThrow: boolean; fresh: boolean; regions: SpineRegion[]; allFields?: ClosedFootprint["value"] };
+ * footprint, off the regions its `regions` select; whether it holds on a
+ * throw; whether the result is fresh; optional global `allFields` change;
+ * and an optional closed `EffectSpec` when `else` or declared reach `x.**`
+ * is used. The Fragment states its exits (`statedExits`) and optional
+ * `statedSpec`. */
+export type StatedFrame = {
+  footprint: ClosedFootprint; onThrow: boolean; fresh: boolean; regions: SpineRegion[];
+  allFields?: ClosedFootprint["value"]; spec?: EffectSpec;
+};
 /** The guarantees a footprint's signature states beside its footprint, an
  * authoring form of an effect (`footprintEffect` builds the effect): its
  * promise, whether its footprint also bounds a throw (`onThrow`), whether
@@ -156,9 +162,10 @@ export function exitSchema(frame: Frame, ensures: readonly Formula[] = []): Modi
 /** **An effect of its exits** (`CallEffects.Effect`), its promise and its
  * preconditions. */
 export function effect(exits: Exits<ExitSchema>,
-    o?: { readonly promise?: CallPromise | null; readonly requires?: ElementKinds | null; readonly pre?: readonly IndexFact[] }):
+    o?: { readonly promise?: CallPromise | null; readonly requires?: ElementKinds | null; readonly pre?: readonly IndexFact[]; readonly spec?: EffectSpec }):
     Modifies<{}, CallEffect> {
-  return { exits, promise: o?.promise ?? null, requires: o?.requires ?? null, pre: [...(o?.pre ?? [])] };
+  const base: CallEffect = { exits, promise: o?.promise ?? null, requires: o?.requires ?? null, pre: [...(o?.pre ?? [])] };
+  return o?.spec !== undefined ? { ...base, spec: o.spec } : base;
 }
 /** A postcondition stating an index fact in phase `phase`, its positions
  * raised by `lift`. */
@@ -237,22 +244,25 @@ export function statedExits(s: StatedFrame): Modifies<{}, Exits<ExitSchema>> {
   const fieldsEntry: Frame = s.allFields !== undefined && s.allFields !== "keep"
     ? [{ region: "allFields", change: s.allFields }] : [];
   const frame: Frame = [...classFrame(s.footprint), ...fieldsEntry,
-    ...s.regions.map((r): Frame[number] => r.key === null
-      ? { region: { pathFields: { x: r.position, fields: r.path } }, change: r.change }
-      : { region: { path: { x: r.position, fields: r.path, key: r.key } }, change: r.change })];
+    ...s.regions.map((r): Frame[number] => r.cells
+      ? { region: { pathCells: { x: r.position, fields: r.path } }, change: r.change }
+      : r.key === null
+        ? { region: { pathFields: { x: r.position, fields: r.path } }, change: r.change }
+        : { region: { path: { x: r.position, fields: r.path, key: r.key } }, change: r.change })];
   return { normal: exitSchema(frame, s.fresh ? [operation({ freshSpine: { x: 0 } })] : []),
     exceptional: s.onThrow ? exitSchema(frame) : exitSchema(topFrame) };
 }
 /** An effect with a replacement promise and every other guarantee retained. */
 export function withPromise(e: CallEffect, promise: CallPromise | null): Modifies<{}, CallEffect> {
-  return effect(e.exits, { promise, requires: e.requires, pre: e.pre });
+  return effect(e.exits, { promise, requires: e.requires, pre: e.pre, ...(e.spec !== undefined ? { spec: e.spec } : {}) });
 }
 /** An effect with further postconditions at one exit, every other guarantee
  * retained. */
 export function withPosts(e: CallEffect, exit: "normal" | "exceptional", posts: readonly Formula[]): Modifies<{}, CallEffect> {
   const at = (q: ExitSchema): ExitSchema => exitSchema(q.frame, [...q.ensures, ...posts]);
   return effect(exit === "normal" ? { normal: at(e.exits.normal), exceptional: e.exits.exceptional }
-    : { normal: e.exits.normal, exceptional: at(e.exits.exceptional) }, { promise: e.promise, requires: e.requires, pre: e.pre });
+    : { normal: e.exits.normal, exceptional: at(e.exits.exceptional) },
+    { promise: e.promise, requires: e.requires, pre: e.pre, ...(e.spec !== undefined ? { spec: e.spec } : {}) });
 }
 /** An effect with further preconditions and further facts a normal return
  * states (`fact after 0`), every other guarantee retained: a declaration's
@@ -260,7 +270,8 @@ export function withPosts(e: CallEffect, exit: "normal" | "exceptional", posts: 
 export function withConditions(e: CallEffect, pre: readonly IndexFact[], ensures: readonly IndexFact[]):
     Modifies<{}, CallEffect> {
   const posted = withPosts(e, "normal", ensures.map(f => factPost("after", 0, f)));
-  return effect(posted.exits, { promise: posted.promise, requires: posted.requires, pre: [...posted.pre, ...pre] });
+  return effect(posted.exits, { promise: posted.promise, requires: posted.requires, pre: [...posted.pre, ...pre],
+    ...(posted.spec !== undefined ? { spec: posted.spec } : {}) });
 }
 function isCanonicalList(v: CanonicalValue): v is Modifies<{}, readonly CanonicalValue[]> {
   return Array.isArray(v);
@@ -529,6 +540,28 @@ function promiseText(p: CallPromise | null): Modifies<{}, string> {
   if (p === null) return "null";
   return p.guards !== undefined ? `{"guards":{"param":${JSON.stringify(p.guards.param)}}}` : `{"asserts":{"param":${JSON.stringify(p.asserts.param)}}}`;
 }
+function accPathText(p: AccPath): Modifies<{}, string> {
+  return `{"array":${JSON.stringify(p.array)},"keys":${stringsText(p.keys)},"path":${stringsText(p.path)}}`;
+}
+function effectRegionText(r: EffectRegion): Modifies<{}, string> {
+  if (typeof r !== "string" && "reach" in r) {
+    let acc = "[";
+    for (let i = 0; i < r.reach.acc.length; i++) {
+      const item = r.reach.acc[i];
+      if (item !== undefined) acc += `${i === 0 ? "" : ","}${accPathText(item)}`;
+    }
+    return `{"reach":{"acc":${acc}],"x":${JSON.stringify(r.reach.x)}}}`;
+  }
+  return regionText(r);
+}
+function effectSpecText(sp: EffectSpec): Modifies<{}, string> {
+  let entries = "[";
+  for (let i = 0; i < sp.entries.length; i++) {
+    const item = sp.entries[i];
+    if (item !== undefined) entries += `${i === 0 ? "" : ","}{"change":${JSON.stringify(item.change)},"region":${effectRegionText(item.region)}}`;
+  }
+  return `{"else":${JSON.stringify(sp.else)},"entries":${entries}]}`;
+}
 /** **An effect's text**, the one serialization of an effect's syntax
  * (`canonicalText`): type identity and the comparison of effects read it. */
 export function effectText(e: CallEffect): Modifies<{}, string> {
@@ -537,7 +570,8 @@ export function effectText(e: CallEffect): Modifies<{}, string> {
     const item = e.pre[i];
     if (item !== undefined) pre += `${i === 0 ? "" : ","}${indexFactText(item)}`;
   }
-  return `{"exits":{"exceptional":${exitSchemaText(e.exits.exceptional)},"normal":${exitSchemaText(e.exits.normal)}},"pre":${pre}],"promise":${promiseText(e.promise)},"requires":${e.requires === null ? "null" : stringsText(e.requires)}}`;
+  const spec = e.spec !== undefined ? `,"spec":${effectSpecText(e.spec)}` : "";
+  return `{"exits":{"exceptional":${exitSchemaText(e.exits.exceptional)},"normal":${exitSchemaText(e.exits.normal)}},"pre":${pre}],"promise":${promiseText(e.promise)},"requires":${e.requires === null ? "null" : stringsText(e.requires)}${spec}}`;
 }
 /** **Whether two effects are the same**: the same text (`effectText`). */
 export function sameEffect(a: CallEffect, b: CallEffect): Modifies<{}, boolean> { return effectText(a) === effectText(b); }
@@ -663,8 +697,19 @@ const grammar: { readonly [name: string]: Shape } = {
   exit: record({ frame: ref("frame"), ensures: list(ref("formula")) }),
   exits: record({ normal: ref("exit"), exceptional: ref("exit") }),
   promise: union({ guards: record({ param: "nat" }), asserts: record({ param: "nat" }) }),
+  accPath: record({ path: strings, keys: strings, array: "bool" }),
+  effectRegion: union({
+    field: record({ x: "nat", key: ref("keyOf") }), fields: record({ x: "nat" }), cells: record({ x: "nat" }),
+    cls: ref("selector"), path: record({ x: "nat", fields: strings, key: ref("keyOf") }),
+    pathFields: record({ x: "nat", fields: strings }), pathCells: record({ x: "nat", fields: strings }),
+    spine: record({ x: "nat", fields: strings }),
+    elemSpines: record({ x: "nat", fields: strings }),
+    reach: record({ x: "nat", acc: list(ref("accPath")) }) }, ["all"]),
+  effectSpec: record({
+    entries: list(record({ region: ref("effectRegion"), change: names(["keep", "init", "scalar", "extend", "grow", "any"]) })),
+    else: names(["keep", "init", "scalar", "extend", "grow", "any"]) }),
   effect: record({ exits: ref("exits"), promise: nullable(ref("promise")),
-    requires: nullable(ref("kinds")), pre: list(ref("fact")) }),
+    requires: nullable(ref("kinds")), pre: list(ref("fact")) }, { spec: ref("effectSpec") }),
 };
 const grammarEntries: readonly [string, Shape][] = Object.entries(grammar);
 /** The recursive shapes: each layer of one takes a unit of the nesting
@@ -1332,6 +1377,37 @@ function decodeCallPromise(v: JsonRead): Modifies<{}, CallPromise | undefined> {
   if (isJsonObject(asserts) && typeof asserts.param === "number") return { asserts: { param: asserts.param } };
   return undefined;
 }
+function decodeAccPath(v: JsonRead): Modifies<{}, AccPath | undefined> {
+  if (!isJsonObject(v) || typeof v.array !== "boolean") return undefined;
+  const path = decodeStrings(v.path), keys = decodeStrings(v.keys);
+  return path !== undefined && keys !== undefined ? { path, keys, array: v.array } : undefined;
+}
+function decodeEffectRegion(v: JsonRead): Modifies<{}, EffectRegion | undefined> {
+  if (isJsonObject(v) && isJsonObject(v.reach) && typeof v.reach.x === "number" && isJsonList(v.reach.acc)) {
+    const acc: AccPath[] = [];
+    for (let i = 0; i < v.reach.acc.length; i++) {
+      const a = decodeAccPath(v.reach.acc[i]);
+      if (a === undefined) return undefined;
+      acc.push(a);
+    }
+    return { reach: { x: v.reach.x, acc } };
+  }
+  return decodeRegion(v);
+}
+function decodeEffectSpec(v: JsonRead): Modifies<{}, EffectSpec | undefined> {
+  if (!isJsonObject(v) || !isJsonList(v.entries)) return undefined;
+  const dflt = decodeChange(v.else);
+  if (dflt === undefined) return undefined;
+  const entries: { readonly region: EffectRegion; readonly change: Change }[] = [];
+  for (let i = 0; i < v.entries.length; i++) {
+    const item = v.entries[i];
+    if (!isJsonObject(item)) return undefined;
+    const region = decodeEffectRegion(item.region), change = decodeChange(item.change);
+    if (region === undefined || change === undefined) return undefined;
+    entries.push({ region, change });
+  }
+  return { entries, else: dflt };
+}
 /** **The effect a value states**, or `undefined` where it is not exactly the
  * serialized effect (`effectError`). */
 export function decodeCallEffect(v: JsonRead): Modifies<{}, CallEffect | undefined> {
@@ -1349,6 +1425,11 @@ export function decodeCallEffect(v: JsonRead): Modifies<{}, CallEffect | undefin
     const f = decodeIndexFact(rawPre[i]);
     if (f === undefined) return undefined;
     pre.push(f);
+  }
+  if (v.spec !== undefined) {
+    const spec = decodeEffectSpec(v.spec);
+    if (spec === undefined) return undefined;
+    return { exits: { normal, exceptional }, promise, requires, pre, spec };
   }
   return { exits: { normal, exceptional }, promise, requires, pre };
 }

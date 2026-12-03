@@ -325,10 +325,13 @@ entries of its cells, at the value class, and of every class region. -/
 theorem rebaseAll_fresh_eff (ev : RebaseEvidence) (Ψ : Footprint) {x : Nat} {δ : Change}
     (hf : ev.freshPath x [] arraySpineKey = true) :
     rebaseAll ev (Ψ ++ [(.field x arraySpineKey, δ)]) = rebaseAll ev Ψ ∧
-      rebaseAll ev (Ψ ++ [(.cells x, δ)]) = rebaseAll ev Ψ ++ [(.cls .values, δ)] ∧
+      (ev.freshCells x [] = false → ev.cellsFrom x [] = false → ev.orFreshPath x = none →
+        rebaseAll ev (Ψ ++ [(.cells x, δ)]) = rebaseAll ev Ψ ++ [(.cls .values, δ)]) ∧
       ∀ c, rebaseAll ev (Ψ ++ [(.cls c, δ)]) = rebaseAll ev Ψ ++ [(.cls c, δ)] := by
-  refine ⟨rebaseAll_append_erased ev Ψ ((rebase_fresh_spine ev hf).2 rfl), ?_, fun c => ?_⟩
-  · simp [rebaseAll, List.flatMap_append, rebase]
+  refine ⟨rebaseAll_append_erased ev Ψ ((rebase_fresh_spine ev hf).2 rfl), fun hfc hcf hof => ?_, fun c => ?_⟩
+  · simp only [rebaseAll, List.flatMap_append, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+      rebase, hfc, Bool.false_eq_true, ↓reduceIte, hcf, hof]
+    cases ev.path x [] <;> rfl
   · simp [rebaseAll, List.flatMap_append, rebase]
 
 /-- **Fresh-Eff from the composite's entry** (the note, §6, Fresh-Eff,

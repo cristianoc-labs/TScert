@@ -174,6 +174,10 @@ structure Function (ι : Type) where
   /-- Whether the pass proposes that every normal return yields a fresh array
   spine (`ExitSchema.freshResult`), which its unit's returns certify. -/
   fresh : Bool := false
+  /-- Whether the pass proposes that every normal return yields a fresh array
+  region (`ExitSchema.freshRegionResult`), which its unit certifies via
+  `EffectSpecCheck`. -/
+  freshRegion : Bool := false
   /-- At a flow node's entry, the execution points of the nodes reachable
   from it, computed where first read; `none` where the lowering states none. -/
   reachable : Option (Thunk (List String)) := none

@@ -882,6 +882,49 @@ theorem FreshBufferAt.lower {b b' : Nat} {h : Heap} {v : Tm} (hb : b ≤ b')
   obtain ⟨buf, hbuf, hle⟩ := hf
   exact ⟨buf, hbuf, Nat.le_trans hb hle⟩
 
+/-- Every element cell listed by any spine of `v` in `h` is at or above `b`. -/
+def FreshCells (b : Nat) (h : Heap) (v : Tm) : Prop :=
+  ∀ l, some l ∈ spineCells h v → b ≤ l
+
+theorem FreshCells.lower {b b' : Nat} {h : Heap} {v : Tm} (hb : b ≤ b') (hf : FreshCells b' h v) :
+    FreshCells b h v :=
+  fun l hl => Nat.le_trans hb (hf l hl)
+
+theorem FreshRegionAt.freshAt {b : Nat} {h : Heap} {v : Tm} (hf : FreshRegionAt b h v) :
+    FreshAt b v :=
+  let ⟨s, _, hs, hle, _, _⟩ := hf; ⟨s, hs, hle⟩
+
+theorem FreshRegionAt.lower {b b' : Nat} {h : Heap} {v : Tm} (hb : b ≤ b') (hf : FreshRegionAt b' h v) :
+    FreshRegionAt b h v :=
+  let ⟨s, ls, hs, hle, hl, hcells⟩ := hf
+  ⟨s, ls, hs, Nat.le_trans hb hle, hl, fun l hm => Nat.le_trans hb (hcells l hm)⟩
+
+theorem FreshRegionAt.freshCells {b : Nat} {h : Heap} {v : Tm}
+    (hf : FreshRegionAt b h v) (hd : HeapKnowledge.descriptorSpine v = none) :
+    FreshCells b h v := by
+  obtain ⟨s, ls, hs, -, hls, hcells⟩ := hf
+  intro l hm
+  simp only [spineCells, spineOf_lookup hs, hd, entriesAt, hls, Option.bind_some, spineEntries,
+    Option.getD_some, List.append_nil] at hm
+  exact hcells l hm
+
+/-- A fresh plain array's descriptor spine is `none` whenever its references are
+valid in a world `W`. -/
+theorem FreshRegionAt.noDescriptorSpine {n : Nat} {W : WorldT n} {b : Nat} {h : Heap} {v : Tm}
+    (hv : RefsOk W v) (hf : FreshRegionAt b h v) : HeapKnowledge.descriptorSpine v = none := by
+  obtain ⟨s, -, hs, -, -, -⟩ := hf
+  cases v with
+  | objAt fs c i =>
+    cases c with
+    | view sv f m =>
+      have hmem : Ref.view sv f m (fs.lookup arraySpineKey).isNone ∈ refs (.objAt fs (.view sv f m) i) := by
+        simp [refs]
+      have hnone := (hv _ hmem).1
+      have hlk : fs.lookup arraySpineKey = some s := by simpa [spineOf, fieldsOf] using hs
+      simp [hlk] at hnone
+    | _ => rfl
+  | _ => simp [spineOf, fieldsOf] at hs
+
 theorem FreshObjectAt.lower {b b' : Nat} {v : Tm} (hb : b ≤ b') (h : FreshObjectAt b' v) :
     FreshObjectAt b v :=
   ⟨h.1, fun l hl => Nat.le_trans hb (h.2 l hl)⟩

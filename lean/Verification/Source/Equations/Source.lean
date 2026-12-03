@@ -210,9 +210,14 @@ def restView (f : Json) : Json :=
 /-- Lower a generic module value's pieces with its binders as placeholders.
 Its declared bounds are checked at each instance a call names
 (`Scheme.moduleInstances`), not here. -/
-private def decodeStatedJson (j : Json) : Except String (Option EffectJson.StatedEffect) :=
-  if j == .null then pure none
-  else do some <$> EffectJson.StatedEffect.ofExits (← EffectCodec.decodeExits j)
+private def decodeStatedJson (j : Json) (specJ : Option Json := none) : Except String (Option EffectJson.StatedEffect) :=
+  if j == .null then
+    if specJ.isSome then throw "a stated effect specification requires stated exits"
+    else pure none
+  else do
+    let s ← EffectJson.StatedEffect.ofExits (← EffectCodec.decodeExits j)
+    let spec ← specJ.mapM EffectCodec.decodeSpec
+    pure (some { s with spec })
 
 private def bodyModulePath (module : String) : Bool :=
   let ends := fun (x : String) => module.endsWith x
@@ -325,13 +330,14 @@ def lowerSource (ast claims : Json) : M (List (String × Union) × List (String 
       -- Its signature by its parameters' annotations, stated effect,
       -- precondition, postcondition and guard (matching `moduleArrow`).
       let ctx : Ctx := { binders := scope, site := path }
-      let stated ← decodeStatedJson (← field f "stated")
+      let stated ← decodeStatedJson (← field f "stated") (f.getObjVal? "statedSpec").toOption
       let reqs : List HeapKnowledge.IndexFact ← fromJson? (← field f "requires")
       let ens : List HeapKnowledge.IndexFact ← fromJson? (← field f "ensures")
       let effect := match stated with
         | some s =>
-          if !s.regions.isEmpty then CallEffects.Effect.ofStated s.closed none s.onThrow false reqs ens s.regions
-          else CallEffects.Effect.ofStated s.closed none s.onThrow s.fresh reqs ens []
+          let base := if !s.regions.isEmpty then CallEffects.Effect.ofStated s.closed none s.onThrow false reqs ens s.regions
+            else CallEffects.Effect.ofStated s.closed none s.onThrow s.fresh reqs ens []
+          { base with spec := s.spec }
         | none => CallEffects.Effect.ofStated .top none false false reqs ens []
       -- A rest typed by its own type parameter is that parameter as an
       -- argument pack, which each call instantiates.

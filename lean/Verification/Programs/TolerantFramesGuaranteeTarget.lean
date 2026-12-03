@@ -73,7 +73,8 @@ structure GraphGuarantee (G : NormalGraph ι) (admits : MixedAssignment ι → P
     (start : Nat) (goal : Goal ι) (inputs : List (Ty ι)) (sep : HeapSeparation.Separation)
     (idx : List HeapKnowledge.IndexAtom) (assertions : List (Nat × HeapKnowledge.Knowledge))
     (bound : Option RunBound) («ensures» : List HeapKnowledge.IndexFact)
-    (regional : Option (Footprints.Closed × List Footprints.ArgumentSpineRegion × Bool)) : Prop where
+    (regional : Option (Footprints.Closed × List Footprints.ArgumentSpineRegion × Bool))
+    (effectSpec : Option (CallEffects.EffectSpec × Bool × Bool) := none) : Prop where
   /-- The graph's node expressions mention no location
   (`ObjectCoherence.sourceTerm`): their references are valid in every world
   (`ControlFlow.program_source_refsOk`). -/
@@ -101,6 +102,14 @@ structure GraphGuarantee (G : NormalGraph ι) (admits : MixedAssignment ι → P
       (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
       (fun h' _ => Footprints.ArgumentSpineRegionsWithin Φ regions (envOf L d) h h')
       (fun h' => exc = true → Footprints.ArgumentSpineRegionsWithin Φ regions (envOf L d) h h')
+      n W h (.goto E K start L d comp)
+  specd : ∀ sp onThrow freshRegion, effectSpec = some (sp, onThrow, freshRegion) →
+    ∀ E K, GraphCode.program E K = P → ∀ η, admits η → ∀ n W h L d comp,
+    EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h → RefsOk W (.goto E K start L d comp) →
+    HeapObservations.SafePostExc (excOf (reassign G η))
+      (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
+      (fun h' v => sp.Holds (envOf L d) h h' ∧ (freshRegion = true → Footprints.FreshRegionAt h.length h' v))
+      (fun h' => onThrow = true → sp.Holds (envOf L d) h h')
       n W h (.goto E K start L d comp)
   asserted : ∀ η, admits η → ∀ n W h ρ, EntryHolds (reassign G η) inputs sep idx ρ n W h →
     (∀ node ∈ P, RefsOk W node.expression) → (∀ i, RefsOk W (ρ i)) →
@@ -157,6 +166,8 @@ structure RunCall (G : NormalGraph ι) (I : InstanceImageCheck G) where
   confinement : Option LocalConfinement.Table := none
   /-- The slots stated fresh at each loop head other than the start; empty by default. -/
   givenFresh : Array (List Nat) := #[]
+  /-- Checked closed `EffectSpec` (and optional `FreshRegionAt` return) goal; none by default. -/
+  effectSpec : Option EffectSpecCheck.Goal := none
 
 /-- The call's result. -/
 def RunCall.result {G : NormalGraph ι} {I : InstanceImageCheck G} (c : RunCall G I) :
@@ -164,7 +175,7 @@ def RunCall.result {G : NormalGraph ι} {I : InstanceImageCheck G} (c : RunCall 
   SinglePass.run G I c.pool c.fuel c.P c.claims c.start c.inputs c.goal c.assertions c.cuts c.candidates
     c.entryIndices c.suggestions c.known c.codes c.aliases c.passChecker c.answers c.reference c.debugNode
     c.bound c.givenImplies c.givenArgs c.ensures c.givenInputs c.entrySeparation c.observe c.tracing
-    c.observeEntry c.regional false c.framed c.confinement c.givenFresh
+    c.observeEntry c.regional false c.framed c.confinement c.givenFresh c.effectSpec
 
 /-- The call's walk accepted, leaving the answers `after`, its framed
 nodes' exits reading the facts their returns keep. -/
@@ -192,6 +203,10 @@ def regionOf (rg : Option SinglePass.Regional) :
     Option (Footprints.Closed × List Footprints.ArgumentSpineRegion × Bool) :=
   rg.map fun g => (g.Φ, g.regions, g.exc)
 
+/-- An effect-spec goal's spec, throw flag, and fresh-region return flag. -/
+def specOf (es : Option EffectSpecCheck.Goal) : Option (CallEffects.EffectSpec × Bool × Bool) :=
+  es.map fun g => (g.spec, g.onThrow, g.freshRegion)
+
 /-- **The graph-level hypothesis** (the tolerant-frames lane's target): an
 accepted call of the pass, whose checker covers `admits`, run with sound
 codes and with the read summaries it leaves sound, and with each region's
@@ -209,7 +224,7 @@ def RunSound (ι : Type) [Labels ι] : Prop :=
     (∀ Φ regions exc, regionOf c.regional = some (Φ, regions, exc) →
       GraphCode.ArgumentPathTracking.checkEntryFields G c.inputs regions = true) →
     GraphGuarantee G admits c.P c.start c.goal c.inputs c.entrySeparation c.entryIndices c.assertions c.bound
-      c.ensures (regionOf c.regional)
+      c.ensures (regionOf c.regional) (specOf c.effectSpec)
 
 /-- **The pass keeps the read summaries it was given**: every summary of
 the answers a call starts from is among those it leaves. -/

@@ -13,6 +13,11 @@ variable {α β γ ι ε : Type} [Codec α] [Codec β] [Codec γ] [Codec ι] [Co
 
 replay_codec PropKey for PropKey
 replay_codec Change for Footprints.Change
+replay_codec Selector for Footprints.Selector
+replay_codec Region for Footprints.Region
+replay_codec AccPath for CallEffects.AccPath
+replay_codec EffectRegion for CallEffects.EffectRegion
+replay_codec EffectSpec for CallEffects.EffectSpec
 replay_codec ArgumentSpineRegion for Footprints.ArgumentSpineRegion
 replay_codec Closed for Footprints.Closed
 replay_codec StatedEffect for EffectJson.StatedEffect
@@ -40,8 +45,6 @@ replay_codec IndexBound for HeapKnowledge.IndexBound
 replay_codec IndexFact for HeapKnowledge.IndexFact
 replay_codec ElemPred for CallEffects.ElemPred
 replay_codec TypePromise for CallEffects.TypePromise
-replay_codec Selector for Footprints.Selector
-replay_codec Region for Footprints.Region
 replay_codec StepVar for HeapKnowledge.StepVar
 replay_codec AssertionRef for Parity.AssertionRef
 replay_codec ViewFormat for ViewFormat

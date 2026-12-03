@@ -152,16 +152,19 @@ theorem UnitInput.wire_injective {u v : UnitInput} (h : u.wire = v.wire) : u = v
 /-! ## JSON codecs for `--check-unit 8` and `--unit-worker 8` -/
 
 def encodeQualifiedEffect (q : QualifiedEffect) : Json :=
-  Json.mkObj [
+  Json.mkObj ([
     ("exits", toJson q.1.exits),
     ("resultExits", toJson (EffectJson.classExits q.2 false))
-  ]
+  ] ++ match q.1.spec with | some sp => [("spec", EffectCodec.effectSpecJ sp)] | none => [])
 
 def decodeQualifiedEffect (j : Json) : Except String QualifiedEffect := do
-  fieldsExactly j ["exits", "resultExits"]
+  let hasSpec := (j.getObjVal? "spec").isOk
+  fieldsExactly j (["exits", "resultExits"] ++ if hasSpec then ["spec"] else [])
   let s ← EffectJson.StatedEffect.ofExits (← fromJson? (← jField j "exits"))
-  let (ret, rt, ra, rf) ← EffectJson.classOfExits (← fromJson? (← jField j "resultExits"))
-  if rt || ra.isSome || rf then throw "a returned function's exits bound no throw"
+  let spec ← if hasSpec then some <$> EffectCodec.decodeSpec (← jField j "spec") else pure none
+  let s := { s with spec }
+  let (ret, rt, ra, rf, rfr) ← EffectJson.classOfExits (← fromJson? (← jField j "resultExits"))
+  if rt || ra.isSome || rf || rfr then throw "a returned function's exits bound no throw"
   return (s, ret)
 
 def decodeBindingKind (j : Json) : Except String BindingKind := do
@@ -409,8 +412,8 @@ def unitOutputAccepted (bytes : String) : Bool :=
 
 private def stripFunctionContract (fn : Json) : Json :=
   match fn with
-  | .obj _ =>
-    fn.setObjVal! "stated" Json.null
+  | .obj m =>
+    (Json.obj (m.erase "statedSpec")).setObjVal! "stated" Json.null
       |>.setObjVal! "guard" Json.null
       |>.setObjVal! "ensures" (.arr #[])
   | other => other
@@ -432,19 +435,22 @@ private def applyCalleeAssumptionToStub (fn : Json) : Option CalleeAssumption �
   | some (.certified eff post promise _ _)
   | some (.sameFile eff post promise _) =>
     match fn with
-    | .obj _ =>
+    | .obj m =>
       let s := eff.1
       let statedJson : Json :=
-        if s.regions.isEmpty && s.closed == .top && !s.fresh then Json.null
+        if s.regions.isEmpty && s.closed == .top && !s.fresh && !s.freshRegion && s.spec.isNone then Json.null
         else toJson ({ s with retAlias := if s.regions.isEmpty then none else s.retAlias } : EffectJson.StatedEffect).exits
       let guardJson : Json := match promise with
         | none => Json.null
         | some p =>
           let existing := fn.getObjValD "guard"
           if guardMatchesPromise existing p then existing else Json.null
-      fn.setObjVal! "stated" statedJson
+      let base := (Json.obj (m.erase "statedSpec")).setObjVal! "stated" statedJson
         |>.setObjVal! "guard" guardJson
         |>.setObjVal! "ensures" (toJson post)
+      match s.spec with
+      | some sp => base.setObjVal! "statedSpec" (EffectCodec.effectSpecJ sp)
+      | none => base
     | other => other
 
 /-- The initialization `UnitRef` carried by an SCC's member list, defaulting to
@@ -542,8 +548,8 @@ theorem unitPlan_overStore {u : UnitInput} {imports : GroupImports} {est : Estab
   exact PassUnit.refuseCalleeRows_overStore (PassUnit.groupImportsPlan_overStore h1)
 
 private def standInOfEffect (name : String) (eff : QualifiedEffect) : Option StandIn :=
-  if eff.1.regions.isEmpty then
-    some (StandIn.ofFormat name eff.1.closed eff.1.onThrow eff.2 eff.1.retAlias eff.1.fresh)
+  if eff.1.regions.isEmpty && eff.1.spec.isNone then
+    some (StandIn.ofFormat name eff.1.closed eff.1.onThrow eff.2 eff.1.retAlias eff.1.fresh eff.1.freshRegion)
   else none
 
 /-- Partitioned callee inputs computed from `u.callees` and `fr`. -/
@@ -1217,7 +1223,7 @@ private def inspectPreparedModule (pm : PreparedModule) (location : String) : Ex
       -- explicit `stated` at `keepAll` or with spine regions, and a return type
       -- that cannot expand to a callable (`isNonCallableReturn`).
       let statedTight := fn.stated.any fun s =>
-        s.closed == ⟨.keep, .keep, .keep⟩ || !s.regions.isEmpty
+        (s.closed == ⟨.keep, .keep, .keep⟩ && !s.fresh) || !s.regions.isEmpty || s.spec.isSome
       let parallelEligible := tps.isEmpty && !fn.async && !fn.params.any (·.rest) &&
         statedTight && isNonCallableReturn fn.ret
       Json.mkObj [

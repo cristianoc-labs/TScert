@@ -462,13 +462,13 @@ theorem graphRest_invoke {G : NormalGraph ι} {arity E K start Cs A vs n W}
     (href : RefsOk U (.letE (.arrLit (args.drop arity))
         (.goto E K start (.var 0 :: r :: CallArguments.parameters arity args ++ vs) .nul comp))) :
     HeapObservations.SafePostExcV (excOf G) (s.effect.result (meaning G s.result) (s.effect.promised args))
-      (s.effect.schema.exitPostW .normal r args U heap) (s.effect.schema.exitPostW .exceptional r args U heap) j U heap
+      (s.effect.exitPostW .normal r args U heap) (s.effect.exitPostW .exceptional r args U heap) j U heap
       (.letE (.arrLit (args.drop arity))
         (.goto E K start (.var 0 :: r :: CallArguments.parameters arity args ++ vs) .nul comp)) := by
   -- The code's exits carry across the rest's allocation
   -- (`Exits.AllocStable`): its exits from the heap after the allocation are
   -- its exits from the call's entry.
-  have hstable : s.fixed.effect.schema.AllocStable := hs.2.2.1 rfl
+  obtain ⟨hstable, hspecNone⟩ := hs.2.2.1 rfl
   have harr_r : RefsOk U (.arrLit (args.drop arity)) := fun x hx => href x (by
     simp only [refs, List.mem_append]; exact .inl hx)
   obtain ⟨hshort, hpack⟩ := ha
@@ -496,13 +496,13 @@ theorem graphRest_invoke {G : NormalGraph ι} {arity E K start Cs A vs n W}
     · exact alloc_throw_exc (fun a hm => hvals a (List.mem_of_mem_drop hm)) (by omega) hu hh
         (builtinExc_errors G _) ⟨[.nul], rfl⟩ harr_r
   have hspineV : HeapObservations.SafePostExcV (excOf G) (meaning G A) (fun _ _ heap' _ => heap.IsPrefix heap')
-      (s.effect.schema.exitPostW .exceptional r args U heap) j U heap (.arrLit (args.drop arity)) := by
+      (s.effect.exitPostW .exceptional r args U heap) j U heap (.arrLit (args.drop arity)) := by
     refine CallEffects.SafePostExcV.weaken_reached hu hh (fun _ _ _ _ _ _ _ hp => hp) ?_
       (HeapObservations.SafePostExcV.iff_lift.mpr hstore)
     rintro s₀ s' val rfl hW rfl hadm hp
     cases eq_of_heq hW
     intro _ _ _ _ _ _
-    exact hstable.2 _ _ _ _ _ hadm hp
+    exact ⟨hstable.2 _ _ _ _ _ hadm hp, fun hc => by cases hc⟩
   apply HeapObservations.SafePostExcV.bind (.letE · _) .letC .letC (by ctx_refs) j U heap _ hu hh
     (fun x hx => href x (by rw [refs_letE] at hx ⊢; exact List.mem_append_right _ (by simpa [refs] using hx))) hspineV
   intro i hi V hy hv heap' a hh' hval harr' hprefix hvr
@@ -562,9 +562,10 @@ theorem graphRest_invoke {G : NormalGraph ι} {arity E K start Cs A vs n W}
     refine CallEffects.SafePostExcV.weaken_reached (WorldAdm_trunc _ hv) (HeapOk_trunc p V heap' hh') ?_ ?_ hcode <;>
       rintro s₁ s₂ val rfl hW rfl - hp hj0 hu0 hh0 _ _ _ <;>
       rw [← eq_of_heq hW] at hp <;>
-      exact hstable.1 _ _ _ ⟨j, U, heap, hj0, hu0, hh0⟩ _ _ _
+      exact ⟨hstable.1 _ _ _ ⟨j, U, heap, hj0, hu0, hh0⟩ _ _ _
         (TolerantFrames.WorldReach.trans ⟨hi, hy⟩ ⟨Nat.le_succ _, by rw [eq_of_heq hW]; exact WExt_refl _⟩) hprefix
-        ((CallEffects.Exits.exitPostW_iff _ _ _ _ s₁ s₂ val).mp hp)
+        ((CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mp hp).1,
+        fun _ => CallEffects.Effect.specHolds_none hspecNone _ _ _ _⟩
 
 /-- **Graph code with a rest meets its variadic signatures**: the actuals past
 its fixed parameters are collected, not discarded (`restsT_of_graph` is the

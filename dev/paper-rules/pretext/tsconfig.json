@@ -23,5 +23,5 @@
     "noPropertyAccessFromIndexSignature": true
   },
   "include": ["src/**/*.ts"],
-  "files": ["../../../tools/resolvable.d.ts", "../../../dev/paper.d.ts"]
+  "files": ["./paper.d.ts", "../../../tools/resolvable.d.ts"]
 }

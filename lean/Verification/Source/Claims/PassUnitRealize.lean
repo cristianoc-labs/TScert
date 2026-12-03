@@ -184,7 +184,7 @@ def RowSpec (G : NormalGraph ι) (arity : Nat) (E : List Tm)
     ∀ r args, FrameValues arity (none : Option (Ty ι)) L r args →
       HeapObservations.SafePostExcV (excOf G)
         (row.effect.result (meaning G row.result) (framePromised row.effect (frameOffset (none : Option (Ty ι))) L))
-        (row.effect.schema.exitPostW .normal r args W h) (row.effect.schema.exitPostW .exceptional r args W h)
+        (row.effect.exitPostW .normal r args W h) (row.effect.exitPostW .exceptional r args W h)
         n W h (.goto E K start L .nul comp)
 
 /-- **Graph code at a signature is module code at it** (proved). -/
@@ -213,7 +213,7 @@ theorem belowRow_promise_none {e : CallEffects.Effect} {n : Nat} (h : e.belowRow
     ({ e with promise := none } : CallEffects.Effect).belowRow n = true := by
   simp only [CallEffects.Effect.belowRow, CallEffects.Effect.entryBelow, CallEffects.Effect.promiseBelow,
     Bool.and_eq_true] at h ⊢
-  exact ⟨⟨trivial, h.1.2⟩, h.2⟩
+  exact ⟨⟨⟨trivial, h.1.1.2⟩, h.1.2⟩, h.2⟩
 
 /-- **A promise row's code meets its plain row** (proved): code meeting a
 signature stating the promise `π` as a module row meets, at the same
@@ -231,8 +231,8 @@ theorem rowSpec_plain_of_promise [DecidableEq ι] {G : NormalGraph ι} {arity E 
   have hres : ∀ a, p.effect.result (meaning G p.result) a = π.result (meaning G p.result) a := by
     intro a; simp [CallEffects.Effect.result, hp]
   rw [hres] at hrun
-  show HeapObservations.SafePostExcV (excOf G) (meaning G R) (p.effect.schema.exitPostW .normal r args W h)
-    (p.effect.schema.exitPostW .exceptional r args W h) n W h _
+  show HeapObservations.SafePostExcV (excOf G) (meaning G R) (p.effect.exitPostW .normal r args W h)
+    (p.effect.exitPostW .exceptional r args W h) n W h _
   exact HeapObservations.SafePostExcV.mono_result (fun j W' u hu => promiseAdmits_result hR _ j W' u hu) hrun
 
 /-- **Invoking a module row's code from a frame at the call's own level**
@@ -247,7 +247,7 @@ theorem row_invoke_at {G : NormalGraph ι} {arity E K start Cs row vs sep} {comp
     (hsep : HeapSeparation.Holds sep (envOf (r :: CallArguments.parameters arity args ++ vs) .nul))
     (hgo : RefsOk U (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp)) :
     HeapObservations.SafePostExcV (excOf G) (row.effect.result (meaning G row.result) (row.effect.promised args))
-      (row.effect.schema.exitPostW .normal r args U heap) (row.effect.schema.exitPostW .exceptional r args U heap) j U heap
+      (row.effect.exitPostW .normal r args U heap) (row.effect.exitPostW .exceptional r args U heap) j U heap
       (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp) := by
   have hx : WExt (trunc j (Nat.le_refl j) U) U := by rw [trunc_id]; exact WExt_refl U
   have hb := CallEffects.Effect.belowRow_entry hs.2.1
@@ -365,21 +365,37 @@ throws. -/
 def RegionalBound (r : SourceRequest σ ι) (e : CallEffects.Effect) (receiverless : Bool) : Prop :=
   ∃ Φ qregs regs,
     r.regional = some (Φ, qregs) ∧
+    e.spec = none ∧
     e.schema.normal.freshResult = false ∧
+    e.schema.normal.freshRegionResult = false ∧
     (if receiverless then regs.mapM Footprints.ArgumentSpineRegion.pastReceiver = some qregs else regs = qregs) ∧
     e.schema.normal.frame = Φ.fp ++ regs.map Footprints.ArgumentSpineRegion.entry ∧
     (e.schema.exceptional.frame = Parity.topEffect ∨
       (r.stated.any (·.onThrow) = true ∧
         e.schema.exceptional.frame = Φ.fp ++ regs.map Footprints.ArgumentSpineRegion.entry))
 
+/-- **A request's `EffectSpecCheck` establishes a signature's closed `EffectSpec`**:
+its `effectSpec` matches the signature's `spec` (shifted past the receiver where
+`receiverless`), no fresh result or fresh region is claimed, and both exit
+class bounds are `⊤`. -/
+def SpecBound (r : SourceRequest σ ι) (e : CallEffects.Effect) (receiverless : Bool) : Prop :=
+  ∃ qsp qot esp,
+    r.effectSpec = some (qsp, qot) ∧
+    e.spec = some esp ∧
+    e.schema.normal.freshResult = false ∧
+    e.schema.normal.freshRegionResult = false ∧
+    (if receiverless then EffectJson.effectSpecPastReceiver esp = some qsp else esp = qsp) ∧
+    (exitBounds e).normal = .top ∧
+    (exitBounds e).exceptional = .top
+
 /-- **A unit request is a code's**: unqualified, its inputs the code's frame
 (receiver, parameters, then the captures), its program the code's node
 lists, its start and goal the code's, the code's precondition as its entry
 facts, the signature's postcondition as its own (a function declaring
 `this` reads each call position at the input slot of the same number), and
-its run's bound (`RunBound.ofRequest`) or regional check (`RegionalBound`)
-the code's. Its entry separation is the separation of the code's frames
-(`rowSpec_of_requestSafe`). -/
+its run's bound (`RunBound.ofRequest`), regional check (`RegionalBound`), or
+closed effect specification (`SpecBound`) the code's. Its entry separation is
+the separation of the code's frames (`rowSpec_of_requestSafe`). -/
 structure UnitIsCode (r : SourceRequest σ ι) (c : CodeEntry ι) : Prop where
   unqualified : r.qualification = none
   inputs : r.inputs = codeFrame c.arity c.row c.captures c.spine
@@ -389,8 +405,11 @@ structure UnitIsCode (r : SourceRequest σ ι) (c : CodeEntry ι) : Prop where
   goal : r.goal = c.goal
   indices : r.entryIndices = GraphCode.codeEntryIndices c
   «ensures» : r.ensures = c.row.effect.schema.normal.facts
-  bound : RunBound.ofRequest r.footprint r.onThrow r.fresh = (exitBounds c.row.effect, c.row.effect.schema.normal.freshResult) ∨
-    RegionalBound r c.row.effect false
+  bound :
+    (RunBound.ofRequest r.footprint r.onThrow r.fresh = (exitBounds c.row.effect, c.row.effect.schema.normal.freshResult) ∧
+      c.row.effect.spec = none ∧ (c.row.effect.schema.normal.freshRegionResult = true → r.freshRegion = true)) ∨
+    RegionalBound r c.row.effect false ∨
+    SpecBound r c.row.effect false
 
 omit [Labels ι] [StoreView σ ι] in
 /-- **The bound a code's run is given**: the bounds of its signature's
@@ -435,6 +454,28 @@ theorem safePostExc_and {Ξ T : Fam} {Q Q' : HeapObservations.Post} {R : Heap �
       · obtain ⟨rfl, rfl⟩ := Step_det st1 st2
         exact .inr ⟨U, h1, t1, hx, hu, st1, hh1, ih hq1 hr2⟩
 
+theorem safePostExc_and_right {Ξ T : Fam} {Q Q' : HeapObservations.Post} {R R' : Heap → Prop} :
+    ∀ {n W W' h t}, HeapObservations.SafePostExc Ξ T Q R n W h t →
+      HeapObservations.SafePostExc Ξ T Q' R' n W' h t →
+      HeapObservations.SafePostExc Ξ T (fun h' u => Q h' u ∧ Q' h' u) R n W h t := by
+  intro n; induction n with
+  | zero => intro _ _ _ _ hq _; exact hq
+  | succ n ih =>
+    intro W W' h t hq hr
+    obtain ⟨hrf, hq⟩ := hq
+    refine ⟨hrf, ?_⟩
+    rcases hq with (⟨hv, ht, hq⟩ | ⟨hth, hR⟩) | ⟨U, h1, t1, hx, hu, st1, hh1, hq1⟩
+    · rcases hr.2 with (⟨_, _, hr⟩ | ⟨hth', _⟩) | ⟨_, _, _, _, _, st2, _, _⟩
+      · exact .inl (.inl ⟨hv, ht, hq, hr⟩)
+      · exact absurd hth' (val_not_thrown hv)
+      · exact absurd st2 (value_no_step hv)
+    · exact .inl (.inr ⟨hth, hR⟩)
+    · rcases hr.2 with (⟨hv', _, _⟩ | ⟨hth', _⟩) | ⟨U2, h2, t2, _, _, st2, _, hr2⟩
+      · exact absurd st1 (value_no_step hv')
+      · exact absurd st1 hth'.no_step
+      · obtain ⟨rfl, rfl⟩ := Step_det st1 st2
+        exact .inr ⟨U, h1, t1, hx, hu, st1, hh1, ih hq1 hr2⟩
+
 section
 variable {ι : Type}
 
@@ -442,14 +483,13 @@ variable {ι : Type}
 postcondition, is module code at its signature** (proved): a code meeting
 the row conditions (`rowConditions`) and collecting no rest, whose graph is
 safe at every assignment from its frame and the separation `sep`, within its
-bound where it has one, and, where its signature states a postcondition,
-returns with the postcondition's facts true of the result and its entry
-frame, meets its signature as a module row (`RowSpec`) at `sep`: the run
-(`codeRun_of_clauses`) with the facts at the call's values
-(`Effect.ensures_frame`) establishes every postcondition the signature
-exports on both exits (`exportsEstablished_sound`). -/
+bound where it has one, returning a fresh array region where its signature
+states one, and, where its signature states a postcondition, returns with
+the postcondition's facts true of the result and its entry frame, meets its
+signature as a module row (`RowSpec`) at `sep`. -/
 theorem rowSpec_of_clauses {G : NormalGraph ι} {c : CodeEntry ι} {sep : HeapSeparation.Separation}
     (hcond : rowConditions c = true) (hspine : c.spine = none)
+    (hspNone : c.row.effect.spec = none)
     (hsafeG : ∀ η n W h ρ, EntryHolds (reassign G η) (codeFrame c.arity c.row c.captures c.spine) sep
       (GraphCode.codeEntryIndices c) ρ n W h →
       (∀ node ∈ GraphCode.program c.exprs c.conts, RefsOk W node.expression) → (∀ i, RefsOk W (ρ i)) →
@@ -463,6 +503,13 @@ theorem rowSpec_of_clauses {G : NormalGraph ι} {c : CodeEntry ι} {sep : HeapSe
         (GoalHolds (reassign G η) c.goal (c.goal.argument (envOf L d)))
         (fun h' v => Φ.Holds h h' ∧ (fresh = true → Footprints.FreshAt h.length v))
         (fun h' => Ψ ≠ .top → Ψ.Holds h h') n W h (.goto c.exprs c.conts c.start L d none))
+    (hfrRegG : c.row.effect.schema.normal.freshRegionResult = true → ∀ η n W h L d,
+      EntryHolds (reassign G η) (codeFrame c.arity c.row c.captures c.spine) sep (GraphCode.codeEntryIndices c)
+        (envOf L d) n W h → RefsOk W (.goto c.exprs c.conts c.start L d none) →
+      HeapObservations.SafePostExc (excOf (reassign G η))
+        (GoalHolds (reassign G η) c.goal (c.goal.argument (envOf L d)))
+        (fun h' v => Footprints.FreshRegionAt h.length h' v)
+        (fun _ => True) n W h (.goto c.exprs c.conts c.start L d none))
     (hensG : c.row.effect.schema.normal.facts ≠ [] → ∀ η n W h L d,
       EntryHolds (reassign G η) (codeFrame c.arity c.row c.captures c.spine) sep (GraphCode.codeEntryIndices c)
         (envOf L d) n W h → RefsOk W (.goto c.exprs c.conts c.start L d none) →
@@ -472,8 +519,8 @@ theorem rowSpec_of_clauses {G : NormalGraph ι} {c : CodeEntry ι} {sep : HeapSe
         (.goto c.exprs c.conts c.start L d none)) :
     ∀ η, RowSpec (reassign G η) c.arity c.exprs c.conts c.start c.captures c.row sep := by
   intro η
-  simp only [rowConditions, Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at hcond
-  obtain ⟨⟨⟨harity, hrow⟩, _hreq⟩, hx⟩ := hcond
+  simp only [rowConditions, Bool.and_eq_true, decide_eq_true_eq] at hcond
+  obtain ⟨⟨⟨⟨harity, hrow⟩, _hreq⟩, _hspWf⟩, hx⟩ := hcond
   refine ⟨harity, hrow, ?_⟩
   intro n W heap L comp he hw hh hgo hvalues hpre hsep r args hframe
   -- The premises state the run outside every component (`none`), and a
@@ -486,19 +533,42 @@ theorem rowSpec_of_clauses {G : NormalGraph ι} {c : CodeEntry ι} {sep : HeapSe
   have hentry : EntryHolds (reassign G η) (codeFrame c.arity c.row c.captures c.spine) sep
       (GraphCode.codeEntryIndices c) (envOf L .nul) n W heap :=
     ⟨he', hsep, GraphCode.codeEntryIndices_holds hpre', hw, hh⟩
-  have hrun := codeRun_of_clauses hsafeG hboundG η n W heap L .nul hentry hgo hvalues rfl
-  rw [code_goal, hspine] at hrun
+  have hrun0 := codeRun_of_clauses hsafeG hboundG η n W heap L .nul hentry hgo hvalues rfl
+  rw [code_goal, hspine] at hrun0
   obtain ⟨pre, vs, hpl, rfl⟩ := hframe
   have hpre0 : pre = [] := List.eq_nil_of_length_eq_zero (by simpa [frameOffset] using hpl)
   subst hpre0
-  refine exportsEstablished_sound hx hw hh ?_
+  have hrun : HeapObservations.SafePostExc (excOf (reassign G η))
+      (c.row.effect.result (meaning (reassign G η) c.row.result)
+        (framePromised c.row.effect (frameOffset (none : Option (Ty ι))) ([] ++ r :: CallArguments.parameters c.arity args ++ vs)))
+      (fun h' v => Footprints.Post c.row.effect.schema.normal.frame (CallEffects.callEnv r args) heap h' ∧
+        c.row.effect.specHolds r args heap h' ∧
+        (c.row.effect.schema.normal.freshResult = true → Footprints.FreshAt heap.length v) ∧
+        (c.row.effect.schema.normal.freshRegionResult = true → Footprints.FreshRegionAt heap.length h' v))
+      (fun h' => Footprints.Post c.row.effect.schema.exceptional.frame (CallEffects.callEnv r args) heap h')
+      n W heap (.goto c.exprs c.conts c.start ([] ++ r :: CallArguments.parameters c.arity args ++ vs) .nul none) := by
+    cases hfr : c.row.effect.schema.normal.freshRegionResult with
+    | false =>
+      exact HeapObservations.SafePostExc.weaken
+        (fun h' _ hq => ⟨Footprints.Footprint.classBound_sound hq.1, CallEffects.Effect.specHolds_none hspNone _ _ _ _,
+          hq.2, fun h => by cases h⟩)
+        (fun _ hq => Footprints.Footprint.classBound_sound hq) hrun0
+    | true =>
+      have hreg := hfrRegG hfr η n W heap _ .nul hentry hgo
+      rw [code_goal, hspine] at hreg
+      exact HeapObservations.SafePostExc.weaken
+        (fun h' _ hq => ⟨Footprints.Footprint.classBound_sound hq.1.1, CallEffects.Effect.specHolds_none hspNone _ _ _ _,
+          hq.1.2, fun _ => hq.2⟩)
+        (fun _ hq => Footprints.Footprint.classBound_sound hq) (safePostExc_and_right hrun0 hreg)
+  refine exportsEstablished_frame_spec_sound hx hw hh ?_
   by_cases hne : c.row.effect.schema.normal.facts = []
-  · exact HeapObservations.SafePostExc.weaken (fun _ _ hq => ⟨hq.1, hq.2, by simp [hne]⟩) (fun _ h => h) hrun
+  · exact HeapObservations.SafePostExc.weaken (fun _ _ hq => ⟨hq.1, hq.2.1, hq.2.2.1, hq.2.2.2, by simp [hne]⟩)
+      (fun _ h => h) hrun
   · have hens := hensG hne η n W heap _ .nul hentry hgo
     rw [code_goal, hspine] at hens
     refine HeapObservations.SafePostExc.weaken (fun h' v hq => ?_) (fun _ h => h) (safePostExc_and hrun hens)
-    obtain ⟨⟨h1, h2⟩, hq⟩ := hq
-    exact ⟨h1, h2, fun F hF =>
+    obtain ⟨⟨h1, h2, h3, h4⟩, hq⟩ := hq
+    exact ⟨h1, h2, h3, h4, fun F hF =>
       (CallEffects.Effect.ensures_frame (CallEffects.Effect.belowRow_ensures hrow hF).1
         (CallEffects.Effect.belowRow_ensures hrow hF).2 v r args vs .nul heap h').mpr (by simpa using hq F hF)⟩
 
@@ -568,8 +638,8 @@ theorem rowSpec_of_requestSafe {r : SourceRequest σ ι} {c : CodeEntry ι}
   -- The unit's run, at its own component, is the code's at any (`SameRun`).
   have hgoto : ∀ L d, gotoOf r.program r.start L d r.comp = .goto c.exprs c.conts c.start L d r.comp := by
     intro L d; simp only [gotoOf, hu.exprs, hu.conts, hu.start]
-  rcases hu.bound with hclosed | hreg
-  · apply rowSpec_of_clauses hcond hspine
+  rcases hu.bound with ⟨hclosed, hspNone, hfrReg⟩ | hreg | hspec
+  · apply rowSpec_of_clauses hcond hspine hspNone
     · intro η n W h ρ he hP hρ
       have := hsafe.1 η (hadm η) n W h ρ (by rw [hu.inputs, hu.indices]; exact he) hρ
       rw [hprog, hu.goal, hu.start] at this
@@ -578,24 +648,32 @@ theorem rowSpec_of_requestSafe {r : SourceRequest σ ι} {c : CodeEntry ι}
       rw [← hu.goal]
       exact requestBound_of_footprint hsafe.2.1 hclosed hgoto Φ Ψ fresh hb η n W h L d
         (by rw [hu.inputs, hu.indices]; exact he) hgo hvals hd
+    · intro hfr η n W h L d he hgo
+      have := hsafe.2.2.2.2.2.2.2 (hfrReg hfr) η n W h L d (by rw [hu.inputs, hu.indices]; exact he)
+        (GraphCode.goto_refs hgo).2
+      rw [hgoto, hu.goal] at this
+      exact (HeapObservations.SafePostExcW.goto_comp_iff r.comp none).mp this
     · intro hne η n W h L d he hgo
       have := hsafe.2.2.1 (by rw [hu.ensures]; exact hne) η n W h L d (by rw [hu.inputs, hu.indices]; exact he)
         (GraphCode.goto_refs hgo).2
       rw [hgoto, hu.goal, hu.ensures] at this
       exact (HeapObservations.SafePostW.goto_comp_iff r.comp none).mp this
-  · obtain ⟨Φ, qregs, regs, hrg, hfr, hregs, hnorm, hexc⟩ := hreg
+  · obtain ⟨Φ, qregs, regs, hrg, hspNone, hfr, hfrReg, hregs, hnorm, hexc⟩ := hreg
     simp only [Bool.false_eq_true, ↓reduceIte] at hregs
     subst hregs
-    simp only [rowConditions, Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at hcond
-    obtain ⟨⟨⟨harity, hrow⟩, _hreq⟩, hx⟩ := hcond
+    simp only [rowConditions, Bool.and_eq_true, decide_eq_true_eq] at hcond
+    obtain ⟨⟨⟨⟨harity, hrow⟩, _hreq⟩, _hspWf⟩, hx⟩ := hcond
     have hpos : ∀ g ∈ regs, g.allFields = false → g.position ≤ c.arity := by
       intro g hg hga
       have hsb := CallEffects.Effect.schema_belowRow hrow
       simp only [CallEffects.Exits.belowRow, CallEffects.ExitSchema.belowRow, Bool.and_eq_true] at hsb
       have hsc := List.all_eq_true.mp hsb.1.2.1.1 g.entry (by rw [hnorm]; exact List.mem_append_right _ (List.mem_map.mpr ⟨g, hg, rfl⟩))
       have hlt : g.position < c.arity + 1 := by
-        cases hgk : g.key <;>
-          simpa [Footprints.ArgumentSpineRegion.entry, hga, hgk, Parity.regionRoots] using hsc
+        cases hgc : g.cells with
+        | true => simpa [Footprints.ArgumentSpineRegion.entry, hga, hgc, Parity.regionRoots] using hsc
+        | false =>
+          cases hgk : g.key <;>
+            simpa [Footprints.ArgumentSpineRegion.entry, hga, hgc, hgk, Parity.regionRoots] using hsc
       omega
     intro η
     refine ⟨harity, hrow, ?_⟩
@@ -622,7 +700,7 @@ theorem rowSpec_of_requestSafe {r : SourceRequest σ ι} {c : CodeEntry ι}
       intro h' hw'
       exact Footprints.ArgumentSpineRegionsWithin.iff_post.mp
         (Footprints.ArgumentSpineRegionsWithin.of_env (fun g hg =>
-          ⟨g, hg, rfl, rfl, rfl, rfl, fun hga => CallEffects.callEnv_frame (hpos g hg hga) recv args vs .nul⟩) hw')
+          ⟨g, hg, rfl, rfl, rfl, rfl, rfl, fun hga => CallEffects.callEnv_frame (hpos g hg hga) recv args vs .nul⟩) hw')
     have hbase : HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
         (c.row.effect.result (meaning (reassign (RequestJson.graph r.toRequest) η) c.row.result)
           (framePromised c.row.effect (frameOffset (none : Option (Ty ι))) (recv :: CallArguments.parameters c.arity args ++ vs)))
@@ -636,7 +714,7 @@ theorem rowSpec_of_requestSafe {r : SourceRequest σ ι} {c : CodeEntry ι}
         · rw [htop]
           exact Footprints.Footprint.classBound_sound (show Parity.topEffect.classBound.Holds heap h' from Footprints.Closed.holds_top.mpr hq.2)
         · rw [hframeExc]; exact htransfer h' (hq.1 hot)
-    refine exportsEstablished_frame_sound hx hw hh ?_
+    refine exportsEstablished_frame_sound hx hspNone hfrReg hw hh ?_
     by_cases hne : c.row.effect.schema.normal.facts = []
     · exact HeapObservations.SafePostExc.weaken (fun _ _ hq => ⟨hq.1, hq.2, by simp [hne]⟩) (fun _ h => h) hbase
     · have hens := (HeapObservations.SafePostW.goto_comp_iff r.comp none).mp
@@ -645,6 +723,65 @@ theorem rowSpec_of_requestSafe {r : SourceRequest σ ι} {c : CodeEntry ι}
       refine HeapObservations.SafePostExc.weaken (fun h' v hq => ?_) (fun _ h => h) (safePostExc_and hbase hens)
       obtain ⟨⟨h1, h2⟩, hq⟩ := hq
       exact ⟨h1, h2, fun F hF =>
+        (CallEffects.Effect.ensures_frame (CallEffects.Effect.belowRow_ensures hrow hF).1
+          (CallEffects.Effect.belowRow_ensures hrow hF).2 v recv args vs .nul heap h').mpr (by simpa using hq F hF)⟩
+  · obtain ⟨qsp, qot, esp, hspR, hspE, hfr, hfrReg, hspEq, hnormTop, hexcTop⟩ := hspec
+    simp only [Bool.false_eq_true, ↓reduceIte] at hspEq
+    subst hspEq
+    simp only [rowConditions, Bool.and_eq_true, decide_eq_true_eq] at hcond
+    obtain ⟨⟨⟨⟨harity, hrow⟩, _hreq⟩, _hspWf⟩, hx⟩ := hcond
+    have hspBelow : esp.belowRow c.arity = true := by
+      have hsb := CallEffects.Effect.belowRow_spec hrow
+      simpa [CallEffects.Effect.specBelow, hspE] using hsb
+    intro η
+    refine ⟨harity, hrow, ?_⟩
+    intro n W heap L comp he hw hh hgo hvalues hpre hsep recv args hframe
+    replace hgo := (goto_refsOk_comp_iff comp none).mp hgo
+    apply (HeapObservations.SafePostExcV.goto_comp_iff none comp).mp
+    have he' : EnvOk (reassign (RequestJson.graph r.toRequest) η) (codeFrame c.arity c.row c.captures c.spine) (envOf L .nul) n W := by
+      rw [hspine]; exact he
+    have hpre' : PreAt c.row.effect c.spine L heap := by rw [hspine]; exact hpre
+    have hentry : EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
+        (envOf L .nul) n W heap := by
+      rw [hu.inputs, hu.indices]; exact ⟨he', hsep, GraphCode.codeEntryIndices_holds hpre', hw, hh⟩
+    obtain ⟨pre, vs, hpl, rfl⟩ := hframe
+    have hpre0 : pre = [] := List.eq_nil_of_length_eq_zero (by simpa [frameOffset] using hpl)
+    subst hpre0
+    simp only [List.nil_append] at he hgo hvalues hpre hsep hentry ⊢
+    have hspRun := SafePostExc.grow (Nat.le_refl heap.length)
+      ((HeapObservations.SafePostExcW.goto_comp_iff r.comp none).mp
+        (by rw [← hgoto]; exact hsafe.2.2.2.2.2.2.1 esp qot hspR η n W heap _ .nul hentry (GraphCode.goto_refs hgo).2))
+    rw [hu.goal, code_goal, hspine] at hspRun
+    have hbase : HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
+        (c.row.effect.result (meaning (reassign (RequestJson.graph r.toRequest) η) c.row.result)
+          (framePromised c.row.effect (frameOffset (none : Option (Ty ι))) (recv :: CallArguments.parameters c.arity args ++ vs)))
+        (fun h' v => Footprints.Post c.row.effect.schema.normal.frame (CallEffects.callEnv recv args) heap h' ∧
+          c.row.effect.specHolds recv args heap h' ∧
+          (c.row.effect.schema.normal.freshResult = true → Footprints.FreshAt heap.length v) ∧
+          (c.row.effect.schema.normal.freshRegionResult = true → Footprints.FreshRegionAt heap.length h' v))
+        (fun h' => Footprints.Post c.row.effect.schema.exceptional.frame (CallEffects.callEnv recv args) heap h')
+        n W heap (.goto c.exprs c.conts c.start (recv :: CallArguments.parameters c.arity args ++ vs) .nul none) := by
+      refine HeapObservations.SafePostExc.weaken (fun h' _ hq => ?_) (fun h' hq => ?_) hspRun
+      · refine ⟨Footprints.Footprint.classBound_sound (by
+          show (exitBounds c.row.effect).normal.Holds heap h'
+          rw [hnormTop]; exact Footprints.Closed.holds_top.mpr hq.2), ?_, by simp [hfr], by simp [hfrReg]⟩
+        simp only [CallEffects.Effect.specHolds, hspE]
+        intro sp hspEq; cases hspEq
+        exact EffectJson.effectSpec_holds_of_env hspBelow
+          (fun x hx => (CallEffects.callEnv_frame hx recv args vs .nul).symm) hq.1
+      · exact Footprints.Footprint.classBound_sound (by
+          show (exitBounds c.row.effect).exceptional.Holds heap h'
+          rw [hexcTop]; exact Footprints.Closed.holds_top.mpr hq.2)
+    refine exportsEstablished_frame_spec_sound hx hw hh ?_
+    by_cases hne : c.row.effect.schema.normal.facts = []
+    · exact HeapObservations.SafePostExc.weaken (fun _ _ hq => ⟨hq.1, hq.2.1, hq.2.2.1, hq.2.2.2, by simp [hne]⟩)
+        (fun _ h => h) hbase
+    · have hens := (HeapObservations.SafePostW.goto_comp_iff r.comp none).mp
+        (by rw [← hgoto]; exact hsafe.2.2.1 (by rw [hu.ensures]; exact hne) η n W heap _ .nul hentry (GraphCode.goto_refs hgo).2)
+      rw [hu.goal, hu.ensures, code_goal, hspine] at hens
+      refine HeapObservations.SafePostExc.weaken (fun h' v hq => ?_) (fun _ h => h) (safePostExc_and hbase hens)
+      obtain ⟨⟨h1, h2, h3, h4⟩, hq⟩ := hq
+      exact ⟨h1, h2, h3, h4, fun F hF =>
         (CallEffects.Effect.ensures_frame (CallEffects.Effect.belowRow_ensures hrow hF).1
           (CallEffects.Effect.belowRow_ensures hrow hF).2 v recv args vs .nul heap h').mpr (by simpa using hq F hF)⟩
 
@@ -710,8 +847,11 @@ structure UnitIsReceiverless (r : SourceRequest σ ι) (c : CodeEntry ι) : Prop
     HeapKnowledge.IndexHolds ⟨envOf (recv :: L) d, h⟩ (GraphCode.codeEntryIndices c) (envOf (recv :: L) d) h →
     HeapKnowledge.IndexHolds ⟨envOf L d, h⟩ r.entryIndices (envOf L d) h
   «ensures» : c.row.effect.schema.normal.facts.mapM HeapKnowledge.IndexFact.pastReceiver = some r.ensures
-  bound : RunBound.ofRequest r.footprint r.onThrow r.fresh = (exitBounds c.row.effect, c.row.effect.schema.normal.freshResult) ∨
-    RegionalBound r c.row.effect true
+  bound :
+    (RunBound.ofRequest r.footprint r.onThrow r.fresh = (exitBounds c.row.effect, c.row.effect.schema.normal.freshResult) ∧
+      c.row.effect.spec = none ∧ (c.row.effect.schema.normal.freshRegionResult = true → r.freshRegion = true)) ∨
+    RegionalBound r c.row.effect true ∨
+    SpecBound r c.row.effect true
 
 end
 
@@ -919,8 +1059,8 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
     rw [hu.exprs, hu.conts]; simp
   have hgoto : ∀ L d, gotoOf r.program r.start L d r.comp = .goto c.exprs c.conts c.start L d r.comp := by
     intro L d; simp only [gotoOf, hu.exprs, hu.conts, hu.start]
-  simp only [rowConditions, Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at hcond
-  obtain ⟨⟨⟨harity, hrow⟩, _hreq⟩, hx⟩ := hcond
+  simp only [rowConditions, Bool.and_eq_true, decide_eq_true_eq] at hcond
+  obtain ⟨⟨⟨⟨harity, hrow⟩, _hreq⟩, _hspWf⟩, hx⟩ := hcond
   have hilen : r.inputs.length = c.arity + c.captures.length := by
     rw [hu.inputs, List.length_append, List.length_take, Nat.min_eq_left harity]
   intro η
@@ -941,7 +1081,7 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
     (framePromised c.row.effect (frameOffset (none : Option (Ty ι))) (recv :: tail))
   have hE' : E' = (dropReceiver c).exprs := rfl
   have hK' : K' = (dropReceiver c).conts := rfl
-  refine exportsEstablished_frame_sound hx hw hh ?_
+  refine exportsEstablished_frame_spec_sound hx hw hh ?_
   -- Step through the prologue's two transitions (`gotoEnter`, `frameEffect`).
   have hstep1 : Step heap (.goto E' K' c.exprs.length (recv :: tail) .nul comp)
       heap (.frame E' K' .undef (recv :: tail) .nul (.effect ⟨c.start, some slots⟩) none comp) := by
@@ -1086,13 +1226,15 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
             rw [dropReceiver_envOf_lt kLen recv tail (by omega), Nat.add_comm]
           simp only [GoalHolds, ControlFlow.Goal.argument, ControlFlow.Goal.slot, CallEffects.Effect.result,
             framePromised, frameOffset, hpr, CallEffects.TypePromise.result, CallEffects.TypePromise.param, harg]
-      -- Run `r` from `(k, W₂, heap, L', recv)` via either its closed bound or its regional bound.
+      -- Run `r` from `(k, W₂, heap, L', recv)` via its closed bound, regional bound, or `EffectSpec`.
       have hrunR : HeapObservations.SafePostExc (excOf G) T
           (fun h' v => Footprints.Post c.row.effect.schema.normal.frame (CallEffects.callEnv recv args) heap h' ∧
-            (c.row.effect.schema.normal.freshResult = true → Footprints.FreshAt heap.length v))
+            c.row.effect.specHolds recv args heap h' ∧
+            (c.row.effect.schema.normal.freshResult = true → Footprints.FreshAt heap.length v) ∧
+            (c.row.effect.schema.normal.freshRegionResult = true → Footprints.FreshRegionAt heap.length h' v))
           (fun h' => Footprints.Post c.row.effect.schema.exceptional.frame (CallEffects.callEnv recv args) heap h')
           k W₂ heap (.goto c.exprs c.conts c.start L' recv comp) := by
-        rcases hu.bound with hclosed | hreg
+        rcases hu.bound with ⟨hclosed, hspNone, hfrReg⟩ | hreg | hspec
         · have hrun := codeRun_of_clauses (G := RequestJson.graph r.toRequest) (c := c)
             (inputs := r.inputs) (sep := r.entrySeparation) (indices := r.entryIndices) (goal := r.goal) (comp := comp)
             (fun η' n' W' h' ρ' he' _ hρ' => by
@@ -1102,10 +1244,21 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
             (requestBound_of_footprint hsafe.2.1 hclosed hgoto)
             η k W₂ heap L' recv hentry' hgoR hvals' hvalRecv
           rw [hgoal] at hrun
-          exact HeapObservations.SafePostExc.weaken
-            (fun _ _ hq => ⟨Footprints.Footprint.classBound_sound hq.1, hq.2⟩)
-            (fun _ hq => Footprints.Footprint.classBound_sound hq) hrun
-        · obtain ⟨Φ, qregs, regs, hrg, hfr, hregs, hnorm, hexc⟩ := hreg
+          cases hfr : c.row.effect.schema.normal.freshRegionResult with
+          | false =>
+            exact HeapObservations.SafePostExc.weaken
+              (fun _ _ hq => ⟨Footprints.Footprint.classBound_sound hq.1, CallEffects.Effect.specHolds_none hspNone _ _ _ _,
+                hq.2, fun h => by cases h⟩)
+              (fun _ hq => Footprints.Footprint.classBound_sound hq) hrun
+          | true =>
+            have hreg := (HeapObservations.SafePostExcW.goto_comp_iff r.comp comp).mp
+              (by rw [← hgoto]; exact hsafe.2.2.2.2.2.2.2 (hfrReg hfr) η k W₂ heap L' recv hentry' hroots')
+            rw [hgoal] at hreg
+            exact HeapObservations.SafePostExc.weaken
+              (fun _ _ hq => ⟨Footprints.Footprint.classBound_sound hq.1.1, CallEffects.Effect.specHolds_none hspNone _ _ _ _,
+                hq.1.2, fun _ => hq.2⟩)
+              (fun _ hq => Footprints.Footprint.classBound_sound hq) (safePostExc_and_right hrun hreg)
+        · obtain ⟨Φ, qregs, regs, hrg, hspNone, hfr, hfrReg, hregs, hnorm, hexc⟩ := hreg
           simp only [↓reduceIte] at hregs
           have hpos : ∀ g ∈ regs, g.allFields = false → g.position ≤ c.arity := by
             intro g hg hga
@@ -1114,8 +1267,11 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
             have hsc := List.all_eq_true.mp hsb.1.2.1.1 g.entry
               (by rw [hnorm]; exact List.mem_append_right _ (List.mem_map.mpr ⟨g, hg, rfl⟩))
             have hlt : g.position < c.arity + 1 := by
-              cases hgk : g.key <;>
-                simpa [Footprints.ArgumentSpineRegion.entry, hga, hgk, Parity.regionRoots] using hsc
+              cases hgc : g.cells with
+              | true => simpa [Footprints.ArgumentSpineRegion.entry, hga, hgc, Parity.regionRoots] using hsc
+              | false =>
+                cases hgk : g.key <;>
+                  simpa [Footprints.ArgumentSpineRegion.entry, hga, hgc, hgk, Parity.regionRoots] using hsc
             omega
           have hregRun := SafePostExc.grow (Nat.le_refl heap.length)
             ((HeapObservations.SafePostExcW.goto_comp_iff r.comp comp).mp
@@ -1132,7 +1288,7 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
             · rename_i hga
               simp only [Option.some.injEq] at hfg
               subst hfg
-              exact ⟨g, hg, rfl, rfl, rfl, rfl, fun hfalse => by rw [hga] at hfalse; cases hfalse⟩
+              exact ⟨g, hg, rfl, rfl, rfl, rfl, rfl, fun hfalse => by rw [hga] at hfalse; cases hfalse⟩
             · rename_i hga
               simp only [Bool.not_eq_true] at hga
               split at hfg
@@ -1140,7 +1296,7 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
               · rename_i hne0
                 simp only [Option.some.injEq] at hfg
                 subst hfg
-                refine ⟨g, hg, rfl, rfl, rfl, rfl, fun _ => ?_⟩
+                refine ⟨g, hg, rfl, rfl, rfl, rfl, rfl, fun _ => ?_⟩
                 have hle := hpos g hg hga
                 have h1 := CallEffects.callEnv_frame hle recv args vs .nul
                 have h2 := dropReceiver_envOf_lt kLen recv tail (i := g.position - 1) (by omega)
@@ -1148,20 +1304,50 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
                 rw [hadd] at h2
                 exact h1.trans h2.symm
           refine HeapObservations.SafePostExc.weaken (fun h' _ hq => ?_) (fun h' hq => ?_) hregRun
-          · exact ⟨by rw [hnorm]; exact htransfer h' hq.1, by simp [hfr]⟩
+          · exact ⟨by rw [hnorm]; exact htransfer h' hq.1, CallEffects.Effect.specHolds_none hspNone _ _ _ _,
+              by simp [hfr], by simp [hfrReg]⟩
           · rcases hexc with htop | ⟨hot, hframeExc⟩
             · rw [htop]
               exact Footprints.Footprint.classBound_sound (show Parity.topEffect.classBound.Holds heap h' from Footprints.Closed.holds_top.mpr hq.2)
             · rw [hframeExc]; exact htransfer h' (hq.1 hot)
+        · obtain ⟨qsp, qot, esp, hspR, hspE, hfr, hfrReg, hspPast, hnormTop, hexcTop⟩ := hspec
+          simp only [↓reduceIte] at hspPast
+          have hspBelow : esp.belowRow c.arity = true := by
+            have hsb := CallEffects.Effect.belowRow_spec hrow
+            simpa [CallEffects.Effect.specBelow, hspE] using hsb
+          have hspRun := SafePostExc.grow (Nat.le_refl heap.length)
+            ((HeapObservations.SafePostExcW.goto_comp_iff r.comp comp).mp
+              (by rw [← hgoto]; exact hsafe.2.2.2.2.2.2.1 qsp qot hspR η k W₂ heap L' recv hentry' hroots'))
+          rw [hgoal] at hspRun
+          refine HeapObservations.SafePostExc.weaken (fun h' _ hq => ?_) (fun h' hq => ?_) hspRun
+          · refine ⟨Footprints.Footprint.classBound_sound (by
+              show (exitBounds c.row.effect).normal.Holds heap h'
+              rw [hnormTop]; exact Footprints.Closed.holds_top.mpr hq.2), ?_, by simp [hfr], by simp [hfrReg]⟩
+            simp only [CallEffects.Effect.specHolds, hspE]
+            intro sp hspEq; cases hspEq
+            have h1 : esp.Holds (envOf (recv :: L') recv) heap h' :=
+              EffectJson.effectSpec_holds_pastReceiver hspPast (fun _ => rfl) hq.1
+            have h2 : esp.Holds (envOf (recv :: tail) .nul) heap h' :=
+              EffectJson.effectSpec_holds_of_env hspBelow (fun s hs => by
+                cases s with
+                | zero => rfl
+                | succ j => exact dropReceiver_envOf_lt kLen recv tail (by omega)) h1
+            exact EffectJson.effectSpec_holds_of_env hspBelow
+              (fun s hs => (CallEffects.callEnv_frame hs recv args vs .nul).symm) h2
+          · exact Footprints.Footprint.classBound_sound (by
+              show (exitBounds c.row.effect).exceptional.Holds heap h'
+              rw [hexcTop]; exact Footprints.Closed.holds_top.mpr hq.2)
       have hfullR : HeapObservations.SafePostExc (excOf G) T
           (fun h' v => Footprints.Post c.row.effect.schema.normal.frame (CallEffects.callEnv recv args) heap h' ∧
+            c.row.effect.specHolds recv args heap h' ∧
             (c.row.effect.schema.normal.freshResult = true → Footprints.FreshAt heap.length v) ∧
+            (c.row.effect.schema.normal.freshRegionResult = true → Footprints.FreshRegionAt heap.length h' v) ∧
             ∀ F ∈ c.row.effect.schema.normal.facts,
               F.HoldsAt ⟨CallEffects.callEnv recv args, heap⟩ (CallEffects.ensuresEnv v recv args) h')
           (fun h' => Footprints.Post c.row.effect.schema.exceptional.frame (CallEffects.callEnv recv args) heap h')
           k W₂ heap (.goto c.exprs c.conts c.start L' recv comp) := by
         by_cases hne : c.row.effect.schema.normal.facts = []
-        · exact HeapObservations.SafePostExc.weaken (fun _ _ hq => ⟨hq.1, hq.2, by simp [hne]⟩)
+        · exact HeapObservations.SafePostExc.weaken (fun _ _ hq => ⟨hq.1, hq.2.1, hq.2.2.1, hq.2.2.2, by simp [hne]⟩)
             (fun _ h => h) hrunR
         · have hneR : r.ensures ≠ [] := by
             intro he0
@@ -1176,8 +1362,8 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
           rw [hgoto, hgoal] at hens
           replace hens := (HeapObservations.SafePostW.goto_comp_iff r.comp comp).mp hens
           refine HeapObservations.SafePostExc.weaken (fun h' v hq => ?_) (fun _ h => h) (safePostExc_and hrunR hens)
-          obtain ⟨⟨h1, h2⟩, hq⟩ := hq
-          refine ⟨h1, h2, fun F hF => ?_⟩
+          obtain ⟨⟨h1, h2, h3, h4⟩, hq⟩ := hq
+          refine ⟨h1, h2, h3, h4, fun F hF => ?_⟩
           obtain ⟨F', hF'mem, hF'eq⟩ := mapM_some_mem hu.ensures F hF
           have h1' : F.HoldsAt ⟨envOf (recv :: L') recv, heap⟩ (push v (envOf (recv :: L') recv)) h' :=
             (HeapKnowledge.IndexFact.holdsAt_pastReceiver hF'eq L' recv recv v heap h').mp (hq F' hF'mem)

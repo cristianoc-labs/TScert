@@ -36,20 +36,158 @@ theorem SafePostExcV.weaken_reached {Ξ T : Fam} {Q Q' : WPost} {R R' : WExcV} {
     exact SafePostExcV.weaken_admissible s (fun s' v hadm h => hq s s' v rfl HEq.rfl rfl hadm h)
       (fun s' v hadm h => hr s s' v rfl HEq.rfl rfl hadm h) hs
 
+/-! ## A signature's exit guarantee (schema + optional `EffectSpec`) -/
+
+/-- A completion's guarantee of a signature `e`: its schema exit postcondition
+and, on normal return, its optional closed `EffectSpec`. -/
+def Effect.exitPost (e : Effect) (c : Completion) (r : Tm) (args : List Tm) (s s' : IndexedHeap)
+    (v : Tm) : Prop :=
+  e.schema.exitPost c r args s s' v ∧ (c = .normal → e.specHolds r args s.h s'.h)
+
+/-- A signature's completion guarantee at worlds and heaps. -/
+def Effect.exitPostW (e : Effect) (c : Completion) (r : Tm) (args : List Tm) {j : Nat} (U : WorldT j)
+    (before : Heap) : ExitPostW :=
+  fun k V after v => ∀ (hj : 0 < j) (hu : WorldAdm U) (hh : HeapOk j U before) (hk : 0 < k) (hv : WorldAdm V)
+    (hh' : HeapOk k V after), e.exitPost c r args ⟨j, U, before, hj, hu, hh⟩ ⟨k, V, after, hk, hv, hh'⟩ v
+
+theorem Effect.exitPostW_iff (e : Effect) (c : Completion) (r : Tm) (args : List Tm)
+    (s s' : IndexedHeap) (v : Tm) :
+    e.exitPostW c r args s.W s.h s'.n s'.W s'.h v ↔ e.exitPost c r args s s' v :=
+  ⟨fun h => h s.pos s.adm s.ok s'.pos s'.adm s'.ok, fun h _ _ _ _ _ _ => h⟩
+
+theorem Effect.exitPostW_schema {e : Effect} {c : Completion} {r : Tm} {args : List Tm}
+    {j : Nat} {U : WorldT j} {before : Heap} {k : Nat} {V : WorldT k} {after : Heap} {v : Tm}
+    (h : e.exitPostW c r args U before k V after v) :
+    e.schema.exitPostW c r args U before k V after v :=
+  fun hj hu hh hk hv hh' => (h hj hu hh hk hv hh').1
+
+theorem Effect.exitPostW_of_spec_none {e : Effect} (hsp : e.spec = none) {c : Completion} {r : Tm}
+    {args : List Tm} {j : Nat} {U : WorldT j} {before : Heap} {k : Nat} {V : WorldT k}
+    {after : Heap} {v : Tm} (h : e.schema.exitPostW c r args U before k V after v) :
+    e.exitPostW c r args U before k V after v :=
+  fun hj hu hh hk hv hh' => ⟨h hj hu hh hk hv hh', fun _ => Effect.specHolds_none hsp r args before after⟩
+
+theorem Effect.exitPostW_exceptional_iff (e : Effect) (r : Tm) (args : List Tm)
+    {j : Nat} (U : WorldT j) (before : Heap) {k : Nat} (V : WorldT k) (after : Heap) (v : Tm) :
+    e.exitPostW .exceptional r args U before k V after v ↔
+      e.schema.exitPostW .exceptional r args U before k V after v :=
+  ⟨Effect.exitPostW_schema, fun h hj hu hh hk hv hh' => ⟨h hj hu hh hk hv hh', fun hc => by cases hc⟩⟩
+
+theorem Effect.exitPostW_independent {e : Effect} {c : Completion}
+    (h : (e.schema.get c).exitHeapOnly = true) (r : Tm) (args : List Tm) (s : IndexedHeap) :
+    IndependentFrom s (e.exitPostW c r args s.W s.h) := by
+  intro u v hu hv hn heq z
+  rw [Effect.exitPostW_iff, Effect.exitPostW_iff]
+  have hsch := Exits.independent h r args s u v hu hv hn heq z
+  rw [Exits.exitPostW_iff, Exits.exitPostW_iff] at hsch
+  exact and_congr hsch (by rw [heq])
+
+def Effect.heapPost (e : Effect) (c : Completion) (r : Tm) (args : List Tm)
+    (before after : Heap) (v : Tm) : Prop :=
+  ∃ s s' : IndexedHeap, s.h = before ∧ s'.h = after ∧ e.exitPost c r args s s' v
+
+def Effect.fromEntry (e : Effect) (c : Completion) (r : Tm) (args : List Tm)
+    (P : IndexedHeap → Prop) : ExitPostW :=
+  fun k V after v => ∃ s, P s ∧ e.exitPostW c r args s.W s.h k V after v
+
+abbrev Effect.heldPost (e : Effect) (r : Tm) (args : List Tm) {n : Nat} (W : WorldT n) (h : Heap) : WPost :=
+  e.fromEntry .normal r args (HeldEntry W h)
+
+abbrev Effect.heldExc (e : Effect) (r : Tm) (args : List Tm) {n : Nat} (W : WorldT n) (h : Heap) : WExcV :=
+  fun k V after v => e.fromEntry .exceptional r args (HeldEntry W h) k V after v ∨ after = h
+
+def Effect.callExit (e : Effect) (c : Completion)
+    (E : (n : Nat) → WorldT n → Heap → Tm → Tm → List Tm → Prop) {n : Nat} (W : WorldT n) (h : Heap)
+    (t : Tm) : ExitPostW :=
+  fun k V after v => ∃ (m : Nat) (U : WorldT (m + 1)) (h' : Heap) (f r : Tm) (vs : List Tm),
+    EvalReached W h t U h' (.invoke f r vs) ∧ WorldAdm U ∧ HeapOk (m + 1) U h' ∧ 0 < m ∧
+      E (m + 1) U h' f r vs ∧ e.exitPostW c r vs (trunc m (Nat.le_succ m) U) h' k V after v
+
+theorem Effect.call_site_exits {Ξ T : Fam} {e : Effect} {R : WExcV}
+    {E : (n : Nat) → WorldT n → Heap → Tm → Tm → List Tm → Prop}
+    (hval : ∀ m U h f r vs, E m U h f r vs → isVal f = true ∧ isVal r = true ∧ CallArguments.Values vs)
+    (hinvoke : ∀ m (U : WorldT (m + 1)) h f r vs, E (m + 1) U h f r vs →
+      SafePostExcV Ξ T (e.exitPostW .normal r vs (trunc m (Nat.le_succ m) U) h)
+        (e.exitPostW .exceptional r vs (trunc m (Nat.le_succ m) U) h) (m + 1) U h (.invoke f r vs)) :
+    ∀ {n W h t}, WorldAdm W → HeapOk n W h → EvalCallSafe Ξ E R n W h t →
+      SafePostExcV Ξ T (e.callExit .normal E W h t)
+        (fun k V a v => R k V a v ∨ e.callExit .exceptional E W h t k V a v) n W h t := by
+  intro n
+  induction n with
+  | zero => intro _ _ _ _ _ he; exact he
+  | succ n ih =>
+    intro W h t hw hh he
+    obtain ⟨hrf, he⟩ := he
+    rcases he with (hinv | hraise) | hstep
+    · obtain ⟨f, r, vs, rfl, hE⟩ := hinv
+      obtain ⟨hf, hr, hv⟩ := hval _ _ _ _ _ _ hE
+      obtain ⟨hnv, hnr⟩ := invoke_values_inert hf hr hv
+      have hreach : EvalReached W h (.invoke f r vs) W h (.invoke f r vs) := ⟨WorldReach.refl W, 0, .refl⟩
+      exact SafePostExcV.weaken_inert hnv hnr
+        (fun hn _ _ _ _ hp => ⟨n, W, h, f, r, vs, hreach, hw, hh, hn, hE, hp⟩)
+        (fun hn _ _ _ _ hp => .inr ⟨n, W, h, f, r, vs, hreach, hw, hh, hn, hE, hp⟩) (hinvoke n W h f r vs hE)
+    · obtain ⟨v, hra, hsc, hξ, hR⟩ := hraise
+      exact ⟨hrf, .inl (.inr ⟨v, hra, hsc, hξ, .inl hR⟩)⟩
+    · obtain ⟨U, h', t', hx, hu, st, hh', he⟩ := hstep
+      have hxU : WorldReach W U := ⟨Nat.le_succ n, hx⟩
+      have back : ∀ c k V a v, e.callExit c E U h' t' k V a v → e.callExit c E W h t k V a v := by
+        rintro c k V a v ⟨m, U', h'', f, r, vs, ⟨hreach, j, hsteps⟩, hrest⟩
+        exact ⟨m, U', h'', f, r, vs, ⟨hxU.trans hreach, j + 1, .next st hsteps⟩, hrest⟩
+      exact ⟨hrf, .inr ⟨U, h', t', hx, hu, st, hh', SafePostExcV.weaken (back .normal)
+        (fun k V a v hp => hp.imp_right (back .exceptional k V a v)) (ih hu hh' he)⟩⟩
+
+theorem Effect.callExit_held {e₁ e₂ : Effect} {c : Completion}
+    {E : (n : Nat) → WorldT n → Heap → Tm → Tm → List Tm → Prop} {n : Nat} {W : WorldT n} {h : Heap} {t : Tm}
+    {r' : Tm} {other : List Tm} (hE : ∀ m U h' f r vs, E m U h' f r vs → h' = h)
+    (hxy : ∀ m U f r vs, E m U h f r vs → ∀ s s' v, e₁.exitPost c r vs s s' v → e₂.exitPost c r' other s s' v)
+    {k : Nat} {V : WorldT k} {after : Heap} {v : Tm} (hp : e₁.callExit c E W h t k V after v) :
+    e₂.fromEntry c r' other (HeldEntry W h) k V after v := by
+  obtain ⟨m, U, h', f, r, vs, hreach, hu, hh, hm, hEm, hx⟩ := hp
+  obtain rfl := hE _ _ _ _ _ _ hEm
+  refine ⟨⟨m, trunc m (Nat.le_succ m) U, h', hm, WorldAdm_trunc _ hu, HeapOk_trunc m U h' hh⟩,
+    ⟨rfl, hreach.1.trans ⟨Nat.le_succ m, WExt_refl _⟩⟩,
+    fun h1 h2 h3 h4 h5 h6 => hxy _ _ _ _ _ hEm _ _ _ (hx h1 h2 h3 h4 h5 h6)⟩
+
+theorem SafePostExcV.effect_fromEntry_of_exact {Ξ T : Fam} {e : Effect} {r : Tm} {vs : List Tm} {n : Nat}
+    {W : WorldT (n + 1)} {h : Heap} {t : Tm} (hw : WorldAdm W) (hh : HeapOk (n + 1) W h)
+    (hnv : isVal t = false) (hnr : ∀ u, ¬ Raises t u)
+    (hs : SafePostExcV Ξ T (e.exitPostW .normal r vs (trunc n (Nat.le_succ n) W) h)
+      (e.exitPostW .exceptional r vs (trunc n (Nat.le_succ n) W) h) (n + 1) W h t) :
+    SafePostExcV Ξ T (e.fromEntry .normal r vs (HeldEntry W h))
+      (e.fromEntry .exceptional r vs (HeldEntry W h)) (n + 1) W h t :=
+  let s (hn : 0 < n) : IndexedHeap := ⟨n, trunc n (Nat.le_succ n) W, h, hn, WorldAdm_trunc _ hw, HeapOk_trunc n W h hh⟩
+  have hs0 (hn : 0 < n) : HeldEntry W h (s hn) := ⟨rfl, Nat.le_succ _, WExt_refl _⟩
+  SafePostExcV.weaken_inert hnv hnr (fun hn _ _ _ _ hp => ⟨s hn, hs0 hn, hp⟩) (fun hn _ _ _ _ hp => ⟨s hn, hs0 hn, hp⟩) hs
+
+theorem SafePostExcV.effect_heldPosts {Ξ T : Fam} {e : Effect} {r : Tm} {args : List Tm} {n : Nat}
+    {W : WorldT n} {h : Heap} {t : Tm} (hw : WorldAdm W) (hh : HeapOk n W h)
+    (hs : SafePostExcV Ξ T (e.heldPost r args W h) (e.heldExc r args W h) n W h t) :
+    SafePostExc Ξ T (e.heapPost .normal r args h)
+      (fun h' => (∃ v, e.heapPost .exceptional r args h h' v) ∨ h' = h) n W h t := by
+  cases n with
+  | zero => exact hs
+  | succ n =>
+    refine SafePostExcV.erase_reached ⟨n + 1, W, h, Nat.succ_pos _, hw, hh⟩ ?_ ?_ hs
+    · rintro s' v - ⟨s, ⟨hsh, -⟩, hp⟩
+      exact ⟨s, s', hsh, rfl, hp s.pos s.adm s.ok s'.pos s'.adm s'.ok⟩
+    · rintro s' v - (⟨s, ⟨hsh, -⟩, hp⟩ | heq)
+      · exact .inl ⟨v, s, s', hsh, rfl, hp s.pos s.adm s.ok s'.pos s'.adm s'.ok⟩
+      · exact .inr heq
+
 /-- **Invocation at a callable's exits** (the note's Call at the evaluated
 actuals): a callee meeting the native-contract condition at an exit
 specification, invoked at values meeting its input contract one step below,
 is safe at the specification's exits from the invocation's entry: its world
 truncated by the invocation's step, and its heap (`NativeContract.safe`). -/
 theorem invoke_exits_exact {Ξ : Fam} {Acc : ArgFam} {Rc : Fam} {req : Tm → List Tm → Heap → Prop}
-    {Rf : Tm → List Tm → Fam} {x : Exits ExitSchema} {n : Nat} {W : WorldT (n + 1)} {f : Val}
-    (hc : NativeContract Ξ Acc Rc req Rf (fun r vs _ U h => x.exitPostW .normal r vs U h)
-      (fun r vs _ U h => x.exitPostW .exceptional r vs U h) (n + 1) W f)
+    {Rf : Tm → List Tm → Fam} {e : Effect} {n : Nat} {W : WorldT (n + 1)} {f : Val}
+    (hc : NativeContract Ξ Acc Rc req Rf (fun r vs _ U h => e.exitPostW .normal r vs U h)
+      (fun r vs _ U h => e.exitPostW .exceptional r vs U h) (n + 1) W f)
     (hw : WorldAdm W) {h : Heap} (hh : HeapOk (n + 1) W h) {r : Tm} (hrv : isVal r = true)
     (hr : Rc n (trunc n (Nat.le_succ n) W) r) {vs : List Tm} (hv : CallArguments.Values vs)
     (ha : Acc n (trunc n (Nat.le_succ n) W) vs) (hq : req r vs h) (href : RefsOk W (.invoke f r vs)) :
-    SafePostExcV Ξ (Rf r vs) (x.exitPostW .normal r vs (trunc n (Nat.le_succ n) W) h)
-      (x.exitPostW .exceptional r vs (trunc n (Nat.le_succ n) W) h) (n + 1) W h (.invoke f r vs) := by
+    SafePostExcV Ξ (Rf r vs) (e.exitPostW .normal r vs (trunc n (Nat.le_succ n) W) h)
+      (e.exitPostW .exceptional r vs (trunc n (Nat.le_succ n) W) h) (n + 1) W h (.invoke f r vs) := by
   obtain ⟨hfr, hrr, har⟩ := RefsOk_invoke.mp href
   obtain ⟨result, hi, hs⟩ := hc n (Nat.lt_succ_self n) _ (WExt_refl _) (WorldAdm_trunc _ hw) h
     (HeapOk_trunc n W h hh) (RefsOk_trunc _ hfr) r hrv hr (RefsOk_trunc _ hrr) vs hv
@@ -58,35 +196,40 @@ theorem invoke_exits_exact {Ξ : Fam} {Acc : ArgFam} {Rc : Fam} {req : Tm → Li
 
 /-- **Invocation at a callable's exits from a held entry**: the exact
 entry (`invoke_exits_exact`) is held from the invocation's (`HeldEntry`;
-`SafePostExcV.fromEntry_of_exact`). -/
+`SafePostExcV.effect_fromEntry_of_exact`). -/
 theorem invoke_exits {Ξ : Fam} {Acc : ArgFam} {Rc : Fam} {req : Tm → List Tm → Heap → Prop}
-    {Rf : Tm → List Tm → Fam} {x : Exits ExitSchema} {n : Nat} {W : WorldT (n + 1)} {f : Val}
-    (hc : NativeContract Ξ Acc Rc req Rf (fun r vs _ U h => x.exitPostW .normal r vs U h)
-      (fun r vs _ U h => x.exitPostW .exceptional r vs U h) (n + 1) W f)
+    {Rf : Tm → List Tm → Fam} {e : Effect} {n : Nat} {W : WorldT (n + 1)} {f : Val}
+    (hc : NativeContract Ξ Acc Rc req Rf (fun r vs _ U h => e.exitPostW .normal r vs U h)
+      (fun r vs _ U h => e.exitPostW .exceptional r vs U h) (n + 1) W f)
     (hw : WorldAdm W) {h : Heap} (hh : HeapOk (n + 1) W h) {r : Tm} (hrv : isVal r = true)
     (hr : Rc n (trunc n (Nat.le_succ n) W) r) {vs : List Tm} (hv : CallArguments.Values vs)
     (ha : Acc n (trunc n (Nat.le_succ n) W) vs) (hq : req r vs h) (href : RefsOk W (.invoke f r vs)) :
-    SafePostExcV Ξ (Rf r vs) (x.fromEntry .normal r vs (HeldEntry W h))
-      (x.fromEntry .exceptional r vs (HeldEntry W h)) (n + 1) W h (.invoke f r vs) := by
+    SafePostExcV Ξ (Rf r vs) (e.fromEntry .normal r vs (HeldEntry W h))
+      (e.fromEntry .exceptional r vs (HeldEntry W h)) (n + 1) W h (.invoke f r vs) := by
   obtain ⟨hfr, hrr, har⟩ := RefsOk_invoke.mp href
   obtain ⟨_, hi, -⟩ := hc n (Nat.lt_succ_self n) _ (WExt_refl _) (WorldAdm_trunc _ hw) h
     (HeapOk_trunc n W h hh) (RefsOk_trunc _ hfr) r hrv hr (RefsOk_trunc _ hrr) vs hv
     (fun a hm => RefsOk_trunc _ (har a hm)) ha hq
   obtain ⟨hnv, hnr⟩ := Step.inert (hi.step h)
-  exact SafePostExcV.fromEntry_of_exact hw hh hnv hnr (invoke_exits_exact hc hw hh hrv hr hv ha hq href)
+  exact SafePostExcV.effect_fromEntry_of_exact hw hh hnv hnr (invoke_exits_exact hc hw hh hrv hr hv ha hq href)
 
 /-- **The scope of a signature at code of arity `n`**: what it states of
-the call's values at entry (`Effect.entryBelow`) and its schema
-(`Exits.belowRow`) are about the receiver and the first `n` parameters, the
-ones code of arity `n` binds. Whether a body establishes what the schema
-states is body certification's decision (`ProgramTyping.codeObligations`). -/
-def Effect.belowRow (n : Nat) (e : Effect) : Bool := e.entryBelow n && e.schema.belowRow n
+the call's values at entry (`Effect.entryBelow`), its schema
+(`Exits.belowRow`), and its closed `EffectSpec` (`Effect.specBelow`) are about
+the receiver and the first `n` parameters, the ones code of arity `n` binds.
+Whether a body establishes what the schema states is body certification's
+decision (`ProgramTyping.codeObligations`). -/
+def Effect.belowRow (n : Nat) (e : Effect) : Bool :=
+  e.entryBelow n && e.schema.belowRow n && e.specBelow n
 
 theorem Effect.belowRow_entry {e : Effect} {n : Nat} (h : e.belowRow n = true) : e.entryBelow n = true := by
-  simp only [Effect.belowRow, Bool.and_eq_true] at h; exact h.1
+  simp only [Effect.belowRow, Bool.and_eq_true] at h; exact h.1.1
 
 /-- **A signature scoped at arity `n` has a schema scoped there**. -/
 theorem Effect.schema_belowRow {e : Effect} {n : Nat} (h : e.belowRow n = true) : e.schema.belowRow n = true := by
+  simp only [Effect.belowRow, Bool.and_eq_true] at h; exact h.1.2
+
+theorem Effect.belowRow_spec {e : Effect} {n : Nat} (h : e.belowRow n = true) : e.specBelow n = true := by
   simp only [Effect.belowRow, Bool.and_eq_true] at h; exact h.2
 
 /-- **A signature's summary at its code's arity reads its own positions**
@@ -123,12 +266,16 @@ theorem Effect.belowRow_ensures {e : Effect} {n : Nat} (h : e.belowRow n = true)
 
 /-- **A guarantee about the receiver and the first `n` parameters holds at
 every call extending the call of its first `m ≥ n` actuals**
-(`Effect.belowRow`): its schema is scoped there (`Effect.schema_belowRow`,
-`Exits.exitPost_take`). -/
+(`Effect.belowRow`): its schema and optional `EffectSpec` are scoped there. -/
 theorem Effect.exitPost_take {e : Effect} {n m : Nat} (hb : e.belowRow n = true) (hm : n ≤ m) {c : Completion}
-    {r : Tm} {args : List Tm} {s s' : IndexedHeap} {v : Tm} (hp : e.schema.exitPost c r (args.take m) s s' v) :
-    e.schema.exitPost c r args s s' v :=
-  (Exits.exitPost_take (Effect.schema_belowRow hb) hm).mp hp
+    {r : Tm} {args : List Tm} {s s' : IndexedHeap} {v : Tm} (hp : e.exitPost c r (args.take m) s s' v) :
+    e.exitPost c r args s s' v := by
+  refine ⟨(Exits.exitPost_take (Effect.schema_belowRow hb) hm).mp hp.1, fun hc sp hsp => ?_⟩
+  have hsb : sp.belowRow n = true := by
+    have := Effect.belowRow_spec hb
+    simp [Effect.specBelow, hsp] at this
+    exact this
+  exact EffectSpec.holds_congr hsb (fun x hxn => (callEnv_take (by omega) r args).symm) (hp.2 hc sp hsp)
 
 /-- **Safety at a signature's exits at the first `m` actuals is safety at
 its exits at every call extending them**, the signature about its receiver
@@ -136,31 +283,47 @@ and its first `n ≤ m` parameters (`Effect.exitPost_take`). -/
 theorem Effect.safe_exits_take {Ξ T : Fam} {e : Effect} {n m : Nat} (hb : e.belowRow n = true) (hm : n ≤ m)
     {r : Tm} {args : List Tm} {j : Nat} {U : WorldT j} {heap : Heap} {t : Tm} (hu : WorldAdm U)
     (hh : HeapOk j U heap)
-    (hs : SafePostExcV Ξ T (e.schema.exitPostW .normal r (args.take m) U heap)
-      (e.schema.exitPostW .exceptional r (args.take m) U heap) j U heap t) :
-    SafePostExcV Ξ T (e.schema.exitPostW .normal r args U heap) (e.schema.exitPostW .exceptional r args U heap)
+    (hs : SafePostExcV Ξ T (e.exitPostW .normal r (args.take m) U heap)
+      (e.exitPostW .exceptional r (args.take m) U heap) j U heap t) :
+    SafePostExcV Ξ T (e.exitPostW .normal r args U heap) (e.exitPostW .exceptional r args U heap)
       j U heap t := by
   refine SafePostExcV.weaken_reached hu hh ?_ ?_ hs <;>
     rintro s s' val rfl hW rfl - hp <;> cases eq_of_heq hW <;>
-    exact (Exits.exitPostW_iff _ _ _ _ s s' val).mpr
-      (Effect.exitPost_take hb hm ((Exits.exitPostW_iff _ _ _ _ s s' val).mp hp))
+    exact (Effect.exitPostW_iff _ _ _ _ s s' val).mpr
+      (Effect.exitPost_take hb hm ((Effect.exitPostW_iff _ _ _ _ s s' val).mp hp))
 
 /-- **Binding `n` actuals** (the note, rule Call at a bound function, then
 consequence): the bound signature's exits are the signature's weakened at
 the bound call (`Exits.dropWeak`), exact where the substitution of the saved
 positions is defined (`Exits.dropWeak_of_drop`); its promise is about the
-same actual, counted after the saved ones; its preconditions are kept. -/
+same actual, counted after the saved ones; its preconditions are kept; its
+optional closed `EffectSpec` is partially renamed (`EffectSpec.drop n`). -/
 def Effect.drop (n : Nat) (e : Effect) : Effect :=
-  ⟨e.exits.dropWeak n, e.promise.map (TypePromise.drop n), e.requires, e.pre⟩
+  ⟨e.exits.dropWeak n, e.promise.map (TypePromise.drop n), e.requires, e.pre, e.spec.map (EffectSpec.drop n)⟩
 
-/-- **Binding is consequence on both exits** (`Exits.exitPost_dropWeak`): a
-signature's exits at the longer call, the saved receiver and actuals in
-front, give the bound signature's exits at the bound call. -/
+/-- **Binding is consequence on both exits** (`Exits.exitPost_dropWeak`,
+`EffectSpec.holds_renameM`): a signature's exits at the longer call, the saved
+receiver and actuals in front, give the bound signature's exits at the bound call. -/
 theorem Effect.drop_exits {e : Effect} {pre args : List Tm} {c : Completion} {r r₀ : Tm}
     {s s' : IndexedHeap} {v : Tm} (hr : RootsOk s.W (callEnv r₀ (pre ++ args)))
-    (h : e.schema.exitPost c r₀ (pre ++ args) s s' v) :
-    (e.drop pre.length).schema.exitPost c r args s s' v :=
-  Exits.exitPost_dropWeak rfl hr h
+    (h : e.exitPost c r₀ (pre ++ args) s s' v) :
+    (e.drop pre.length).exitPost c r args s s' v := by
+  refine ⟨Exits.exitPost_dropWeak rfl hr h.1, fun hc sp hsp => ?_⟩
+  simp only [Effect.drop, Option.map_eq_some_iff] at hsp
+  obtain ⟨sp₀, hsp₀, rfl⟩ := hsp
+  refine EffectSpec.holds_renameM (fun x y hxy => ?_) (h.2 hc sp₀ hsp₀)
+  simp only [dropSub] at hxy
+  split at hxy
+  · rename_i hlt
+    simp only [Option.some.injEq] at hxy
+    subst hxy
+    have hpos : x - pre.length ≠ 0 := by omega
+    have hx : x ≠ 0 := by omega
+    simp only [callEnv, hpos, hx, ite_false, List.getD_eq_getElem?_getD]
+    rw [List.getElem?_append_right (by omega)]
+    have hidx : x - pre.length - 1 = x - 1 - pre.length := by omega
+    rw [hidx]
+  · cases hxy
 
 /-- **A bound signature's exits reference no arena node**: a substituted
 postcondition never does (`renameFormula`). -/
@@ -169,7 +332,7 @@ theorem Effect.drop_arenaFree (n : Nat) (e : Effect) (c : Completion) : ((e.drop
 
 theorem Effect.promised_drop {e : Effect} {pre args : List Tm} (h : e.keeps pre.length = true) :
     (e.drop pre.length).promised args = e.promised (pre ++ args) := by
-  rcases e with ⟨x, _ | (p | p), rq, pr⟩ <;>
+  rcases e with ⟨x, _ | (p | p), rq, pr, sp⟩ <;>
     simp only [Effect.keeps, Effect.drop, Effect.promised, TypePromise.drop, TypePromise.param,
       Option.map, Bool.and_eq_true] at h ⊢
   all_goals
@@ -178,24 +341,24 @@ theorem Effect.promised_drop {e : Effect} {pre args : List Tm} (h : e.keeps pre.
 
 theorem Effect.result_drop (e : Effect) (n : Nat) (R : Fam) (a : Tm) :
     (e.drop n).result R a = e.result R a := by
-  rcases e with ⟨x, _ | (_ | _), rq, pr⟩ <;> rfl
+  rcases e with ⟨x, _ | (_ | _), rq, pr, sp⟩ <;> rfl
 
 /-! ## A call read at heaps -/
 
 /-- **A call's normal completion read at heaps** (the note's Call, at the
-evaluated actuals): the normal exit of the signature's schema at the
-receiver and the actuals followed by the `undefined` of the positions a
-construction omits, the receiver then owning no spine, at some indexed
-states with these heaps (`Exits.heapPost`). Each consequence a pass decision
-reads is derived from the exit's frame or one of its postconditions
-(`Effect.callPost_within`, `Effect.callPost_fresh`,
-`Effect.callPost_freshObject`, `Effect.callPost_elements`,
-`Effect.callPost_ensures`, `Effect.callPost_spineGrows`,
-`Effect.callPost_appends`, `Effect.callPost_viewGrowth`,
-`Effect.callPost_exactWrite`). -/
+evaluated actuals): the normal exit of the signature's schema (and optional
+closed `EffectSpec`) at the receiver and the actuals followed by the `undefined`
+of the positions a construction omits, the receiver then owning no spine, at
+some indexed states with these heaps (`Effect.heapPost`). Each consequence a pass
+decision reads is derived from the exit's frame, closed `EffectSpec`, or one of
+its postconditions (`Effect.callPost_within`, `Effect.callPost_spec`,
+`Effect.callPost_fresh`, `Effect.callPost_freshObject`,
+`Effect.callPost_elements`, `Effect.callPost_ensures`,
+`Effect.callPost_spineGrows`, `Effect.callPost_appends`,
+`Effect.callPost_viewGrowth`, `Effect.callPost_exactWrite`). -/
 def Effect.callPost (e : Effect) (r : Tm) (args : List Tm) (before : Heap) : Post :=
   fun after v => ∃ pad : List Tm, (∀ a ∈ pad, a = .undef) ∧ (pad = [] ∨ Footprints.spineOf r = none) ∧
-    e.schema.heapPost .normal r (args ++ pad) before after v
+    e.heapPost .normal r (args ++ pad) before after v
 
 /-- **The receiver's extension as a frame**: what a normal return of the
 note's Push may change, `{x.spine: extend}`, within its `{x.spine: grow}`,
@@ -208,7 +371,7 @@ followed by the omitted positions' `undefined`, read at heaps, or a throw of
 the call's evaluation, which leaves the heap. -/
 def Effect.callExc (e : Effect) (r : Tm) (args : List Tm) (before : Heap) : Heap → Prop :=
   fun after => (∃ (pad : List Tm) (v : Tm), (∀ a ∈ pad, a = .undef) ∧
-    e.schema.heapPost .exceptional r (args ++ pad) before after v) ∨ after = before
+    e.heapPost .exceptional r (args ++ pad) before after v) ∨ after = before
 
 section CallPost
 variable {e : Effect} {r : Tm} {args : List Tm} {before after : Heap} {v : Tm}
@@ -222,15 +385,23 @@ theorem Effect.callPost_holds (hp : e.callPost r args before after v) :
         ∀ F ∈ e.schema.normal.ensures, Parity.Holds AssertionArena.empty
           (callState r (args ++ pad) v before.length s s')
           (instantiateFormula (e.schema.callInstantiation (args ++ pad).length) F) := by
-  obtain ⟨pad, hpad, hrecv, s, s', rfl, rfl, hx⟩ := hp
+  obtain ⟨pad, hpad, hrecv, s, s', rfl, rfl, hx, -⟩ := hp
   exact ⟨pad, hpad, hrecv, s, s', rfl, rfl, Exits.exitPost_admissible hx, Exits.exitPost_ensures hx⟩
 
 /-- **The frame**: the call's heaps meet the normal exit's frame. -/
 theorem Effect.callPost_within (hp : e.callPost r args before after v) : e.within r args before after := by
-  obtain ⟨pad, hpad, -, s, s', rfl, rfl, hx⟩ := hp
+  obtain ⟨pad, hpad, -, s, s', rfl, rfl, hx, -⟩ := hp
   have hf := Exits.exitPost_frame hx
   change Post e.schema.normal.frame (callEnv r (args ++ pad)) s.h s'.h at hf
   rwa [callEnv_pad r args hpad] at hf
+
+/-- **The optional closed `EffectSpec`**: where the signature carries `spec = some sp`,
+the call's heaps meet `sp.Holds` at the call's positions. -/
+theorem Effect.callPost_spec {sp : EffectSpec} (hsp : e.spec = some sp)
+    (hp : e.callPost r args before after v) : sp.Holds (callEnv r args) before after := by
+  obtain ⟨pad, hpad, -, s, s', rfl, rfl, -, hspec⟩ := hp
+  have h := hspec rfl sp hsp
+  rwa [callEnv_pad r args hpad] at h
 
 /-- **A fresh result spine**, where the normal exit states one
 (`ExitSchema.freshResult`). -/
@@ -417,7 +588,7 @@ theorem Effect.callPost_exactWrite {k : ElementKind}
 positions; a throw of the evaluation leaves the heap. -/
 theorem Effect.callExc_exitFrame (hp : e.callExc r args before after) :
     Post e.schema.exceptional.frame (callEnv r args) before after := by
-  rcases hp with ⟨pad, v, hpad, s, s', rfl, rfl, hx⟩ | rfl
+  rcases hp with ⟨pad, v, hpad, s, s', rfl, rfl, hx, -⟩ | rfl
   · have hf := Exits.exitPost_frame hx
     rwa [callEnv_pad r args hpad] at hf
   · exact Footprints.Post.refl _ _ _
@@ -429,14 +600,14 @@ theorem Effect.callExc_frame (n : Nat) (hp : e.callExc r args before after) :
   Effect.callExc_exitFrame hp
 
 /-- A call read at heaps from exits held from its entry: its normal and
-exceptional exits at heaps (`SafePostExcV.heldPosts`). -/
+exceptional exits at heaps (`SafePostExcV.effect_heldPosts`). -/
 theorem Effect.heldPosts_call {Ξ T : Fam} {pad : List Tm} (hpad : ∀ a ∈ pad, a = .undef)
     (hrecv : pad = [] ∨ Footprints.spineOf r = none) {n : Nat} {W : WorldT n} {h : Heap} {t : Tm}
     (hw : WorldAdm W) (hh : HeapOk n W h)
-    (hs : SafePostExcV Ξ T (e.schema.heldPost r (args ++ pad) W h) (e.schema.heldExc r (args ++ pad) W h) n W h t) :
+    (hs : SafePostExcV Ξ T (e.heldPost r (args ++ pad) W h) (e.heldExc r (args ++ pad) W h) n W h t) :
     SafePostExc Ξ T (e.callPost r args h) (e.callExc r args h) n W h t :=
   SafePostExc.weaken (fun _ _ hp => ⟨pad, hpad, hrecv, hp⟩)
-    (fun _ hp => hp.imp (fun ⟨v, hv⟩ => ⟨pad, v, hpad, hv⟩) id) (SafePostExcV.heldPosts hw hh hs)
+    (fun _ hp => hp.imp (fun ⟨v, hv⟩ => ⟨pad, v, hpad, hv⟩) id) (SafePostExcV.effect_heldPosts hw hh hs)
 
 end CallPost
 

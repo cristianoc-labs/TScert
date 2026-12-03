@@ -1,7 +1,6 @@
 module
 
-public import Verification.Semantics.Exits.FormulaScopes
-public import Verification.Semantics.Exits.ExitSummaries
+public import Verification.Semantics.Exits.ContractExits
 
 @[expose] public section
 
@@ -240,8 +239,27 @@ theorem Exits.forgetActuals_sound {x : Exits ExitSchema} {c : Completion} {r : T
 
 /-- **A signature without what it states of the actuals**: its exits with
 the actuals forgotten (`Exits.forgetActuals`, consequence of its exits at
-any actuals by `Exits.forgetActuals_sound`), its promise and preconditions
-its own. -/
-def Effect.withoutActuals (e : Effect) : Effect := { e with exits := e.exits.forgetActuals }
+any actuals by `Exits.forgetActuals_sound`), its optional `EffectSpec`
+partially renamed to keep only receiver position `0`, and its promise and
+preconditions its own. -/
+def Effect.withoutActuals (e : Effect) : Effect :=
+  { e with
+    exits := e.exits.forgetActuals
+    spec := e.spec.map (·.renameM fun x => if x == 0 then some 0 else none) }
+
+theorem Effect.withoutActuals_exitPost {e : Effect} {c : Completion} {r : Tm} {args other : List Tm}
+    {s s' : IndexedHeap} {v : Tm} (hp : e.exitPost c r args s s' v) :
+    e.withoutActuals.exitPost c r other s s' v := by
+  refine ⟨Exits.forgetActuals_sound hp.1, fun hc sp hsp => ?_⟩
+  simp only [Effect.withoutActuals, Option.map_eq_some_iff] at hsp
+  obtain ⟨sp₀, hsp₀, rfl⟩ := hsp
+  refine EffectSpec.holds_renameM (fun x y hxy => ?_) (hp.2 hc sp₀ hsp₀)
+  split at hxy
+  · rename_i hx0
+    simp only [beq_iff_eq] at hx0
+    simp only [Option.some.injEq] at hxy
+    subst hx0 hxy
+    rfl
+  · cases hxy
 
 end Verification.CallEffects

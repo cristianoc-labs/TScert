@@ -818,8 +818,8 @@ theorem call_local_exits [DecidableEq ι] {G : NormalGraph ι}
     (hq : e.Requires (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) h)
     (href : RefsOk W (instantiate 0 ρ j.term)) :
     CallArguments.Values (actualsOf (instantiate 0 ρ j.term)) ∧ SafePostExcV (excOf G) (meaning G j.type)
-      (e.schema.heldPost (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) W h)
-      (e.schema.heldExc (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) W h)
+      (e.heldPost (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) W h)
+      (e.heldExc (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) W h)
       n W h (instantiate 0 ρ j.term) := by
   rcases j with ⟨Γ,t,A⟩
   -- The rule admits only a call with a callee and a receiver premise.
@@ -895,7 +895,7 @@ theorem call_local_exits [DecidableEq ι] {G : NormalGraph ι}
         (meaning_adm G jr.type) hp hr hrval hvals ha hw hh hq'
         (by simpa [htf, htr, instantiate, instantiateArgs_eq_map] using href)
       rw [CallEffects.Effect.result_none hres] at hs
-      replace hs := SafePostExcV.weaken (R' := e.schema.heldExc _ _ W h) (fun _ _ _ _ hp => hp)
+      replace hs := SafePostExcV.weaken (R' := e.heldExc _ _ W h) (fun _ _ _ _ hp => hp)
         (fun _ _ _ _ hp => .inl hp) hs
       simpa [CallEffects.Arrow.map, CallEffects.Contract.map, htf, htr, receiverOf, actualsOf,
         instantiate, instantiateArgs_eq_map, List.map_map, Function.comp_def] using hs
@@ -935,8 +935,8 @@ theorem construct_local_exits [DecidableEq ι] {G : NormalGraph ι}
     (href : RefsOk W (instantiate 0 ρ j.term)) :
     receiverOf (instantiate 0 ρ j.term) = .undef ∧ CallArguments.Values (actualsOf (instantiate 0 ρ j.term)) ∧
       ∃ pad : List Tm, (∀ a ∈ pad, a = .undef) ∧ SafePostExcV (excOf G) (meaning G j.type)
-        (e.schema.heldPost (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term) ++ pad) W h)
-        (e.schema.heldExc (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term) ++ pad) W h)
+        (e.heldPost (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term) ++ pad) W h)
+        (e.heldExc (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term) ++ pad) W h)
         n W h (instantiate 0 ρ j.term) := by
   rcases j with ⟨Γ,t,A⟩
   -- The rule admits only a construction with a constructor premise.
@@ -1012,7 +1012,7 @@ theorem construct_local_exits [DecidableEq ι] {G : NormalGraph ι}
           simp [hundef p hp, instantiate])
         (by rw [← hsplit]; exact hArgs) hw hh hq'
         (by simpa [htf, instantiate, instantiateArgs_eq_map] using href)
-      replace hs := SafePostExcV.weaken (R' := e.schema.heldExc _ _ W h) (fun _ _ _ _ hp => hp)
+      replace hs := SafePostExcV.weaken (R' := e.heldExc _ _ W h) (fun _ _ _ _ hp => hp)
         (fun _ _ _ _ hp => .inl hp) hs
       refine ⟨(jas.drop args.length).map (fun p => instantiate 0 ρ p.term), ?_, ?_⟩
       · intro v hv'
@@ -1250,8 +1250,8 @@ private theorem callRest_local_sound [DecidableEq ι] {G : NormalGraph ι}
     {ρ n W h} (he : EnvOk G j.context ρ n W) (hw : WorldAdm W) (hh : HeapOk n W h)
     (href : RefsOk W (instantiate 0 ρ j.term)) :
     CallArguments.Values (actualsOf (instantiate 0 ρ j.term)) ∧ SafePostExcV (excOf G) (meaning G j.type)
-      (e.schema.heldPost (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) W h)
-      (e.schema.heldExc (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) W h)
+      (e.heldPost (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) W h)
+      (e.heldExc (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) W h)
       n W h (instantiate 0 ρ j.term) := by
   rcases j with ⟨Γ,t,A⟩
   cases t <;> try exact (hl : False).elim
@@ -1378,7 +1378,7 @@ private theorem callRest_local_sound [DecidableEq ι] {G : NormalGraph ι}
       (by simpa [htf, htr, hargs, vals, instantiate, instantiateArgs_eq_map, List.map_map, Function.comp_def]
         using href)
     rw [CallEffects.Effect.result_plain hplain] at hs
-    replace hs := SafePostExcV.weaken (R' := e.schema.heldExc _ _ W h) (fun _ _ _ _ hp => hp)
+    replace hs := SafePostExcV.weaken (R' := e.heldExc _ _ W h) (fun _ _ _ _ hp => hp)
       (fun _ _ _ _ hp => .inl hp) hs
     simpa [htf, htr, hargs, vals, receiverOf, actualsOf, instantiate, instantiateArgs_eq_map, List.map_map,
       Function.comp_def] using hs
@@ -1414,8 +1414,8 @@ private theorem callRestSpread_local_sound [DecidableEq ι] {G : NormalGraph ι}
     {ρ n W h} (he : EnvOk G j.context ρ n W) (hw : WorldAdm W) (hh : HeapOk n W h)
     (href : RefsOk W (instantiate 0 ρ j.term)) :
     SafePostExcV (excOf G) (meaning G j.type)
-      (e.schema.forgetActuals.heldPost (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) W h)
-      (e.schema.forgetActuals.heldExc (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) W h)
+      (e.withoutActuals.heldPost (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) W h)
+      (e.withoutActuals.heldExc (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) W h)
       n W h (instantiate 0 ρ j.term) := by
   rcases j with ⟨Γ,t,A⟩
   cases t <;> try exact (hl : False).elim
@@ -1520,7 +1520,7 @@ private theorem callRestSpread_local_sound [DecidableEq ι] {G : NormalGraph ι}
     let F := instantiate 0 ρ jf.term
     let Rv := instantiate 0 ρ jr.term
     let fixedVals := (jas.take k).map (fun p => instantiate 0 ρ p.term)
-    let x := e.schema.forgetActuals
+    let x := e.withoutActuals
     let Q := x.heldPost Rv (fixedVals ++ parts.map RestCalls.partTerm) W h
     let R := x.heldExc Rv (fixedVals ++ parts.map RestCalls.partTerm) W h
     show SafePostExcV (excOf G) (meaning G A) Q R (n+1) W h (.invoke F Rv (fixedVals ++ parts.map RestCalls.partTerm))
@@ -1532,7 +1532,7 @@ private theorem callRestSpread_local_sound [DecidableEq ι] {G : NormalGraph ι}
         WExt (trunc m hi W) U ∧ WorldAdm U ∧ HeapOk m U h' ∧ (∀ a ∈ extra, meaning G El m U a) ∧
           RefsOk U (.invoke f' r' vs)
     -- The call at its callee's exits, at the reached invocation's actuals.
-    have hfull := CallEffects.call_site_exits (x := e.schema) (T := meaning G A)
+    have hfull := CallEffects.Effect.call_site_exits (e := e) (T := meaning G A)
       (R := fun _ _ h' _ => h' = h) (E := I)
       (by
         rintro m U h' f' r' vs ⟨-, rfl, rfl, extra, rfl, -, -, -, -, hex, -⟩
@@ -1618,37 +1618,37 @@ private theorem callRestSpread_local_sound [DecidableEq ι] {G : NormalGraph ι}
     -- consequence (`Exits.forgetActuals_sound`), from the reached
     -- invocation's entry, held from the call's.
     have hheap : ∀ m U h' f' r' vs, I m U h' f' r' vs → h' = h := fun _ _ _ _ _ _ hI => hI.1
-    have hforget : ∀ c m U f' r' vs, I m U h f' r' vs → ∀ s s' v, e.schema.exitPost c r' vs s s' v →
+    have hforget : ∀ c m U f' r' vs, I m U h f' r' vs → ∀ s s' v, e.exitPost c r' vs s s' v →
         x.exitPost c Rv (fixedVals ++ parts.map RestCalls.partTerm) s s' v := by
       rintro c m U f' r' vs ⟨-, -, rfl, -⟩ s s' v hp
-      exact CallEffects.Exits.forgetActuals_sound hp
-    exact SafePostExcV.weaken (fun _ _ _ _ hp => CallEffects.Exits.callExit_held hheap (hforget .normal) hp)
-      (fun _ _ _ _ hp => hp.elim .inr fun hp => .inl (CallEffects.Exits.callExit_held hheap (hforget .exceptional) hp))
+      exact CallEffects.Effect.withoutActuals_exitPost hp
+    exact SafePostExcV.weaken (fun _ _ _ _ hp => CallEffects.Effect.callExit_held hheap (hforget .normal) hp)
+      (fun _ _ _ _ hp => hp.elim .inr fun hp => .inl (CallEffects.Effect.callExit_held hheap (hforget .exceptional) hp))
       hfull
 
-/-- **A selected call at its selected exits** (the note's Call, then
-consequence): the call is safe at its evidence's exits (`selectedExits`) at
+/-- **A selected call at its selected signature's exits** (the note's Call, then
+consequence): the call is safe at its evidence's signature (`selectedEffect`) at
 its receiver and its actuals followed by the `undefined` of the positions a
 construction omits, from an entry held from the call's; the receiver owns no
 spine where positions are omitted. -/
 theorem selected_exits_sound [DecidableEq ι] {G : NormalGraph ι}
     {images : PositiveCertificates.InstanceImageCheck G} (e : Evidence ι)
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} (ht : checkTreeUsing G images e codes sums = true)
-    (hp : selectedOperands e = true) {x : CallEffects.Exits CallEffects.ExitSchema} (hsel : selectedExits e = some x)
+    (hp : selectedOperands e = true) {eff : CallEffects.Effect} (hsel : selectedEffect e = some eff)
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
     {ρ n W h} (he : EnvOk G (claim e).context ρ n W)
     (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ (claim e).term)) :
     ∃ pad : List Tm, (∀ a ∈ pad, a = .undef) ∧
       (pad = [] ∨ Footprints.spineOf (receiverOf (instantiate 0 ρ (claim e).term)) = none) ∧
       SafePostExcV (excOf G) (meaning G (claim e).type)
-        (x.heldPost (receiverOf (instantiate 0 ρ (claim e).term)) (actualsOf (instantiate 0 ρ (claim e).term) ++ pad) W h)
-        (x.heldExc (receiverOf (instantiate 0 ρ (claim e).term)) (actualsOf (instantiate 0 ρ (claim e).term) ++ pad) W h)
+        (eff.heldPost (receiverOf (instantiate 0 ρ (claim e).term)) (actualsOf (instantiate 0 ρ (claim e).term) ++ pad) W h)
+        (eff.heldExc (receiverOf (instantiate 0 ρ (claim e).term)) (actualsOf (instantiate 0 ρ (claim e).term) ++ pad) W h)
         n W h (instantiate 0 ρ (claim e).term) := by
   cases e with
   | node j r ps =>
     simp only [claim] at he href ⊢
     simp only [checkTreeUsing_eq, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at ht
-    cases r <;> try simp only [selectedExits, reduceCtorEq] at hsel
+    cases r <;> try simp only [selectedEffect, reduceCtorEq] at hsel
     case app effect =>
       cases hsel
       simp only [selectedOperands] at hp
@@ -1699,7 +1699,7 @@ theorem selected_exits_sound [DecidableEq ι] {G : NormalGraph ι}
       cases hsel
       simp only [selectedOperands] at hp
       have hl := ht.1
-      have hpl : effect.plain = true := by
+      have hpl : eff.plain = true := by
         rcases j with ⟨Γ,t,A⟩
         cases t <;> try exact (hl : False).elim
         rcases ps with _ | ⟨jf, jas⟩
@@ -1719,12 +1719,12 @@ theorem selected_exits_sound [DecidableEq ι] {G : NormalGraph ι}
       exact ⟨pad, hpad, .inr (by rw [hrecv]; rfl), hs⟩
     case sub proof =>
       cases ps with
-      | nil => simp [selectedExits] at hsel
+      | nil => simp [selectedEffect] at hsel
       | cons child rest =>
         cases rest with
-        | cons _ _ => simp [selectedExits] at hsel
+        | cons _ _ => simp [selectedEffect] at hsel
         | nil =>
-          simp only [selectedExits] at hsel
+          simp only [selectedEffect] at hsel
           simp only [selectedOperands] at hp
           obtain ⟨hctx,hterm,hsub⟩ := ht.1
           obtain ⟨pad, hpad, hrecv, ih⟩ := selected_exits_sound child (ht.2 ⟨child,by simp⟩ (by simp)) hp hsel
@@ -1734,25 +1734,9 @@ theorem selected_exits_sound [DecidableEq ι] {G : NormalGraph ι}
             SafePostExcV.mono_result (fun j W v hv => PositiveCertificates.acceptedUsing hsub j W v hv) ih⟩
 termination_by sizeOf e
 
-/-- **The selected exits read at the heaps of a run** as the signature the
-deciders read (`selectedEffect`): its exits, entailed by the selected ones
-(`selectedExits_entails`), at heaps (`Effect.heldPosts_call`). -/
-theorem selectedExits_heldPost_call {Ξ T : Fam} {x : CallEffects.Exits CallEffects.ExitSchema}
-    {eff : CallEffects.Effect} (ev : Evidence ι) (hx : selectedExits ev = some x) (he : selectedEffect ev = some eff)
-    {r : Tm} {args pad : List Tm} (hpad : ∀ a ∈ pad, a = .undef) (hrecv : pad = [] ∨ Footprints.spineOf r = none)
-    {n : Nat} {W : WorldT n} {h : Heap} {t : Tm} (hw : WorldAdm W) (hh : HeapOk n W h)
-    (hs : SafePostExcV Ξ T (x.heldPost r (args ++ pad) W h) (x.heldExc r (args ++ pad) W h) n W h t) :
-    SafePostExc Ξ T (eff.callPost r args h) (eff.callExc r args h) n W h t := by
-  have hent : ∀ c k (V : WorldT k) after v, x.fromEntry c r (args ++ pad) (CallEffects.HeldEntry W h) k V after v →
-      eff.schema.fromEntry c r (args ++ pad) (CallEffects.HeldEntry W h) k V after v := by
-    rintro c k V after v ⟨s, hs0, hp⟩
-    exact ⟨s, hs0, fun h1 h2 h3 h4 h5 h6 => selectedExits_entails ev hx he (hp h1 h2 h3 h4 h5 h6)⟩
-  exact CallEffects.Effect.heldPosts_call hpad hrecv hw hh
-    (SafePostExcV.weaken (hent .normal) (fun k V after v hp => hp.imp (hent .exceptional k V after v) id) hs)
-
 /-- **A selected call meets its signature's postcondition**, at its receiver,
 from the heap it starts in: its selected exits read at its heaps
-(`selected_exits_sound`, `selectedExits_heldPost_call`). -/
+(`selected_exits_sound`, `Effect.heldPosts_call`). -/
 theorem selected_sound_exc [DecidableEq ι] {G : NormalGraph ι}
     {images : PositiveCertificates.InstanceImageCheck G} (e : Evidence ι)
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} (ht : checkTreeUsing G images e codes sums = true)
@@ -1764,9 +1748,8 @@ theorem selected_sound_exc [DecidableEq ι] {G : NormalGraph ι}
       (eff.callPost (receiverOf (instantiate 0 ρ (claim e).term)) (actualsOf (instantiate 0 ρ (claim e).term)) h)
       (eff.callExc (receiverOf (instantiate 0 ρ (claim e).term)) (actualsOf (instantiate 0 ρ (claim e).term)) h)
       n W h (instantiate 0 ρ (claim e).term) := by
-  obtain ⟨x, hx⟩ : ∃ x, selectedExits e = some x := selectedExits_of_effect e hsel
-  obtain ⟨pad, hpad, hrecv, hs⟩ := selected_exits_sound e ht hp hx hcodes hsums he hw hh href
-  exact selectedExits_heldPost_call e hx hsel hpad hrecv hw hh hs
+  obtain ⟨pad, hpad, hrecv, hs⟩ := selected_exits_sound e ht hp hsel hcodes hsums he hw hh href
+  exact CallEffects.Effect.heldPosts_call hpad hrecv hw hh hs
 
 /-- **A selected call meets its signature's postcondition**, at its receiver,
 from the heap it starts in (`selected_sound_exc`). -/
@@ -2955,6 +2938,41 @@ def denseWriteStep (G : NormalGraph ι) (Γ : List (Ty ι)) (k : HeapKnowledge.K
       HeapKnowledge.indicesCheckWith (HeapKnowledge.guardTags k) (HeapLinks.aliases k.links) k.links k.indices
         [⟨.bound i j true, none, false⟩] none
   | none => false
+
+/-- The target array slot of an in-bounds dense element write (`denseWriteStep`). -/
+def denseWriteSlot (G : NormalGraph ι) (Γ : List (Ty ι)) (k : HeapKnowledge.Knowledge) (t : Tm) : Option Nat :=
+  if denseWriteStep G Γ k t then (elemVarWriteSlots t).map (·.2.1) else none
+
+theorem denseWriteSlot_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι)}
+    {k : HeapKnowledge.Knowledge} {t : Tm} {i : Nat} {T : Fam} {ρ n W h}
+    (hc : denseWriteSlot G Γ k t = some i) (he : EnvOk G Γ ρ n W) (hh : HeapOk n W h)
+    (hk : HeapKnowledge.Holds k ε ρ h) (hs : Safe Ξ T n W h (instantiate 0 ρ t)) :
+    SafePostExc Ξ T (fun h' _ => Footprints.Post (elemWriteFrame i .keep) ρ h h') (fun h' => h' = h) n W h
+      (instantiate 0 ρ t) := by
+  unfold denseWriteSlot at hc
+  split at hc
+  case isFalse => cases hc
+  rename_i hstep
+  unfold denseWriteStep at hstep
+  split at hstep
+  case h_2 => cases hstep
+  rename_i f i' j kVal hw
+  rw [hw] at hc
+  simp only [Option.map_some, Option.some.injEq] at hc
+  subst hc
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hstep
+  obtain ⟨⟨⟨⟨rfl, hkVal⟩, hj⟩, hsel⟩, hbd⟩ := hstep
+  split at hsel
+  case h_2 => cases hsel
+  rename_i Ref hi
+  have hbound := HeapKnowledge.indicesCheckWith_sound (HeapKnowledge.guardTags_sound hk)
+    (fun _ _ hy => HeapLinks.aliases_eq hk.2.2.1 hy) hk.2.2.1
+    hbd hk.2.2.2.2.2 ⟨.bound i' j true, none, false⟩ (List.mem_singleton_self _) (fun b hb => by cases hb)
+  obtain ⟨fl, ls0, b0, idx0, hsp0, hls0, hb0, hidx0, hlt⟩ := hbound
+  have ht := elemVarWriteSlots_eq hw
+  rw [ht] at hs ⊢
+  exact SafePostExc.weaken (fun _ _ hq => hq.1) (fun _ hq => hq)
+    (elem_var_write_dense_core hkVal hj hi hsel hsp0 hls0 hb0 hidx0 (by simp at hlt; omega) he hh hs)
 
 /-- An in-bounds dense element write within `Φ`: `{value: any, spine: keep}`. -/
 def denseWriteWithin (G : NormalGraph ι) (Γ : List (Ty ι)) (k : HeapKnowledge.Knowledge)

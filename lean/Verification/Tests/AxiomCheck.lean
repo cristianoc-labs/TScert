@@ -14,6 +14,7 @@ import all Verification.Programs.ControlFlow
 import all Verification.Programs.DebugText
 import all Verification.Programs.DirectObligation
 import all Verification.Programs.DirectProof
+import all Verification.Programs.EffectSpecCheck
 import all Verification.Programs.ExpressionClaims
 import all Verification.Programs.ExpressionEffects
 import all Verification.Programs.FrameChecks
@@ -132,6 +133,7 @@ import all Verification.Programs.TolerantFramesRegionalTyping
 import all Verification.Programs.TolerantFramesRunSound
 import all Verification.Programs.TolerantFramesSelect
 import all Verification.Programs.TolerantFramesSinglePassSound
+import all Verification.Programs.TolerantFramesSpec
 import all Verification.Programs.TolerantFramesState
 import all Verification.Programs.TolerantFramesStepLink
 import all Verification.Programs.TolerantFramesStepLinkReturns
@@ -171,6 +173,7 @@ import all Verification.Semantics.Exits.AssertionScopes
 import all Verification.Semantics.Exits.CallEffects
 import all Verification.Semantics.Exits.ContractExits
 import all Verification.Semantics.Exits.EffectSignatures
+import all Verification.Semantics.Exits.EffectSpec
 import all Verification.Semantics.Exits.ExitComposition
 import all Verification.Semantics.Exits.ExitConjunction
 import all Verification.Semantics.Exits.ExitPosts
