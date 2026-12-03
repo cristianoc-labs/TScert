@@ -262,9 +262,9 @@ control("unit replay: site-invariant keys, physical refusals and early cutoff", 
       fn("outer", 80, callable, callAt("use", 84)),
       fn("leaf", 60, number, { k: "lit", pos: [64, 65], lit: { a: "numberlit", v: "0" } })],
     init: [{ k: "effect", pos: [50, 55], e: callAt("factory", 51) }] };
-  const moveSites = (source: Ast): string => must(JSON.stringify(source, (k, v: unknown) => {
+  const moveSites = (source: Ast, by = 100): string => must(JSON.stringify(source, (k, v: unknown) => {
     if (["pos", "span", "namePos"].includes(k) && Array.isArray(v))
-      return v.map((n: unknown) => typeof n === "number" ? n + 100 : n);
+      return v.map((n: unknown) => typeof n === "number" ? n + by : n);
     return v;
   }), "moved Fragment");
 
@@ -304,12 +304,13 @@ control("unit replay: site-invariant keys, physical refusals and early cutoff", 
     assert.equal(moved.records.filter((r) => r.execution === "replayed").length, 5);
     assert.ok(moved.lines.every((l) => "accepted" in l));
 
-    // Corrupting a stored unit payload misses and recomputes.
+    // Corrupting a stored unit payload misses and recomputes. The document
+    // is moved again, so the file's own entry misses and its units are read.
     const sampleKey = must(cold.records[0]?.key, "stored unit key");
     const stdoutPath = join(store.root, "entries", "unit", sampleKey, "stdout");
     chmodSync(stdoutPath, 0o644);
     writeFileSync(stdoutPath, "wrong bytes");
-    const repaired = runDoc(JSON.stringify(ast));
+    const repaired = runDoc(moveSites(ast, 200));
     assert.equal(repaired.records.filter((r) => r.key === sampleKey && r.execution === "executed").length, 1);
 
     // Refused unit: moving spans replays the cached refusal and renders moved physical spans.
