@@ -209,7 +209,7 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: |
-          paths='^(pipeline/(stages|stage-store|stage-execution|run-directory|in-process-execution|parse-stage|verify-source|module-interfaces)\.mts|pipeline/runner/|tools/(files|compiler-channel|compiler-processes|declaration-session|declaration-graph)\.mts|tests/(stage-store|observed-stages|session-reuse|single-pass-controls)\.mts|test-all\.sh|Makefile|\.github/(workflows/ci\.yml|actions/build-lean/))'
+          paths='^(pipeline/(stages|stage-store|stage-execution|run-directory|in-process-execution|parse-stage|verify-source|unit-scheduler)\.mts|pipeline/runner/|tools/(files|compiler-channel|compiler-processes|declaration-session|declaration-graph)\.mts|tests/(stage-store|observed-stages|session-reuse|single-pass-controls)\.mts|test-all\.sh|Makefile|\.github/(workflows/ci\.yml|actions/build-lean/))'
           if [ -n "$BASE" ] && git fetch --no-tags --depth=1 origin "$BASE" 2>/dev/null &&
               ! git diff --name-only "$BASE" HEAD | grep -qE "$paths"; then
             echo "no infrastructure code changed since $BASE"
@@ -331,6 +331,10 @@ jobs:
 
       - name: Install the node dependencies
         run: make setup
+
+      # The stage runner the ordinary check runs its process stages under.
+      - name: Build the stage runner
+        run: make build-runner
 
       - name: Build paper-rules prototype
         run: (cd lean && lake build paper-rules-prototype)
