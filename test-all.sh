@@ -5,15 +5,21 @@
 # cases are pipeline/run-cases.mts (`make test-cases`). With --infra, the tests
 # of the test infrastructure instead (`make test-infra`): the stage store, the
 # runner, replay, observed stages and retained declaration sessions.
-# Usage: test-all.sh [--infra]
+# With --no-controls, the suites without the controls, which CI runs in
+# shards beside the pipeline cases.
+# Usage: test-all.sh [--infra | --no-controls]
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$REPO" || exit 1
 
 tier="Fast checks"
+controls=1
 if [ "${1:-}" = --infra ]; then
   tier="Infrastructure tests"
+  shift
+elif [ "${1:-}" = --no-controls ]; then
+  controls=0
   shift
 fi
 if [ $# -gt 0 ]; then
@@ -248,7 +254,7 @@ run_test 30 "Rule inventory" node tests/rule-inventory.mts
 run_test 30 "Contract overlays name their trust rows" node tests/contract-rows.mts
 # tests/single-pass-controls.mts runs the controls no case can make, their operations replayed from the stage store: forced proposals, forged fragments,
 # forged declarations, mutations of the pass, the file worker and the family boundary.
-run_test 360 "Controls" node tests/single-pass-controls.mts
+[ "$controls" -eq 1 ] && run_test 360 "Controls" node tests/single-pass-controls.mts
 fi
 
 report_tests

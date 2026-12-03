@@ -37,11 +37,10 @@ local checkout or worktree is only a copy of it.
   annotated pretext, one commit per step, its message naming the sites
   and the functions checked. `tscert-rewrites` is its base, the rewritten
   pretext, and is not worked on. Nothing goes to `chenglou/pretext`.
-- **In sync**: TScert's CI checks pretext at the tip of `tscert-bounds`
-  (`PRETEXT_COMMIT` in [ci.yml](../../../.github/workflows/ci.yml)), and
-  [the tier's record](../../../tests/pretext-tier-expected.json) holds
-  that commit alone. A step that commits to `tscert-bounds` moves both in
-  one TScert pull request, with any TScert change the step needs.
+- **In sync**: [the tier's record](../../../tests/pretext-tier-expected.json)
+  holds the tip of `tscert-bounds` alone. A step that commits to
+  `tscert-bounds` moves it in one TScert pull request, with any TScert
+  change the step needs.
 
 No other branch is made on either side: a worktree for a step is made on
 these branches, outside `~/GitHub`, and removed when the step lands.
@@ -127,9 +126,9 @@ index read or write (535 at `2b11a4c`, so 493).
    annotation changed, in any file.
 5. When they all verify, commit the step on `tscert-bounds` and push it
    (`git push fork HEAD:tscert-bounds`, a fast-forward). In the step's
-   TScert pull request, set `PRETEXT_COMMIT` to that commit and record it
+   TScert pull request, record that commit
    (`node tests/pretext-tier.mts --pretext <dir>/pretext --update`,
-   keeping that commit's record alone).
+   keeping its record alone).
 
 When TScert refuses what it should accept, close the gap in the step's
 TScert pull request, as [CLAUDE.md](../../../CLAUDE.md) requires of any

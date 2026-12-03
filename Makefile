@@ -40,8 +40,8 @@ test-installed-cli: package-cli ## install the CLI tarball in a clean project an
 
 test: test-checks test-cases ## build, then the fast checks and the controls, then the pipeline cases
 
-test-checks: build ## build, then the fast checks and the controls no case can make (replayed from the stage store)
-	@./test-all.sh
+test-checks: build ## build, then the fast checks and the controls no case can make (replayed from the stage store) [CONTROLS=0: without the controls]
+	@./test-all.sh $(if $(filter 0,$(CONTROLS)),--no-controls)
 
 test-infra: build ## build, then the tests of the test infrastructure: the stage store, the runner, replay, observed stages, declaration sessions (CI runs them when their code changes)
 	@./test-all.sh --infra
