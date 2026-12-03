@@ -1,6 +1,7 @@
-# Build, then the fast checks and controls (`make test-checks`), the tests of
-# the test infrastructure where their code changed (`make test-infra`) and the
-# pipeline cases (`make test-cases`), on pull requests and pushes to main.
+# Build, then at once the fast checks and controls (`make test-checks`), the
+# tests of the test infrastructure where their code changed (`make
+# test-infra`), the compiler-API shapes and the pipeline cases (`make
+# test-cases`), on pull requests and pushes to main.
 # The pretext tier checks a pinned pretext commit.
 name: CI
 
@@ -20,7 +21,7 @@ env:
 
 jobs:
   lean-build:
-    runs-on: ubuntu-latest
+    runs-on: linux-32
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -60,7 +61,7 @@ jobs:
 
   package-linux:
     needs: lean-build
-    runs-on: ubuntu-latest
+    runs-on: linux-32
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
@@ -112,7 +113,7 @@ jobs:
     if: >-
       github.repository == 'cristianoc/TScert' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ubuntu-latest
+    runs-on: linux-32
     timeout-minutes: 10
     permissions:
       contents: read
@@ -156,9 +157,10 @@ jobs:
           ./node_modules/.bin/tscert --paper --help
           printf 'Install this preview with `npm install --save-dev %s`\n' "$url" >> "$GITHUB_STEP_SUMMARY"
 
-  test:
+  # `make test` runs as three jobs at once; `test` passes when all three do.
+  test-checks:
     needs: lean-build
-    runs-on: ubuntu-latest
+    runs-on: linux-32
     timeout-minutes: 60
     env:
       TSCERT_STAGE_MEMORY: "4"
@@ -213,46 +215,20 @@ jobs:
           else
             make test-infra
           fi
-
-      # C3 and C4 over the corpus (tests/compiler-api-shapes.mts): about a
-      # minute, outside the fast checks.
-      - name: Compiler-API shapes
-        run: make compiler-api-shapes
-
-      # A runner has 4 CPUs: a stage's limit three times the 60 s a
-      # 12-core machine's cases are calibrated to.
-      - name: Pipeline cases
-        env:
-          TSCERT_STEP_LIMIT: "180"
-        run: make test-cases
-
-  # The pretext tier (`make test-pretext`, tests/pretext-tier.mts) at the
-  # pinned commit of cristianoc/pretext's tscert-bounds, the annotated
-  # pretext, whose tip it follows: it fails where any pretext function or
-  # initialization does not verify, or where a function recorded as verified
-  # (tests/pretext-tier-expected.json) is lost. It guards
-  # pretext's functions while the work on the rules of the note "Tolerant
-  # frames" is in progress, and is removed when that work is finished.
-  pretext:
+  # C3 and C4 over the corpus (tests/compiler-api-shapes.mts).
+  test-shapes:
     needs: lean-build
-    runs-on: ubuntu-latest
+    runs-on: linux-32
     timeout-minutes: 60
     env:
       TSCERT_STAGE_MEMORY: "4"
-      PRETEXT_COMMIT: 3084c5096104a415067d3560be9b27aec4c2466a
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.TSCERT_BUILD_REF }}
 
-      # pretext's sources at the pinned commit; the tier's own project reads
-      # them with no type package, so pretext needs no install.
-      - uses: actions/checkout@v5
-        with:
-          repository: cristianoc/pretext
-          ref: ${{ env.PRETEXT_COMMIT }}
-          path: pretext
-
+      # The compiler's sandbox (STAGE-STORE.md, observed stages): bubblewrap,
+      # with the unprivileged user namespaces Ubuntu's AppArmor restricts.
       - name: Install bubblewrap
         run: |
           sudo apt-get update
@@ -280,12 +256,176 @@ jobs:
       - name: Install the node dependencies
         run: make setup
 
-      # A runner has 4 CPUs: a stage's limit three times the 60 s a
-      # 12-core machine's stages are calibrated to, as the pipeline cases'.
+      - name: Compiler-API shapes
+        run: make compiler-api-shapes
+  test-cases:
+    needs: lean-build
+    runs-on: linux-32
+    timeout-minutes: 60
+    env:
+      TSCERT_STAGE_MEMORY: "4"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TSCERT_BUILD_REF }}
+
+      # The compiler's sandbox (STAGE-STORE.md, observed stages): bubblewrap,
+      # with the unprivileged user namespaces Ubuntu's AppArmor restricts.
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: lean-build
+          path: ${{ runner.temp }}
+
+      - name: Unpack the Lean build
+        run: tar -xf "$RUNNER_TEMP/lean-build.tar"
+
+      - name: Install the node dependencies
+        run: make setup
+
+      # A stage's limit three times the 60 s a 12-core machine's cases are
+      # calibrated to.
+      - name: Pipeline cases
+        env:
+          TSCERT_STEP_LIMIT: "180"
+        run: make test-cases
+  test:
+    needs: [test-checks, test-shapes, test-cases]
+    if: always()
+    runs-on: linux-32
+    steps:
+      - name: Every part passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
+
+  # The pretext tier (`make test-pretext`, tests/pretext-tier.mts) at the
+  # pinned commit of cristianoc/pretext's tscert-bounds, the annotated
+  # pretext, whose tip it follows: it fails where any pretext function or
+  # initialization does not verify, or where a function recorded as verified
+  # (tests/pretext-tier-expected.json) is lost. It guards
+  # pretext's functions while the work on the rules of the note "Tolerant
+  # frames" is in progress, and is removed when that work is finished.
+  # The tier and the paper-rules suite run as two jobs at once; `pretext`
+  # passes when both do.
+  pretext-tier:
+    needs: lean-build
+    runs-on: linux-32
+    timeout-minutes: 60
+    env:
+      TSCERT_STAGE_MEMORY: "4"
+      PRETEXT_COMMIT: 3084c5096104a415067d3560be9b27aec4c2466a
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TSCERT_BUILD_REF }}
+
+      # pretext's sources at the pinned commit; the tier's own project reads
+      # them with no type package, so pretext needs no install.
+      - uses: actions/checkout@v5
+        with:
+          repository: cristianoc/pretext
+          ref: ${{ env.PRETEXT_COMMIT }}
+          path: pretext
+
+      # The compiler's sandbox (STAGE-STORE.md, observed stages): bubblewrap,
+      # with the unprivileged user namespaces Ubuntu's AppArmor restricts.
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: lean-build
+          path: ${{ runner.temp }}
+
+      - name: Unpack the Lean build
+        run: tar -xf "$RUNNER_TEMP/lean-build.tar"
+
+      - name: Install the node dependencies
+        run: make setup
+
       - name: Pretext tier (ordinary verifier, 100% required)
         env:
           TSCERT_STEP_LIMIT: "180"
         run: make test-pretext PRETEXT=pretext
+  pretext-paper:
+    needs: lean-build
+    runs-on: linux-32
+    timeout-minutes: 60
+    env:
+      TSCERT_STAGE_MEMORY: "4"
+      PRETEXT_COMMIT: 3084c5096104a415067d3560be9b27aec4c2466a
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TSCERT_BUILD_REF }}
+
+      # pretext's sources at the pinned commit; the tier's own project reads
+      # them with no type package, so pretext needs no install.
+      - uses: actions/checkout@v5
+        with:
+          repository: cristianoc/pretext
+          ref: ${{ env.PRETEXT_COMMIT }}
+          path: pretext
+
+      # The compiler's sandbox (STAGE-STORE.md, observed stages): bubblewrap,
+      # with the unprivileged user namespaces Ubuntu's AppArmor restricts.
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: lean-build
+          path: ${{ runner.temp }}
+
+      - name: Unpack the Lean build
+        run: tar -xf "$RUNNER_TEMP/lean-build.tar"
+
+      - name: Install the node dependencies
+        run: make setup
 
       - name: Build paper-rules prototype
         run: (cd lean && lake build paper-rules-prototype)
@@ -294,6 +434,7 @@ jobs:
         env:
           TSCERT_STEP_LIMIT: "180"
         run: |
+          export TSCERT_JOBS="$(nproc)"
           node -e '
             const fs = require("node:fs");
             const exp = JSON.parse(fs.readFileSync("dev/paper-rules/pretext/expected.json", "utf8"));
@@ -310,3 +451,14 @@ jobs:
           '
           node dev/paper-rules.mts --check dev/paper-rules/pretext/expected.json
           node dev/paper-rules.mts --check dev/paper-rules/expected.json
+  pretext:
+    needs: [pretext-tier, pretext-paper]
+    if: always()
+    runs-on: linux-32
+    steps:
+      - name: Every part passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done

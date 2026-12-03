@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   resolve:
-    runs-on: ubuntu-latest
+    runs-on: linux-32
     outputs:
       version: ${{ steps.version.outputs.version }}
       dry_run: ${{ steps.version.outputs.dry_run }}
@@ -53,7 +53,7 @@ jobs:
 
   package-linux:
     needs: resolve
-    runs-on: ubuntu-latest
+    runs-on: linux-32
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -103,7 +103,7 @@ jobs:
 
   publish:
     needs: [resolve, package-linux, package-macos]
-    runs-on: ubuntu-latest
+    runs-on: linux-32
     timeout-minutes: 20
     permissions:
       contents: write
