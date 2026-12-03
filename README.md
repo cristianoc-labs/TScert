@@ -163,10 +163,11 @@ verifies two nontrivial TypeScript codebases:
   API and domain runtime checks remain and are audited separately
   ([guard audit](dev/pretext-guard-audit.mts)). Verifying Pretext uncovered
   two upstream out-of-bounds bugs
-  ([reproductions](dev/pretext-bug-repros.mts)). Paper-rules mode applies
-  experimental effect rules whose integration into the main pass assumes one
-  named axiom (`paperKeptFactsSurvive`), separate from `mode8Accepted_sound`
-  ([paper-rules mode](#paper-rules-mode-bounded-effect-variables-and-pretext)).
+  ([reproductions](dev/pretext-bug-repros.mts)). Paper-rules mode is an
+  experimental checker for code with callbacks and module-private state: its
+  new rules are proved sound in a standalone Lean model, not yet folded into
+  TScert's main soundness proof, so its verdicts are reported separately
+  ([details](#paper-rules-mode-bounded-effect-variables-and-pretext)).
 
 ## Install the CLI
 
