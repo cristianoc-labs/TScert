@@ -38,6 +38,7 @@ import { compilerApiFamily, hostEnums } from "../tools/compiler-api.mts";
 import { useFamiliesForTests } from "../tools/family-activation.mts";
 import { deferredIdentity } from "../tools/type-term.mts";
 import { cases } from "../pipeline/cases.mts";
+import { takeShard } from "../pipeline/run-cases.mts";
 import type { Ast, Expr, FunctionAst } from "../tools/fragment.mts";
 import type { TypeDefinition, TypeTerm } from "../tools/declaration-types.mts";
 import type { StatedFrame, SpineRegion } from "../tools/type-graph.mts";
@@ -3037,6 +3038,7 @@ const readFinished = (value: unknown): Finished => {
 };
 const infraTier = !serving && process.argv[2] === "--infra";
 const chosen = process.argv.slice(serving ? 3 : infraTier ? 3 : 2);
+const inShard = takeShard(chosen);
 if (serving) {
   // A control process: one control per message. A process whose caches may
   // disagree with the file system reports its control and exits.
@@ -3062,9 +3064,10 @@ if (serving) {
   });
   process.on("disconnect", () => process.exit(0));
 } else {
-  // `node tests/single-pass-controls.mts [--infra] [pattern…]`: the controls
-  // whose names contain a pattern, every one with none; the infrastructure's
-  // with --infra, the others without.
+  // `node tests/single-pass-controls.mts [--infra] [--shard i/n] [pattern…]`:
+  // the controls whose names contain a pattern, every one with none; the
+  // infrastructure's with --infra, the others without; with --shard, every
+  // n-th of them from the i-th.
   startEviction();
   linkFixtures();
   // In the infrastructure's tier with no pattern, the observed stages' replay controls
@@ -3089,7 +3092,7 @@ if (serving) {
   const tally: Operations = { executed: 0, replayed: 0, elapsedMs: 0 };
   const withStops = process.env.TSCERT_SINGLE_PASS_STOPS === "1";
   const selected = controls.flatMap((c, i) => (withStops || !stops.has(i)) && infraControls.has(i) === infraTier &&
-    (chosen.length === 0 || chosen.some((p) => c.name.includes(p))) ? [i] : []);
+    (chosen.length === 0 || chosen.some((p) => c.name.includes(p))) ? [i] : []).filter(inShard);
   const pending = selected.filter((i) => !mutationControls.has(i));
   // The pass's mutation verifier, built beside the other controls when a
   // selected control runs it; those controls join once it is built.

@@ -29,6 +29,22 @@ export function runCase(test: Case): Promise<Outcome> {
     .catch((error: unknown) => { throw new Error(`${test.file}: ${error instanceof Error ? error.message : String(error)}`); });
 }
 
+/** Removes `--shard i/n` from `args` and returns the test keeping every n-th
+ * of a list from the i-th, so n machines split it; with no `--shard`, every
+ * item. A malformed shard ends the process. */
+export function takeShard(args: string[]): (item: unknown, index: number) => boolean {
+  const at = args.indexOf("--shard");
+  if (at < 0) return () => true;
+  const given = args.splice(at, 2)[1] ?? "";
+  const match = /^(\d+)\/(\d+)$/.exec(given);
+  const shard = Number(match?.[1]), shards = Number(match?.[2]);
+  if (!(shard >= 1 && shard <= shards)) {
+    process.stderr.write(`--shard takes i/n with 1 <= i <= n, not ${given}\n`);
+    process.exit(2);
+  }
+  return (_, index) => index % shards === shard - 1;
+}
+
 /** Map over `items` with at most `width` in flight, keeping their order. The
  * count finished so far is shown on standard error: on one rewritten line in a
  * terminal, otherwise every tenth of the way. */
@@ -89,18 +105,9 @@ if (import.meta.filename === resolve(process.argv[1] ?? "")) {
   process.env["TSCERT_RETRY_TIMEOUTS"] ??= "1";
   startEviction();
   linkFixtures();
-  const args = process.argv.slice(2);
-  const shardAt = args.indexOf("--shard");
-  const shardArg = shardAt < 0 ? "1/1" : args.splice(shardAt, 2)[1] ?? "";
-  const shardMatch = /^(\d+)\/(\d+)$/.exec(shardArg);
-  const shard = Number(shardMatch?.[1]), shards = Number(shardMatch?.[2]);
-  if (!(shard >= 1 && shard <= shards)) {
-    process.stderr.write(`--shard takes i/n with 1 <= i <= n, not ${shardArg}\n`);
-    process.exit(2);
-  }
-  const patterns = args;
-  const selected = cases.filter((c) => !patterns.length || patterns.some((p) => c.file.includes(p)))
-    .filter((_, i) => i % shards === shard - 1);
+  const patterns = process.argv.slice(2);
+  const inShard = takeShard(patterns);
+  const selected = cases.filter((c) => !patterns.length || patterns.some((p) => c.file.includes(p))).filter(inShard);
   if (!selected.length) {
     process.stderr.write(`no case matches ${patterns.join(" ")}\n`);
     process.exit(2);

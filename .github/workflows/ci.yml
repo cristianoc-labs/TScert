@@ -1,7 +1,7 @@
 # Build, then the fast checks and controls (`make test-checks`), the tests of
 # the test infrastructure where their code changed (`make test-infra`) and the
 # pipeline cases (`make test-cases`), on pull requests and pushes to main.
-# The pretext tier checks a pinned pretext commit.
+# The paper-rules suite checks the copy of pretext in dev/paper-rules/pretext.
 name: CI
 
 on:
@@ -156,8 +156,8 @@ jobs:
           ./node_modules/.bin/tscert --paper --help
           printf 'Install this preview with `npm install --save-dev %s`\n' "$url" >> "$GITHUB_STEP_SUMMARY"
 
-  # The fast checks, the controls, the infrastructure tests and the
-  # compiler-API shapes, beside the shards of the pipeline cases.
+  # The fast checks, the infrastructure tests and the compiler-API shapes,
+  # beside the shards of the pipeline cases and the controls.
   test-checks:
     needs: lean-build
     runs-on: ubuntu-latest
@@ -198,8 +198,9 @@ jobs:
       - name: Install the node dependencies
         run: make setup
 
-      - name: Fast checks and controls
-        run: make test-checks
+      # The controls run in the shards of `test-cases`.
+      - name: Fast checks
+        run: make test-checks CONTROLS=0
 
       # The tests of the test infrastructure (`make test-infra`), only where
       # a change touches the code they test or the tests themselves; on a
@@ -221,8 +222,8 @@ jobs:
       - name: Compiler-API shapes
         run: make compiler-api-shapes
 
-  # The pipeline cases, split over four machines: shard i runs every
-  # fourth case from the i-th (`make test-cases SHARD=i/4`).
+  # The pipeline cases and the controls, split over four machines: shard i
+  # runs every fourth case and every fourth control from the i-th.
   test-cases:
     needs: lean-build
     runs-on: ubuntu-latest
@@ -274,6 +275,9 @@ jobs:
           TSCERT_STEP_LIMIT: "180"
         run: make test-cases SHARD=${{ matrix.shard }}/4
 
+      - name: Controls
+        run: node tests/single-pass-controls.mts --shard ${{ matrix.shard }}/4
+
   # The check a branch needs to pass: every part of the tests passed.
   test:
     needs: [test-checks, test-cases]
@@ -287,32 +291,19 @@ jobs:
           echo "$RESULTS"
           for r in $RESULTS; do [ "$r" = success ] || exit 1; done
 
-  # The pretext tier (`make test-pretext`, tests/pretext-tier.mts) at the
-  # pinned commit of cristianoc/pretext's tscert-bounds, the annotated
-  # pretext, whose tip it follows: it fails where any pretext function or
-  # initialization does not verify, or where a function recorded as verified
-  # (tests/pretext-tier-expected.json) is lost. It guards
-  # pretext's functions while the work on the rules of the note "Tolerant
-  # frames" is in progress, and is removed when that work is finished.
+  # The paper-rules suite over the copy of pretext in dev/paper-rules/pretext
+  # (`dev/paper-rules.mts --check`): every unit recorded accepted there must
+  # stay accepted.
   pretext:
     needs: lean-build
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       TSCERT_STAGE_MEMORY: "4"
-      PRETEXT_COMMIT: 3084c5096104a415067d3560be9b27aec4c2466a
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.TSCERT_BUILD_REF }}
-
-      # pretext's sources at the pinned commit; the tier's own project reads
-      # them with no type package, so pretext needs no install.
-      - uses: actions/checkout@v5
-        with:
-          repository: cristianoc/pretext
-          ref: ${{ env.PRETEXT_COMMIT }}
-          path: pretext
 
       - name: Install bubblewrap
         run: |
@@ -340,13 +331,6 @@ jobs:
 
       - name: Install the node dependencies
         run: make setup
-
-      # A runner has 4 CPUs: a stage's limit three times the 60 s a
-      # 12-core machine's stages are calibrated to, as the pipeline cases'.
-      - name: Pretext tier (ordinary verifier, 100% required)
-        env:
-          TSCERT_STEP_LIMIT: "180"
-        run: make test-pretext PRETEXT=pretext
 
       - name: Build paper-rules prototype
         run: (cd lean && lake build paper-rules-prototype)
