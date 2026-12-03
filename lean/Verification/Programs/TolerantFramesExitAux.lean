@@ -58,7 +58,7 @@ theorem StepChecked.fresh_le {pc : PassChecker G I} {codes : CodeEntry ι → Bo
   · exact Nat.le_of_eq hf.symm
   · rcases ha with ha | ⟨_, _, ha⟩ <;>
     · have hf : st.fresh = (resultOf node.expression entry.names entry.store fresh).2 := by
-        rcases ha with ⟨_, _, _, _, _, hf, _⟩ | ⟨_, _, _, _, _, _, hf, _⟩ <;> exact hf
+        rcases ha with ⟨_, _, _, _, _, hf, _⟩ | ⟨_, ⟨_, _, _, _, _, hf, _⟩ | ⟨_, _, hf, _⟩⟩ <;> exact hf
       rcases resultOf_cases node.expression entry.names entry.store fresh with
         ⟨_, _, _, hr⟩ | ⟨_, _, _, _, _, _, hr⟩ | ⟨_, hr⟩
       · exact Nat.le_of_eq (hf.trans hr).symm

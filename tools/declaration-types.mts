@@ -167,6 +167,7 @@ export type PolyEffect = {
   readonly bounds: readonly EffectSpec[];
   readonly own: EffectSpec;
   readonly callbacks: readonly CallbackParamSpec[];
+  readonly ownConfined: boolean;
 };
 /** **A callable's effect** (`CallEffects.Effect`, REQUEST-PROTOCOL.md, "The
  * serialized effect"): its two exits, a normal return's and a throw's,

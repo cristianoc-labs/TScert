@@ -99,7 +99,7 @@ theorem checkedStep_fresh {pool fuel suggestions index codes aliases pc undefTy 
   rcases checkedStep_ok h with ⟨_, -, -, -, hfr, -⟩ | ⟨-, _, _, _, -, -, hacc, -⟩
   · omega
   · have hfresh : st.fresh = (resultOf node.expression entry.names entry.store fresh).2 := by
-      rcases hacc with ⟨_, _, -, -, -, hf, -⟩ | ⟨-, -, -, -, -, -, hf, -⟩ <;> exact hf
+      rcases hacc with ⟨_, _, -, -, -, hf, -⟩ | ⟨-, ⟨_, _, -, -, -, hf, -⟩ | ⟨-, -, hf, -⟩⟩ <;> exact hf
     rw [hfresh]
     rcases resultOf_cases node.expression entry.names entry.store fresh with
       ⟨_, -, -, hf⟩ | ⟨_, _, _, -, -, -, hf⟩ | ⟨-, hf⟩ <;> omega

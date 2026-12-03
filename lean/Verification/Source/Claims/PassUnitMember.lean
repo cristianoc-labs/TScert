@@ -137,13 +137,17 @@ its code requests accepted in order and its main graph over their table
 (`MainAcceptedAt`); or a qualified body accepted by one call at its
 checker, as `MemberAccepted` states them. -/
 inductive GraphAccepted (f : FilePlans) (i : Nat) (fr : List (Nat × List Confinement.FrameSpec)) (fb : Bool) : Prop where
-  | ordinary (name : String) (pos : Span) (r : Req f) (a₀ a₁ : Answered (StoreView.graph f.F.store)) :
+  | ordinary (name : String) (pos : Span) (r : Req f)
+      (acceptedCodes : List (CodeRequest (EquationStore.CheckedLabel f.F.equations f.F.primitive) × Nat))
+      (a₀ a₁ : Answered (StoreView.graph f.F.store)) :
       PlanAt f i name pos r → r.qualification = none → declaredEffect r = true →
       (∀ Φ regions, r.regional = some (Φ, regions) → r.async = false ∧ r.fresh = false ∧
         GraphCode.ArgumentPathTracking.checkEntryFields (RequestJson.graph r.toRequest) r.inputs regions = true) →
-      CodesAccepted (StoreView.graph f.F.store) (StoreView.images f.F.store) r [] r.codes.zipIdx a₀ a₁ →
+      (∀ p ∈ r.codes.zipIdx, p ∈ acceptedCodes ∨
+        ((codeHintsAt r p.2).requirements = [] ∧ RequestJson.asyncAdmits p.1.async p.1.entry.row.effect = true)) →
+      CodesAccepted (StoreView.graph f.F.store) (StoreView.images f.F.store) r [] acceptedCodes a₀ a₁ →
       MainAcceptedAt (StoreView.graph f.F.store) (StoreView.images f.F.store) r
-        (GraphCode.admits (r.codes.map (·.entry))) fr fb a₁ →
+        (GraphCode.admits (acceptedCodes.map (·.1.entry))) fr fb a₁ →
       GraphAccepted f i fr fb
   | qualified (name : String) (pos : Span) (r : Req f)
       (q : QualifiedBody (RequestJson.graph r.toRequest) (StoreView.images r.types))
@@ -164,13 +168,17 @@ it is a qualified body, at the footprint letting everything change on
 normal return alone, with no postcondition, regions or codes, accepted by
 one call at its checker, its read summaries checked. -/
 inductive MemberAccepted (f : FilePlans) (i : Nat) : Prop where
-  | ordinary (name : String) (pos : Span) (r : Req f) (a₀ a₁ : Answered (StoreView.graph f.F.store)) :
+  | ordinary (name : String) (pos : Span) (r : Req f)
+      (acceptedCodes : List (CodeRequest (EquationStore.CheckedLabel f.F.equations f.F.primitive) × Nat))
+      (a₀ a₁ : Answered (StoreView.graph f.F.store)) :
       PlanAt f i name pos r → r.qualification = none → declaredEffect r = true →
       (∀ Φ regions, r.regional = some (Φ, regions) → r.async = false ∧ r.fresh = false ∧
         GraphCode.ArgumentPathTracking.checkEntryFields (RequestJson.graph r.toRequest) r.inputs regions = true) →
-      CodesAccepted (StoreView.graph f.F.store) (StoreView.images f.F.store) r [] r.codes.zipIdx a₀ a₁ →
+      (∀ p ∈ r.codes.zipIdx, p ∈ acceptedCodes ∨
+        ((codeHintsAt r p.2).requirements = [] ∧ RequestJson.asyncAdmits p.1.async p.1.entry.row.effect = true)) →
+      CodesAccepted (StoreView.graph f.F.store) (StoreView.images f.F.store) r [] acceptedCodes a₀ a₁ →
       MainAccepted (StoreView.graph f.F.store) (StoreView.images f.F.store) r
-        (GraphCode.admits (r.codes.map (·.entry))) a₁ →
+        (GraphCode.admits (acceptedCodes.map (·.1.entry))) a₁ →
       MemberAccepted f i
   | qualified (name : String) (pos : Span) (r : Req f)
       (q : QualifiedBody (RequestJson.graph r.toRequest) (StoreView.images r.types))

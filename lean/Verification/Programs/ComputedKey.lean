@@ -113,7 +113,7 @@ theorem unreserved_sym (i : Nat) : Unreserved (.sym i) := by
 
 /-- Where a value of the key's clause converts to, and that the keyed object
 owns it: the one field, or a key the class admits. -/
-theorem keyed_key {G : NormalGraph ι} {C : List ι → Fam → ArgFam → Prop} {c d : Clause (List ι)} {A : List ι}
+theorem keyed_key {G : NormalGraph ι} {C : List ι → Fam → ArgFam → Fam → Prop} {c d : Clause (List ι)} {A : List ι}
     (hk : keyedClause c A = some d) {n W v}
     (hv : semWithArgsWith (excOf G) (meaning G) (argMeaning G) C c n W v) :
     ∃ f, propertyKey v = some f ∧ Unreserved f ∧

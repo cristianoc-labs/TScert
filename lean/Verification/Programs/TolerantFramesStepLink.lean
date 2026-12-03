@@ -162,18 +162,24 @@ def StepAccepted (G : NormalGraph ι) (images : InstanceImageCheck G) (pc : Pass
           else PromiseCalls.withInts (kOf G c entry ms true) (kOf G c entry ms (wholeOf G c.context entry.store node.expression))) ∧
         st.stepOut = out')) ∨
   (allowPoly = true ∧
-    ∃ p, pc.selectChecks = false ∧
-      ProgramCertificates.claim p = jOf G c node entry ms ∧
-      PolyCalls.polyTree G images (kOf G c entry ms true) codes sums p = true ∧
-      st.result = (resultOf node.expression entry.names entry.store fresh).1 ∧
-      st.fresh = (resultOf node.expression entry.names entry.store fresh).2 ∧
-      st.copied = false ∧ st.stepEffect = some effect ∧ st.stepDeriv = some p ∧
-      st.store = applyDelta (entry.store.dropHeap (handedSet (materialize entry c.context.length ms true).2.1).contains)
-        (materialize entry c.context.length ms true).2.1 (HeapExpressionRules.ordinaryOutput (kOf G c entry ms true)) true
-        (passBack (materialize entry c.context.length ms true).2.2 entry.names st.result) ∧
-      st.stepK = (if ctxOfStep G c entry ms node.expression == c.context then kOf G c entry ms true
-        else PromiseCalls.withInts (kOf G c entry ms true) (kOf G c entry ms (wholeOf G c.context entry.store node.expression))) ∧
-      st.stepOut = HeapExpressionRules.ordinaryOutput (kOf G c entry ms true))
+    ((∃ p, pc.selectChecks = false ∧
+        ProgramCertificates.claim p = jOf G c node entry ms ∧
+        PolyCalls.polyTree G images (kOf G c entry ms true) codes sums p = true ∧
+        st.result = (resultOf node.expression entry.names entry.store fresh).1 ∧
+        st.fresh = (resultOf node.expression entry.names entry.store fresh).2 ∧
+        st.copied = false ∧ st.stepEffect = some effect ∧ st.stepDeriv = some p ∧
+        st.store = applyDelta (entry.store.dropHeap (handedSet (materialize entry c.context.length ms true).2.1).contains)
+          (materialize entry c.context.length ms true).2.1 (HeapExpressionRules.ordinaryOutput (kOf G c entry ms true)) true
+          (passBack (materialize entry c.context.length ms true).2.2 entry.names st.result) ∧
+        st.stepK = (if ctxOfStep G c entry ms node.expression == c.context then kOf G c entry ms true
+          else PromiseCalls.withInts (kOf G c entry ms true) (kOf G c entry ms (wholeOf G c.context entry.store node.expression))) ∧
+        st.stepOut = HeapExpressionRules.ordinaryOutput (kOf G c entry ms true)) ∨
+     (PolyCalls.isScopedMake G c node = true ∧
+        st.result = (resultOf node.expression entry.names entry.store fresh).1 ∧
+        st.fresh = (resultOf node.expression entry.names entry.store fresh).2 ∧
+        st.copied = false ∧ st.store = entry.store ∧
+        st.stepK = kOf G c entry ms (wholeOf G c.context entry.store node.expression) ∧
+        st.stepOut = {} ∧ st.stepDeriv = none ∧ st.stepEffect = none)))
 
 /-- The tree the pass checks, as `checkedStep` computes it (line 1273–1275). -/
 def passTreeCode (effect : HeapExpressionRules.StepEvidence ι) : Option (ProgramCertificates.Evidence ι) :=
@@ -283,7 +289,13 @@ macro "step_rest" : tactic => `(tactic| (
       rcases C with _ | _ <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h
       · gen_ite h as AP with hAP
         rcases AP with _ | _ <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h
-        · close_errors
+        · gen_ite h as SM with hSM
+          rcases SM with _ | _ <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h
+          · close_errors
+          · obtain ⟨rfl, -, rfl⟩ := h
+            subst hM
+            simp only [Bool.and_eq_true] at hSM
+            exact ⟨.inr ⟨hSM.1, .inr ⟨hSM.2, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩, rfl⟩
         · simp only [Option.isNone_some, Bool.false_and, Bool.false_eq_true, ite_false] at h
           try dsimp only at h
           gen_ite h as PW with hPW
@@ -292,7 +304,7 @@ macro "step_rest" : tactic => `(tactic| (
             subst hM hW
             simp only [Bool.and_eq_true, decide_eq_true_eq] at hAP
             simp only [Bool.not_eq_false'] at hPW
-            refine ⟨.inr ⟨hAP.1.1, p, ?_, hAP.1.2, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl⟩
+            refine ⟨.inr ⟨hAP.1.1, .inl ⟨p, ?_, hAP.1.2, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩, rfl⟩
             · first
                 | (simp [PassChecker.selectChecks] at hTV; done)
                 | (rw [PassChecker.withAnswered_selectChecks]
@@ -366,7 +378,19 @@ theorem checkedStep_ok {G : NormalGraph ι} {images : InstanceImageCheck G} {poo
   · generalize hR : S (keepSummaries answers a0) = R at h
     gen_discr h as RV with hRV
     rcases RV with _ | ⟨deriv, effect, searched⟩ <;> try dsimp only at h
-    · close_errors
+    · simp only [Option.isNone_none, Bool.true_and] at h
+      gen_ite h as SM with hSM
+      rcases SM with _ | _ <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h
+      · close_errors
+      · obtain ⟨rfl, -, rfl⟩ := h
+        subst hM hR
+        simp only [Bool.and_eq_true] at hSM
+        exact ⟨.ordinary (.node (jOf G c node entry ms) .var []),
+          keepSummaries answers a0,
+          keepSummaries (keepSummaries answers a0) (S (keepSummaries answers a0)).2,
+          ha0,
+          .inr ⟨_, _, _, congrArg (fun f => keepSummaries (keepSummaries answers a0) (f (keepSummaries answers a0)).2) hS.symm⟩,
+          .inr ⟨hSM.1, .inr ⟨hSM.2, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩, rfl⟩
     simp only [Option.isSome_none, Bool.false_eq_true, ite_false] at h
     gen_discr h as OV with hOV
     rcases OV with _ | out <;> try dsimp only at h
@@ -382,7 +406,8 @@ theorem checkedStep_ok {G : NormalGraph ι} {images : InstanceImageCheck G} {poo
       dsimp only at h
       gen_discr h as RV with hRV
       rcases RV with _ | ⟨deriv, effect, searched⟩ <;> try dsimp only at h
-      · close_errors
+      · simp only [Option.isNone_some, Bool.false_and, Bool.false_eq_true, ite_false] at h
+        close_errors
       simp only [CheckResult.map, Option.map_eq_some_iff, Prod.mk.injEq] at hRV
       obtain ⟨out, hOV, -, rfl, rfl⟩ := hRV
       simp only [Option.isSome_some, ite_true, keepSummaries_self] at h
@@ -418,13 +443,14 @@ theorem checkedStep_ok {G : NormalGraph ι} {images : InstanceImageCheck G} {poo
                 subst hM hW
                 simp only [Bool.and_eq_true, decide_eq_true_eq] at hAP
                 simp only [Bool.not_eq_false'] at hPW
-                exact ⟨.inr ⟨rfl, e, rfl, hAP.1, hPW, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl⟩
+                exact ⟨.inr ⟨rfl, .inl ⟨e, rfl, hAP.1, hPW, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩, rfl⟩
               · close_errors
     | qualified s o =>
       dsimp only at h
       gen_discr h as RV with hRV
       rcases RV with _ | ⟨deriv, effect, searched⟩ <;> try dsimp only at h
-      · close_errors
+      · simp only [Option.isNone_some, Bool.false_and, Bool.false_eq_true, ite_false] at h
+        close_errors
       simp only [CheckResult.map, Option.map_eq_some_iff, Prod.mk.injEq] at hRV
       obtain ⟨out, hOV, -, rfl, rfl⟩ := hRV
       simp only [Option.isSome_some, ite_true, keepSummaries_self] at h
@@ -434,7 +460,8 @@ theorem checkedStep_ok {G : NormalGraph ι} {images : InstanceImageCheck G} {poo
       dsimp only at h
       gen_discr h as RV with hRV
       rcases RV with _ | ⟨deriv, effect, searched⟩ <;> try dsimp only at h
-      · close_errors
+      · simp only [Option.isNone_some, Bool.false_and, Bool.false_eq_true, ite_false] at h
+        close_errors
       simp only [CheckResult.map, Option.map_eq_some_iff, Prod.mk.injEq] at hRV
       obtain ⟨out, hOV, -, rfl, rfl⟩ := hRV
       simp only [Option.isSome_some, ite_true, keepSummaries_self] at h

@@ -67,7 +67,8 @@
       "@fixture/cyclic-class-method-helper": [
         "./cyclic-class-method-helper.ts"
       ],
-      "@fixture/base-class-method": ["./base-class-method.ts"]
+      "@fixture/base-class-method": ["./base-class-method.ts"],
+      "@fixture/callback-pre-lib": ["./callback-pre-lib.ts"]
     }
   },
   "include": [
@@ -138,6 +139,7 @@
     "./failures-setter-hook.ts",
     "./cyclic-class-method-helper.ts",
     "./base-class-method.ts",
+    "./callback-pre-lib.ts",
     "../../tools/resolvable.d.ts"
   ]
 }

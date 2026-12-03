@@ -360,15 +360,7 @@ gives of the names it read. -/
         | .closure => acc
       | none => acc) {}
   let poly : Option CallEffects.PolyEffect :=
-    fc.poly <|>
-      if f.effectParams.isEmpty then none
-      else
-        let own := (f.stated.bind (·.spec)).getD ⟨[], .keep⟩
-        some {
-          own := own
-          bounds := f.effectParams.map (·.bound)
-          callbacks := f.polyCallbacks.map fun cb => { param := cb.param, effectVar := cb.effectVar }
-        }
+    fc.poly <|> f.basePolyEffect
   return {
     toRequest := ⟨built.types, program, claims, R, start, inputs, built.codes, promise,
       entrySeparation, entryIndices⟩

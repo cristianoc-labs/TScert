@@ -725,6 +725,7 @@ theorem offers_self {G : NormalGraph ι} {arity E K start Cs vs} {kind : Invoke}
     have hpoly : p.effect.poly = none := hspec.2.2.1
     simp only [CallEffects.PromiseWith, hpoly]
     intro j hj U hx hu heap hh hvr r hrv hrr hrref args hvals har ha hreq
+    rw [CallEffects.PolyArgsShort.eq_none hpoly] at ha
     have henv := hvs.transfer j (Nat.le_of_lt hj) U hx
     have hF := ih j hj U henv
     exact ⟨_, .graph hrv hvals (hbL p hp j U r hrr),

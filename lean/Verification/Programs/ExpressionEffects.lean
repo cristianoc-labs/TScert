@@ -886,6 +886,7 @@ theorem call_local_exits [DecidableEq ι] {G : NormalGraph ι}
       have hrval := values jr (by simp)
       have hres : e.promise = none := hL.2.1
       have hpoly : e.poly = none := hL.2.2.1.resolve_left (by simp)
+      rw [CallEffects.PolyArgsShort.eq_none hpoly] at hp
       have hq' : e.Requires (instantiate 0 ρ jr.term) (args.map (instantiate 0 ρ)) h := by
         simpa [receiverOf, actualsOf, instantiate, htr, instantiateArgs_eq_map] using hq
       have hs := CallEffects.call_exits (effect := e) hpoly

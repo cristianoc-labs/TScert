@@ -429,6 +429,16 @@ export type PolyCallbackAst = {
   readonly effectVar: number;
 };
 
+/** One `@callbackRequires` precondition on a bounded callback parameter:
+ * `param` is its 0-based argument index, `arity` its callback arity, and
+ * `facts` the elaborated index facts at positions `1..arity` (callback args)
+ * and `1 + arity + m` (0-based outer parameter `m`). */
+export type CallbackRequiresAst = {
+  readonly param: number;
+  readonly arity: number;
+  readonly facts: IndexFact[];
+};
+
 /** A function declaration's parameter: its fragment name, where it is
  * written, its contract, and whether it collects the rest. */
 export type FunctionParamAst = { name: string; pos: Span; type: TypeTerm; rest?: true };
@@ -443,6 +453,9 @@ export interface FunctionAst {
   /** Bounded callback parameters mapping 0-based argument indices to `effectParams`;
    * omitted when absent. */
   polyCallbacks?: PolyCallbackAst[];
+  /** `@callbackRequires` preconditions attached to bounded callback parameters;
+   * omitted when absent. */
+  callbackRequires?: CallbackRequiresAst[];
   params: FunctionParamAst[];
   /** The result annotation: a guard's plain result, `boolean` or `void`. */
   retType: TypeTerm;

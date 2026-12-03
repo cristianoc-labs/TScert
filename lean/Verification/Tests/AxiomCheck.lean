@@ -33,6 +33,7 @@ import all Verification.Programs.ProgramCertificates
 import all Verification.Programs.ProgramTyping
 import all Verification.Programs.PromiseCalls
 import all Verification.Programs.RestCalls
+import all Verification.Programs.ScopedCallbacks
 import all Verification.Programs.SinglePass
 import all Verification.Programs.SinglePass.GraphSafety
 import all Verification.Programs.SinglePassClose

@@ -46,7 +46,7 @@ def admitsVal (c : Clause α) (v : Val) : Bool :=
   | .nul, .nul | .undef, .undef => true
   | _, _ => false
 
-theorem litVal_sem {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Prop}
+theorem litVal_sem {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop}
     {c : Clause α} {v : Val}
     (h : litVal c = some v) (n W) : semWithArgsWith Ξ X P C c n W v := by
   cases c <;> simp only [litVal, Option.some.injEq, reduceCtorEq] at h <;> subst h <;> rfl
@@ -56,7 +56,7 @@ theorem litVal_plain {c : Clause α} {v : Val} (h : litVal c = some v) :
   cases c <;> simp_all [litVal, Clause.carriesInvariant]
 
 /-- A clause that does not admit a singleton's value does not hold it. -/
-theorem not_admits {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Prop}
+theorem not_admits {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop}
     {a : Clause β} {b : Clause α}
     {v : Val} (hl : litVal a = some v) (hb : admitsVal b v = false) {n W}
     (h : semWithArgsWith Ξ X P C b n W v) : False := by
@@ -92,7 +92,7 @@ def isUniverse : Clause α → Bool
   | _ => false
 
 /-- A singleton's member is its one value. -/
-theorem litVal_unique {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Prop}
+theorem litVal_unique {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop}
     {c : Clause α} {v w : Val}
     (h : litVal c = some v) {n W} (hw : semWithArgsWith Ξ X P C c n W w) : w = v := by
   cases c <;> simp only [litVal, Option.some.injEq, reduceCtorEq] at h <;> subst h <;>
@@ -100,7 +100,7 @@ theorem litVal_unique {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C : α �
 
 /-- **A clause that is no universe and admits a primitive holds it**, and
 is not a record's: the converse of `not_admits`. -/
-theorem admitsVal_sem {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Prop}
+theorem admitsVal_sem {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop}
     {d : Clause α} {v : Val}
     (h : admitsVal d v = true) (hu : isUniverse d = false) {n W} :
     semWithArgsWith Ξ X P C d n W v ∧ d.carriesInvariant = false := by

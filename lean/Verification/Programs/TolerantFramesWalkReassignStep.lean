@@ -111,7 +111,8 @@ theorem stepAccepted_reassign {pc : PassChecker G images} {pc' : PassChecker (re
     (h : StepAccepted G images pc codes c node entry ms fresh effect sums st allowPoly) :
     StepAccepted (reassign G η) (images.reassign η) pc' codes c node entry ms fresh effect sums st allowPoly := by
   rcases h with ⟨out, pre, hsel, htree, hres, hfr, hcp, hef, hpres, hwrit⟩ |
-    ⟨hallow, p, hsel, hclm, hpoly, hres, hfr, hcp, hef, hder, hst, hk, ho⟩
+    ⟨hallow, ⟨p, hsel, hclm, hpoly, hres, hfr, hcp, hef, hder, hst, hk, ho⟩ |
+      ⟨hmk, hres, hfr, hcp, hst, hk, ho, hder, hef⟩⟩
   · left
     refine ⟨out, pre, ?_, ?_, hres, hfr, hcp, hef, ?_, ?_⟩
     · rw [hpc.2.1, kOf_reassign]; exact hsel
@@ -126,12 +127,15 @@ theorem stepAccepted_reassign {pc : PassChecker G images} {pc' : PassChecker (re
       · rw [passWholeCheck_reassign, kOf_reassign]; exact hwc
       · rw [hpc.2.1, kOf_reassign]; exact hsel'
   · right
-    refine ⟨hallow, p, hpc.1.trans hsel, ?_, ?_, hres, hfr, hcp, hef, hder, ?_, ?_, ?_⟩
+    refine ⟨hallow, .inl ⟨p, hpc.1.trans hsel, ?_, ?_, hres, hfr, hcp, hef, hder, ?_, ?_, ?_⟩⟩
     · rw [hclm]; rfl
     · rw [kOf_reassign, PolyCalls.polyTree_reassign]; exact hpoly
     · rw [kOf_reassign]; exact hst
     · exact hk
     · rw [kOf_reassign]; exact ho
+  · right
+    refine ⟨hallow, .inr ⟨hmk, hres, hfr, hcp, hst, ?_, ho, hder, hef⟩⟩
+    rw [kOf_reassign]; exact hk
 
 end Transport
 

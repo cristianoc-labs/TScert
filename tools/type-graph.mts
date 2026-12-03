@@ -588,7 +588,7 @@ function polyEffectText(pe: PolyEffect): Modifies<{}, string> {
     const c = pe.callbacks[i];
     if (c !== undefined) callbacks += `${i === 0 ? "" : ","}${callbackParamText(c)}`;
   }
-  return `{"bounds":${bounds}],"callbacks":${callbacks}],"own":${effectSpecText(pe.own)}}`;
+  return `{"bounds":${bounds}],"callbacks":${callbacks}],"own":${effectSpecText(pe.own)},"ownConfined":${JSON.stringify(pe.ownConfined)}}`;
 }
 /** **An effect's text**, the one serialization of an effect's syntax
  * (`canonicalText`): type identity and the comparison of effects read it. */
@@ -740,7 +740,7 @@ const grammar: { readonly [name: string]: Shape } = {
     else: names(["keep", "init", "scalar", "extend", "grow", "any"]) }),
   callbackPre: record({ arity: "nat", facts: list(ref("fact")) }),
   callbackParam: record({ param: "nat", effectVar: "nat", nonEscaping: "bool", callbackPre: nullable(ref("callbackPre")) }),
-  polyEffect: record({ bounds: list(ref("effectSpec")), own: ref("effectSpec"), callbacks: list(ref("callbackParam")) }),
+  polyEffect: record({ bounds: list(ref("effectSpec")), own: ref("effectSpec"), callbacks: list(ref("callbackParam")), ownConfined: "bool" }),
   effect: record({ exits: ref("exits"), promise: nullable(ref("promise")),
     requires: nullable(ref("kinds")), pre: list(ref("fact")) }, { spec: ref("effectSpec"), poly: ref("polyEffect") }),
 };

@@ -676,17 +676,17 @@ function a type of the graph promises, is one of them (`Safe`'s `Thrown`). -/
 def builtinExc (G : NormalGraph ι) (A : List ι → Fam) : Fam :=
   fun n W v => sourceT n W v ∧ builtinInvariant G A .source n W v
 
-/-- **Callback input-contract extraction** for a parameter type `S` in graph `G`:
+/-- **Callback contract extraction** for a parameter type `S` in graph `G`:
 when `S` is a plain type whose clauses are all `undefined`, `null`, or
-single-signature fixed-arity callables, `(rc, acc)` is the receiver and
-argument contract of one such callable clause under `X`. Otherwise the relation
-is empty and polymorphic promises over `S` hold vacuously. -/
-def cbSigOf (G : NormalGraph ι) (X : List ι → Fam) (S : List ι) (rc : Fam) (acc : ArgFam) : Prop :=
+single-signature fixed-arity callables, `(rc, acc, res)` is the receiver,
+argument, and result contract of one such callable clause under `X`. Otherwise
+the relation is empty and polymorphic promises over `S` hold vacuously. -/
+def cbSigOf (G : NormalGraph ι) (X : List ι → Fam) (S : List ι) (rc : Fam) (acc : ArgFam) (res : Fam) : Prop :=
   (S.all fun i => G.plain i) = true ∧
   (∀ c ∈ S.flatMap G.clauses, c = .undef ∨ c = .nul ∨
     ∃ a, c = .arrs [a] [] ∨ ∃ p r m, c = .callable p r [a] [] m) ∧
   ∃ c ∈ S.flatMap G.clauses, ∃ a, (c = .arrs [a] [] ∨ ∃ p r m, c = .callable p r [a] [] m) ∧
-    rc = interT undefT (X a.receiver) ∧ acc = ArgsShort (a.arguments.map X)
+    rc = interT undefT (X a.receiver) ∧ acc = ArgsShort (a.arguments.map X) ∧ res = X a.result
 
 /-- **A clause, read in a row**: its members that meet the built-ins' invariant.
 The operands are read by `X` and `P` (with callback signatures extracted via
@@ -802,23 +802,25 @@ theorem rowSem_adm (G : NormalGraph ι) (A X : List ι → Fam) (P : List ι →
 
 theorem cbSigOf_agree (G : NormalGraph ι) (X Y : List ι → Fam) (n : Nat)
     (h : ∀ a, Agree (X a) (Y a) n) (S : List ι) :
-    (∀ rc₁ acc₁, cbSigOf G X S rc₁ acc₁ → ∃ rc₂ acc₂, cbSigOf G Y S rc₂ acc₂ ∧ Agree rc₁ rc₂ n ∧
-      ∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args) ∧
-    (∀ rc₂ acc₂, cbSigOf G Y S rc₂ acc₂ → ∃ rc₁ acc₁, cbSigOf G X S rc₁ acc₁ ∧ Agree rc₁ rc₂ n ∧
-      ∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args) := by
+    (∀ rc₁ acc₁ res₁, cbSigOf G X S rc₁ acc₁ res₁ → ∃ rc₂ acc₂ res₂, cbSigOf G Y S rc₂ acc₂ res₂ ∧ Agree rc₁ rc₂ n ∧
+      (∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args) ∧ Agree res₁ res₂ n) ∧
+    (∀ rc₂ acc₂ res₂, cbSigOf G Y S rc₂ acc₂ res₂ → ∃ rc₁ acc₁ res₁, cbSigOf G X S rc₁ acc₁ res₁ ∧ Agree rc₁ rc₂ n ∧
+      (∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args) ∧ Agree res₁ res₂ n) := by
   have hd : ∀ As : List (List ι), ArgsAgree n (As.map X) (As.map Y) := by
     intro As; induction As with
     | nil => exact .nil
     | cons a As ih => exact .cons (h a) ih
   constructor
-  · rintro rc₁ acc₁ ⟨hpl, hall, c, hc, a, ha, rfl, rfl⟩
-    exact ⟨interT undefT (Y a.receiver), ArgsShort (a.arguments.map Y), ⟨hpl, hall, c, hc, a, ha, rfl, rfl⟩,
+  · rintro rc₁ acc₁ res₁ ⟨hpl, hall, c, hc, a, ha, rfl, rfl, rfl⟩
+    exact ⟨interT undefT (Y a.receiver), ArgsShort (a.arguments.map Y), Y a.result,
+      ⟨hpl, hall, c, hc, a, ha, rfl, rfl, rfl⟩,
       fun m hm W v => and_congr Iff.rfl (h a.receiver m hm W v),
-      fun m hm V args => ArgsShort_congr (hd a.arguments) hm V args⟩
-  · rintro rc₂ acc₂ ⟨hpl, hall, c, hc, a, ha, rfl, rfl⟩
-    exact ⟨interT undefT (X a.receiver), ArgsShort (a.arguments.map X), ⟨hpl, hall, c, hc, a, ha, rfl, rfl⟩,
+      fun m hm V args => ArgsShort_congr (hd a.arguments) hm V args, h a.result⟩
+  · rintro rc₂ acc₂ res₂ ⟨hpl, hall, c, hc, a, ha, rfl, rfl, rfl⟩
+    exact ⟨interT undefT (X a.receiver), ArgsShort (a.arguments.map X), X a.result,
+      ⟨hpl, hall, c, hc, a, ha, rfl, rfl, rfl⟩,
       fun m hm W v => and_congr Iff.rfl (h a.receiver m hm W v),
-      fun m hm V args => ArgsShort_congr (hd a.arguments) hm V args⟩
+      fun m hm V args => ArgsShort_congr (hd a.arguments) hm V args, h a.result⟩
 
 theorem rowSem_congr (G : NormalGraph ι) (A B X Y : List ι → Fam) (P Q : List ι → ArgFam) (n : Nat)
     (hA : ∀ a, Agree (A a) (B a) n)

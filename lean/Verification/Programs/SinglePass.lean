@@ -12,6 +12,7 @@ public import Verification.Semantics.Calculus.PointerEquality
 public import Verification.Programs.LocalConfinement
 public import Verification.Programs.EffectSpecCheck
 public import Verification.Programs.PolyCalls
+public import Verification.Programs.ScopedCallbacks
 
 @[expose] public section
 
@@ -3252,7 +3253,13 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
         (r, a, none)
     answers := keepSummaries answers a
     stats := { stats with rules := stats.rules + 1, directCalls := stats.directCalls + (if direct.isSome then 1 else 0) }
-    let some (deriv, effect, searched) := r.value | return (.error s!"expression at node {l}: {(reprStr node.expression).take 300}", { stats with underivable := direct.isNone }, answers)
+    let some (deriv, effect, searched) := r.value |
+      if direct.isNone && allowPoly && PolyCalls.isScopedMake G c node then
+        let (name, fresh') := resultName node.expression entry.names entry.store fresh
+        return (.ok { result := name, store := entry.store, fresh := fresh', copied := false,
+                      stepK := kE, stepOut := {}, stepDeriv := none, stepEffect := none }, stats, answers)
+      else
+        return (.error s!"expression at node {l}: {(reprStr node.expression).take 300}", { stats with underivable := direct.isNone }, answers)
     -- The output the checker selects for the step the search returned,
     -- computed here: the search's own output is not applied.
     let out? : Option Knowledge := if direct.isSome then some searched
@@ -3295,6 +3302,10 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
           else if allowPoly && decide (ProgramCertificates.claim p = j) &&
               PolyCalls.polyTree G (answers.images images) kE codes sums p then
             polyUsed := some p
+          else if allowPoly && PolyCalls.isScopedMake G c node then
+            let (name, fresh') := resultName node.expression entry.names entry.store fresh
+            return (.ok { result := name, store := entry.store, fresh := fresh', copied := false,
+                          stepK := kE, stepOut := {}, stepDeriv := none, stepEffect := none }, stats, answers)
           else return (.error s!"expression at node {l}: its derivation", stats, answers)
       -- The step's normal effect, as the checker's rule deciding it states it
       -- (`Checker.normal`), at the summaries the step is selected and checked
@@ -5234,27 +5245,37 @@ def checkWalkPoly (G : NormalGraph ι) (images : InstanceImageCheck G)
     (codes : CodeEntry ι → Bool) (sums : List (ProgramCertificates.ReadSummary ι))
     (P : Program) (claims : List (PointClaim ι)) (start : Nat) (inputs : List (Ty ι))
     (polyCodes : List (PolyCalls.PolyCodeEntry ι))
-    (g : PolyCalls.Goal) (conf : LocalConfinement.Table) (w : Walk ι) : Bool :=
+    (g : PolyCalls.Goal) (conf : LocalConfinement.Table) (w : Walk ι)
+    (entryIndices : List HeapKnowledge.IndexAtom := [])
+    (ens : List HeapKnowledge.IndexFact := [])
+    (goalSlot : Option Nat := none) : Bool :=
   PolyCalls.checkGoalStart g start &&
+  ScopedCallbacks.checkScopedStart G g start ((claims[start]?).map (·.context) |>.getD []) entryIndices ens goalSlot &&
   (List.range P.length).all fun l =>
     match w.labels[l]? with
     | some lw =>
         if lw.visited then
           match P[l]?, claims[l]?, lw.stepped with
           | some node, some c, some st =>
-              PolyCalls.checkGoalNode G images codes sums inputs polyCodes g conf l node c st.stepK st.stepDeriv
+              PolyCalls.checkGoalNode G images codes sums inputs polyCodes g conf l node c st.stepK st.stepDeriv &&
+              ScopedCallbacks.checkGoalScopedNode G images codes sums claims polyCodes g conf l node c st.stepK st.stepDeriv st.stepEffect
           | _, _, _ => false
         else true
     | none => true
 
 /-- Format the refusal message for a failed `checkWalkPoly`, naming the first
-visited node that refused `PolyCalls.checkGoalNode` when present. -/
+visited node that refused `PolyCalls.checkGoalNode` or `ScopedCallbacks.checkGoalScopedNode` when present. -/
 def polyRefusalMsg (G : NormalGraph ι) (images : InstanceImageCheck G)
     (codes : CodeEntry ι → Bool) (sums : List (ProgramCertificates.ReadSummary ι))
     (P : Program) (claims : List (PointClaim ι)) (start : Nat) (inputs : List (Ty ι))
     (polyCodes : List (PolyCalls.PolyCodeEntry ι))
-    (g : PolyCalls.Goal) (conf : LocalConfinement.Table) (w : Walk ι) : String :=
+    (g : PolyCalls.Goal) (conf : LocalConfinement.Table) (w : Walk ι)
+    (entryIndices : List HeapKnowledge.IndexAtom := [])
+    (ens : List HeapKnowledge.IndexFact := [])
+    (goalSlot : Option Nat := none) : String :=
   if !PolyCalls.checkGoalStart g start then "poly effect at start"
+  else if !ScopedCallbacks.checkScopedStart G g start ((claims[start]?).map (·.context) |>.getD []) entryIndices ens goalSlot then
+    "scoped callbacks at start"
   else
     let bad := (List.range P.length).findSome? fun l =>
       match w.labels[l]? with
@@ -5262,10 +5283,11 @@ def polyRefusalMsg (G : NormalGraph ι) (images : InstanceImageCheck G)
         if lw.visited then
           match P[l]?, claims[l]?, lw.stepped with
           | some node, some cl, some st =>
-            if PolyCalls.checkGoalNode G images codes sums inputs polyCodes g conf l node cl st.stepK st.stepDeriv then
-              none
-            else
+            if !PolyCalls.checkGoalNode G images codes sums inputs polyCodes g conf l node cl st.stepK st.stepDeriv then
               some (PolyCalls.diagnoseGoalNode G images codes sums inputs polyCodes g conf l node cl st.stepK st.stepDeriv)
+            else if !ScopedCallbacks.checkGoalScopedNode G images codes sums claims polyCodes g conf l node cl st.stepK st.stepDeriv st.stepEffect then
+              some (ScopedCallbacks.diagnoseScopedNode G images codes sums claims polyCodes g conf l node cl st.stepK st.stepDeriv st.stepEffect)
+            else none
           | _, _, _ => some s!"poly effect at node {l}: unstepped"
         else none
       | none => none
@@ -5371,10 +5393,11 @@ def run (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty ι
       | out, _ => out
     let out : Outcome ι := match out, poly, confinement with
       | .accepted, some g, some conf =>
-          if checkWalkPoly G images codes σ.answers.summaries.toList P claims start inputs polyCodes g conf σ.walk then
+          if ScopedCallbacks.assertionsDisjointFrom claims g assertions &&
+             checkWalkPoly G images codes σ.answers.summaries.toList P claims start inputs polyCodes g conf σ.walk entryIndices ensures goal.slot then
             .accepted
           else
-            .refused (polyRefusalMsg G images codes σ.answers.summaries.toList P claims start inputs polyCodes g conf σ.walk)
+            .refused (polyRefusalMsg G images codes σ.answers.summaries.toList P claims start inputs polyCodes g conf σ.walk entryIndices ensures goal.slot)
       | out, _, _ => out
     (out, counts, σ.answers, σ.trace)
 

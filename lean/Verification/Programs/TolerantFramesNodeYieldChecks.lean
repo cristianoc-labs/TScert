@@ -80,7 +80,7 @@ structure NodeYieldChecks (G : NormalGraph ι) (images : InstanceImageCheck G) (
     (keptSpecs : Option (List Confinement.FrameSpec) := none) : Prop where
   kept : ys = [] ∨ ∃ (xs : List (PromiseCalls.Implication ι)) (deriv : ProgramCertificates.Evidence ι)
     (ys0 : List (PromiseCalls.Yield ι)) (sums' : List (ReadSummary ι)), (∀ x ∈ xs, x ∈ w.implies l) ∧
-    (∀ s ∈ sums', s ∈ sums) ∧
+    (∀ s ∈ sums', s ∈ sums) ∧ deriv = SinglePass.derivOf c node st ∧
     ys = checkedYields G images c.context c.type (slotImplOf entry.names xs) st.stepK st.stepOut deriv
       node.expression (fun _ => SinglePass.promiseDerivChecked G images codes sums' c node st.stepK deriv) ys0
   ret : node.continuation = .ret → ∃ start argName debugNode answers,
@@ -96,9 +96,9 @@ theorem NodeYieldChecks.reassign {G : NormalGraph ι} {images : InstanceImageChe
     (h : NodeYieldChecks G images codes sums w startNames goal ensures l node c entry st ys kept) (η : MixedAssignment ι) :
     NodeYieldChecks (reassign G η) (images.reassign η) codes sums w startNames goal ensures l node c entry st ys kept where
   kept := by
-    rcases h.kept with h0 | ⟨xs, deriv, ys0, sums', hx, hs, rfl⟩
+    rcases h.kept with h0 | ⟨xs, deriv, ys0, sums', hx, hs, hdrv, rfl⟩
     · exact .inl h0
-    · refine .inr ⟨xs, deriv, ys0, sums', hx, hs, ?_⟩
+    · refine .inr ⟨xs, deriv, ys0, sums', hx, hs, hdrv, ?_⟩
       simp only [promiseDerivChecked_reassign, checkedYields_reassign]
   ret hk := by
     obtain ⟨start, argName, debugNode, answers, hr, harg⟩ := h.ret hk

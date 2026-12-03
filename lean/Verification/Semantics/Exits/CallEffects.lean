@@ -148,35 +148,184 @@ def Interleaved (own : EffectSpec) (I : Nat → Val → List Val → Heap → He
     (noLeak : (Nat → Prop) → Prop := fun _ => False) : Prop :=
   ∃ owned, InterleavedAt own I nVars modLoc ρ h₀ noLeak owned h
 
+/-- A scoped (non-escaping) callback argument: either satisfies the ordinary
+parameter contract `A` (including `undefined`/`null` when `A` admits them), or
+is a callable object (`.objAt fs cc oid`, `cc ≠ .absent`) at an inhabited `A`
+whose safety is governed by `PolyPromiseWith`'s callback premise rather than
+unconditional `Promise`. -/
+def ScopedArg (A : Fam) (n : Nat) (W : WorldT n) (v : Val) : Prop :=
+  A n W v ∨ ((∃ u, A n W u) ∧ Scoped 0 v ∧ ∃ fs cc oid, v = .objAt fs cc oid ∧ cc ≠ .absent)
+
+theorem ScopedArg.mono {A B : Fam} {n : Nat} {W : WorldT n} {v : Val}
+    (h : ∀ u, A n W u → B n W u) (ha : ScopedArg A n W v) : ScopedArg B n W v :=
+  ha.imp (h v) (fun ⟨⟨u, hu⟩, hobj⟩ => ⟨⟨u, h u hu⟩, hobj⟩)
+
+theorem ScopedArg.congr {A B : Fam} {n : Nat} (h : Agree A B n) {j : Nat} (hj : j < n)
+    (U : WorldT j) (v : Val) : ScopedArg A j U v ↔ ScopedArg B j U v :=
+  ⟨ScopedArg.mono (fun u hu => (h j hj U u).mp hu),
+   ScopedArg.mono (fun u hu => (h j hj U u).mpr hu)⟩
+
+theorem ScopedArg.adm {A : Fam} (ha : Adm A) : Adm (ScopedArg A) :=
+  ⟨fun n W v h => h.imp (ha.down n W v) (fun ⟨⟨u, hu⟩, hobj⟩ => ⟨⟨u, ha.down n W u hu⟩, hobj⟩),
+   fun n W W' hx v h => h.imp (ha.mono n W W' hx v) (fun ⟨⟨u, hu⟩, hobj⟩ => ⟨⟨u, ha.mono n W W' hx u hu⟩, hobj⟩)⟩
+
+theorem ScopedArg.of_val {A : Fam} {n : Nat} {W : WorldT n} {v : Val} (h : A n W v) :
+    ScopedArg A n W v := .inl h
+
+/-- Argument-list contract for a signature `eff`: reduces identically to
+`ArgsShort As` unless `eff.poly` has a `nonEscaping = true` callback, in which
+case those callback argument positions require `ScopedArg` rather than
+unconditional `Promise`. -/
+def PolyArgsShort (eff : Effect) (As : List Fam) : ArgFam :=
+  match eff.poly with
+  | none => ArgsShort As
+  | some pe =>
+    if pe.callbacks.any (·.nonEscaping) then
+      fun n W args =>
+        args.length ≤ As.length ∧
+        (∀ i (hi : i < args.length),
+          match As[i]? with
+          | none => True
+          | some A =>
+            if pe.callbacks.any (fun c => c.param == i && c.nonEscaping) then
+              ScopedArg A n W args[i]
+            else A n W args[i]) ∧
+        (∀ A ∈ As.drop args.length, A n W .undef)
+    else ArgsShort As
+
+theorem PolyArgsShort.eq_none {eff : Effect} (h : eff.poly = none) (As : List Fam) :
+    PolyArgsShort eff As = ArgsShort As := by
+  simp [PolyArgsShort, h]
+
+theorem PolyArgsShort.of_argsShort (eff : Effect) {As : List Fam} {n : Nat} {W : WorldT n}
+    {args : List Val} (ha : ArgsShort As n W args) : PolyArgsShort eff As n W args := by
+  unfold PolyArgsShort
+  cases hp : eff.poly with
+  | none => exact ha
+  | some pe =>
+    dsimp only
+    split
+    · refine ⟨ha.1, fun i hi => ?_, ha.2.2⟩
+      have hltA : i < As.length := Nat.lt_of_lt_of_le hi ha.1
+      have hgetA : As[i]? = some As[i] := List.getElem?_eq_getElem hltA
+      rw [hgetA]
+      dsimp only
+      have hgetT : (As.take args.length)[i]? = some As[i] := by
+        rw [List.getElem?_take_of_lt hi, hgetA]
+      have hm : As[i] n W args[i] := ArgsT_getElem? ha.2.1 hgetT (List.getElem?_eq_getElem hi)
+      split
+      · exact .inl hm
+      · exact hm
+    · exact ha
+
+theorem PolyArgsShort.congr (eff : Effect) {As Bs : List Fam} {n : Nat}
+    (h : ArgsAgree n As Bs) {j : Nat} (hj : j < n) (U : WorldT j) (args : List Val) :
+    PolyArgsShort eff As j U args ↔ PolyArgsShort eff Bs j U args := by
+  have hlen : As.length = Bs.length := by
+    induction h with
+    | nil => rfl
+    | cons _ _ ih => simp [ih]
+  have hget : ∀ (i : Nat) A B, As[i]? = some A → Bs[i]? = some B → Agree A B n := by
+    clear hlen
+    intro i
+    induction h generalizing i with
+    | nil => intro A B hA; simp at hA
+    | cons h1 _ ih =>
+      cases i with
+      | zero => intro A B hA hB; simp at hA hB; subst hA hB; exact h1
+      | succ i => intro A B hA hB; exact ih i A B hA hB
+  unfold PolyArgsShort
+  cases eff.poly with
+  | none => exact ArgsShort_congr h hj U args
+  | some pe =>
+    dsimp only
+    split
+    · constructor <;> rintro ⟨hl, hi, hd⟩
+      · refine ⟨hlen ▸ hl, fun i hit => ?_, fun B hB => ?_⟩
+        · have hltB : i < Bs.length := Nat.lt_of_lt_of_le hit (hlen ▸ hl)
+          have hltA : i < As.length := hlen ▸ hltB
+          have hA : As[i]? = some As[i] := List.getElem?_eq_getElem hltA
+          have hB : Bs[i]? = some Bs[i] := List.getElem?_eq_getElem hltB
+          have hag := hget i As[i] Bs[i] hA hB
+          have h1 := hi i hit
+          rw [hA] at h1; rw [hB]
+          dsimp only at h1 ⊢
+          by_cases hsc : pe.callbacks.any (fun c => c.param == i && c.nonEscaping) = true
+          · simp only [hsc, ite_true] at h1 ⊢
+            exact (ScopedArg.congr hag hj U args[i]).mp h1
+          · simp only [hsc] at h1 ⊢
+            exact (hag j hj U args[i]).mp h1
+        · obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp hB
+          rw [List.getElem?_drop] at hk
+          have hltB : args.length + k < Bs.length := (List.getElem?_eq_some_iff.mp hk).1
+          have hltA : args.length + k < As.length := hlen ▸ hltB
+          have hA : As[args.length + k]? = some As[args.length + k] := List.getElem?_eq_getElem hltA
+          have hag := hget (args.length + k) As[args.length + k] B hA hk
+          have hmemA : As[args.length + k] ∈ As.drop args.length :=
+            List.mem_iff_getElem?.mpr ⟨k, by rw [List.getElem?_drop]; exact hA⟩
+          exact (hag j hj U .undef).mp (hd _ hmemA)
+      · refine ⟨hlen.symm ▸ hl, fun i hit => ?_, fun A hA => ?_⟩
+        · have hltA : i < As.length := Nat.lt_of_lt_of_le hit (hlen.symm ▸ hl)
+          have hltB : i < Bs.length := hlen ▸ hltA
+          have hA : As[i]? = some As[i] := List.getElem?_eq_getElem hltA
+          have hB : Bs[i]? = some Bs[i] := List.getElem?_eq_getElem hltB
+          have hag := hget i As[i] Bs[i] hA hB
+          have h1 := hi i hit
+          rw [hB] at h1; rw [hA]
+          dsimp only at h1 ⊢
+          by_cases hsc : pe.callbacks.any (fun c => c.param == i && c.nonEscaping) = true
+          · simp only [hsc, ite_true] at h1 ⊢
+            exact (ScopedArg.congr hag hj U args[i]).mpr h1
+          · simp only [hsc] at h1 ⊢
+            exact (hag j hj U args[i]).mpr h1
+        · obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp hA
+          rw [List.getElem?_drop] at hk
+          have hltA : args.length + k < As.length := (List.getElem?_eq_some_iff.mp hk).1
+          have hltB : args.length + k < Bs.length := hlen ▸ hltA
+          have hB : Bs[args.length + k]? = some Bs[args.length + k] := List.getElem?_eq_getElem hltB
+          have hag := hget (args.length + k) A Bs[args.length + k] hk hB
+          have hmemB : Bs[args.length + k] ∈ Bs.drop args.length :=
+            List.mem_iff_getElem?.mpr ⟨k, by rw [List.getElem?_drop]; exact hB⟩
+          exact (hag j hj U .undef).mpr (hd _ hmemB)
+    · exact ArgsShort_congr h hj U args
+
 /-- A callback-parameter signature relation: relates a callback parameter index
-(or type) to its extracted input contract `(Rc_cb, Acc_cb)`. -/
-abbrev CbSigMap := Nat → Fam → ArgFam → Prop
+(or type) to its extracted contract `(Rc_cb, Acc_cb, R_cb)`. -/
+abbrev CbSigMap := Nat → Fam → ArgFam → Fam → Prop
 
 /-- Two callback-parameter signature maps agree below budget `n`. -/
 def CbAgree (C₁ C₂ : CbSigMap) (n : Nat) : Prop :=
   ∀ i,
-    (∀ rc₁ acc₁, C₁ i rc₁ acc₁ → ∃ rc₂ acc₂, C₂ i rc₂ acc₂ ∧ Agree rc₁ rc₂ n ∧
-      ∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args) ∧
-    (∀ rc₂ acc₂, C₂ i rc₂ acc₂ → ∃ rc₁ acc₁, C₁ i rc₁ acc₁ ∧ Agree rc₁ rc₂ n ∧
-      ∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args)
+    (∀ rc₁ acc₁ res₁, C₁ i rc₁ acc₁ res₁ → ∃ rc₂ acc₂ res₂, C₂ i rc₂ acc₂ res₂ ∧ Agree rc₁ rc₂ n ∧
+      (∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args) ∧ Agree res₁ res₂ n) ∧
+    (∀ rc₂ acc₂ res₂, C₂ i rc₂ acc₂ res₂ → ∃ rc₁ acc₁ res₁, C₁ i rc₁ acc₁ res₁ ∧ Agree rc₁ rc₂ n ∧
+      (∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args) ∧ Agree res₁ res₂ n)
 
 theorem CbAgree.refl (C : CbSigMap) (n : Nat) : CbAgree C C n :=
-  fun _ => ⟨fun rc acc h => ⟨rc, acc, h, fun _ _ _ _ => Iff.rfl, fun _ _ _ _ => Iff.rfl⟩,
-            fun rc acc h => ⟨rc, acc, h, fun _ _ _ _ => Iff.rfl, fun _ _ _ _ => Iff.rfl⟩⟩
+  fun _ => ⟨fun rc acc res h => ⟨rc, acc, res, h, fun _ _ _ _ => Iff.rfl, fun _ _ _ _ => Iff.rfl, fun _ _ _ _ => Iff.rfl⟩,
+            fun rc acc res h => ⟨rc, acc, res, h, fun _ _ _ _ => Iff.rfl, fun _ _ _ _ => Iff.rfl, fun _ _ _ _ => Iff.rfl⟩⟩
 
 theorem CbAgree.symm {C₁ C₂ : CbSigMap} {n : Nat} (h : CbAgree C₁ C₂ n) : CbAgree C₂ C₁ n :=
-  fun i => ⟨fun rc acc h2 => let ⟨rc1, acc1, h1, ha, hb⟩ := (h i).2 rc acc h2;
-              ⟨rc1, acc1, h1, fun m hm V u => (ha m hm V u).symm, fun m hm V args => (hb m hm V args).symm⟩,
-            fun rc acc h1 => let ⟨rc2, acc2, h2, ha, hb⟩ := (h i).1 rc acc h1;
-              ⟨rc2, acc2, h2, fun m hm V u => (ha m hm V u).symm, fun m hm V args => (hb m hm V args).symm⟩⟩
+  fun i => ⟨fun rc acc res h2 => let ⟨rc1, acc1, res1, h1, ha, hb, hr⟩ := (h i).2 rc acc res h2;
+              ⟨rc1, acc1, res1, h1, fun m hm V u => (ha m hm V u).symm, fun m hm V args => (hb m hm V args).symm,
+                fun m hm V u => (hr m hm V u).symm⟩,
+            fun rc acc res h1 => let ⟨rc2, acc2, res2, h2, ha, hb, hr⟩ := (h i).1 rc acc res h1;
+              ⟨rc2, acc2, res2, h2, fun m hm V u => (ha m hm V u).symm, fun m hm V args => (hb m hm V args).symm,
+                fun m hm V u => (hr m hm V u).symm⟩⟩
+
+/-- Caller-private disjointness premise for a polymorphic callable's own steps:
+when `pe.ownConfined = true`, `NoPrivRef P v`; when `false`, `False` (own steps
+do not promise `ClosedOutRef` for caller-private sets). -/
+def PolyEffect.noLeakOf (pe : PolyEffect) (v : Val) (P : Nat → Prop) : Prop :=
+  if pe.ownConfined then NoPrivRef P v else False
 
 /-- Callback-effect contract for a polymorphic signature `e` (`e.poly = some pe`).
-When `cbSig` provides no valid input contract for some `c ∈ pe.callbacks`, the
-outer quantifier over `cbSigs` degrades vacuously to `True`. -/
+When `cbSig` provides no valid contract for some `c ∈ pe.callbacks`, the outer
+quantifier over `cbSigs` degrades vacuously to `True`. -/
 def PolyPromiseWith (Ξ : Fam) (effect : Effect) (pe : PolyEffect) (Acc : ArgFam) (Rc R : Fam)
     (cbSig : CbSigMap) (k : Nat) (W : WorldT k) (v : Val) : Prop :=
-  ∀ (cbSigs : Nat → Fam × ArgFam),
-    (∀ c ∈ pe.callbacks, cbSig c.param (cbSigs c.param).1 (cbSigs c.param).2) →
+  ∀ (cbSigs : Nat → Fam × ArgFam × Fam),
+    (∀ c ∈ pe.callbacks, cbSig c.param (cbSigs c.param).1 (cbSigs c.param).2.1 (cbSigs c.param).2.2) →
     ∀ (j : Nat) (hj : j < k) (U : WorldT j), WExt (trunc j (Nat.le_of_lt hj) W) U →
       WorldAdm U → ∀ (heap : Heap), HeapOk j U heap → RefsOk U v →
         ∀ r, isVal r = true → Rc j U r → RefsOk U r →
@@ -186,7 +335,7 @@ def PolyPromiseWith (Ξ : Fam) (effect : Effect) (pe : PolyEffect) (Acc : ArgFam
             (∀ c ∈ pe.callbacks, Anchored (I c.effectVar) (args.getD c.param .undef)) →
             (∀ idx B, pe.bounds[idx]? = some B →
               ∀ r_cb args_cb h h',
-                Interleaved pe.own I pe.bounds.length (isConfined U) (callEnv r args) heap h (fun P => NoPrivRef P v) →
+                Interleaved pe.own I pe.bounds.length (isConfined U) (callEnv r args) heap h (pe.noLeakOf v) →
                 B.Same (isConfined U) (callEnv r args) heap h →
                 I idx r_cb args_cb h h' → B.Holds (isConfined U) (callEnv r args) h h') →
             (∀ c ∈ pe.callbacks,
@@ -194,19 +343,20 @@ def PolyPromiseWith (Ξ : Fam) (effect : Effect) (pe : PolyEffect) (Acc : ArgFam
               cb ≠ .undef → cb ≠ .nul →
               ∀ (m : Nat) (hm : m < j) (V : WorldT m), WExt (trunc m (Nat.le_of_lt hm) U) V →
                 WorldAdm V → ∀ (h : Heap), HeapOk m V h → RefsOk V cb →
-                  Interleaved pe.own I pe.bounds.length (isConfined U) (callEnv r args) heap h (fun P => NoPrivRef P v) →
+                  Interleaved pe.own I pe.bounds.length (isConfined U) (callEnv r args) heap h (pe.noLeakOf v) →
                   (∀ B, pe.bounds[c.effectVar]? = some B → B.Same (isConfined U) (callEnv r args) heap h) →
                   ∀ r_cb, isVal r_cb = true → (cbSigs c.param).1 m V r_cb → RefsOk V r_cb →
                   ∀ args_cb, CallArguments.Values args_cb → (∀ a ∈ args_cb, RefsOk V a) →
-                    (cbSigs c.param).2 m V args_cb →
+                    (cbSigs c.param).2.1 m V args_cb →
+                    c.PreHolds args r_cb args_cb h →
                     ∃ res_cb, CallArguments.Invoke ⟨cb, r_cb, args_cb⟩ res_cb ∧
-                      SafePostExcV (fun _ _ _ => True) (fun _ _ _ => True)
+                      SafePostExcV Ξ (cbSigs c.param).2.2
                         (fun _ _ h' _ => I c.effectVar r_cb args_cb h h')
                         (fun _ _ _ _ => True) m V h res_cb) →
             ∃ result, CallArguments.Invoke ⟨v, r, args⟩ result ∧
               SafePostExcV Ξ (effect.result R (effect.promised args))
                 (fun k' V' h' u => effect.exitPostW .normal r args U heap k' V' h' u ∧
-                  Interleaved pe.own I pe.bounds.length (isConfined U) (callEnv r args) heap h' (fun P => NoPrivRef P v))
+                  Interleaved pe.own I pe.bounds.length (isConfined U) (callEnv r args) heap h' (pe.noLeakOf v))
                 (effect.exitPostW .exceptional r args U heap) j U heap result
 
 /-- **The arrow equation** (the note's Call on both exits): for an ordinary
@@ -215,7 +365,7 @@ precondition, result, and per-completion exits; for an effect-polymorphic
 signature (`effect.poly = some pe`), `PolyPromiseWith` quantified over anchored
 callback effects meeting `pe.bounds`. -/
 def PromiseWith (Ξ : Fam) (effect : Effect) (Acc : ArgFam) (Rc R : Fam) (k : Nat) (W : WorldT k)
-    (v : Val) (cbSig : CbSigMap := fun _ _ _ => False) : Prop :=
+    (v : Val) (cbSig : CbSigMap := fun _ _ _ _ => False) : Prop :=
   match effect.poly with
   | none =>
       NativeContract Ξ Acc Rc effect.Requires (fun _ args => effect.result R (effect.promised args))
@@ -448,22 +598,25 @@ theorem Effect.cross_result (e : Effect) {B C D : Fam} {a : Tm} {n}
     rw [hp] at hb hc
     exact ⟨hb.1, h j hj W W' heap hok hok' a hb.2 hc.2⟩
 
-/-- Contravariant weakening of callback input contracts: for each callback
-parameter `i`, any target contract `(rc₂, acc₂)` is covered by some source
-contract `(rc₁, acc₁)` with `rc₁ ⊆ rc₂` and `acc₁ ⊆ acc₂` below `k`. -/
+/-- Contravariant weakening of callback contracts: for each callback
+parameter `i`, any target contract `(rc₂, acc₂, res₂)` is covered by some source
+contract `(rc₁, acc₁, res₁)` with `rc₁ ⊆ rc₂`, `acc₁ ⊆ acc₂`, and `res₂ ⊆ res₁`
+below `k`. -/
 def CbSub (C₁ C₂ : CbSigMap) (k : Nat) : Prop :=
-  ∀ i rc₂ acc₂, C₂ i rc₂ acc₂ →
-    ∃ rc₁ acc₁, C₁ i rc₁ acc₁ ∧
+  ∀ i rc₂ acc₂ res₂, C₂ i rc₂ acc₂ res₂ →
+    ∃ rc₁ acc₁ res₁, C₁ i rc₁ acc₁ res₁ ∧
       (∀ m, m < k → ∀ V r, rc₁ m V r → rc₂ m V r) ∧
-      (∀ m, m < k → ∀ V args, acc₁ m V args → acc₂ m V args)
+      (∀ m, m < k → ∀ V args, acc₁ m V args → acc₂ m V args) ∧
+      (∀ m, m < k → ∀ V u, res₂ m V u → res₁ m V u)
 
 theorem CbSub.refl (C : CbSigMap) (k : Nat) : CbSub C C k :=
-  fun _ rc acc h => ⟨rc, acc, h, fun _ _ _ _ hr => hr, fun _ _ _ _ ha => ha⟩
+  fun _ rc acc res h => ⟨rc, acc, res, h, fun _ _ _ _ hr => hr, fun _ _ _ _ ha => ha, fun _ _ _ _ hu => hu⟩
 
 theorem CbSub.of_agree {C₁ C₂ : CbSigMap} {k : Nat} (h : CbAgree C₁ C₂ k) : CbSub C₁ C₂ k :=
-  fun i rc₂ acc₂ h2 =>
-    let ⟨rc₁, acc₁, h1, hr, ha⟩ := (h i).2 rc₂ acc₂ h2
-    ⟨rc₁, acc₁, h1, fun m hm V r => (hr m hm V r).mp, fun m hm V args => (ha m hm V args).mp⟩
+  fun i rc₂ acc₂ res₂ h2 =>
+    let ⟨rc₁, acc₁, res₁, h1, hr, ha, hres⟩ := (h i).2 rc₂ acc₂ res₂ h2
+    ⟨rc₁, acc₁, res₁, h1, fun m hm V r => (hr m hm V r).mp,
+      fun m hm V args => (ha m hm V args).mp, fun m hm V u => (hres m hm V u).mpr⟩
 
 theorem PromiseWith.weakenWith' {Ξ Ξ' : Fam} {effect effect' Acc Acc' Rc Rc' R T k W v}
     {cbSig cbSig' : CbSigMap}
@@ -473,10 +626,14 @@ theorem PromiseWith.weakenWith' {Ξ Ξ' : Fam} {effect effect' Acc Acc' Rc Rc' R
     (hacc : ∀ j, j < k → ∀ U args, Acc' j U args → Acc j U args)
     (hres : ∀ j, j < k → ∀ U u, R j U u → T j U u)
     (hcb : ∀ pe, effect.poly = some pe → ∀ c ∈ pe.callbacks,
-      ∀ rc₂ acc₂, cbSig' c.param rc₂ acc₂ → ∃ rc₁ acc₁, cbSig c.param rc₁ acc₁ ∧
+      ∀ rc₂ acc₂ res₂, cbSig' c.param rc₂ acc₂ res₂ → ∃ rc₁ acc₁ res₁, cbSig c.param rc₁ acc₁ res₁ ∧
         (∀ m, m < k → ∀ V r, rc₁ m V r → rc₂ m V r) ∧
-        (∀ m, m < k → ∀ V args, acc₁ m V args → acc₂ m V args))
-    (h : PromiseWith Ξ effect Acc Rc R k W v cbSig) : PromiseWith Ξ' effect' Acc' Rc' T k W v cbSig' := by
+        (∀ m, m < k → ∀ V args, acc₁ m V args → acc₂ m V args) ∧
+        (∀ m, m < k → ∀ V u, res₂ m V u → res₁ m V u))
+    (h : PromiseWith Ξ effect Acc Rc R k W v cbSig)
+    (hexcBack : ∀ pe, effect.poly = some pe → ∀ j, j < k → ∀ U u, Ξ' j U u → Ξ j U u := by
+      intro _ _ _ _ _ _ hx; exact hx) :
+    PromiseWith Ξ' effect' Acc' Rc' T k W v cbSig' := by
   unfold PromiseWith at h ⊢
   cases hp : effect.poly with
   | none =>
@@ -495,37 +652,43 @@ theorem PromiseWith.weakenWith' {Ξ Ξ' : Fam} {effect effect' Acc Acc' Rc Rc' R
     simp only [hp] at h; simp only [hp']
     intro cbSigs' hcb' j hj U hx hu heap hh hvr r hrv hr hrr args hv har ha hq I hanch hinst hcbOk
     classical
-    have hpick : ∀ i, ∃ p : Fam × ArgFam,
-        ((∃ c ∈ pe.callbacks, c.param = i) → cbSig' i (cbSigs' i).1 (cbSigs' i).2 →
-          cbSig i p.1 p.2 ∧
+    have hpick : ∀ i, ∃ p : Fam × ArgFam × Fam,
+        ((∃ c ∈ pe.callbacks, c.param = i) → cbSig' i (cbSigs' i).1 (cbSigs' i).2.1 (cbSigs' i).2.2 →
+          cbSig i p.1 p.2.1 p.2.2 ∧
           (∀ m, m < k → ∀ V r, p.1 m V r → (cbSigs' i).1 m V r) ∧
-          (∀ m, m < k → ∀ V args, p.2 m V args → (cbSigs' i).2 m V args)) := fun i => by
-      by_cases hci : (∃ c ∈ pe.callbacks, c.param = i) ∧ cbSig' i (cbSigs' i).1 (cbSigs' i).2
+          (∀ m, m < k → ∀ V args, p.2.1 m V args → (cbSigs' i).2.1 m V args) ∧
+          (∀ m, m < k → ∀ V u, (cbSigs' i).2.2 m V u → p.2.2 m V u)) := fun i => by
+      by_cases hci : (∃ c ∈ pe.callbacks, c.param = i) ∧ cbSig' i (cbSigs' i).1 (cbSigs' i).2.1 (cbSigs' i).2.2
       · obtain ⟨⟨c, hc, rfl⟩, hci'⟩ := hci
-        obtain ⟨rc₁, acc₁, h1, hr1, ha1⟩ := hcb pe hp c hc _ _ hci'
-        exact ⟨(rc₁, acc₁), fun _ _ => ⟨h1, hr1, ha1⟩⟩
+        obtain ⟨rc₁, acc₁, res₁, h1, hr1, ha1, hres1⟩ := hcb pe hp c hc _ _ _ hci'
+        exact ⟨(rc₁, acc₁, res₁), fun _ _ => ⟨h1, hr1, ha1, hres1⟩⟩
       · exact ⟨cbSigs' i, fun h1 h2 => absurd ⟨h1, h2⟩ hci⟩
-    let cbSigs : Nat → Fam × ArgFam := fun i => Classical.choose (hpick i)
-    have hcbSigs : ∀ c ∈ pe.callbacks, cbSig c.param (cbSigs c.param).1 (cbSigs c.param).2 :=
+    let cbSigs : Nat → Fam × ArgFam × Fam := fun i => Classical.choose (hpick i)
+    have hcbSigs : ∀ c ∈ pe.callbacks, cbSig c.param (cbSigs c.param).1 (cbSigs c.param).2.1 (cbSigs c.param).2.2 :=
       fun c hc => (Classical.choose_spec (hpick c.param) ⟨c, hc, rfl⟩ (hcb' c hc)).1
     have hcbOk₁ : ∀ c ∈ pe.callbacks,
         let cb := args.getD c.param .undef
         cb ≠ .undef → cb ≠ .nul →
         ∀ (m : Nat) (hm : m < j) (V : WorldT m), WExt (trunc m (Nat.le_of_lt hm) U) V →
           WorldAdm V → ∀ (h : Heap), HeapOk m V h → RefsOk V cb →
-            Interleaved pe.own I pe.bounds.length (isConfined U) (callEnv r args) heap h (fun P => NoPrivRef P v) →
+            Interleaved pe.own I pe.bounds.length (isConfined U) (callEnv r args) heap h (pe.noLeakOf v) →
             (∀ B, pe.bounds[c.effectVar]? = some B → B.Same (isConfined U) (callEnv r args) heap h) →
             ∀ r_cb, isVal r_cb = true → (cbSigs c.param).1 m V r_cb → RefsOk V r_cb →
             ∀ args_cb, CallArguments.Values args_cb → (∀ a ∈ args_cb, RefsOk V a) →
-              (cbSigs c.param).2 m V args_cb →
+              (cbSigs c.param).2.1 m V args_cb →
+              c.PreHolds args r_cb args_cb h →
               ∃ res_cb, CallArguments.Invoke ⟨cb, r_cb, args_cb⟩ res_cb ∧
-                SafePostExcV (fun _ _ _ => True) (fun _ _ _ => True)
+                SafePostExcV Ξ (cbSigs c.param).2.2
                   (fun _ _ h' _ => I c.effectVar r_cb args_cb h h') (fun _ _ _ _ => True) m V h res_cb := by
-      intro c hc cb hnu hnn m hm V hV hVadm h hokV hcbRef hint hsame r_cb hrcv hr_cb hrr_cb args_cb hacv haar_cb ha_cb
+      intro c hc cb hnu hnn m hm V hV hVadm h hokV hcbRef hint hsame r_cb hrcv hr_cb hrr_cb args_cb hacv haar_cb ha_cb hpre
       have hspec := Classical.choose_spec (hpick c.param) ⟨c, hc, rfl⟩ (hcb' c hc)
-      exact hcbOk c hc hnu hnn m hm V hV hVadm h hokV hcbRef hint hsame
+      obtain ⟨res_cb, hinv_cb, hsafe_cb⟩ := hcbOk c hc hnu hnn m hm V hV hVadm h hokV hcbRef hint hsame
         r_cb hrcv (hspec.2.1 m (by omega) V r_cb hr_cb) hrr_cb
-        args_cb hacv haar_cb (hspec.2.2 m (by omega) V args_cb ha_cb)
+        args_cb hacv haar_cb (hspec.2.2.1 m (by omega) V args_cb ha_cb) hpre
+      exact ⟨res_cb, hinv_cb, SafePostExcV.consequence_below'
+        (fun m' hm' U' u => hexcBack pe hp m' (by omega) U' u)
+        (fun m' hm' U' u => hspec.2.2.2 m' (by omega) U' u)
+        (fun _ _ _ _ _ hp => hp) (fun _ _ _ _ _ hp => hp) hsafe_cb⟩
     obtain ⟨result, hi, hs⟩ :=
       h cbSigs hcbSigs j hj U hx hu heap hh hvr r hrv (hrecv j hj U r hr) hrr
         args hv har (hacc j hj U args ha) (he.2.2.1 r args heap hq) I hanch hinst hcbOk₁
@@ -542,8 +705,11 @@ theorem PromiseWith.weaken' {Ξ Ξ' : Fam} {effect effect' Acc Acc' Rc Rc' R T k
     (hrecv : ∀ j, j < k → ∀ U r, Rc' j U r → Rc j U r)
     (hacc : ∀ j, j < k → ∀ U args, Acc' j U args → Acc j U args)
     (hres : ∀ j, j < k → ∀ U u, R j U u → T j U u)
-    (h : PromiseWith Ξ effect Acc Rc R k W v cbSig) : PromiseWith Ξ' effect' Acc' Rc' T k W v cbSig :=
-  h.weakenWith' he hexc hrecv hacc hres (fun _ _ c _ => CbSub.refl _ _ c.param)
+    (h : PromiseWith Ξ effect Acc Rc R k W v cbSig)
+    (hexcBack : ∀ pe, effect.poly = some pe → ∀ j, j < k → ∀ U u, Ξ' j U u → Ξ j U u := by
+      intro _ _ _ _ _ _ hx; exact hx) :
+    PromiseWith Ξ' effect' Acc' Rc' T k W v cbSig :=
+  h.weakenWith' he hexc hrecv hacc hres (fun _ _ c _ => CbSub.refl _ _ c.param) hexcBack
 
 theorem PromiseWith.weaken {Ξ : Fam} {effect effect' Acc Acc' Rc Rc' R T k W v} {cbSig : CbSigMap}
     (he : effect.Covers effect')
@@ -551,7 +717,7 @@ theorem PromiseWith.weaken {Ξ : Fam} {effect effect' Acc Acc' Rc Rc' R T k W v}
     (hacc : ∀ j, j < k → ∀ U args, Acc' j U args → Acc j U args)
     (hres : ∀ j, j < k → ∀ U u, R j U u → T j U u)
     (h : PromiseWith Ξ effect Acc Rc R k W v cbSig) : PromiseWith Ξ effect' Acc' Rc' T k W v cbSig :=
-  h.weaken' he (fun _ _ _ _ h => h) hrecv hacc hres
+  h.weaken' he (fun _ _ _ _ h => h) hrecv hacc hres (fun _ _ _ _ _ _ h => h)
 
 /-- Receiver restriction may depend on the calling world, without changing effects. -/
 theorem PromiseWith.weaken_recv {effect : Effect} {Acc : ArgFam} {Rc Rc' R : Fam}
@@ -585,12 +751,14 @@ theorem PromiseWith.congrWith {Ξ Ξ' : Fam} {effect Acc Acc' Rc Rc' R T n W v}
       (fun j hj U args => (hacc j hj U args).mpr)
       (fun j hj U u => (hres j hj U u).mp)
       (fun _ _ c _ => CbSub.of_agree hcb c.param)
+      (fun _ _ j hj U u => (hexc j hj U u).mpr)
   · exact h.weakenWith' (Effect.Covers.refl _)
       (fun j hj U u => (hexc j hj U u).mpr)
       (fun j hj U r => (hrecv j hj U r).mp)
       (fun j hj U args => (hacc j hj U args).mp)
       (fun j hj U u => (hres j hj U u).mpr)
       (fun _ _ c _ => CbSub.of_agree hcb.symm c.param)
+      (fun _ _ j hj U u => (hexc j hj U u).mp)
 
 theorem PromiseWith.congr {Ξ Ξ' : Fam} {effect Acc Acc' Rc Rc' R T n W v} {cbSig : CbSigMap}
     (hexc : Agree Ξ Ξ' n)
@@ -1104,23 +1272,23 @@ theorem pure_safe_exc {R : Fam} {n W heap t}
   prefix_safe_exc Purity.CollectingRun.step (.pure hp) hs
 
 def callsT (Ξ : Fam) (L : List (Arrow Fam)) : Fam := fun k W v =>
-  Invocable v ∧ ∀ s ∈ L, PromiseWith Ξ s.effect (ArgsShort s.arguments) s.receiver s.result k W v
+  Invocable v ∧ ∀ s ∈ L, PromiseWith Ξ s.effect (PolyArgsShort s.effect s.arguments) s.receiver s.result k W v
 
-/-- Fixed-arity callable signatures with callback input contracts `C` (extracted
+/-- Fixed-arity callable signatures with callback contracts `C` (extracted
 from each parameter's type for polymorphic signatures). Reduces to `callsT`
 whenever `C` is empty or every signature has `effect.poly = none`. -/
 def callsTWith {α : Type} (Ξ : Fam) (L : List (Arrow α)) (X : α → Fam)
-    (C : α → Fam → ArgFam → Prop) : Fam := fun k W v =>
+    (C : α → Fam → ArgFam → Fam → Prop) : Fam := fun k W v =>
   Invocable v ∧ ∀ s ∈ L,
-    PromiseWith Ξ s.effect (ArgsShort (s.arguments.map X)) (X s.receiver) (X s.result) k W v
-      (fun i rc acc => ∃ a, s.arguments[i]? = some a ∧ C a rc acc)
+    PromiseWith Ξ s.effect (PolyArgsShort s.effect (s.arguments.map X)) (X s.receiver) (X s.result) k W v
+      (fun i rc acc res => ∃ a, s.arguments[i]? = some a ∧ C a rc acc res)
 
-theorem callsTWith_adm {α : Type} (L : List (Arrow α)) (X : α → Fam) (C : α → Fam → ArgFam → Prop) :
+theorem callsTWith_adm {α : Type} (L : List (Arrow α)) (X : α → Fam) (C : α → Fam → ArgFam → Fam → Prop) :
     Adm (callsTWith Ξ L X C) :=
   ⟨fun _ _ _ h => ⟨h.1, fun s hs => (h.2 s hs).down⟩,
    fun _ _ _ hx _ h => ⟨h.1, fun s hs => (h.2 s hs).mono hx⟩⟩
 
-theorem callsTWith_append {α : Type} (L M : List (Arrow α)) (X : α → Fam) (C : α → Fam → ArgFam → Prop)
+theorem callsTWith_append {α : Type} (L M : List (Arrow α)) (X : α → Fam) (C : α → Fam → ArgFam → Fam → Prop)
     (n W v) : callsTWith Ξ (L ++ M) X C n W v ↔ callsTWith Ξ L X C n W v ∧ callsTWith Ξ M X C n W v := by
   simp only [callsTWith, List.mem_append, or_imp, forall_and]
   constructor
@@ -1132,14 +1300,14 @@ private theorem forall_mem_congr {β : Type} {P Q : β → Prop} {xs : List β}
   ⟨fun hp x hx => (h x hx).mp (hp x hx), fun hq x hx => (h x hx).mpr (hq x hx)⟩
 
 theorem callsTWith_congr {Ξ Ξ' : Fam} {α : Type} (L : List (Arrow α))
-    (X Y : α → Fam) (C₁ C₂ : α → Fam → ArgFam → Prop) {n : Nat}
+    (X Y : α → Fam) (C₁ C₂ : α → Fam → ArgFam → Fam → Prop) {n : Nat}
     (hexc : Agree Ξ Ξ' n)
     (hX : ∀ a, Agree (X a) (Y a) n)
     (hC : ∀ a,
-      (∀ rc₁ acc₁, C₁ a rc₁ acc₁ → ∃ rc₂ acc₂, C₂ a rc₂ acc₂ ∧ Agree rc₁ rc₂ n ∧
-        ∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args) ∧
-      (∀ rc₂ acc₂, C₂ a rc₂ acc₂ → ∃ rc₁ acc₁, C₁ a rc₁ acc₁ ∧ Agree rc₁ rc₂ n ∧
-        ∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args))
+      (∀ rc₁ acc₁ res₁, C₁ a rc₁ acc₁ res₁ → ∃ rc₂ acc₂ res₂, C₂ a rc₂ acc₂ res₂ ∧ Agree rc₁ rc₂ n ∧
+        (∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args) ∧ Agree res₁ res₂ n) ∧
+      (∀ rc₂ acc₂ res₂, C₂ a rc₂ acc₂ res₂ → ∃ rc₁ acc₁ res₁, C₁ a rc₁ acc₁ res₁ ∧ Agree rc₁ rc₂ n ∧
+        (∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args) ∧ Agree res₁ res₂ n))
     (W : WorldT n) (v : Val) : callsTWith Ξ L X C₁ n W v ↔ callsTWith Ξ' L Y C₂ n W v := by
   unfold callsTWith
   refine and_congr Iff.rfl (forall_mem_congr fun s _ => ?_)
@@ -1147,20 +1315,20 @@ theorem callsTWith_congr {Ξ Ξ' : Fam} {α : Type} (L : List (Arrow α))
     induction s.arguments with
     | nil => exact .nil
     | cons a as ih => exact .cons (hX a) ih
-  have hcb : CbAgree (fun i rc acc => ∃ a, s.arguments[i]? = some a ∧ C₁ a rc acc)
-                     (fun i rc acc => ∃ a, s.arguments[i]? = some a ∧ C₂ a rc acc) n := by
+  have hcb : CbAgree (fun i rc acc res => ∃ a, s.arguments[i]? = some a ∧ C₁ a rc acc res)
+                     (fun i rc acc res => ∃ a, s.arguments[i]? = some a ∧ C₂ a rc acc res) n := by
     intro i
     constructor
-    · rintro rc₁ acc₁ ⟨a, ha, hc1⟩
-      obtain ⟨rc₂, acc₂, hc2, hr, hacc⟩ := (hC a).1 rc₁ acc₁ hc1
-      exact ⟨rc₂, acc₂, ⟨a, ha, hc2⟩, hr, hacc⟩
-    · rintro rc₂ acc₂ ⟨a, ha, hc2⟩
-      obtain ⟨rc₁, acc₁, hc1, hr, hacc⟩ := (hC a).2 rc₂ acc₂ hc2
-      exact ⟨rc₁, acc₁, ⟨a, ha, hc1⟩, hr, hacc⟩
-  exact PromiseWith.congrWith hexc (hX s.receiver) (fun j hj U args => ArgsShort_congr hargs hj U args) (hX s.result) hcb
+    · rintro rc₁ acc₁ res₁ ⟨a, ha, hc1⟩
+      obtain ⟨rc₂, acc₂, res₂, hc2, hr, hacc, hres⟩ := (hC a).1 rc₁ acc₁ res₁ hc1
+      exact ⟨rc₂, acc₂, res₂, ⟨a, ha, hc2⟩, hr, hacc, hres⟩
+    · rintro rc₂ acc₂ res₂ ⟨a, ha, hc2⟩
+      obtain ⟨rc₁, acc₁, res₁, hc1, hr, hacc, hres⟩ := (hC a).2 rc₂ acc₂ res₂ hc2
+      exact ⟨rc₁, acc₁, res₁, ⟨a, ha, hc1⟩, hr, hacc, hres⟩
+  exact PromiseWith.congrWith hexc (hX s.receiver) (fun j hj U args => PolyArgsShort.congr s.effect hargs hj U args) (hX s.result) hcb
 
 theorem callsTWith_eq_callsT_of_none {α : Type} {L : List (Arrow α)} {X : α → Fam}
-    {C : α → Fam → ArgFam → Prop} (h : ∀ s ∈ L, s.effect.poly = none) :
+    {C : α → Fam → ArgFam → Fam → Prop} (h : ∀ s ∈ L, s.effect.poly = none) :
     callsTWith Ξ L X C = callsT Ξ (L.map (Arrow.map X)) := by
   funext k W v
   apply propext
@@ -1169,25 +1337,25 @@ theorem callsTWith_eq_callsT_of_none {α : Type} {L : List (Arrow α)} {X : α �
   · obtain ⟨s, hsL, rfl⟩ := List.mem_map.mp hp
     have h1 := hs s hsL
     have hp0 := h s hsL
-    simpa [Arrow.map, Contract.map, PromiseWith, hp0] using h1
+    simpa [Arrow.map, Contract.map, PromiseWith, PolyArgsShort, hp0] using h1
   · have h1 := hs (s.map X) (List.mem_map_of_mem hsL)
     have hp0 := h s hsL
-    simpa [Arrow.map, Contract.map, PromiseWith, hp0] using h1
+    simpa [Arrow.map, Contract.map, PromiseWith, PolyArgsShort, hp0] using h1
 
 theorem callsTWith_eq_callsT_of_false {α : Type} (L : List (Arrow α)) (X : α → Fam) :
-    callsTWith Ξ L X (fun _ _ _ => False) = callsT Ξ (L.map (Arrow.map X)) := by
+    callsTWith Ξ L X (fun _ _ _ _ => False) = callsT Ξ (L.map (Arrow.map X)) := by
   funext k W v
   apply propext
   unfold callsTWith callsT
   refine and_congr Iff.rfl ⟨fun hs p hp => ?_, fun hs s hsL => ?_⟩
   · obtain ⟨s, hsL, rfl⟩ := List.mem_map.mp hp
     have h1 := hs s hsL
-    have hcb : (fun (i : Nat) (rc : Fam) (acc : ArgFam) => ∃ a, s.arguments[i]? = some a ∧ False) = (fun _ _ _ => False) := by
-      funext _ _ _; exact propext ⟨fun ⟨_, _, hf⟩ => hf, False.elim⟩
+    have hcb : (fun (i : Nat) (rc : Fam) (acc : ArgFam) (res : Fam) => ∃ a, s.arguments[i]? = some a ∧ False) = (fun _ _ _ _ => False) := by
+      funext _ _ _ _; exact propext ⟨fun ⟨_, _, hf⟩ => hf, False.elim⟩
     simpa [Arrow.map, Contract.map, hcb] using h1
   · have h1 := hs (s.map X) (List.mem_map_of_mem hsL)
-    have hcb : (fun (i : Nat) (rc : Fam) (acc : ArgFam) => ∃ a, s.arguments[i]? = some a ∧ False) = (fun _ _ _ => False) := by
-      funext _ _ _; exact propext ⟨fun ⟨_, _, hf⟩ => hf, False.elim⟩
+    have hcb : (fun (i : Nat) (rc : Fam) (acc : ArgFam) (res : Fam) => ∃ a, s.arguments[i]? = some a ∧ False) = (fun _ _ _ _ => False) := by
+      funext _ _ _ _; exact propext ⟨fun ⟨_, _, hf⟩ => hf, False.elim⟩
     simpa [Arrow.map, Contract.map, hcb] using h1
 
 /-- Assemble an intersection from its individual qualified signatures. -/
@@ -1204,7 +1372,9 @@ theorem callsT_erase {L : List (Arrow Fam)} {n W v} (hp : ∀ s ∈ L, s.effect.
   refine ⟨h.1, ?_⟩
   intro p hm
   obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hm
-  exact (h.2 s hs).erase (hp s hs)
+  have h1 := h.2 s hs
+  rw [PolyArgsShort.eq_none (Effect.plain_poly (hp s hs))] at h1
+  exact h1.erase (hp s hs)
 
 theorem callsT_select {L n W v p} (hf : callsT Ξ L n W v) (hp : p ∈ L) :
     callsT Ξ [p] n W v := by
@@ -1228,7 +1398,15 @@ theorem callsT_bound {effect : Effect} {Rt R Rc : Fam} {Ps Ds : List Fam}
     exact ⟨ht.1.scoped, hsr, hsp⟩
   · intro p hm
     cases List.mem_singleton.mp hm
-    exact (ht.2 _ (List.mem_singleton_self _)).bound hkeeps hRt
+    have hpoly : effect.poly = none := by
+      simp only [Effect.keeps, Bool.and_eq_true, Option.isNone_iff_eq_none] at hkeeps
+      exact hkeeps.1.2
+    have hdropPoly : (effect.drop pre.length).poly = none := by
+      simp [Effect.drop]
+    have h1 := ht.2 _ (List.mem_singleton_self _)
+    rw [PolyArgsShort.eq_none hpoly] at h1
+    rw [PolyArgsShort.eq_none hdropPoly]
+    exact h1.bound hkeeps hRt
       (Adm.of_transfer (fun ha j hj U hx => ArgsShort_transfer hDs ha j hj U hx)) hrv hr hv
       (fun j hj U hx args ha => ArgsShort_prefix (ArgsT_transfer hPs hp j (Nat.le_of_lt hj) U hx) ha)
 
@@ -1243,12 +1421,12 @@ theorem callsT_congr {Ξ Ξ' : Fam} {α : Type} (l : List α) (f g : α → Arro
   · obtain ⟨x, hm, rfl⟩ := List.mem_map.mp hp
     rw [← he x hm]
     exact (PromiseWith.congr hexc (h x hm).1
-      (fun j hj U args => ArgsShort_congr (h x hm).2.1 hj U args)
+      (fun j hj U args => PolyArgsShort.congr (f x).effect (h x hm).2.1 hj U args)
       (h x hm).2.2).mp (hs (f x) (List.mem_map_of_mem hm))
   · obtain ⟨x, hm, rfl⟩ := List.mem_map.mp hp
     rw [he x hm]
     exact (PromiseWith.congr hexc (h x hm).1
-      (fun j hj U args => ArgsShort_congr (h x hm).2.1 hj U args)
+      (fun j hj U args => PolyArgsShort.congr (g x).effect (h x hm).2.1 hj U args)
       (h x hm).2.2).mpr (hs (g x) (List.mem_map_of_mem hm))
 
 /-- Fixed arguments are value families, whereas the rest is an argument-list

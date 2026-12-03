@@ -577,7 +577,7 @@ if any, and no bound. -/
   | _ => none
 
 /-- A bag's fields hold their contracts on the object the bag is of. -/
-theorem bagFacts_of_sem {G : NormalGraph ι} {C : List ι → Fam → ArgFam → Prop} {c : Clause (List ι)}
+theorem bagFacts_of_sem {G : NormalGraph ι} {C : List ι → Fam → ArgFam → Fam → Prop} {c : Clause (List ι)}
     {a : List (Stored (List ι))} {bs : List (List (Stored (List ι)))} (hc : c.bag = some (a, bs))
     {vs : List (PropKey × List ι)} {n : Nat} {W : WorldT n} {v : Val}
     (hv : semWithArgsWith (excOf G) (meaning G) (argMeaning G) C c n W v)

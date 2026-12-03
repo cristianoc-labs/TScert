@@ -642,6 +642,84 @@ structure RoundState (σ : Type) where
   /-- The ordered final stand-ins used to plan the checked members. -/
   result : List StandIn := []
 
+/-- Untrusted pre-check for `PassProposals`: whether callback parameter at
+entry slot `entrySlot` satisfies the non-escape discipline (`checkScopedStart`
+and `checkScopedNode`) under the current planned graph and confinement table.
+Exact soundness is always re-verified by `ScopedCallbacks.checkGoalScopedNode`. -/
+@[nospecialize] private def proposeNonEscapingChecked {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (G : PositiveGraphs.NormalGraph ι) (r : SourceElaboration.SourceRequest σ ι)
+    (conf : LocalConfinement.Table) (entrySlot : Nat) : Bool := Id.run do
+  let startCtx := (r.claims[r.start]?.map (·.context)).getD []
+  if !(entrySlot < startCtx.length && PolyCalls.hasArrsClause G (startCtx.getD entrySlot [])) then
+    return false
+  let entryOk :=
+    r.entryIndices.all (fun a => !a.fact.slots.contains entrySlot &&
+      !a.fact.entrySlots.contains entrySlot && a.cond.all (· != entrySlot)) &&
+    r.ensures.all (fun F => F.slots.all (fun s => s == 0 || s - 1 != entrySlot) &&
+      !F.entrySlots.contains entrySlot) &&
+    r.goal.slot.all (· != entrySlot)
+  if !entryOk then return false
+  let mut mkNodes : List Nat := []
+  let mut st := ScopedCallbacks.proposeScopedTable r.program r.claims r.start [entrySlot] mkNodes
+  for _ in List.range 4 do
+    let nextMk := (List.range r.program.length).filter fun l =>
+      match r.program[l]?, r.claims[l]? with
+      | some nd, some c =>
+        let S := st.at l
+        !S.isEmpty && ScopedCallbacks.tmMentionsAny S 0 nd.expression && PolyCalls.isScopedMake G c nd
+      | _, _ => false
+    if nextMk == mkNodes then break
+    mkNodes := nextMk
+    st := ScopedCallbacks.proposeScopedTable r.program r.claims r.start [entrySlot] mkNodes
+  if !r.assertions.all (fun (l, k) =>
+      ScopedCallbacks.knowledgeDisjointFrom ((r.claims[l]?).map (·.context.length) |>.getD 0) (st.at l) k) then
+    return false
+  return (List.range r.program.length).all fun l =>
+    match r.program[l]?, r.claims[l]? with
+    | some node, some c =>
+      let S := st.at l
+      if S.isEmpty then true
+      else
+        let nc := conf.at l
+        let boundsOk := S.all (· < c.context.length) &&
+          nc.owned.all (!S.contains ·) && nc.ownedArr.all (!S.contains ·) &&
+          nc.ownedSpines.all (!S.contains ·) && nc.freshFields.all (!S.contains ·)
+        let exprOk :=
+          if !ScopedCallbacks.tmMentionsAny S 0 node.expression then true
+          else match node.expression with
+            | .var s => S.contains s
+            | .test tag (.var s) => S.contains s && ScopedCallbacks.tagSafeForMask tag
+            | .makeAt (.graph _ _ _ _ _ .call false _) _ _ =>
+                mkNodes.contains l && PolyCalls.isScopedMake G c node
+            | .invoke (.var fnSlot) recv argTms =>
+                if S.contains fnSlot then
+                  !ScopedCallbacks.tmMentionsAny S 0 recv &&
+                  !ScopedCallbacks.tmMentionsAnyList S 0 argTms &&
+                  ScopedCallbacks.cbArrowIsOrdinary G (c.context.getD fnSlot [])
+                else
+                  !ScopedCallbacks.tmMentionsAny S 0 recv &&
+                  match PolyCalls.polyCallSignatureAt G c node.expression with
+                  | some (arrow, calleePe) =>
+                    argTms.zipIdx.all (fun (a, idx) =>
+                      !ScopedCallbacks.tmMentionsAny S 0 a ||
+                      match a with
+                      | .var _ => calleePe.callbacks.any fun cb => cb.param == idx && cb.nonEscaping
+                      | _ => false) &&
+                    arrow.effect.pre.all fun F =>
+                      (F.slots ++ F.entrySlots).all fun pos =>
+                        pos == 0 || match argTms[pos - 1]? with
+                          | some t => !ScopedCallbacks.tmMentionsAny S 0 t
+                          | none => true
+                  | none => false
+            | _ => false
+        let resScoped :=
+          mkNodes.contains l ||
+          match node.expression with
+          | .var s => S.contains s
+          | _ => false
+        boundsOk && exprOk && ScopedCallbacks.checkScopedCont r.claims st l node resScoped
+    | _, _ => true
+
 /-- **One function's proposal by the pass** (function `i`, of name and
 position `f`): its member planned by `planOf` with each function `found`
 names at its proposal, every other at `prior`'s, else at its written
@@ -735,24 +813,19 @@ function's footprint keep/keep. -/
     let (gfp, gon) := got.format
     let (sfp, son) := S.format
     got.within S && gfp.le sfp && (!son || gon)
-  if !f.effectParams.isEmpty then do
-    let basePe : CallEffects.PolyEffect := {
-      own := (f.stated.bind (·.spec)).getD ⟨[], .keep⟩
-      bounds := f.effectParams.map (·.bound)
-      callbacks := f.polyCallbacks.map fun cb => { param := cb.param, effectVar := cb.effectVar }
-    }
-    let proposeOwnOnce (curOwn : CallEffects.EffectSpec) : StateM (RoundState σ) CallEffects.EffectSpec := do
-      let inputs := reads (some { name := f.name, poly := some { basePe with own := curOwn } })
+  if let some basePe := f.basePolyEffect then do
+    let proposePolyOnce (curPe : CallEffects.PolyEffect) : StateM (RoundState σ) CallEffects.PolyEffect := do
+      let inputs := reads (some { name := f.name, poly := some curPe })
       let state ← get
       let (planned, planning) := (planOf inputs f.name).run state.planning
       set (σ := RoundState σ) { state with planning }
       return match planned.toOption with
-        | none => curOwn
+        | none => curPe
         | some fp =>
           match (List.range fp.fr.units.length).find? fun j => match fp.fr.units[j]? with
             | some (g, _, none) => g.name == f.name && g.namePos == f.namePos
             | _ => false with
-          | none => curOwn
+          | none => curPe
           | some j =>
             match fp.plans[j]? with
             | some (.ok (.graph _ _ r)) =>
@@ -760,12 +833,25 @@ function's footprint keep/keep. -/
               let conf := LocalConfinement.propose G r.program r.claims r.start r.publicEntry (forcePublic := true)
               let extraSpecs := r.polyCallArgs.map fun (l, args) =>
                 (l, args.filterMap fun | .closed sp | .join _ sp => some sp | .var _ => none)
-              let prop := PolyCalls.proposeOwnSpec G r.program r.claims r.start basePe (!r.receiver) r.confinedEntry conf extraSpecs
-              PolyCalls.combineSpecs curOwn prop
-            | _ => curOwn
-    let own1 ← proposeOwnOnce basePe.own
-    let own ← if (fr.mentions i).contains f.name && own1 != basePe.own then proposeOwnOnce own1 else pure own1
-    return (some { name := f.name, poly := some { basePe with own := own } }, ([], []))
+              let prop := PolyCalls.proposeOwnSpec G r.program r.claims r.start curPe (!r.receiver) r.confinedEntry conf extraSpecs
+              let nextOwn := PolyCalls.combineSpecs curPe.own prop
+              let recv := !r.receiver
+              let nextCbs := curPe.callbacks.map fun cb =>
+                if cb.callbackPre.isSome then { cb with nonEscaping := true }
+                else if !cb.nonEscaping then cb
+                else
+                  let entrySlot := if recv then cb.param else cb.param + 1
+                  { cb with nonEscaping := proposeNonEscapingChecked G r conf entrySlot }
+              let candPe : CallEffects.PolyEffect := { curPe with own := nextOwn, callbacks := nextCbs }
+              let nParams := if recv then f.params.length else 1 + f.params.length
+              let nextConfined := PolyCalls.proposeOwnConfined G r.program r.claims r.start candPe recv nParams r.inputs.length r.confinedEntry conf extraSpecs
+              { candPe with ownConfined := nextConfined }
+            | _ => curPe
+    let initPe : CallEffects.PolyEffect :=
+      { basePe with callbacks := basePe.callbacks.map fun cb => { cb with nonEscaping := true } }
+    let pe1 ← proposePolyOnce initPe
+    let pe ← if (fr.mentions i).contains f.name && pe1 != initPe then proposePolyOnce pe1 else pure pe1
+    return (some { name := f.name, poly := some pe }, ([], []))
   if (reads none).any fun s => s.poly.isSome && (fr.mentions i).contains s.name then
     return (none, ([], []))
   let infer : StateM (RoundState σ) (Option Established × SettledDrops) := do

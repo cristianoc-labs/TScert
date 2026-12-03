@@ -96,7 +96,7 @@ theorem refsT_reordered {A A' : Fields} {Bs Bs' : List Fields}
 
 /-- **Reordering a clause's conjunctions keeps its meaning** (proved). -/
 theorem semWithArgs_reordered {Ξ : Fam} {X : α → Fam} {P : α → ArgFam}
-    {C : α → Fam → ArgFam → Prop} {c c' : Clause α}
+    {C : α → Fam → ArgFam → Fam → Prop} {c c' : Clause α}
     (h : Reordered c c') : semWithArgsWith Ξ X P C c' = semWithArgsWith Ξ X P C c := by
   cases c
   case refs a bs vs os ms ks st =>
@@ -312,7 +312,7 @@ theorem setSem_map {F : κ → Fam} {E : ι → Fam} {S : List ι} (h : ∀ j �
 /-- A clause whose operands each mean the same under two readings, the empty
 operand included, means the same under both. -/
 theorem semWithArgs_on {Ξ : Fam} {c : Clause (List ι)} {X X' : List ι → Fam} {P P' : List ι → ArgFam}
-    {C C' : List ι → Fam → ArgFam → Prop}
+    {C C' : List ι → Fam → ArgFam → Fam → Prop}
     (h : ∀ S, S ∈ c.operands ∨ S = [] → X S = X' S ∧ P S = P' S ∧ C S = C' S) :
     semWithArgsWith Ξ X P C c = semWithArgsWith Ξ X' P' C' c := by
   classical
@@ -446,7 +446,7 @@ private theorem clauseRel_cbForm {c : Clause (List ι)} {c' : Clause (List κ)} 
 theorem cbSigOf_agrees {X : List κ → Fam} {X' : List ι → Fam} (hX : m.Agrees X X') :
     m.Agrees (cbSigOf H X) (cbSigOf G X') := by
   intro S T hD hST
-  funext rc acc
+  funext rc acc res
   apply propext
   have hplain : (T.all fun i => H.plain i) = true ↔ (S.all fun i => G.plain i) = true := by
     simp only [List.all_eq_true]
@@ -481,19 +481,21 @@ theorem cbSigOf_agrees {X : List κ → Fam} {X' : List ι → Fam} (hX : m.Agre
   have hmapEq : ∀ {c : Clause (List ι)} {a : Arrow (List ι)} {σ : List ι → List κ},
       c ∈ S.flatMap G.clauses → (c = .arrs [a] [] ∨ ∃ p r ms, c = .callable p r [a] [] ms) →
       Equiv m.φ σ c.operands →
-      X (a.map σ).receiver = X' a.receiver ∧ (a.map σ).arguments.map X = a.arguments.map X' := by
+      X (a.map σ).receiver = X' a.receiver ∧ (a.map σ).arguments.map X = a.arguments.map X' ∧
+      X (a.map σ).result = X' a.result := by
     intro c a σ hc hca he
-    have hops : a.receiver ∈ c.operands ∧ ∀ U ∈ a.arguments, U ∈ c.operands := by
+    have hops : a.receiver ∈ c.operands ∧ (∀ U ∈ a.arguments, U ∈ c.operands) ∧ a.result ∈ c.operands := by
       rcases hca with rfl | ⟨p, r, ms, rfl⟩
-      · exact ⟨by simp [Clause.operands, Arrow.operands], fun U hU => by simp [Clause.operands, Arrow.operands, hU]⟩
-      · exact ⟨by simp [Clause.operands, Arrow.operands], fun U hU => by simp [Clause.operands, Arrow.operands, hU]⟩
+      · exact ⟨by simp [Clause.operands, Arrow.operands], fun U hU => by simp [Clause.operands, Arrow.operands, hU],
+               by simp [Clause.operands, Arrow.operands]⟩
+      · exact ⟨by simp [Clause.operands, Arrow.operands], fun U hU => by simp [Clause.operands, Arrow.operands, hU],
+               by simp [Clause.operands, Arrow.operands]⟩
     have hD' := hcbOpsD c hc
-    constructor
-    · exact m.agrees_ops hX he hD' a.receiver (.inl hops.1)
-    · simp only [Arrow.map, Contract.map, List.map_map]
-      exact List.map_congr_left fun U hU => m.agrees_ops hX he hD' U (.inl (hops.2 U hU))
+    refine ⟨m.agrees_ops hX he hD' a.receiver (.inl hops.1), ?_, m.agrees_ops hX he hD' a.result (.inl hops.2.2)⟩
+    simp only [Arrow.map, Contract.map, List.map_map]
+    exact List.map_congr_left fun U hU => m.agrees_ops hX he hD' U (.inl (hops.2.1 U hU))
   constructor
-  · rintro ⟨hpl, hall, c', hc', a', ha', rfl, rfl⟩
+  · rintro ⟨hpl, hall, c', hc', a', ha', rfl, rfl, rfl⟩
     refine ⟨hplain.mp hpl, ?_, ?_⟩
     · intro c hc
       obtain ⟨c₁', hc₁', hrel⟩ := hrelFlat.1 c hc
@@ -505,9 +507,9 @@ theorem cbSigOf_agrees {X : List κ → Fam} {X' : List ι → Fam} (hX : m.Agre
         exact .inr (.inr ⟨a₁, ha₁⟩)
     · obtain ⟨c, hc, hrel⟩ := hrelFlat.2 c' hc'
       obtain ⟨σ, he, a, ha, rfl⟩ := (m.clauseRel_cbForm hrel).2.2.1 a' ha'
-      obtain ⟨hr, hargs⟩ := hmapEq hc ha he
-      exact ⟨c, hc, a, ha, by rw [hr], by rw [hargs]⟩
-  · rintro ⟨hpl, hall, c, hc, a, ha, rfl, rfl⟩
+      obtain ⟨hr, hargs, hres⟩ := hmapEq hc ha he
+      exact ⟨c, hc, a, ha, by rw [hr], by rw [hargs], by rw [hres]⟩
+  · rintro ⟨hpl, hall, c, hc, a, ha, rfl, rfl, rfl⟩
     refine ⟨hplain.mpr hpl, ?_, ?_⟩
     · intro c' hc'
       obtain ⟨c₁, hc₁, hrel⟩ := hrelFlat.2 c' hc'
@@ -519,8 +521,8 @@ theorem cbSigOf_agrees {X : List κ → Fam} {X' : List ι → Fam} (hX : m.Agre
         exact .inr (.inr ⟨a₁.map σ, ha₁'⟩)
     · obtain ⟨c', hc', hrel⟩ := hrelFlat.1 c hc
       obtain ⟨σ, he, ha'⟩ := (m.clauseRel_cbForm hrel).2.2.2 a ha
-      obtain ⟨hr, hargs⟩ := hmapEq hc ha he
-      exact ⟨c', hc', a.map σ, ha', by rw [hr], by rw [hargs]⟩
+      obtain ⟨hr, hargs, hres⟩ := hmapEq hc ha he
+      exact ⟨c', hc', a.map σ, ha', by rw [hr], by rw [hargs], by rw [hres]⟩
 
 theorem rowSem_eq {A X : List κ → Fam} {P : List κ → ArgFam} {A' X' : List ι → Fam} {P' : List ι → ArgFam}
     (hA : m.Agrees A A') (hX : m.Agrees X X') (hP : m.Agrees P P')

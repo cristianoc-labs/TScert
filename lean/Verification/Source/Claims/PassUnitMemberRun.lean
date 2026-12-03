@@ -69,6 +69,76 @@ theorem codesInOrder_accepted {G : NormalGraph ι} {I : PositiveCertificates.Ins
       obtain ⟨rfl, -, -⟩ := h
       have := hall c (List.mem_singleton_self c)
       rw [ho] at this; cases this
+
+theorem codesInOrderPoly_accepted {G : NormalGraph ι} {I : PositiveCertificates.InstanceImageCheck G}
+    (r : SourceRequest σ ι)
+    (canSkip mustSkip : CodeRequest ι × Nat → Bool)
+    (skipRun : CodeRequest ι × Nat → CertificateProducer.Answered G → CodeRun ι (CertificateProducer.Answered G))
+    (step : List (CodeEntry ι) → CertificateProducer.Answered G → CodeRequest ι × Nat →
+      CodeRun ι (CertificateProducer.Answered G))
+    (hstep : ∀ table a x, (step table a x).outcome = .accepted →
+      CodeRunAccepted G I r table x.1 x.2 a (step table a x).answers) :
+    ∀ (qs : List (CodeRequest ι × Nat)) table a runs t acc a',
+      codesInOrderPoly (·.1.entry) canSkip mustSkip skipRun step table a qs = (runs, t, acc, a') →
+      (∀ c ∈ runs, c.outcome = .accepted) →
+      CodesAccepted G I r table acc a a' ∧ t = table ++ acc.map (·.1.entry) ∧
+      ∀ p ∈ qs, p ∈ acc ∨ canSkip p = true := by
+  intro qs
+  induction qs with
+  | nil =>
+    intro table a runs t acc a' h _
+    simp only [codesInOrderPoly, Prod.mk.injEq] at h
+    obtain ⟨-, rfl, rfl, rfl⟩ := h
+    exact ⟨rfl, by simp, fun _ hp => nomatch hp⟩
+  | cons x rest ih =>
+    intro table a runs t acc a' h hall
+    obtain ⟨q, ci⟩ := x
+    unfold codesInOrderPoly at h
+    by_cases hms : (mustSkip (q, ci) && canSkip (q, ci)) = true
+    · simp only [hms, ↓reduceIte] at h
+      simp only [Bool.and_eq_true] at hms
+      generalize hrec : codesInOrderPoly (·.1.entry) canSkip mustSkip skipRun step table a rest = R at h
+      obtain ⟨cs, t', acc', a''⟩ := R
+      simp only [Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+      obtain ⟨hca, ht, hcov⟩ := ih _ _ _ _ _ _ hrec (fun c' hc' => hall c' (List.mem_cons_of_mem _ hc'))
+      refine ⟨hca, ht, fun p hp => ?_⟩
+      rcases List.mem_cons.mp hp with rfl | hp
+      · exact .inr hms.2
+      · exact hcov p hp
+    · have hms' : (mustSkip (q, ci) && canSkip (q, ci)) = false := Bool.eq_false_iff.mpr hms
+      simp only [hms', Bool.false_eq_true, ↓reduceIte] at h
+      generalize hc : step table a (q, ci) = c at h
+      cases ho : c.outcome with
+      | accepted =>
+        simp only [ho] at h
+        generalize hrec : codesInOrderPoly (·.1.entry) canSkip mustSkip skipRun step (table ++ [q.entry]) c.answers rest = R at h
+        obtain ⟨cs, t', acc', a''⟩ := R
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+        obtain ⟨hca, ht, hcov⟩ := ih _ _ _ _ _ _ hrec (fun c' hc' => hall c' (List.mem_cons_of_mem _ hc'))
+        refine ⟨⟨c.answers, ?_, hca⟩, by simp [ht], fun p hp => ?_⟩
+        · have := hstep table a (q, ci) (by rw [hc]; exact ho)
+          rwa [hc] at this
+        · rcases List.mem_cons.mp hp with rfl | hp
+          · exact .inl (List.mem_cons_self ..)
+          · exact (hcov p hp).imp_left (List.mem_cons_of_mem _)
+      | _ =>
+        simp only [ho] at h
+        by_cases hcs : canSkip (q, ci) = true
+        · simp only [hcs, ↓reduceIte] at h
+          generalize hrec : codesInOrderPoly (·.1.entry) canSkip mustSkip skipRun step table a rest = R at h
+          obtain ⟨cs, t', acc', a''⟩ := R
+          obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+          obtain ⟨hca, ht, hcov⟩ := ih _ _ _ _ _ _ hrec (fun c' hc' => hall c' (List.mem_cons_of_mem _ hc'))
+          refine ⟨hca, ht, fun p hp => ?_⟩
+          rcases List.mem_cons.mp hp with rfl | hp
+          · exact .inr hcs
+          · exact hcov p hp
+        · have hcs' : canSkip (q, ci) = false := Bool.eq_false_iff.mpr hcs
+          simp only [hcs', Bool.false_eq_true, ↓reduceIte] at h
+          obtain ⟨rfl, -, -, -⟩ := h
+          have := hall c (List.mem_singleton_self c)
+          rw [ho] at this; cases this
 end
 
 /-- The read summaries' check this proof names is the wrapper's. -/
@@ -92,13 +162,14 @@ private theorem checkPolyCodeOne_accepted {σ ι : Type} [Labels ι] [StoreView 
     {G : NormalGraph ι} {I : PositiveCertificates.InstanceImageCheck G}
     (r : SourceRequest σ ι) (vocabBase : CertificateProducer.VocabularyBase ι) (fuel : Nat)
     (knownEv : List (ProgramCertificates.Evidence ι)) (codes : CodeEntry ι → Bool)
-    (a : CertificateProducer.Answered G) (x : CodeRequest ι × Nat × PolyCalls.PolyCodeKind)
+    (a : CertificateProducer.Answered G)
+    (x : CodeRequest ι × Nat × PolyCalls.PolyCodeKind × List HeapKnowledge.IndexAtom)
     {pce? : Option (PolyCalls.PolyCodeEntry ι)} {a' : CertificateProducer.Answered G}
     (h : SourceClaimJson.checkPolyCodeOne G I r vocabBase fuel knownEv codes a x = (pce?, a')) :
     match pce? with
     | none => a' = a
     | some pce => PolyCodeRunAccepted G I codes pce a a' := by
-  obtain ⟨q, ci, kind⟩ := x
+  obtain ⟨q, ci, kind, entryFacts⟩ := x
   unfold SourceClaimJson.checkPolyCodeOne at h
   dsimp only at h
   split at h
@@ -106,7 +177,7 @@ private theorem checkPolyCodeOne_accepted {σ ι : Type} [Labels ι] [StoreView 
   rename_i hpre0
   simp only [Bool.or_eq_true, not_or, Bool.not_eq_true, Bool.not_eq_false', decide_eq_true_eq,
     Option.isNone_iff_eq_none, List.isEmpty_iff] at hpre0
-  obtain ⟨⟨hsp, harity⟩, hpre⟩ := hpre0
+  obtain ⟨⟨⟨hsp, harity⟩, hpre⟩, hprom⟩ := hpre0
   cases kind with
   | closed codeSpec =>
     dsimp only at h
@@ -122,16 +193,16 @@ private theorem checkPolyCodeOne_accepted {σ ι : Type} [Labels ι] [StoreView 
       dsimp only [fr', conf']; cases conf.modHolders <;> rfl
     change (let (fr'', conf'') := if conf.modHolders.isNone then (conf.framed, some conf) else ([], none)
       let (o, _, a₁, _) := SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs
-        q.entry.goal hints.requirements hints.cuts hints.candidates rq.entryIndices [] knownEv
+        q.entry.goal hints.requirements hints.cuts hints.candidates (rq.entryIndices ++ entryFacts) [] knownEv
         codes r.aliases .ordinary a #[] 1000000000 none #[] #[] [] #[] {} none false false none false
         fr'' conf'' #[] (some specG)
       match o with
-      | .accepted => (some { entry := q.entry, kind := .closed codeSpec }, a₁)
+      | .accepted => (some { entry := q.entry, kind := .closed codeSpec, entryFacts := entryFacts }, a₁)
       | _ => (none, a)) = (pce?, a') at h
     rw [hpair_eq] at h
     dsimp only at h
     generalize hrun : SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs
-      q.entry.goal hints.requirements hints.cuts hints.candidates rq.entryIndices [] knownEv
+      q.entry.goal hints.requirements hints.cuts hints.candidates (rq.entryIndices ++ entryFacts) [] knownEv
       codes r.aliases .ordinary a #[] 1000000000 none #[] #[] [] #[] {} none false false none false
       fr' conf' #[] (some specG) = runRes at h
     obtain ⟨o, cnt, a₁, tr⟩ := runRes
@@ -147,17 +218,17 @@ private theorem checkPolyCodeOne_accepted {σ ι : Type} [Labels ι] [StoreView 
       refine PolyCodeRunAccepted.closed codeSpec
         { pool := codePool, fuel, P := rq.program, claims := rq.claims, start := rq.start, inputs := rq.inputs,
           goal := q.entry.goal, assertions := hints.requirements, cuts := hints.cuts, candidates := hints.candidates,
-          entryIndices := rq.entryIndices, suggestions := [], known := knownEv, codes := codes,
+          entryIndices := rq.entryIndices ++ entryFacts, suggestions := [], known := knownEv, codes := codes,
           aliases := r.aliases, passChecker := .ordinary, answers := a, reference := #[], debugNode := 1000000000,
           bound := none, givenImplies := #[], givenArgs := #[], ensures := [], givenInputs := #[],
           entrySeparation := {}, observe := none, tracing := false, observeEntry := false, regional := none,
           framed := fr', confinement := conf', givenFresh := #[], effectSpec := some specG }
-        hsp harity hpre rfl rfl rfl (by simp [rq, CodeRequest.asRequest, hsp]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpub
+        hsp harity hpre hprom rfl rfl rfl (by simp [rq, CodeRequest.asRequest, hsp]) rfl (by simp [rq, CodeRequest.asRequest]) rfl rfl rfl rfl rfl rfl rfl rfl hpub
         ⟨⟨cnt, tr, ?_⟩, hfr_or, rfl⟩
       unfold RunCall.result
       exact hrun
     | _ => cases h; rfl
-  | wrapper extra capCbIdx codeBound =>
+  | wrapper extra capCbIdx codeBound capNonEscaping =>
     dsimp only at h
     split at h
     · cases h; rfl
@@ -168,10 +239,13 @@ private theorem checkPolyCodeOne_accepted {σ ι : Type} [Labels ι] [StoreView 
     let hints := (r.codeHints[ci]?).getD {}
     let codePool := CertificateProducer.vocabularyFrom vocabBase rq.claims rq.inputs
     let peW : CallEffects.PolyEffect :=
-      { own := extra, bounds := [codeBound], callbacks := [{ param := 0, effectVar := 0 }] }
+      { own := extra, bounds := [codeBound], callbacks := [{ param := 0, effectVar := 0, nonEscaping := capNonEscaping }] }
     generalize hpair : PolyCalls.proposePolyGoal G rq.program rq.claims rq.start (some peW) false {} none []
       (some [(0, 1 + q.entry.arity + capCbIdx)]) (1 + q.entry.arity) = pair at h
-    obtain ⟨gW, confW⟩ := pair
+    obtain ⟨gW0, confW⟩ := pair
+    let gW : PolyCalls.Goal :=
+      { gW0 with scopedSlots := (ScopedCallbacks.proposeScopedTable rq.program rq.claims rq.start
+          (if capNonEscaping then [1 + q.entry.arity + capCbIdx] else []) []) }
     dsimp only at h
     split at h
     · cases h; rfl
@@ -184,7 +258,7 @@ private theorem checkPolyCodeOne_accepted {σ ι : Type} [Labels ι] [StoreView 
     split at h
     · rename_i hmatch
       generalize hrun : SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs
-        q.entry.goal hints.requirements hints.cuts hints.candidates rq.entryIndices [] knownEv
+        q.entry.goal hints.requirements hints.cuts hints.candidates (rq.entryIndices ++ entryFacts) [] knownEv
         codes r.aliases .ordinary a #[] 1000000000 none #[] #[] [] #[] {} none false false none false
         (SinglePass.combinedFramed confW (some gW)) (some confW) #[] none (some gW) [] = runRes at h
       obtain ⟨o, cnt, a₁, tr⟩ := runRes
@@ -193,17 +267,17 @@ private theorem checkPolyCodeOne_accepted {σ ι : Type} [Labels ι] [StoreView 
         cases h
         simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hmatch
         obtain ⟨⟨⟨⟨hpe, hcbs⟩, hrecv⟩, hce⟩, hnp⟩ := hmatch
-        refine PolyCodeRunAccepted.wrapper extra capCbIdx codeBound gW confW spW
+        refine PolyCodeRunAccepted.wrapper extra capCbIdx codeBound capNonEscaping gW confW spW
           { pool := codePool, fuel, P := rq.program, claims := rq.claims, start := rq.start, inputs := rq.inputs,
             goal := q.entry.goal, assertions := hints.requirements, cuts := hints.cuts, candidates := hints.candidates,
-            entryIndices := rq.entryIndices, suggestions := [], known := knownEv, codes := codes,
+            entryIndices := rq.entryIndices ++ entryFacts, suggestions := [], known := knownEv, codes := codes,
             aliases := r.aliases, passChecker := .ordinary, answers := a, reference := #[], debugNode := 1000000000,
             bound := none, givenImplies := #[], givenArgs := #[], ensures := [], givenInputs := #[],
             entrySeparation := {}, observe := none, tracing := false, observeEntry := false, regional := none,
             framed := SinglePass.combinedFramed confW (some gW), confinement := some confW,
             givenFresh := #[], effectSpec := none, poly := some gW, polyCodes := [] }
-          hsp harity hpre hcapLt rfl hspW hpe hcbs hrecv hce hnp hmhNone
-          rfl rfl (by simp [rq, CodeRequest.asRequest, hsp]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+          hsp harity hpre hprom hcapLt rfl hspW hpe hcbs hrecv hce hnp hmhNone
+          rfl rfl (by simp [rq, CodeRequest.asRequest, hsp]) rfl (by simp [rq, CodeRequest.asRequest]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
           ⟨cnt, tr, ?_⟩
         unfold RunCall.result
         exact hrun
@@ -214,7 +288,8 @@ private theorem checkPolyCodes_accepted {σ ι : Type} [Labels ι] [StoreView σ
     {G : NormalGraph ι} {I : PositiveCertificates.InstanceImageCheck G}
     (r : SourceRequest σ ι) (vocabBase : CertificateProducer.VocabularyBase ι) (fuel : Nat)
     (knownEv : List (ProgramCertificates.Evidence ι)) (codes : CodeEntry ι → Bool) :
-    ∀ (cands : List (CodeRequest ι × Nat × PolyCalls.PolyCodeKind)) (a : CertificateProducer.Answered G),
+    ∀ (cands : List (CodeRequest ι × Nat × PolyCalls.PolyCodeKind × List HeapKnowledge.IndexAtom))
+      (a : CertificateProducer.Answered G),
       let res := SourceClaimJson.checkPolyCodes (SourceClaimJson.checkPolyCodeOne G I r vocabBase fuel knownEv codes) cands a
       PolyCodesAccepted G I codes res.1 a res.2
   | [], _ => rfl
@@ -261,13 +336,66 @@ private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ
   · simp [SourceClaimJson.MemberRun.accepted] at hacc
   rename_i hcond2
   dsimp only at hacc
-  let cands := SourceClaimJson.polyCodeCandidates G r
   let step := SourceClaimJson.checkPolyCodeOne G I r vocabBase fuel (e ++ rendered) codes
-  generalize hpc : SourceClaimJson.checkPolyCodes step cands sumsAnswers = pcPair at hacc
+  generalize hcwf : (if !(SourceClaimJson.polyCodeCandidates G r).any (·.cb.nonEscaping) then _ else _) = candsWithFacts at hacc
+  generalize hpc : SourceClaimJson.checkPolyCodes step candsWithFacts sumsAnswers = pcPair at hacc
   obtain ⟨polyCodes, polyAnswers⟩ := pcPair
+  dsimp only at hacc
   generalize hgp : PolyCalls.proposePolyGoal G r.program r.claims r.start r.poly (!r.receiver) r.confinedEntry
     r.publicEntry polyCodes none (r.inputs.length - r.siblings.length) = gpPair at hacc
-  obtain ⟨gPoly, confPoly⟩ := gpPair
+  obtain ⟨gPoly0, confPoly⟩ := gpPair
+  dsimp only at hacc
+  let scopedMkNodes : List (Nat × Nat) := r.program.zipIdx.filterMap fun (nd, l) =>
+    match nd.expression with
+    | .makeAt (.graph ar E K st caps .call false _) _ _ =>
+      polyCodes.zipIdx.findSome? fun (pce, idx) =>
+        let ce := pce.entry
+        if !codes ce && ce.spine.isNone && ce.arity == ar && ce.exprs == E &&
+           ce.conts == K && ce.start == st && ce.captures.length == caps.length then
+          some (l, idx)
+        else none
+    | _ => none
+  let gPolyRaw : PolyCalls.Goal :=
+    { gPoly0 with
+      scopedSlots := (ScopedCallbacks.proposeScopedTable r.program r.claims r.start
+        (match r.poly with
+          | none => []
+          | some pe => pe.callbacks.filterMap fun cb =>
+              if cb.nonEscaping then some (if !r.receiver then cb.param else cb.param + 1) else none)
+        (scopedMkNodes.map Prod.fst))
+      scopedMkNodes := scopedMkNodes }
+  suffices ∀ (gPoly : PolyCalls.Goal),
+      (let confOk := confPoly.modHolders.isNone || confPoly.modHolders == r.publicEntry
+       let matchOk := match r.poly, gPoly.selfPoly with
+         | none, none => true
+         | some pe, some sp =>
+           sp.pe == pe && sp.confined == r.confinedEntry && sp.receiverless == !r.receiver &&
+           sp.nParams == (r.inputs.length - r.siblings.length) &&
+           sp.cbEntrySlots == pe.callbacks.map fun cb => (cb.effectVar, if !r.receiver then cb.param else cb.param + 1)
+         | _, _ => false
+       if !confOk || !matchOk then
+         ({ name, codes := codeRuns, outcome := .refused "effect polymorphism" } : SourceClaimJson.MemberRun ι (CertificateProducer.Answered G))
+       else
+         let specG := if r.poly.isNone then SourceClaimJson.buildSpecGoal G r else none
+         let (o, counts, after, trace) := SinglePass.run G I pool fuel r.program r.claims r.start r.inputs
+           r.goal r.assertions r.cuts r.candidates r.entryIndices [] (e ++ rendered) codes r.aliases
+           (SinglePass.PassChecker.ofLayer none name r.inputs.length (SourceClaimJson.layerSites r.program r.claims r.sourceMap))
+           polyAnswers reference debugNode none givenImplies givenArgs r.ensures givenInputs r.entrySeparation
+           none false false none false
+           (SinglePass.combinedFramed confPoly (some gPoly)) (some confPoly) givenFresh specG (some gPoly) polyCodes
+         let mainRun : SourceClaimJson.MainRun ι (CertificateProducer.Answered G) :=
+           { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
+         let obligations := ExpressionClaims.checkAllResult (RequestJson.graph r.toRequest) (StoreView.images r.types)
+           (StoreView.valid r.types) r.obligations e codes after.summaries.toList
+         let sumsOk := SourceClaimJson.summariesChecked r after.summaries.toList
+         let finalO : SinglePass.Outcome ι := match mainRun.outcome with
+           | .accepted => if !sumsOk then .refused "a read summary" else if !obligations.accepted then .refused "an expression claim" else .accepted
+           | other => other
+         { name, codes := codeRuns, main := some mainRun, summaries := some sumsOk,
+           obligations := some obligations.accepted, outcome := finalO, line := SourceClaimJson.countsLine counting name counts }).accepted = true →
+      r.regional = none ∧ MainAcceptedAt G I r codes fr fb sumsAnswers from
+    this gPolyRaw hacc
+  intro gPoly hacc
   dsimp only at hacc
   generalize hrun : SinglePass.run G I pool fuel r.program r.claims r.start r.inputs
       r.goal r.assertions r.cuts r.candidates r.entryIndices [] (e ++ rendered) codes r.aliases
@@ -327,7 +455,7 @@ private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ
       | some sp =>
         simp only [hrp, hsp] at hacc
         cases hm : (sp.pe == pe && sp.confined == r.confinedEntry && sp.receiverless == !r.receiver &&
-          sp.nParams == r.inputs.length - r.siblings.length &&
+          sp.nParams == (r.inputs.length - r.siblings.length) &&
           sp.cbEntrySlots == pe.callbacks.map fun cb => (cb.effectVar, if !r.receiver then cb.param else cb.param + 1)) with
         | false =>
           simp only [hm, Bool.not_false, ↓reduceIte, SourceClaimJson.MemberRun.accepted] at hacc
@@ -345,7 +473,7 @@ private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ
     simp only [Bool.or_eq_true, Option.isNone_iff_eq_none, beq_iff_eq] at hconfOk
     exact hconfOk
   have hpcAcc : PolyCodesAccepted G I codes polyCodes sumsAnswers polyAnswers := by
-    have := checkPolyCodes_accepted (I := I) r vocabBase fuel (e ++ rendered) codes cands sumsAnswers
+    have := checkPolyCodes_accepted (I := I) r vocabBase fuel (e ++ rendered) codes candsWithFacts sumsAnswers
     rwa [hpc] at this
   refine ⟨hreg, MainAcceptedAt.poly gPoly confPoly
     { pool := pool, fuel := fuel, P := r.program, claims := r.claims, start := r.start, inputs := r.inputs,
@@ -474,7 +602,7 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
   · rename_i hq
     extract_lets codeStep at h
     split at h
-    rename_i codeRuns table sumsAnswers hcio
+    rename_i codeRuns table accCodes sumsAnswers hcio
     split at h
     · rename_i c hc
       have := except_pure_ok h; subst this
@@ -522,12 +650,25 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
       unfold RunCall.result
       dsimp only
       exact hrun
-    obtain ⟨hcodesAcc, htable⟩ := codesInOrder_accepted (I := I) r codeStep hstep _ _ _ _ _ _ hcio hall
-    have htable' : table = r.codes.map (·.entry) := by
-      rw [htable, List.nil_append]
-      calc r.codes.zipIdx.map (·.1.entry) = (r.codes.zipIdx.map (·.1)).map (·.entry) := by
-            rw [List.map_map]; rfl
-        _ = r.codes.map (·.entry) := by rw [List.zipIdx_map_fst]
+    have ⟨hcodesAcc, htable', hcov⟩ :
+        CodesAccepted G I r [] accCodes next' sumsAnswers ∧
+        table = accCodes.map (·.1.entry) ∧
+        ∀ p ∈ r.codes.zipIdx, p ∈ accCodes ∨
+          ((codeHintsAt r p.2).requirements = [] ∧ RequestJson.asyncAdmits p.1.async p.1.entry.row.effect = true) := by
+      by_cases hpu : isPolyUnit G r = true
+      · simp only [hpu, ↓reduceIte] at hcio
+        unfold polyCodesInOrder at hcio
+        obtain ⟨hca, ht, hc⟩ := codesInOrderPoly_accepted (I := I) r _ _ _ codeStep hstep _ _ _ _ _ _ _ hcio hall
+        refine ⟨hca, by rwa [List.nil_append] at ht, fun p hp => (hc p hp).imp_right fun hsk => ?_⟩
+        simp only [Bool.and_eq_true, List.isEmpty_iff] at hsk
+        exact hsk
+      · simp only [hpu, Bool.false_eq_true, ↓reduceIte] at hcio
+        generalize hc0 : codesInOrder (·.1.entry) codeStep [] next' r.codes.zipIdx = R0 at hcio
+        obtain ⟨rs0, t0, a0⟩ := R0
+        simp only [Prod.mk.injEq] at hcio
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := hcio
+        obtain ⟨hca, ht⟩ := codesInOrder_accepted (I := I) r codeStep hstep _ _ _ _ _ _ hc0 hall
+        exact ⟨hca, by rwa [List.nil_append] at ht, fun p hp => .inl hp⟩
     extract_lets codes walk jp at h
     split at h
     · have := except_pure_ok h; subst this; simp [MemberRun.accepted] at hacc
@@ -537,10 +678,10 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
     · have hm_eq := except_pure_ok h; subst hm_eq
       obtain ⟨hregNone, hmainPoly⟩ := passPolyMember_accepted name r vocabBase pool fuel debugNode e rendered codeRuns codes sumsAnswers
         reference givenImplies givenArgs givenInputs givenFresh counting fr fb hacc
-      have hcodesEq : codes = GraphCode.admits (r.codes.map (·.entry)) := by simp only [codes, htable']
+      have hcodesEq : codes = GraphCode.admits (accCodes.map (·.1.entry)) := by simp only [codes, htable']
       rw [hcodesEq] at hmainPoly
-      exact GraphAccepted.ordinary name pos r _ sumsAnswers hplanAt hq' hdecl'
-        (fun _ _ hr => by rw [hregNone] at hr; cases hr) hcodesAcc hmainPoly
+      exact GraphAccepted.ordinary name pos r accCodes _ sumsAnswers hplanAt hq' hdecl'
+        (fun _ _ hr => by rw [hregNone] at hr; cases hr) hcov hcodesAcc hmainPoly
     rename_i hnotPoly
     have hpolyNone : r.poly = none := by
       simp only [SourceClaimJson.isPolyUnit, Bool.or_eq_true, not_or, Bool.not_eq_true,
@@ -592,9 +733,9 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
       have hsok' : SourceClaimJson.summariesChecked r mainRun.after.summaries.toList = true ∧
           mainRun.fallbackAfter.all (fun a => SourceClaimJson.summariesChecked r a.summaries.toList) = true := by
         simpa only [sumsOk, Bool.and_eq_true] using hsok
-      have hcodesEq : codes = GraphCode.admits (r.codes.map (·.entry)) := by simp only [codes, htable']
+      have hcodesEq : codes = GraphCode.admits (accCodes.map (·.1.entry)) := by simp only [codes, htable']
       have mk : ∀ k bnd rg sg, ∃ c : RunCall G I,
-          MainCall r c (GraphCode.admits (r.codes.map (·.entry))) .ordinary sumsAnswers ∧
+          MainCall r c (GraphCode.admits (accCodes.map (·.1.entry))) .ordinary sumsAnswers ∧
           c.bound = bnd ∧ c.regional = rg ∧ c.effectSpec = sg ∧ c.poly = none ∧
           (c.confinement.isSome ∨ c.framed = fr) ∧ c.result = walk k bnd rg sg := by
         intro k bnd rg sg
@@ -611,7 +752,7 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
         have hmain : ∀ fr' conf',
             (Verification.TolerantFrames.Target.publicEntryOf conf' = none ∨
               Verification.TolerantFrames.Target.publicEntryOf conf' = r.publicEntry) →
-            MainCall r (mkCall fr' conf') (GraphCode.admits (r.codes.map (·.entry))) .ordinary sumsAnswers :=
+            MainCall r (mkCall fr' conf') (GraphCode.admits (accCodes.map (·.1.entry))) .ordinary sumsAnswers :=
           fun _ _ hpe => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcodesEq, rfl, rfl, rfl, rfl, hpe⟩
         have hwalk_eq : walk k bnd rg sg = SourceClaimJson.runWithConfinement
             (fun fr' conf' => (mkCall fr' conf').result) fr []
@@ -642,7 +783,7 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
         | none => rfl
         | some x => rfl
       have hrun0 : walk .footprint bound regional (buildSpecGoal G r) = (o₀, counts₀, after₀, trace₀) := hwalk
-      refine GraphAccepted.ordinary name pos r _ sumsAnswers hplanAt hq' hdecl' hregs hcodesAcc ?_
+      refine GraphAccepted.ordinary name pos r accCodes _ sumsAnswers hplanAt hq' hdecl' hregs hcov hcodesAcc ?_
       have hs1 := hsok'.1
       have hs2 := hsok'.2
       have hmo' := hmo
@@ -739,7 +880,7 @@ theorem passMemberGraph_sound (f : FilePlans) (fuel : Nat) (compare : Bool) (deb
     (h : f.passMemberGraph fuel j compare debugNode repeats given observe counting = .ok m) (hacc : m.accepted = true) :
     MemberAccepted f j := by
   cases passMemberGraph_accepted f fuel compare debugNode repeats given observe counting j [] true m h hacc with
-  | ordinary name pos r a₀ a₁ hp hq hd hr hc hm => exact .ordinary name pos r a₀ a₁ hp hq hd hr hc hm
+  | ordinary name pos r accCodes a₀ a₁ hp hq hd hr hcov hc hm => exact .ordinary name pos r accCodes a₀ a₁ hp hq hd hr hcov hc hm
   | qualified name pos r q c a₀ after hp hq hd hf ho hfr he hr hsp hfrReg hpoly hc hm hb hrg hspC hacc hs =>
     exact .qualified name pos r q c a₀ after hp hq hd hf ho hfr he hr hsp hfrReg hpoly hc hm hb hrg hspC hacc hs
 

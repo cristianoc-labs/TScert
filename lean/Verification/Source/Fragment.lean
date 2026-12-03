@@ -269,6 +269,15 @@ structure PolyCallback where
   effectVar : Nat
   deriving Repr, DecidableEq
 
+/-- One `@callbackRequires` precondition on a bounded callback parameter (`param`
+is the 0-based argument index, `arity` is its callback arity, and `facts` are
+the elaborated index facts at positions `1..arity` and `1 + arity + m`). -/
+structure CallbackRequires where
+  param : Nat
+  arity : Nat
+  facts : List HeapKnowledge.IndexFact
+  deriving Repr, DecidableEq
+
 mutual
 inductive Expr where
   | var (pos : Span) (name : String)
@@ -776,6 +785,21 @@ structure Fn where
   /-- Bounded callback parameters mapping 0-based argument indices to
   `effectParams`. -/
   polyCallbacks : List PolyCallback := []
+  /-- `@callbackRequires` preconditions attached to bounded callback parameters. -/
+  callbackRequires : List CallbackRequires := []
+
+/-- Build the base `CallEffects.PolyEffect` declared by `f`'s header
+(`effectParams`, `polyCallbacks`, `callbackRequires`, and any stated `spec` as
+initial `own`). Callbacks carrying `@callbackRequires` require `nonEscaping := true`. -/
+def Fn.basePolyEffect (f : Fn) : Option CallEffects.PolyEffect :=
+  if f.effectParams.isEmpty then none
+  else some {
+    own := (f.stated.bind (·.spec)).getD ⟨[], .keep⟩
+    bounds := f.effectParams.map (·.bound)
+    callbacks := f.polyCallbacks.map fun cb =>
+      let pre := (f.callbackRequires.find? (·.param == cb.param)).map fun r => (r.arity, r.facts)
+      { param := cb.param, effectVar := cb.effectVar, nonEscaping := pre.isSome, callbackPre := pre }
+  }
 
 def decodeLocalEffectRegion (j : Json) : Except String LocalEffectRegion := do
   match j with
@@ -1484,11 +1508,13 @@ def decodeFn (j : Json) : Except String (Fn × List TypeParam) := do
   let hasSpec := (j.getObjVal? "statedSpec").isOk
   let hasEffectParams := (j.getObjVal? "effectParams").isOk
   let hasPolyCallbacks := (j.getObjVal? "polyCallbacks").isOk
+  let hasCallbackRequires := (j.getObjVal? "callbackRequires").isOk
   fieldsExactly j (["name", "namePos", "typeParams", "params", "retType", "guard", "stated", "requires", "ensures",
     "completion", "body", "strict"] ++
     (if hasSpec then ["statedSpec"] else []) ++
     (if hasEffectParams then ["effectParams"] else []) ++
-    (if hasPolyCallbacks then ["polyCallbacks"] else []))
+    (if hasPolyCallbacks then ["polyCallbacks"] else []) ++
+    (if hasCallbackRequires then ["callbackRequires"] else []))
   let typeParams ← decodeTypeParams (← jArr j "typeParams")
   let effectParams : List EffectParam ← if !hasEffectParams then pure [] else do
     let eps ← (← jArr j "effectParams").mapM fun ep => do
@@ -1502,6 +1528,13 @@ def decodeFn (j : Json) : Except String (Fn × List TypeParam) := do
       return ⟨← (← jField pc "param").getNat?, ← (← jField pc "effectVar").getNat?⟩
     if pcs.isEmpty then throw "an empty polyCallbacks list is written by omitting it"
     pure pcs
+  let callbackRequires : List CallbackRequires ← if !hasCallbackRequires then pure [] else do
+    let crs ← (← jArr j "callbackRequires").mapM fun cr => do
+      fieldsExactly cr ["param", "arity", "facts"]
+      return ⟨← (← jField cr "param").getNat?, ← (← jField cr "arity").getNat?,
+        ← fromJson? (← jField cr "facts")⟩
+    if crs.isEmpty then throw "an empty callbackRequires list is written by omitting it"
+    pure crs
   let name ← jStr (← jField j "name")
   let namePos ← jSpan j "namePos"
   let stated ← (decodeStated (← jField j "stated") (j.getObjVal? "statedSpec").toOption).mapError
@@ -1518,7 +1551,7 @@ def decodeFn (j : Json) : Except String (Fn × List TypeParam) := do
     ← jField j "retType", ← (← jArr j "body").mapM decodeStmt, !(← (← jField j "strict").getBool?),
     ← decodeGuard (← jField j "guard"), ← decodeCompletion (← jField j "completion"),
     stated, ← fromJson? (← jField j "requires"), ← fromJson? (← jField j "ensures"),
-    effectParams, polyCallbacks⟩
+    effectParams, polyCallbacks, callbackRequires⟩
   return (fn, typeParams)
 
 /-! ### Canonical symbol numbers

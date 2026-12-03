@@ -100,6 +100,30 @@ function pair(a: number, b: number): number[] {
 }
 ```
 
+### `@callbackRequires cb: (a1, ..., aK) => C`
+
+On a top-level synchronous function declaration with a bounded, non-escaping
+callback parameter `cb` (`AtMost<P>`). States a precondition `C` (in the
+`@requires` clause language) over `cb`'s `K` positional arguments `a1, ..., aK`
+and the enclosing function's unassigned outer parameters. Every direct call of
+`cb` inside the body establishes `C`, every forwarding call of `cb` targets a
+callee whose `@callbackRequires` covers `C` under the forwarded outer
+arguments, and an inline scoped callback passed by a caller assumes each clause
+of `C` whose callback parameters it binds and whose outer arguments resolve to
+captures of the closure directly or through field paths kept by the call's
+effect. Multiple `@callbackRequires` tags on the same declaration conjoin per
+callback.
+
+```ts
+/** @callbackRequires onItem: (i) => safeInteger(i) && 0 <= i && i < xs.length */
+export function forEachIndex<E extends AtMost<{ "xs[*]": "keep"; else: "any" }>>(
+  xs: number[],
+  onItem: (i: number) => Modifies<E, void>,
+): void {
+  for (let i = 0; i < xs.length; i++) onItem(i);
+}
+```
+
 ### `@invariant C` on a type
 
 On a type alias or an interface. A type invariant over `this`: it holds of

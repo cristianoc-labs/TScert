@@ -105,7 +105,7 @@ theorem visitStep_yields {env : SinglePass.WalkEnv ι G I} {σ : SinglePass.Walk
   rcases stepYields_kept hy with h0 | ⟨xs, ys0, hx, hy⟩
   · exact .inl h0
   · exact .inr ⟨xs, SinglePass.derivOf env.claimed[l]! env.nodes[l]! sd.st, ys0,
-      sd.steppedAnswers.summaries.toList, fun x h => himp.symm ▸ hx x h, fun _ h => h, hy⟩
+      sd.steppedAnswers.summaries.toList, fun x h => himp.symm ▸ hx x h, fun _ h => h, rfl, hy⟩
 
 /-- A checked step preserves soundness of its summary table. -/
 theorem StepChecked.summaries {pc : SinglePass.PassChecker G I} {codes : CodeEntry ι → Bool}

@@ -304,7 +304,8 @@ theorem nodesChecked_confined {k₀ : Nat} {G : NormalGraph ι} {images : Instan
               have h0 := congrFun hρeq 0
               simpa [push] using h0
             subst hseq hv_eq
-            have hed := hY.exits t p o q hmem ρ s hS he hkS hm hr s'' v'' hv'' ⟨hF'', hK''⟩ he'' hobs
+            have hed := hY.exits t p o q hmem ρ s hS he hkS hm hr s'' v'' hv''
+              ⟨⟨hF''.1, hF''.2.1, hF''.2.2.1, .inl hF''.2.2.2⟩, hK''⟩ he'' hobs
             have hpa := passPreA_of_edgeAJ hT hheads hnear hed
             have hcf' := hexits_cf t p (mem_normalExits_of_exit hmem)
             have hold' := hexits_old t p (mem_normalExits_of_exit hmem)

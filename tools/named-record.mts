@@ -10,7 +10,7 @@ import type { Span } from "./span.mts";
 import { astHolds, documentHolds, moduleHolds } from "./fragment-parts.mts";
 import { effectText } from "./type-graph.mts";
 import { DEFERRED_MODULE, deferredOf, expandMapped, substitute, type AliasHook, type MappedTransform, type RecordHook } from "./type-term.mts";
-import { elaborateRequires, indexFactPositions, type ClauseParameter, type PathType } from "./bound-annotations.mts";
+import { elaborateRequires, indexFactPositions, parseCallbackRequiresTag, type ClauseParameter, type PathType } from "./bound-annotations.mts";
 import { namesView } from "./library-types.mts";
 
 type Reference = Extract<TypeTerm, { k: "reference" }>;
@@ -548,4 +548,127 @@ export function elaboratePreconditionWithRecords(records: NamedRecords | null, c
     }
   }
   return elaborated.facts;
+}
+
+/** Extract fixed-arity callback parameter types from a `TypeTerm` via `records`
+ * (stripping optional `undefined`/`null` arms and expanding type aliases). */
+function callbackParamTypes(
+  records: NamedRecords | null,
+  t: TypeTerm,
+  depth: number = 0,
+): Modifies<{ values: "any"; spines: "grow" }, readonly TypeTerm[] | null> {
+  if (depth > 16) return null;
+  const unwrapped = unwrapClauseAlias(records, clauseWithoutTags(unwrapClauseAlias(records, t), ["undefined", "null"]));
+  if (unwrapped.k === "function") return unwrapped.rest === null ? unwrapped.params : null;
+  if (unwrapped.k === "object" && unwrapped.calls.length === 1) {
+    const call = unwrapped.calls[0];
+    return call !== undefined && call.rest === null ? call.params : null;
+  }
+  if (unwrapped.k === "reference" && records !== null) {
+    const meaning = tryAliasMeaning(unwrapped, records);
+    if (meaning !== null && meaning !== "record") return callbackParamTypes(records, meaning, depth + 1);
+  }
+  return null;
+}
+
+/** Elaborates `@callbackRequires` tags on a function declaration mechanically
+ * using `clauseParameterWithRecords` and `elaborateRequires`, emitting facts at
+ * positions `1..arity` (callback args) and `arity + 1 + m` (0-based outer param
+ * `m`). Refuses receiver references, shadowed parameter names, unknown
+ * callbacks, non-fixed-arity callback types, and reassigned outer parameters. */
+export function elaborateCallbackRequiresWithRecords(
+  records: NamedRecords | null,
+  rawTags: readonly string[],
+  parameters: readonly { name: string; type: TypeTerm | undefined; kept: boolean }[],
+  receiver: boolean,
+): Modifies<{ values: "any"; spines: "grow" }, { param: number; arity: number; facts: IndexFact[] }[] | string> {
+  if (rawTags.length === 0) return [];
+  if (receiver) return "`@callbackRequires` is not supported on functions with an explicit `this` parameter";
+  const byCb = new Map<string, { cbParams: readonly string[]; clauses: string[] }>();
+  const cbOrder: string[] = [];
+  for (let i = 0; i < rawTags.length; i++) {
+    const raw = rawTags[i];
+    if (raw === undefined) continue;
+    const parsed = parseCallbackRequiresTag(raw);
+    if (typeof parsed === "string") return parsed;
+    const prev = byCb.get(parsed.cbName);
+    if (prev === undefined) {
+      byCb.set(parsed.cbName, { cbParams: parsed.cbParams, clauses: [parsed.clause] });
+      cbOrder.push(parsed.cbName);
+    } else {
+      if (prev.cbParams.length !== parsed.cbParams.length)
+        return `@callbackRequires ${parsed.cbName}: multiple tags for the same callback must have the same arity`;
+      for (let j = 0; j < prev.cbParams.length; j++) {
+        if (prev.cbParams[j] !== parsed.cbParams[j])
+          return `@callbackRequires ${parsed.cbName}: multiple tags for the same callback must use the same parameter names`;
+      }
+      prev.clauses.push(parsed.clause);
+    }
+  }
+  const outerNames = new Set<string>();
+  for (let i = 0; i < parameters.length; i++) {
+    const p = parameters[i];
+    if (p !== undefined && p.name.length > 0) outerNames.add(p.name);
+  }
+  const out: { param: number; arity: number; facts: IndexFact[] }[] = [];
+  for (let k = 0; k < cbOrder.length; k++) {
+    const cbName = cbOrder[k];
+    if (cbName === undefined) continue;
+    const entry = byCb.get(cbName);
+    if (entry === undefined) continue;
+    let cbIdx = -1;
+    for (let i = 0; i < parameters.length; i++) {
+      const p = parameters[i];
+      if (p !== undefined && p.name === cbName) { cbIdx = i; break; }
+    }
+    if (cbIdx < 0) return `@callbackRequires names unknown parameter ${cbName}`;
+    const cbParam = parameters[cbIdx];
+    const cbArgTypes = cbParam !== undefined && cbParam.type !== undefined
+      ? callbackParamTypes(records, cbParam.type)
+      : null;
+    if (cbArgTypes === null)
+      return `@callbackRequires ${cbName}: callback parameter type is not a fixed-arity function type`;
+    const arity = cbArgTypes.length;
+    if (entry.cbParams.length !== arity)
+      return `@callbackRequires ${cbName} expects ${arity} callback parameters, got ${entry.cbParams.length}`;
+    for (let j = 0; j < entry.cbParams.length; j++) {
+      const pname = entry.cbParams[j];
+      if (pname !== undefined && outerNames.has(pname))
+        return `@callbackRequires ${cbName}: callback parameter ${pname} shadows enclosing parameter`;
+    }
+    const named: ClauseParameter[] = [];
+    for (let j = 0; j < arity; j++) {
+      const pname = entry.cbParams[j];
+      if (pname === undefined) continue;
+      const base = clauseParameterWithRecords(records, pname, 1 + j, cbArgTypes[j]);
+      named.push({ name: base.name, position: base.position, at: base.at, entry: 1 + j });
+    }
+    for (let m = 0; m < parameters.length; m++) {
+      const p = parameters[m];
+      if (p === undefined || p.name.length === 0) continue;
+      const base = clauseParameterWithRecords(records, p.name, 1 + arity + m, p.type);
+      named.push({ name: base.name, position: base.position, at: base.at, entry: 1 + arity + m });
+    }
+    const elaborated = elaborateRequires(entry.clauses, named);
+    if (elaborated.refused !== undefined) return `@callbackRequires ${cbName}: ${elaborated.refused}`;
+    for (let fIdx = 0; fIdx < elaborated.facts.length; fIdx++) {
+      const fact = elaborated.facts[fIdx];
+      if (fact === undefined) continue;
+      const positions = indexFactPositions(fact);
+      for (let pIdx = 0; pIdx < positions.length; pIdx++) {
+        const pos = positions[pIdx];
+        if (pos === undefined) continue;
+        if (pos === 0)
+          return `@callbackRequires ${cbName} names the receiver, which is not supported`;
+        if (pos > arity) {
+          const m = pos - arity - 1;
+          const outer = parameters[m];
+          if (outer !== undefined && !outer.kept)
+            return `@callbackRequires ${cbName} references reassigned parameter ${outer.name}`;
+        }
+      }
+    }
+    out.push({ param: cbIdx, arity, facts: elaborated.facts });
+  }
+  return out;
 }

@@ -65,6 +65,7 @@ structure PolyEffect where
   bounds : List EffectSpec
   own : EffectSpec
   callbacks : List CallbackParamSpec
+  ownConfined : Bool := true
   deriving Repr, DecidableEq
 
 /-- **A call signature's guarantee beyond its contract** (the note
@@ -119,14 +120,52 @@ def Effect.specBelow (n : Nat) (e : Effect) : Bool :=
   | none => true
   | some sp => sp.belowRow n
 
+/-- Evaluation environment for a `@callbackRequires` precondition: position `0`
+is the callback receiver `r_cb`, positions `1..arity` are the callback's
+positional arguments `args_cb`, and positions `1 + arity + m` are the enclosing
+HOF's 0-based actual arguments `args`. -/
+def callbackPreEnv (arity : Nat) (args : List Tm) (r_cb : Tm) (args_cb : List Tm) : Env :=
+  envOf (r_cb :: CallArguments.parameters arity args_cb ++ args) .undef
+
+/-- What a callback parameter's optional `@callbackRequires` precondition states
+when the HOF invokes the callback with receiver `r_cb` and actuals `args_cb` in
+heap `h`. -/
+def CallbackParamSpec.PreHolds (c : CallbackParamSpec) (args : List Tm) (r_cb : Tm)
+    (args_cb : List Tm) (h : Heap) : Prop :=
+  match c.callbackPre with
+  | none => True
+  | some (arity, facts) =>
+      ∀ F ∈ facts,
+        let ρ := callbackPreEnv arity args r_cb args_cb
+        F.HoldsAt ⟨ρ, h⟩ ρ h
+
+/-- Whether a callback parameter specification's `@callbackRequires` (if present)
+is well-formed: requires `nonEscaping = true`, current-state facts only (no
+`old`), and no reference to slot `0` (the callback receiver). -/
+def CallbackParamSpec.preWf (c : CallbackParamSpec) : Bool :=
+  match c.callbackPre with
+  | none => true
+  | some (_, facts) =>
+      c.nonEscaping && facts.all fun F => F.entrySlots.isEmpty && F.slots.all (· ≥ 1)
+
+/-- Whether a callback parameter specification's `@callbackRequires` (if present)
+only references outer arguments below row arity `n`. -/
+def CallbackParamSpec.preBelowRow (n : Nat) (c : CallbackParamSpec) : Bool :=
+  match c.callbackPre with
+  | none => true
+  | some (arity, facts) =>
+      facts.all fun F => F.slots.all (· < 1 + arity + n)
+
 /-- Whether every `reach` tree in `pe` is prefix-closed and every callback's
-effect variable index lies in `pe.bounds`. -/
+effect variable index lies in `pe.bounds` (and any `callbackPre` is well-formed). -/
 def PolyEffect.wf (pe : PolyEffect) : Bool :=
-  pe.own.wf && pe.bounds.all (·.wf) && pe.callbacks.all fun c => c.effectVar < pe.bounds.length
+  pe.own.wf && pe.bounds.all (·.wf) && pe.callbacks.all fun c =>
+    c.effectVar < pe.bounds.length && c.preWf
 
 /-- Whether every position named by `pe` lies within row arity `n`. -/
 def PolyEffect.belowRow (n : Nat) (pe : PolyEffect) : Bool :=
-  pe.own.belowRow n && pe.bounds.all (·.belowRow n) && pe.callbacks.all fun c => c.param < n
+  pe.own.belowRow n && pe.bounds.all (·.belowRow n) && pe.callbacks.all fun c =>
+    c.param < n && c.preBelowRow n
 
 /-- Whether `e.poly` (if present) is well-formed. -/
 def Effect.polyWf (e : Effect) : Bool :=

@@ -71,6 +71,7 @@ private inductive NonPolyMain {σ ι : Type} [Labels ι] [StoreView σ ι]
 footprint (by its bound, its purity or the regional fallback), the
 postcondition, the stated regions and the assertions. -/
 theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
+    {acceptedCodes : List (CodeRequest (EquationStore.CheckedLabel f.F.equations f.F.primitive) × Nat)}
     {a₀ a₁ : Answered (StoreView.graph f.F.store)}
     (hrun : RunSound (EquationStore.CheckedLabel f.F.equations f.F.primitive))
     (hkeep : RunKeepsSummaries (EquationStore.CheckedLabel f.F.equations f.F.primitive))
@@ -78,19 +79,17 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
     (hq : r.qualification = none)
     (hregs : ∀ Φ regions, r.regional = some (Φ, regions) → r.async = false ∧ r.fresh = false ∧
       GraphCode.ArgumentPathTracking.checkEntryFields (RequestJson.graph r.toRequest) r.inputs regions = true)
-    (hcodes : CodesAccepted (StoreView.graph f.F.store) (StoreView.images f.F.store) r [] r.codes.zipIdx a₀ a₁)
+    (hcov : ∀ p ∈ r.codes.zipIdx, p ∈ acceptedCodes ∨
+      ((codeHintsAt r p.2).requirements = [] ∧ RequestJson.asyncAdmits p.1.async p.1.entry.row.effect = true))
+    (hcodes : CodesAccepted (StoreView.graph f.F.store) (StoreView.images f.F.store) r [] acceptedCodes a₀ a₁)
     (hmain : MainAccepted (StoreView.graph f.F.store) (StoreView.images f.F.store) r
-      (GraphCode.admits (r.codes.map (·.entry))) a₁) :
+      (GraphCode.admits (acceptedCodes.map (·.1.entry))) a₁) :
     RequestSafe r := by
   have hadm : ∀ η, r.Admits η := fun η => by simp [SourceRequest.Admits, hq]
   have hnone : ProgramCertificates.CodesSound (StoreView.graph f.F.store) (GraphCode.admits []) := by
     intro c hc; simp [GraphCode.admits] at hc
-  have hentries : r.codes.zipIdx.map (·.1.entry) = r.codes.map (·.entry) := by
-    calc r.codes.zipIdx.map (·.1.entry) = (r.codes.zipIdx.map (·.1)).map (·.entry) := by
-          rw [List.map_map]; rfl
-      _ = r.codes.map (·.entry) := by rw [List.zipIdx_map_fst]
   have hnonpoly_req : NonPolyMain (StoreView.graph f.F.store) (StoreView.images f.F.store) r
-      (GraphCode.admits (r.codes.map (·.entry))) a₁ → RequestSafe r := by
+      (GraphCode.admits (acceptedCodes.map (·.1.entry))) a₁ → RequestSafe r := by
     intro hnpm
     have hpolyNone : r.poly = none := by
       cases hnpm with
@@ -99,7 +98,7 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
       | regionalSpec _ _ _ _ hp _ _ _ _ _ _ _ _ _ _ _ => exact hp
     have primary : ∃ (c : RunCall (StoreView.graph f.F.store) (StoreView.images f.F.store))
         (after : Answered (StoreView.graph f.F.store)),
-        MainCall r c (GraphCode.admits (r.codes.map (·.entry))) .ordinary a₁ ∧
+        MainCall r c (GraphCode.admits (acceptedCodes.map (·.1.entry))) .ordinary a₁ ∧
         c.Accepts after ∧ summariesChecked r after.summaries.toList = true := by
       cases hnpm with
       | direct c after _ hm _ _ _ hacc hs => exact ⟨c, after, hm, hacc, hs⟩
@@ -114,13 +113,13 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
       have := hkeep _ _ c s (hans ▸ hs')
       rwa [hres] at this
     have htable : ProgramCertificates.CodesSound (StoreView.graph f.F.store)
-        (GraphCode.admits (r.codes.map (·.entry))) := by
+        (GraphCode.admits (acceptedCodes.map (·.1.entry))) := by
       have := codesAccepted_sound hrun hkeep hsums hcodes hsub hnone
-      rwa [List.nil_append, hentries] at this
+      rwa [List.nil_append] at this
     have hcodeG := codesAccepted_guarantees hrun hkeep hsums hcodes hsub hnone
     have guarantee : ∀ (c' : RunCall (StoreView.graph f.F.store) (StoreView.images f.F.store))
         (after' : Answered (StoreView.graph f.F.store)),
-        MainCall r c' (GraphCode.admits (r.codes.map (·.entry))) .ordinary a₁ →
+        MainCall r c' (GraphCode.admits (acceptedCodes.map (·.1.entry))) .ordinary a₁ →
         c'.Accepts after' → summariesChecked r after'.summaries.toList = true →
         (∀ Φ regions exc, regionOf c'.regional = some (Φ, regions, exc) →
           GraphCode.ArgumentPathTracking.checkEntryFields (StoreView.graph f.F.store) r.inputs regions = true) →
@@ -212,8 +211,10 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
             ((CallEffects.EffectSpec.holds_base_keep_iff _ (isConfined W) (envOf L d) h h').mp (hq hot))
     · intro ci q hci η n W h ρ he hρ l k hk j h' ρ' hj hreach
       have hmem : (q, ci) ∈ r.codes.zipIdx := List.mk_mem_zipIdx_iff_getElem?.mpr hci
-      exact (hcodeG (q, ci) hmem).asserted η trivial n W h ρ he trivial
-        (program_source_refsOk (hcodeG (q, ci) hmem).source W) hρ l k hk j h' ρ' hj hreach
+      rcases hcov (q, ci) hmem with hacc_c | ⟨hreq_nil, _⟩
+      · exact (hcodeG (q, ci) hacc_c).asserted η trivial n W h ρ he trivial
+          (program_source_refsOk (hcodeG (q, ci) hacc_c).source W) hρ l k hk j h' ρ' hj hreach
+      · simp only [hreq_nil] at hk; cases hk
     · have hspecRun : ∀ sp ot fr ce, specGoalOf r = some (sp, ot, fr, ce) →
           ∀ η n W h (L : List Tm) (d : Tm),
             EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
@@ -274,9 +275,9 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
     have hsub : ∀ s ∈ a₁.summaries.toList, s ∈ after.summaries.toList :=
       fun s hs' => hsub_pc s (polyCodesAccepted_keeps hkeep hpcAcc s hs')
     have htable : ProgramCertificates.CodesSound (StoreView.graph f.F.store)
-        (GraphCode.admits (r.codes.map (·.entry))) := by
+        (GraphCode.admits (acceptedCodes.map (·.1.entry))) := by
       have := codesAccepted_sound hrun hkeep hsums hcodes hsub hnone
-      rwa [List.nil_append, hentries] at this
+      rwa [List.nil_append] at this
     have hcodeG := codesAccepted_guarantees hrun hkeep hsums hcodes hsub hnone
     have hpcS : PolyCalls.PolyCodesSound (StoreView.graph f.F.store) c.polyCodes :=
       polyCodesAccepted_sound hrun Verification.TolerantFrames.run_sound_single_pass_poly hkeep
@@ -291,8 +292,10 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
     have hcodeA : CodeAssertionsClause r := by
       intro ci q hci η n W h ρ he hρ l k hk j h' ρ' hj hreach
       have hmem : (q, ci) ∈ r.codes.zipIdx := List.mk_mem_zipIdx_iff_getElem?.mpr hci
-      exact (hcodeG (q, ci) hmem).asserted η trivial n W h ρ he trivial
-        (program_source_refsOk (hcodeG (q, ci) hmem).source W) hρ l k hk j h' ρ' hj hreach
+      rcases hcov (q, ci) hmem with hacc_c | ⟨hreq_nil, _⟩
+      · exact (hcodeG (q, ci) hacc_c).asserted η trivial n W h ρ he trivial
+          (program_source_refsOk (hcodeG (q, ci) hacc_c).source W) hρ l k hk j h' ρ' hj hreach
+      · simp only [hreq_nil] at hk; cases hk
     have hfpC : FootprintClause r := by
       intro heffect
       rcases heffect with h | h | h
@@ -431,9 +434,9 @@ theorem member_safe {f : FilePlans} {j : Nat}
     (hkeep : RunKeepsSummaries (EquationStore.CheckedLabel f.F.equations f.F.primitive))
     (hover : OverStore f) (h : MemberAccepted f j) : MemberSafe f j := by
   cases h with
-  | ordinary name pos r a₀ a₁ hplan hq _ hregs hcodes hmain =>
+  | ordinary name pos r acceptedCodes a₀ a₁ hplan hq _ hregs hcov hcodes hmain =>
     exact ⟨_, _, hplan, rfl, ordinary_requestSafe hrun hkeep (hover.graph hplan) hq hregs
-      hcodes hmain⟩
+      hcov hcodes hmain⟩
   | qualified name pos r q c a₀ after hplan hq _ hfp hot hfr hens hreg hsp hfrReg hpoly hcodes hm _ hregc _ hacc hs =>
     exact ⟨_, _, hplan, rfl, qualified_requestSafe hrun hq hfp hot hfr hens hreg hsp hfrReg hpoly hcodes hm hregc hacc hs⟩
 

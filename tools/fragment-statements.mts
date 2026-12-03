@@ -7,7 +7,7 @@
  * states no effect (SOURCE-ELABORATION.md, calls through a location). */
 import * as ts from "typescript/unstable/ast";
 import type { ArrowFunction, Expression, FunctionDeclaration, FunctionExpression, Identifier, Node, Statement, VariableDeclaration } from "typescript/unstable/ast";
-import type { BindingAst, Expr, FunctionAst, FunctionParamAst, Guard, LoopInvariant, PatternAst, PatternElemAst, PatternPropAst, PolyCallbackAst, Stmt } from "./fragment.mts";
+import type { BindingAst, CallbackRequiresAst, Expr, FunctionAst, FunctionParamAst, Guard, LoopInvariant, PatternAst, PatternElemAst, PatternPropAst, PolyCallbackAst, Stmt } from "./fragment.mts";
 import type { Span } from "./span.mts";
 import type { DeclarationIdentity, GuardTag, IndexFact, TypeTerm } from "./declaration-types.mts";
 import { indexFactText, statedExits, type StatedFrame } from "./type-graph.mts";
@@ -16,10 +16,10 @@ import { GENERATOR, SPREAD_POSITION, UNCLOSABLE, booleanForm, booleanReturn, bin
 import type { Gate } from "./fragment-parse.mts";
 import { guardResult } from "./fragment-guards.mts";
 import { literalDefaultName } from "./type-term.mts";
-import { clauseCurrentRoots, clauseParameterName, clauseRoots, closureRequiresTags, elaborateRequires, ensuresTags, indexFactPositions, loopBindings, loopInvariantTags, parameterKept, plainParameter,
+import { callbackRequiresTags, clauseCurrentRoots, clauseParameterName, clauseRoots, closureRequiresTags, elaborateRequires, ensuresTags, indexFactPositions, loopBindings, loopInvariantTags, parameterKept, plainParameter,
   requiresTags, type ClauseParameter } from "./bound-annotations.mts";
 import { namesView } from "./library-types.mts";
-import { aliasMeaning, clauseParameterWithRecords, definitionKey, elaboratePreconditionWithRecords, recordShape, tryAliasMeaning } from "./named-record.mts";
+import { aliasMeaning, clauseParameterWithRecords, definitionKey, elaborateCallbackRequiresWithRecords, elaboratePreconditionWithRecords, recordShape, tryAliasMeaning } from "./named-record.mts";
 import { isImport, isTypeAlias } from "./syntax.mts";
 
 /** The declarator `d` of a pattern, the statement `node` holds it, lowered
@@ -2348,6 +2348,47 @@ export function functionDecl(this: Gate, node: FunctionDeclaration, signature: F
       if (typeof written === "string") gate.fail(node, written);
       else ensures.push(...written);
     }
+    const cbPreTags = callbackRequiresTags(gate.file.text.slice(node.pos, node.getStart(gate.file)));
+    let callbackRequires: CallbackRequiresAst[] = [];
+    if (cbPreTags.length > 0) {
+      const hasShadowedAtMost = effectParams.length === 0 &&
+        (node.typeParameters ?? []).some((tp) => {
+          const c = tp.constraint;
+          return c !== undefined && ts.isTypeReferenceNode(c) && ts.isIdentifier(c.typeName) && c.typeName.text === "AtMost";
+        });
+      if (!hasShadowedAtMost) {
+        if (effectParams.length === 0)
+          gate.fail(node, "`@callbackRequires` requires a bounded effect parameter (`AtMost<...>`)");
+        if (isAsync)
+          gate.fail(node, "`@callbackRequires` on an async function is outside the fragment");
+        if (signature !== node || !ts.isSourceFile(node.parent))
+          gate.fail(node, "`@callbackRequires` requires a top-level non-overloaded function declaration");
+        if (node.parameters.some(p => !clauseParameterName(p)))
+          gate.fail(node, "`@callbackRequires` requires named non-rest parameters");
+        const cbParamsInfo: { name: string; type: TypeTerm | undefined; kept: boolean }[] = [];
+        for (let i = 0; i < node.parameters.length; i++) {
+          const p = node.parameters[i];
+          if (!p) continue;
+          cbParamsInfo.push({
+            name: ts.isIdentifier(p.name) ? p.name.text : "",
+            type: parameterTypes[i],
+            kept: parameterKept(p, node.body),
+          });
+        }
+        const elaboratedCb = elaborateCallbackRequiresWithRecords(
+          gate.namedRecords(), cbPreTags, cbParamsInfo, !!receiverParam);
+        if (typeof elaboratedCb === "string") gate.fail(node, elaboratedCb);
+        else {
+          for (let i = 0; i < elaboratedCb.length; i++) {
+            const entry = elaboratedCb[i];
+            if (entry === undefined) continue;
+            if (!polyCallbacks.some(pc => pc.param === entry.param))
+              gate.fail(node, "`@callbackRequires` targets a parameter that is not a bounded callback parameter");
+          }
+          callbackRequires = elaboratedCb;
+        }
+      }
+    }
     const body = [...bindings,
       ...this.statements(node.body.statements.filter((s) => !prologue.skip.has(s)))];
     return {
@@ -2356,6 +2397,7 @@ export function functionDecl(this: Gate, node: FunctionDeclaration, signature: F
       typeParams,
       ...(effectParams.length ? { effectParams } : {}),
       ...(polyCallbacks.length ? { polyCallbacks } : {}),
+      ...(callbackRequires.length ? { callbackRequires } : {}),
       params,
       retType,
       guard,

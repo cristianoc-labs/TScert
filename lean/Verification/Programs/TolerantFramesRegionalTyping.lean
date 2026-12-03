@@ -193,7 +193,7 @@ theorem visitStep_separation_partners {G : NormalGraph ι} {I : InstanceImageChe
   rcases checkedStep_ok (stepRun_ok hr) with ⟨_, _, _, _, _, _, hk, _⟩ |
     ⟨_, effect, a0, a1, _, _, ha, _⟩
   · rw [hk]; simp
-  · rcases ha with ⟨out, pre, _, _, _, _, _, _, hp, hn⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, hk, _⟩
+  · rcases ha with ⟨out, pre, _, _, _, _, _, _, hp, hn⟩ | ⟨_, ⟨_, _, _, _, _, _, _, _, _, _, hk, _⟩ | hsc⟩
     · by_cases hpres : ((env.passChecker.withAnswered a1).2.checker.normal (jOf G env.claimed[l]! env.nodes[l]! en.entry ms)
           (kOf G env.claimed[l]! en.entry ms (wholeOf G (env.claimed[l]!).context en.entry.store (env.nodes[l]!).expression)) effect env.codes
           a1.summaries.toList == Footprints.Closed.empty) = true
@@ -208,6 +208,8 @@ theorem visitStep_separation_partners {G : NormalGraph ι} {I : InstanceImageChe
       split
       · exact materialize_separation_partners _ _ _ _
       · exact materialize_separation_partners _ _ _ _
+    · rw [hsc.2.2.2.2.2.1]
+      exact materialize_separation_partners _ _ _ _
 
 /-- A successful regional check aligns the selected effect proof's header
 with the source claim when no ordinary derivation is present. -/

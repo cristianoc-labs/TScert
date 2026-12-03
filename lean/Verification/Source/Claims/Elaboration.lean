@@ -51,12 +51,7 @@ def QualifiedEffect.ofClosed (fp : Footprints.Closed) (onThrow : Bool)
 /-- The entry effect a module function publishes, matching `ordinarySlots`. -/
 def publishedEffect (f : Fragment.Fn) (c : Function Tree) : QualifiedEffect :=
   let polyOpt : Option CallEffects.PolyEffect :=
-    c.poly <|> if f.effectParams.isEmpty then none
-      else some {
-        own := (f.stated.bind (·.spec)).getD ⟨[], .keep⟩
-        bounds := f.effectParams.map (·.bound)
-        callbacks := f.polyCallbacks.map fun cb => { param := cb.param, effectVar := cb.effectVar }
-      }
+    c.poly <|> f.basePolyEffect
   let stated : EffectJson.StatedEffect := match f.stated with
     | some s =>
       if polyOpt.isSome then ⟨.top, false, false, [], c.returnAlias, none, false, polyOpt⟩
@@ -84,7 +79,7 @@ def importedArrow (T : EquationStore.State) (U : List Tree) (q : QualifiedEffect
     else [⟨"this", graphClaim a.receiver, false⟩]
   let params : List Fragment.Param := receiver ++ a.arguments.zipIdx.map fun (A, i) => ⟨s!"p{i}", graphClaim A, false⟩
   let ret ← resultWithFootprint T (graphClaim a.result) result
-  moduleArrow ⟨"", (0, 0), params, ret, [], false, guard, false, none, a.effect.pre, a.effect.schema.normal.facts, [], []⟩
+  moduleArrow ⟨"", (0, 0), params, ret, [], false, guard, false, none, a.effect.pre, a.effect.schema.normal.facts, [], [], []⟩
     s.closed s.onThrow s.fresh s.regions s.retAlias s.spec s.freshRegion s.poly
 
 /-- Whether a declaration's module is one with a body, whose functions a
@@ -398,12 +393,7 @@ def ordinarySlots (d : Document EquationStore.State Tree) (ordinary : List Fragm
     let c := claimOf u
     let retAlias := c.bind (·.returnAlias)
     let polyOpt : Option CallEffects.PolyEffect :=
-      (c.bind (·.poly)) <|> if u.effectParams.isEmpty then none
-        else some {
-          own := (u.stated.bind (·.spec)).getD ⟨[], .keep⟩
-          bounds := u.effectParams.map (·.bound)
-          callbacks := u.polyCallbacks.map fun cb => { param := cb.param, effectVar := cb.effectVar }
-        }
+      (c.bind (·.poly)) <|> u.basePolyEffect
     if let some pe := polyOpt then
       moduleArrow r .top false false [] retAlias none false (some pe)
     else
@@ -566,7 +556,7 @@ def fileFrontFrom (ast : Json) (prepared : Thunk (Except String Prepared))
       if binders.map (·.name) != (initBinders.map (·.1)).filter (!·.endsWith "#pack") then
         throw "the module initialization's binders are not its generic classes'"
       -- Nothing calls the initialization unit with a receiver.
-      pure [(⟨"", span, [], undefinedType, init, false, none, false, none, [], [], [], []⟩, binders,
+      pure [(⟨"", span, [], undefinedType, init, false, none, false, none, [], [], [], [], []⟩, binders,
         ⟨"", span, [], .labels [Labels.undef], c.entries, c.expressions, c.contracts, .top, false, .top, none, false, false, none, c.arrows⟩)]
   -- Initialization order is the initialization unit's own obligation.
   let initOrder := if initUnit.isEmpty then none else match checkInitializationOrder d.types all init with

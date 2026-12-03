@@ -836,7 +836,7 @@ def resPubExpr (width : Nat) (pub : List Nat) : Tm → Bool
 `pre.publicSlots` is non-empty. Completely orthogonal to `nodePostNCore`. -/
 def publicPostNCore (width : Nat) (expr : Tm) (isInert isConfCall : Bool)
     (mSpec : Option CallEffects.EffectSpec) (rhsInert : Nat → Bool)
-    (pre : NodeConf) : List Nat :=
+    (pre : NodeConf) (resRetAliasPub : Bool := false) : List Nat :=
   if pre.publicSlots.isEmpty then []
   else
     let sh := pre.publicSlots.map (· + 1)
@@ -857,7 +857,7 @@ def publicPostNCore (width : Nat) (expr : Tm) (isInert isConfCall : Bool)
           let keepsHeap :=
             isConfCall || mSpec.any (specKeepsOldPublic pre.owned pre.ownedArr pre.freshFields)
           if keepsHeap then
-            if isInert then 0 :: sh else sh
+            if isInert || resRetAliasPub then 0 :: sh else sh
           else []
 
 /-- Whether a normal frame `frame` touches only local confined/fresh regions
@@ -889,6 +889,48 @@ theorem oldPublicCallNormal_reassign (G : NormalGraph ι) (η : MixedAssignment 
   | none => rfl
   | some d => simp only [oldPublicCallNormal, derivChecked_reassign]
 
+/-- Checked return-alias slot `a < c.context.length` established by a call's
+selected effect (`PromiseCalls.sameLinks`), guaranteeing `v = ρ a` on normal return. -/
+def callRetAliasSlot (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
+    (sums : List (ReadSummary ι)) (c : PointClaim ι) (node : Node) (stepK : HeapKnowledge.Knowledge)
+    (deriv : Option (ProgramCertificates.Evidence ι)) : Option Nat :=
+  match deriv with
+  | some d =>
+      if derivChecked G images codes sums c node stepK d && ExpressionEffects.selectedOperands d then
+        match ExpressionEffects.selectedEffect d with
+        | some eff =>
+            (PromiseCalls.sameLinks eff node.expression).findSome? fun lk =>
+              if lk.value > 0 && lk.value - 1 < c.context.length then some (lk.value - 1) else none
+        | none => none
+      else none
+  | none => none
+
+theorem callRetAliasSlot_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (images : InstanceImageCheck G)
+    (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) (c : PointClaim ι) (node : Node)
+    (stepK : HeapKnowledge.Knowledge) (deriv : Option (ProgramCertificates.Evidence ι)) :
+    callRetAliasSlot (reassign G η) (images.reassign η) codes sums c node stepK deriv =
+      callRetAliasSlot G images codes sums c node stepK deriv := by
+  cases deriv with
+  | none => rfl
+  | some d => simp only [callRetAliasSlot, derivChecked_reassign]
+
+/-- Whether an `oldPublicCallNormal` step also establishes a return alias to a
+slot already in `pre.publicSlots`, keeping `0` (`v = ρ a`) in `publicSlots`. -/
+def callRetAliasPub (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
+    (sums : List (ReadSummary ι)) (c : PointClaim ι) (node : Node) (stepK : HeapKnowledge.Knowledge)
+    (deriv : Option (ProgramCertificates.Evidence ι)) (pre : NodeConf) : Bool :=
+  oldPublicCallNormal G images codes sums c node stepK deriv pre &&
+  match callRetAliasSlot G images codes sums c node stepK deriv with
+  | some a => pre.publicSlots.contains a
+  | none => false
+
+theorem callRetAliasPub_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (images : InstanceImageCheck G)
+    (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) (c : PointClaim ι) (node : Node)
+    (stepK : HeapKnowledge.Knowledge) (deriv : Option (ProgramCertificates.Evidence ι)) (pre : NodeConf) :
+    callRetAliasPub (reassign G η) (images.reassign η) codes sums c node stepK deriv pre =
+      callRetAliasPub G images codes sums c node stepK deriv pre := by
+  simp only [callRetAliasPub, oldPublicCallNormal_reassign, callRetAliasSlot_reassign]
+
 def publicPostN (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
     (sums : List (ReadSummary ι)) (node : Node) (c : PointClaim ι)
     (stepK : HeapKnowledge.Knowledge) (deriv : Option (ProgramCertificates.Evidence ι))
@@ -898,6 +940,7 @@ def publicPostN (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Co
     ((modCallSpec G images codes sums c node stepK deriv).orElse fun _ => extraSpec)
     (fun y => inertTy G (c.context.getD y []))
     pre
+    (callRetAliasPub G images codes sums c node stepK deriv pre)
 
 theorem publicPostN_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (images : InstanceImageCheck G)
     (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) (node : Node) (c : PointClaim ι)
@@ -905,7 +948,7 @@ theorem publicPostN_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (ima
     (pre : NodeConf) (extraSpec : Option CallEffects.EffectSpec := none) :
     publicPostN (reassign G η) (images.reassign η) codes sums node c stepK deriv pre extraSpec =
       publicPostN G images codes sums node c stepK deriv pre extraSpec := by
-  simp only [publicPostN, inertTy_reassign, oldPublicCallNormal_reassign, modCallSpec_reassign]
+  simp only [publicPostN, inertTy_reassign, oldPublicCallNormal_reassign, modCallSpec_reassign, callRetAliasPub_reassign]
 
 /-- The post-step normal `NodeConf` (over `push v ρ`, width `c.context.length + 1`)
 determined by the checked rule at node `l`. -/
@@ -1190,12 +1233,29 @@ private theorem ownedArrays_of_same {n : Nat} {W : WorldT n} {h h' : Heap} {ρ :
         simp [entriesAt, hsame sp hsp]
   exact (hoa y hy).2 loc (by rw [← hsc_eq]; exact hl)
 
-omit [DecidableEq ι] in
-private theorem elemWriteKeep_sound {G : NormalGraph ι} {ctx : List (Ty ι)}
+theorem inspect_instantiate_vals {w : Nat} {t : Tm} {ρ : Env} {d : Nat}
+    (hp : Purity.inspectTerm t = true) (hc : ProgramCertificates.checkScope (w + d) t = true)
+    (hvals : ∀ i, i < w → isVal (ρ i) = true) : Purity.inspectTerm (instantiate d ρ t) = true := by
+  induction t using Tm.induct generalizing d
+  case var i =>
+    simp only [instantiate]
+    split
+    · rfl
+    · have hi : i - d < w := by simp [ProgramCertificates.checkScope] at hc; omega
+      exact Purity.inspect_value (hvals (i - d) hi)
+  all_goals
+    simp only [Purity.inspect_makeAt_iff, Purity.inspect_arrLit_iff, Purity.inspectTerm,
+      Purity.inspectTermList_eq_all, instantiate, instantiateArgs_eq_map, List.all_eq_true,
+      List.mem_map, Bool.and_eq_true, ProgramCertificates.checkScope, ProgramCertificates.checkScopes_iff] at hp hc ⊢
+  all_goals first
+    | (simp [isVal] at hp ⊢; done)
+    | (simp_all [Nat.add_assoc]; done)
+
+private theorem elemWriteKeep_sound {w : Nat}
     {pre : NodeConf} {expr : Tm} {ρ : Env} {s s' : TolerantFrames.IndexedHeap}
     {k : Nat} {v : Val} {Priv : Nat → Prop}
-    (hcw : isConfArrElemWrite ctx.length pre expr = true)
-    (he : EnvOk G ctx ρ s.n s.W)
+    (hcw : isConfArrElemWrite w pre expr = true)
+    (hval_lt : ∀ i, i < w → isVal (ρ i) = true)
     (hρ_ok : ∀ i, RefsOk s.W (ρ i))
     (hlt : ∀ loc, Priv loc → loc < s.h.length)
     (hoa : OwnedArrays s.h ρ pre.ownedArr Priv)
@@ -1205,12 +1265,10 @@ private theorem elemWriteKeep_sound {G : NormalGraph ι} {ctx : List (Ty ι)}
     OwnedArrays s'.h ρ pre.ownedArr (fun loc => Priv loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) ∧
     v = .nul := by
   let PrivExt : Nat → Prop := fun loc => Priv loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)
-  have hval_lt : ∀ i, i < ctx.length → isVal (ρ i) = true := fun i hi =>
-    (meaning_value (he.2 i (ctx[i]'hi) (List.getElem?_eq_getElem hi))).1
   obtain ⟨x, iv, y, hex, hxlt, hylt, hxmem, hivc⟩ :
       ∃ x iv y, expr = .writeAt arraySpineKey (.var x) (.setElem (.readAt arraySpineKey (.var x)) iv (.var y)) ∧
-        x < ctx.length ∧ y < ctx.length ∧ x ∈ pre.ownedArr ∧
-        (match iv with | .var i => decide (i < ctx.length) | .num _ => true | _ => false) = true := by
+        x < w ∧ y < w ∧ x ∈ pre.ownedArr ∧
+        (match iv with | .var i => decide (i < w) | .num _ => true | _ => false) = true := by
     generalize heq : expr = e at hcw
     unfold isConfArrElemWrite at hcw
     split at hcw
@@ -1441,29 +1499,29 @@ private theorem elemWriteKeep_sound {G : NormalGraph ι} {ctx : List (Ty ι)}
   exact hrun hsteps rfl rfl
 
 /-- **Witnessed single-node soundness of `checkNode`** (normal exits and framed
-return): tracks the exact private location set `Priv ↦ Priv'`, showing `Priv'`
-only grows by newly allocated locations `[s.h.length, s'.h.length)` on pure,
-confined array element write, or confined-call steps, and exposes the outside-
-`Priv` heap preservation on the latter two. -/
-theorem checkNode_sound_normal_with {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
+return): tracks the exact private location set `Priv ↦ Priv'`, abstracting the
+typing assumptions on `ρ` (`hval_lt`, `hscoped`, `hinert_v`, `hCallKeep`) so
+both ordinary (`EnvOk`) and masked scoped-callback runs can discharge it. -/
+theorem checkNode_sound_normal_with_gen {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
     {sums : List (ReadSummary ι)} {claims : List (PointClaim ι)} {conf : Table} {l : Nat}
     {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
     {deriv : Option (ProgramCertificates.Evidence ι)} {extraSpec : Option CallEffects.EffectSpec}
     {extraConf : Bool}
-    {ε : HeapKnowledge.EntryState}
     {ρ : Env} {m₀ : Nat} {s s' : TolerantFrames.IndexedHeap} {k : Nat} {v : Val} {Priv : Nat → Prop}
     (hchk : checkNode G images codes sums claims conf l node c stepK deriv extraSpec extraConf = true)
-    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
     (hwl : ((claims[l]?).map (·.context.length)).getD 0 = c.context.length)
-    (he : EnvOk G c.context ρ s.n s.W) (he' : EnvOk G (c.type :: c.context) (push v ρ) s'.n s'.W)
+    (hval_lt : ∀ i, i < c.context.length → isVal (ρ i) = true)
+    (hscoped : ∀ i, Scoped 0 (ρ i))
+    (hinert_v : inertTy G c.type = true → Inert allC v)
     (hρ_ok : ∀ i, RefsOk s.W (ρ i)) (hρ'_ok : ∀ i, RefsOk s'.W (ρ i))
-    (hkS : HeapKnowledge.Holds stepK ε ρ s.h)
     (hm₀ : m₀ ≤ s.h.length)
     (htb : TmRefsBelow m₀ node.expression)
     (hconf : ConfinedWith conf (fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0) l ρ m₀ s.h Priv)
     (hval : isVal v = true)
-    (href : RefsOk s.W (instantiate 0 ρ node.expression))
-    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) s'.h v) (hkn : k < s.n)
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) s'.h v)
+    (hCallKeep : confinedCallNormal G images codes sums c node stepK deriv (conf.at l) = true →
+      (∀ loc, loc < s.h.length → ¬ Priv loc → s'.h[loc]? = s.h[loc]?) ∧
+      OwnedArrays s'.h ρ (conf.at l).ownedArr (fun loc => Priv loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)))
     (hextra_conf : extraConf = true → ∀ sp, extraSpec = some sp → ∃ modLoc, sp.Holds modLoc ρ s.h s'.h) :
     (l ∈ conf.framedNodes →
       Supported (confinedFootprint (conf.at l).owned (conf.at l).ownedArr) ρ s.h s'.h) ∧
@@ -1485,8 +1543,6 @@ theorem checkNode_sound_normal_with {G : NormalGraph ι} {images : InstanceImage
           t.label (mapEnv t.mapping (if pushed then push v ρ else ρ)) m₀ s'.h Priv' := by
   let widthFn : Nat → Nat := fun (lbl : Nat) => ((claims[lbl]?).map fun (pc : PointClaim ι) => pc.context.length).getD 0
   let pre := conf.at l
-  have hval_lt : ∀ i, i < c.context.length → isVal (ρ i) = true := fun i hi =>
-    (meaning_value (he.2 i (c.context[i]'hi) (List.getElem?_eq_getElem hi))).1
   simp only [checkNode, Bool.and_eq_true] at hchk
   obtain ⟨⟨⟨⟨hfrOk, houtOk⟩, _⟩, hnormOk⟩, _⟩ := hchk
   obtain ⟨hbd, hcl, hof, hoa, hos, hhl⟩ := hconf
@@ -1505,39 +1561,7 @@ theorem checkNode_sound_normal_with {G : NormalGraph ι} {images : InstanceImage
   have hElemWriteKeep : isConfArrElemWrite c.context.length pre node.expression = true →
       (∀ loc, loc < s.h.length → ¬ Priv loc → s'.h[loc]? = s.h[loc]?) ∧
       OwnedArrays s'.h ρ pre.ownedArr PrivExt ∧ v = .nul := fun hcw =>
-    elemWriteKeep_sound hcw he hρ_ok hlt hoa hval hsteps
-  have hCallKeep : confinedCallNormal G images codes sums c node stepK deriv pre = true →
-      (∀ loc, loc < s.h.length → ¬ Priv loc → s'.h[loc]? = s.h[loc]?) ∧
-      OwnedArrays s'.h ρ pre.ownedArr PrivExt := by
-    intro hcc
-    unfold confinedCallNormal at hcc
-    cases hd : deriv with
-    | none => rw [hd] at hcc; cases hcc
-    | some d =>
-      rw [hd] at hcc
-      simp only [Bool.and_eq_true] at hcc
-      obtain ⟨⟨hdc, hops⟩, hfc⟩ := hcc
-      cases heff : ExpressionEffects.selectedEffect d with
-      | none => rw [heff] at hfc; cases hfc
-      | some eff =>
-        rw [heff] at hfc
-        simp only [derivChecked, Bool.and_eq_true, beq_iff_eq] at hdc
-        obtain ⟨⟨hterm, hctx⟩, htree⟩ := hdc
-        have hsafe : SafePost (excOf G) (meaning G (claim d).type)
-            (eff.callPost (isConfined s.W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim d).term))
-              (ExpressionEffects.actualsOf (instantiate 0 ρ (claim d).term)) s.h) s.n s.W s.h
-            (instantiate 0 ρ (claim d).term) := by
-          rcases Bool.or_eq_true_iff.mp htree with htree | hreq
-          · exact ExpressionEffects.selected_sound d htree hops heff hcodes hsums
-              (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) s.adm s.ok (by rw [hterm]; exact href)
-          · obtain ⟨eff', heff', hs⟩ := PromiseCalls.requiresTree_sound hcodes hsums d hreq
-            rw [heff] at heff'; cases heff'
-            exact hs (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) hkS s.adm s.ok (by rw [hterm]; exact href)
-        rw [hterm] at hsafe
-        have hcp := GraphCode.returnsPost_of_safePost hsafe k s'.h v hkn hsteps hval
-        have hpf : Post (PromiseCalls.callerFrame eff node.expression) ρ s.h s'.h :=
-          PromiseCalls.callerFrame_post (CallEffects.Effect.callPost_within hcp)
-        exact frameConfined_sound hfc hpf s.ok s'.ok hof hoa hρ_ok hρ'_ok
+    elemWriteKeep_sound hcw hval_lt hρ_ok hlt hoa hval hsteps
   have unreach_run : freeSlotsNotIn c.context.length 0 pre.holders node.expression = true →
       (∀ loc, Priv loc → s'.h[loc]? = s.h[loc]?) ∧ ClosedOut s'.h Priv ∧ NoPriv Priv v := by
     intro hun
@@ -1636,7 +1660,7 @@ theorem checkNode_sound_normal_with {G : NormalGraph ι} {images : InstanceImage
     simp only [hinsp, ↓reduceIte]
     simp only [Bool.and_eq_true] at hinsp
     have hinst : Purity.inspectTerm (instantiate 0 ρ node.expression) = true :=
-      HeapExpressionRules.inspect_instantiate (d := 0) hinsp.1 (by simpa using hinsp.2) he
+      inspect_instantiate_vals (d := 0) hinsp.1 (by simpa using hinsp.2) hval_lt
     have hpref := inspect_steps_prefix hsteps hinst (heapVals_of_indexed s)
     obtain ⟨_, hkeep⟩ := prefix_keep hpref
     have hcl_ext : ClosedOut s'.h PrivExt := closedOut_of_keep_outside s.ok hcl (fun m hm _ => hkeep m hm)
@@ -1738,7 +1762,7 @@ theorem checkNode_sound_normal_with {G : NormalGraph ι} {images : InstanceImage
                                   simp only [instantiate, instantiateArgs, ↓reduceIte,
                                     show (0 : Nat) < 1 by omega, hpi_not_lt] at hsteps
                                   obtain ⟨hff, hfe, hfc⟩ := steps_letArrObj_fresh (hval_lt (pi - 1) hpi)
-                                    (he.1 (pi - 1)) hval hsteps
+                                    (hscoped (pi - 1)) hval hsteps
                                   refine ⟨PrivExt, hsub_ext hce_insp, hbd_ext, hcl_ext, ?_, ?_, hos_ext, shift_holdersCoverB_add0 hhl_ext⟩
                                   · intro x hx
                                     rcases List.mem_cons.mp hx with rfl | hx
@@ -1811,7 +1835,7 @@ theorem checkNode_sound_normal_with {G : NormalGraph ι} {images : InstanceImage
           · simp only [hun, Bool.false_eq_true, ↓reduceIte]
             by_cases hinert : inertTy G c.type = true
             · simp only [hinert, ↓reduceIte]
-              have hni : Inert allC v := inertTy_sound hinert (he'.2 0 c.type rfl)
+              have hni : Inert allC v := hinert_v hinert
               exact ⟨PrivExt, hsub_ext hce_insp, hbd_ext, hcl_ext, hof_ext, hoa_ext, hos_ext,
                 shift_holdersCoverB (NoPriv.of_inert hni) hhl_ext⟩
             · simp only [hinert, Bool.false_eq_true, ↓reduceIte]
@@ -1905,7 +1929,7 @@ theorem checkNode_sound_normal_with {G : NormalGraph ι} {images : InstanceImage
           have hoa_sh : OwnedArrays s'.h (push v ρ) pre.shift.ownedArr PrivExt := shift_ownedArrays hoa_c
           by_cases hinert : inertTy G c.type = true
           · simp only [hinert, ↓reduceIte]
-            have hni : Inert allC v := inertTy_sound hinert (he'.2 0 c.type rfl)
+            have hni : Inert allC v := hinert_v hinert
             exact ⟨PrivExt, hsub_ext hce_cc, hbd_ext, hcl_c, hof_ext, hoa_sh, hos_ext,
               shift_holdersCoverB (NoPriv.of_inert hni) hhl_ext⟩
           · simp only [hinert, Bool.false_eq_true, ↓reduceIte]
@@ -1969,6 +1993,79 @@ theorem checkNode_sound_normal_with {G : NormalGraph ι} {images : InstanceImage
               (extraConf && extraSpec.any (specConfined pre.owned pre.ownedArr))) = true
           · simpa only [hex, hcc, ↓reduceIte] using hCallCase hcc
           · simpa only [hex, hcc, Bool.false_eq_true, ↓reduceIte] using hEmpty
+
+theorem checkNode_sound_normal_with {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
+    {sums : List (ReadSummary ι)} {claims : List (PointClaim ι)} {conf : Table} {l : Nat}
+    {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
+    {deriv : Option (ProgramCertificates.Evidence ι)} {extraSpec : Option CallEffects.EffectSpec}
+    {extraConf : Bool}
+    {ε : HeapKnowledge.EntryState}
+    {ρ : Env} {m₀ : Nat} {s s' : TolerantFrames.IndexedHeap} {k : Nat} {v : Val} {Priv : Nat → Prop}
+    (hchk : checkNode G images codes sums claims conf l node c stepK deriv extraSpec extraConf = true)
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (hwl : ((claims[l]?).map (·.context.length)).getD 0 = c.context.length)
+    (he : EnvOk G c.context ρ s.n s.W) (he' : EnvOk G (c.type :: c.context) (push v ρ) s'.n s'.W)
+    (hρ_ok : ∀ i, RefsOk s.W (ρ i)) (hρ'_ok : ∀ i, RefsOk s'.W (ρ i))
+    (hkS : HeapKnowledge.Holds stepK ε ρ s.h)
+    (hm₀ : m₀ ≤ s.h.length)
+    (htb : TmRefsBelow m₀ node.expression)
+    (hconf : ConfinedWith conf (fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0) l ρ m₀ s.h Priv)
+    (hval : isVal v = true)
+    (href : RefsOk s.W (instantiate 0 ρ node.expression))
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) s'.h v) (hkn : k < s.n)
+    (hextra_conf : extraConf = true → ∀ sp, extraSpec = some sp → ∃ modLoc, sp.Holds modLoc ρ s.h s'.h) :
+    (l ∈ conf.framedNodes →
+      Supported (confinedFootprint (conf.at l).owned (conf.at l).ownedArr) ρ s.h s'.h) ∧
+    (∀ w, (l, w) ∈ conf.outsideNodes →
+      (FrameSpec.outside w (conf.at l).holders).Supported ρ s.h s'.h) ∧
+    (isConfArrElemWrite c.context.length (conf.at l) node.expression = true →
+      ∀ loc, loc < s.h.length → ¬ Priv loc → s'.h[loc]? = s.h[loc]?) ∧
+    (confinedCallNormal G images codes sums c node stepK deriv (conf.at l) = true →
+      ∀ loc, loc < s.h.length → ¬ Priv loc → s'.h[loc]? = s.h[loc]?) ∧
+    ∃ Priv' : Nat → Prop,
+      (∀ loc, Priv' loc → Priv loc ∨
+        ((Purity.inspectTerm node.expression && checkScope c.context.length node.expression) ||
+         isConfArrElemWrite c.context.length (conf.at l) node.expression ||
+         confinedCallNormal G images codes sums c node stepK deriv (conf.at l) ||
+         (extraConf && extraSpec.any (specConfined (conf.at l).owned (conf.at l).ownedArr))) = true ∧
+        s.h.length ≤ loc ∧ loc < s'.h.length) ∧
+      ∀ t pushed, (t, pushed) ∈ normalExits node →
+        ConfinedWith conf (fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0)
+          t.label (mapEnv t.mapping (if pushed then push v ρ else ρ)) m₀ s'.h Priv' :=
+  checkNode_sound_normal_with_gen hchk hwl
+    (fun i hi => (meaning_value (he.2 i (c.context[i]'hi) (List.getElem?_eq_getElem hi))).1)
+    he.1 (fun hinert => inertTy_sound hinert (he'.2 0 c.type rfl))
+    hρ_ok hρ'_ok hm₀ htb hconf hval hsteps
+    (fun hcc => by
+      unfold confinedCallNormal at hcc
+      cases hd : deriv with
+      | none => rw [hd] at hcc; cases hcc
+      | some d =>
+        rw [hd] at hcc
+        simp only [Bool.and_eq_true] at hcc
+        obtain ⟨⟨hdc, hops⟩, hfc⟩ := hcc
+        cases heff : ExpressionEffects.selectedEffect d with
+        | none => rw [heff] at hfc; cases hfc
+        | some eff =>
+          rw [heff] at hfc
+          simp only [derivChecked, Bool.and_eq_true, beq_iff_eq] at hdc
+          obtain ⟨⟨hterm, hctx⟩, htree⟩ := hdc
+          have hsafe : SafePost (excOf G) (meaning G (claim d).type)
+              (eff.callPost (isConfined s.W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim d).term))
+                (ExpressionEffects.actualsOf (instantiate 0 ρ (claim d).term)) s.h) s.n s.W s.h
+              (instantiate 0 ρ (claim d).term) := by
+            rcases Bool.or_eq_true_iff.mp htree with htree | hreq
+            · exact ExpressionEffects.selected_sound d htree hops heff hcodes hsums
+                (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) s.adm s.ok (by rw [hterm]; exact href)
+            · obtain ⟨eff', heff', hs⟩ := PromiseCalls.requiresTree_sound hcodes hsums d hreq
+              rw [heff] at heff'; cases heff'
+              exact hs (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) hkS s.adm s.ok (by rw [hterm]; exact href)
+          rw [hterm] at hsafe
+          have hcp := GraphCode.returnsPost_of_safePost hsafe k s'.h v hkn hsteps hval
+          have hpf : Post (PromiseCalls.callerFrame eff node.expression) ρ s.h s'.h :=
+            PromiseCalls.callerFrame_post (CallEffects.Effect.callPost_within hcp)
+          exact frameConfined_sound hfc hpf s.ok s'.ok hconf.2.2.1 hconf.2.2.2.1 hρ_ok hρ'_ok)
+    hextra_conf
 
 /-- **Single-node soundness of `checkNode`** (normal exits and framed return):
 wrapper over `checkNode_sound_normal_with`. -/
@@ -2278,83 +2375,112 @@ private theorem specKeepsOldPublic_keep {k₀ : Nat} {W₀ : WorldT k₀} {h₀ 
   simp only [Change.Holds] at hch
   rw [hu', hch, hu]
 
-/-- **Single-node soundness of `publicSlots` and `modOutsideNodes`** (normal exits
-and `@state`-framed returns): preserves `OldPublicAt` on every normal exit and
-discharges `FrameSpec.modSpec` at every `(l, sp) ∈ conf.modOutsideNodes`. -/
-theorem checkNode_sound_oldPublic_extra {k₀ : Nat} {G : NormalGraph ι} {images : InstanceImageCheck G}
+/-- Soundness of `callRetAliasSlot`: when a checked call's selected effect
+establishes a return-alias link to slot `a`, the normal return value equals `ρ a`. -/
+theorem callRetAliasSlot_sound {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {c : PointClaim ι} {node : Node} {stepK : HeapKnowledge.Knowledge}
+    {deriv : Option (ProgramCertificates.Evidence ι)} {a : Nat}
+    {ε : HeapKnowledge.EntryState} {ρ : Env} {s s' : TolerantFrames.IndexedHeap}
+    {k : Nat} {v : Val}
+    (hret : callRetAliasSlot G images codes sums c node stepK deriv = some a)
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (he : EnvOk G c.context ρ s.n s.W)
+    (hkS : HeapKnowledge.Holds stepK ε ρ s.h)
+    (hval : isVal v = true)
+    (href : RefsOk s.W (instantiate 0 ρ node.expression))
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) s'.h v) (hkn : k < s.n) :
+    v = ρ a := by
+  unfold callRetAliasSlot at hret
+  cases hd : deriv with
+  | none => rw [hd] at hret; cases hret
+  | some d =>
+    rw [hd] at hret; dsimp only at hret
+    split at hret
+    · rename_i hok
+      simp only [Bool.and_eq_true] at hok
+      obtain ⟨hdc, hops⟩ := hok
+      cases heff : ExpressionEffects.selectedEffect d with
+      | none => rw [heff] at hret; cases hret
+      | some eff =>
+        rw [heff] at hret
+        simp only [derivChecked, Bool.and_eq_true, beq_iff_eq] at hdc
+        obtain ⟨⟨hterm, hctx⟩, htree⟩ := hdc
+        have hsafe : SafePost (excOf G) (meaning G (claim d).type)
+            (eff.callPost (isConfined s.W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim d).term))
+              (ExpressionEffects.actualsOf (instantiate 0 ρ (claim d).term)) s.h) s.n s.W s.h
+            (instantiate 0 ρ (claim d).term) := by
+          rcases Bool.or_eq_true_iff.mp htree with htree | hreq
+          · exact ExpressionEffects.selected_sound d htree hops heff hcodes hsums
+              (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) s.adm s.ok (by rw [hterm]; exact href)
+          · obtain ⟨eff', heff', hs⟩ := PromiseCalls.requiresTree_sound hcodes hsums d hreq
+            rw [heff] at heff'; cases heff'
+            exact hs (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) hkS s.adm s.ok (by rw [hterm]; exact href)
+        rw [hterm] at hsafe
+        have hcp := GraphCode.returnsPost_of_safePost hsafe k s'.h v hkn hsteps hval
+        have hsl := PromiseCalls.sameLinks_holds hcp
+        obtain ⟨lk, hlk_mem, hlk_some⟩ := List.exists_of_findSome?_eq_some hret
+        split at hlk_some
+        · rename_i hlt
+          simp only [Option.some.injEq] at hlk_some
+          have hholds := hsl lk hlk_mem
+          -- `sameLinks` produces `⟨0, b + 1, true, .str "", false⟩`, so `lk.cell = 0`, `lk.alias = true`, `lk.value = b + 1`
+          have hlk_shape : lk.cell = 0 ∧ lk.alias = true := by
+            cases hex : node.expression with
+            | invoke fn r args =>
+              rw [hex] at hlk_mem
+              simp only [PromiseCalls.sameLinks] at hlk_mem
+              obtain ⟨F, _, hFm⟩ := List.mem_filterMap.mp hlk_mem
+              simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hFm
+              obtain ⟨p, _, b, _, rfl⟩ := hFm
+              exact ⟨rfl, rfl⟩
+            | _ => rw [hex] at hlk_mem; simp [PromiseCalls.sameLinks] at hlk_mem
+          simp only [hlk_shape.1, hlk_shape.2, ↓reduceIte] at hholds
+          have hpos_val : lk.value > 0 := by simp only [Bool.and_eq_true, decide_eq_true_eq] at hlt; exact hlt.1
+          have hval_eq : lk.value = a + 1 := by omega
+          rw [hval_eq] at hholds
+          simpa [push] using hholds
+        · cases hlk_some
+    · cases hret
+
+/-- Generalized single-node soundness of `publicSlots` and `modOutsideNodes`,
+abstracting typing assumptions on `ρ` so both ordinary and masked scoped runs apply. -/
+theorem checkNode_sound_oldPublic_extra_gen {k₀ : Nat} {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {claims : List (PointClaim ι)}
     {conf : Table} {l : Nat} {node : Node} {c : PointClaim ι}
     {stepK : HeapKnowledge.Knowledge} {deriv : Option (ProgramCertificates.Evidence ι)}
     {extraSpec : Option CallEffects.EffectSpec} {extraConf : Bool}
-    {ε : HeapKnowledge.EntryState} {ρ : Env} {W₀ : WorldT k₀} {h₀ : Heap}
+    {ρ : Env} {W₀ : WorldT k₀} {h₀ : Heap}
     {s s' : TolerantFrames.IndexedHeap} {k : Nat} {v : Val}
     (hchk : checkNode G images codes sums claims conf l node c stepK deriv extraSpec extraConf = true)
-    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
-    (he : EnvOk G c.context ρ s.n s.W) (he' : EnvOk G (c.type :: c.context) (push v ρ) s'.n s'.W)
-    (hρ_ok : ∀ i, RefsOk s.W (ρ i)) (_hρ'_ok : ∀ i, RefsOk s'.W (ρ i))
-    (hkS : HeapKnowledge.Holds stepK ε ρ s.h)
+    (hval_lt : ∀ i, i < c.context.length → isVal (ρ i) = true)
+    (hinert_v : inertTy G c.type = true → Inert allC v)
+    (hwrite_inert : ∀ f x y, node.expression = .writeAt f (.var x) (.var y) →
+      x < c.context.length → y < c.context.length → inertTy G (c.context.getD y []) = true → Inert allC (ρ y))
+    (hρ_ok : ∀ i, RefsOk s.W (ρ i))
     (hm₀ : h₀.length ≤ s.h.length)
     (hroles : ∀ m, m < h₀.length → roleAt s.W m = roleAt W₀ m)
     (hconf : ConfinedAt conf (fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0) l ρ h₀.length s.h)
     (hold : OldPublicAt conf l ρ W₀ h₀ s.h)
     (hval : isVal v = true)
-    (href : RefsOk s.W (instantiate 0 ρ node.expression))
-    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) s'.h v) (hkn : k < s.n)
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) s'.h v)
+    (holdPubCall : oldPublicCallNormal G images codes sums c node stepK deriv (conf.at l) = true →
+      ModuleOwnership.OldPublicClosed W₀ h₀ s.h → ModuleOwnership.OldPublicClosed W₀ h₀ s'.h)
+    (hmodCall : ∀ sp, modCallSpec G images codes sums c node stepK deriv = some sp →
+      specKeepsOldPublic (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields sp = true →
+      sp.Holds (isConfined s.W) ρ s.h s'.h)
     (hextra : ∀ sp, extraSpec = some sp →
-      ∃ modLoc, (∀ m, m < h₀.length → modLoc m = isConfined W₀ m) ∧ sp.Holds modLoc ρ s.h s'.h) :
-    (∀ sp, (l, sp) ∈ conf.modOutsideNodes → (conf.at l).publicSlots ≠ [] →
-      (FrameSpec.modSpec sp (conf.at l).publicSlots (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields).SupportedIn
-        stepK ρ s.h s'.h) ∧
+      ∃ modLoc, (∀ m, m < h₀.length → modLoc m = isConfined W₀ m) ∧ sp.Holds modLoc ρ s.h s'.h)
+    (hretAliasPub : callRetAliasPub G images codes sums c node stepK deriv (conf.at l) = true →
+      (∀ x ∈ (conf.at l).publicSlots, ModuleOwnership.DirectOldPublic W₀ h₀ (ρ x)) →
+      ModuleOwnership.DirectOldPublic W₀ h₀ v) :
     ∀ t pushed, (t, pushed) ∈ normalExits node →
       OldPublicAt conf t.label (mapEnv t.mapping (if pushed then push v ρ else ρ)) W₀ h₀ s'.h := by
   let pre := conf.at l
-  have hval_lt : ∀ i, i < c.context.length → isVal (ρ i) = true := fun i hi =>
-    (meaning_value (he.2 i (c.context[i]'hi) (List.getElem?_eq_getElem hi))).1
   simp only [checkNode, Bool.and_eq_true] at hchk
-  obtain ⟨⟨⟨⟨_, _⟩, hmodOk⟩, hnormOk⟩, _⟩ := hchk
+  obtain ⟨⟨⟨⟨_, _⟩, _⟩, hnormOk⟩, _⟩ := hchk
   obtain ⟨Priv, hbd, hcl_priv, hof, hoa, _, _⟩ := hconf
   obtain ⟨hold_pub, hff⟩ := hold
-  have hmodSpec : ∀ sp, (l, sp) ∈ conf.modOutsideNodes → (conf.at l).publicSlots ≠ [] →
-      (FrameSpec.modSpec sp (conf.at l).publicSlots (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields).SupportedIn
-        stepK ρ s.h s'.h := by
-    intro sp hmem hne
-    obtain ⟨hcl, hpub⟩ := hold_pub hne
-    simp only [Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true] at hmodOk
-    rcases hmodOk with hno | ⟨_, hall⟩
-    · have hany : conf.modOutsideNodes.any (·.1 == l) = true :=
-        List.any_eq_true.mpr ⟨(l, sp), hmem, beq_self_eq_true l⟩
-      rw [hany] at hno; cases hno
-    · have hms : modCallSpec G images codes sums c node stepK deriv = some sp := by
-        have h1 := List.all_eq_true.mp hall (l, sp) hmem
-        simp only [Bool.or_eq_true, bne_iff_ne, beq_iff_eq] at h1
-        exact h1.resolve_left (fun h => h rfl)
-      obtain ⟨hwf, hsp⟩ := modCallSpec_sound hms hcodes hsums he hkS hval href hsteps hkn
-      intro T hT
-      exact specKeepsFootprint_supported_gen hwf hT hsp hkS s.ok hρ_ok
-        (fun x r loc hpx hr _ hm => by
-          have hx : x ∈ pre.publicSlots := List.contains_iff_mem.mp hpx
-          exact ModuleOwnership.oldPublic_not_isConfined hroles
-            (ModuleOwnership.oldPublic_region_mem hcl (hpub x hx) r hr hm))
-        (fun x acc loc hpx _ hm => by
-          have hx : x ∈ pre.publicSlots := List.contains_iff_mem.mp hpx
-          exact ModuleOwnership.oldPublic_not_isConfined hroles
-            (ModuleOwnership.oldPublic_reachMem hcl (hpub x hx) hm))
-        (fun x r r' loc hpx hr hlr _ hm => by
-          have hx : x ∈ pre.publicSlots := List.contains_iff_mem.mp hpx
-          have hlt0 := (ModuleOwnership.oldPublic_region_mem hcl (hpub x hx) r hr hm).1
-          cases hrm' : r'.mem ρ s.h loc with
-          | false => rfl
-          | true =>
-            have hge := localRegion_mem_ge (fun l' hp => (hbd l' hp).1) hof hoa hff hlr hrm'
-            exact absurd hlt0 (Nat.not_lt.mpr hge))
-        (fun x acc r' loc hpx hlr _ hm => by
-          have hx : x ∈ pre.publicSlots := List.contains_iff_mem.mp hpx
-          have hlt0 := (ModuleOwnership.oldPublic_reachMem hcl (hpub x hx) hm).1
-          cases hrm' : r'.mem ρ s.h loc with
-          | false => rfl
-          | true =>
-            have hge := localRegion_mem_ge (fun l' hp => (hbd l' hp).1) hof hoa hff hlr hrm'
-            exact absurd hlt0 (Nat.not_lt.mpr hge))
   have hfreshPost : ∀ x ∈ freshFieldsPostN c.context.length node.expression (conf.at l),
       ∀ fk loc, (fk, loc) ∈ fieldsOf (push v ρ x) → h₀.length ≤ loc := by
     have hsh_ff : ∀ x ∈ (conf.at l).freshFields.map (· + 1),
@@ -2442,7 +2568,7 @@ theorem checkNode_sound_oldPublic_extra {k₀ : Nat} {G : NormalGraph ι} {image
           · simp only [hvi, Bool.false_eq_true, ↓reduceIte]; exact hsh_ff
         | _ => exact hsh_ff
     · simp only [hinsp, Bool.false_eq_true, ↓reduceIte]; exact hsh_ff
-  refine ⟨hmodSpec, fun t pushed hmem => ?_⟩
+  intro t pushed hmem
   have hedge := List.all_eq_true.mp hnormOk (t, pushed) hmem
   apply oldPublicAt_edge hedge ?_ hfreshPost
   intro hne_post
@@ -2456,7 +2582,7 @@ theorem checkNode_sound_oldPublic_extra {k₀ : Nat} {G : NormalGraph ι} {image
     obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
     simpa [push] using hpub y hy
   have hres_inert : inertTy G c.type = true → ModuleOwnership.DirectOldPublic W₀ h₀ v := fun hi =>
-    ModuleOwnership.DirectOldPublic.of_inert (inertTy_sound hi (he'.2 0 c.type rfl))
+    ModuleOwnership.DirectOldPublic.of_inert (hinert_v hi)
   have hemp_false : (conf.at l).publicSlots.isEmpty = false := by
     cases h : (conf.at l).publicSlots with
     | nil => exact absurd h hne_pre
@@ -2466,7 +2592,7 @@ theorem checkNode_sound_oldPublic_extra {k₀ : Nat} {G : NormalGraph ι} {image
   · simp only [hinsp, ↓reduceIte]
     simp only [Bool.and_eq_true] at hinsp
     have hinst : Purity.inspectTerm (instantiate 0 ρ node.expression) = true :=
-      HeapExpressionRules.inspect_instantiate (d := 0) hinsp.1 (by simpa using hinsp.2) he
+      inspect_instantiate_vals (d := 0) hinsp.1 (by simpa using hinsp.2) hval_lt
     have hpref := inspect_steps_prefix hsteps hinst (heapVals_of_indexed s)
     obtain ⟨_, hkeep⟩ := prefix_keep hpref
     have hcl' : ModuleOwnership.OldPublicClosed W₀ h₀ s'.h :=
@@ -2531,7 +2657,7 @@ theorem checkNode_sound_oldPublic_extra {k₀ : Nat} {G : NormalGraph ι} {image
     by_cases hcw : isConfArrElemWrite c.context.length (conf.at l) node.expression = true
     · simp only [hcw, ↓reduceIte]
       have hlt : ∀ loc, Priv loc → loc < s.h.length := fun loc hp => (hbd loc hp).2
-      obtain ⟨hkeep, _, rfl⟩ := elemWriteKeep_sound hcw he hρ_ok hlt hoa hval hsteps
+      obtain ⟨hkeep, _, rfl⟩ := elemWriteKeep_sound hcw hval_lt hρ_ok hlt hoa hval hsteps
       have hcl' : ModuleOwnership.OldPublicClosed W₀ h₀ s'.h :=
         hcl.of_keep_below fun m hm => hkeep m (Nat.lt_of_lt_of_le hm hm₀) (fun hp => Nat.not_lt.mpr (hbd m hp).1 hm)
       refine ⟨hcl', fun x hx => ?_⟩
@@ -2543,13 +2669,17 @@ theorem checkNode_sound_oldPublic_extra {k₀ : Nat} {G : NormalGraph ι} {image
           (if (oldPublicCallNormal G images codes sums c node stepK deriv (conf.at l) ||
                 ((modCallSpec G images codes sums c node stepK deriv).orElse fun _ => extraSpec).any
                   (specKeepsOldPublic (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields)) = true then
-             if inertTy G c.type = true then 0 :: (conf.at l).publicSlots.map (· + 1) else (conf.at l).publicSlots.map (· + 1)
+             if (inertTy G c.type || callRetAliasPub G images codes sums c node stepK deriv (conf.at l)) = true then
+               0 :: (conf.at l).publicSlots.map (· + 1)
+             else (conf.at l).publicSlots.map (· + 1)
            else []) ≠ [] →
           ModuleOwnership.OldPublicClosed W₀ h₀ s'.h ∧
             ∀ x ∈ (if (oldPublicCallNormal G images codes sums c node stepK deriv (conf.at l) ||
                 ((modCallSpec G images codes sums c node stepK deriv).orElse fun _ => extraSpec).any
                   (specKeepsOldPublic (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields)) = true then
-              if inertTy G c.type = true then 0 :: (conf.at l).publicSlots.map (· + 1) else (conf.at l).publicSlots.map (· + 1)
+              if (inertTy G c.type || callRetAliasPub G images codes sums c node stepK deriv (conf.at l)) = true then
+                0 :: (conf.at l).publicSlots.map (· + 1)
+              else (conf.at l).publicSlots.map (· + 1)
             else []), ModuleOwnership.DirectOldPublic W₀ h₀ (push v ρ x) := by
         intro hne_c
         by_cases hkh : (oldPublicCallNormal G images codes sums c node stepK deriv (conf.at l) ||
@@ -2559,43 +2689,7 @@ theorem checkNode_sound_oldPublic_extra {k₀ : Nat} {G : NormalGraph ι} {image
           have hcl' : ModuleOwnership.OldPublicClosed W₀ h₀ s'.h := by
             simp only [Bool.or_eq_true] at hkh
             rcases hkh with hcc | hms_any
-            · unfold oldPublicCallNormal at hcc
-              cases hd : deriv with
-              | none => rw [hd] at hcc; cases hcc
-              | some d =>
-                rw [hd] at hcc
-                simp only [Bool.and_eq_true] at hcc
-                obtain ⟨⟨hdc, hops⟩, hfc⟩ := hcc
-                cases heff : ExpressionEffects.selectedEffect d with
-                | none => rw [heff] at hfc; cases hfc
-                | some eff =>
-                  rw [heff] at hfc
-                  simp only [derivChecked, Bool.and_eq_true, beq_iff_eq] at hdc
-                  obtain ⟨⟨hterm, hctx⟩, htree⟩ := hdc
-                  have hsafe : SafePost (excOf G) (meaning G (claim d).type)
-                      (eff.callPost (isConfined s.W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim d).term))
-                        (ExpressionEffects.actualsOf (instantiate 0 ρ (claim d).term)) s.h) s.n s.W s.h
-                      (instantiate 0 ρ (claim d).term) := by
-                    rcases Bool.or_eq_true_iff.mp htree with htree | hreq
-                    · exact ExpressionEffects.selected_sound d htree hops heff hcodes hsums
-                        (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) s.adm s.ok (by rw [hterm]; exact href)
-                    · obtain ⟨eff', heff', hs⟩ := PromiseCalls.requiresTree_sound hcodes hsums d hreq
-                      rw [heff] at heff'; cases heff'
-                      exact hs (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) hkS s.adm s.ok (by rw [hterm]; exact href)
-                  rw [hterm] at hsafe
-                  have hcp := GraphCode.returnsPost_of_safePost hsafe k s'.h v hkn hsteps hval
-                  have hpf := PromiseCalls.callerFrame_post (CallEffects.Effect.callPost_within hcp)
-                  refine hcl.of_keep_below fun m hm => ?_
-                  have hlt : m < s.h.length := Nat.lt_of_lt_of_le hm hm₀
-                  obtain ⟨u, hu⟩ : ∃ u, s.h[m]? = some u := ⟨s.h[m], List.getElem?_eq_getElem hlt⟩
-                  obtain ⟨u', hu', hch⟩ := hpf.2 m u hu
-                  rcases hch with rfl | ⟨⟨r', ch'⟩, hmem', hrm', hch'⟩
-                  · rw [hu', hu]
-                  · have h1 := List.all_eq_true.mp hfc (r', ch') hmem'
-                    simp only [Bool.or_eq_true, beq_iff_eq] at h1
-                    rcases h1 with rfl | hlr
-                    · simp only [Change.Holds] at hch'; rw [hu', hch', hu]
-                    · exact absurd hm (Nat.not_lt.mpr (localRegion_mem_ge (fun l' hp => (hbd l' hp).1) hof hoa hff hlr hrm'))
+            · exact holdPubCall hcc hcl
             · cases hms : modCallSpec G images codes sums c node stepK deriv with
               | none =>
                 rw [hms] at hms_any
@@ -2607,14 +2701,16 @@ theorem checkNode_sound_oldPublic_extra {k₀ : Nat} {G : NormalGraph ι} {image
                   exact hcl.of_keep_oldPublic (specKeepsOldPublic_keep hbd hof hoa hff hmod hm₀ hms_any hsp)
               | some sp =>
                 rw [hms] at hms_any; simp only [Option.orElse_some, Option.any_some] at hms_any
-                obtain ⟨_, hsp⟩ := modCallSpec_sound hms hcodes hsums he hkS hval href hsteps hkn
+                have hsp := hmodCall sp hms hms_any
                 exact hcl.of_keep_oldPublic (specKeepsOldPublic_keep hbd hof hoa hff
                   (fun m hm => by simp [isConfined, hroles m hm]) hm₀ hms_any hsp)
           split
           · rename_i hi
             refine ⟨hcl', fun x hx => ?_⟩
             rcases List.mem_cons.mp hx with rfl | hx
-            · exact hres_inert hi
+            · rcases Bool.or_eq_true_iff.mp hi with hi | hra
+              · exact hres_inert hi
+              · exact hretAliasPub hra hpub
             · exact hsh_pub x hx
           · exact ⟨hcl', hsh_pub⟩
         · simp only [hkh] at hne_c; exact absurd rfl hne_c
@@ -2676,12 +2772,8 @@ theorem checkNode_sound_oldPublic_extra {k₀ : Nat} {G : NormalGraph ι} {image
                       | next hs2 _ => exact absurd hs2 (value_no_step (by rfl : isVal .nul = true))
                 · exact ModuleOwnership.steps_writeAt_oldPublic (hval_lt x hxlt) (hval_lt y hylt) hval
                     hcl (hpub y hypub) hsteps
-                · have hyt : meaning G (c.context.getD y []) s.n s.W (ρ y) := by
-                    have hget : c.context[y]? = some (c.context.getD y []) := by
-                      rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hylt]; rfl
-                    exact he.2 y _ hget
-                  exact ModuleOwnership.steps_writeAt_oldPublic (hval_lt x hxlt) (hval_lt y hylt) hval
-                    hcl (ModuleOwnership.DirectOldPublic.of_inert (inertTy_sound hyinert hyt)) hsteps
+                · exact ModuleOwnership.steps_writeAt_oldPublic (hval_lt x hxlt) (hval_lt y hylt) hval
+                    hcl (ModuleOwnership.DirectOldPublic.of_inert (hwrite_inert f x y hex hxlt hylt hyinert)) hsteps
               obtain ⟨hcl', rfl⟩ := hcl_vnul
               refine ⟨hcl', fun z hz => ?_⟩
               rcases List.mem_cons.mp hz with rfl | hz
@@ -2691,6 +2783,139 @@ theorem checkNode_sound_oldPublic_extra {k₀ : Nat} {G : NormalGraph ι} {image
           | _ => rw [hex] at hne_post; exact hcallBranch hne_post
         | _ => rw [hex] at hne_post; exact hcallBranch hne_post
       | _ => rw [hex] at hne_post; exact hcallBranch hne_post
+
+/-- **Single-node soundness of `publicSlots` and `modOutsideNodes`** (normal exits
+and `@state`-framed returns): preserves `OldPublicAt` on every normal exit and
+discharges `FrameSpec.modSpec` at every `(l, sp) ∈ conf.modOutsideNodes`. -/
+theorem checkNode_sound_oldPublic_extra {k₀ : Nat} {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {claims : List (PointClaim ι)}
+    {conf : Table} {l : Nat} {node : Node} {c : PointClaim ι}
+    {stepK : HeapKnowledge.Knowledge} {deriv : Option (ProgramCertificates.Evidence ι)}
+    {extraSpec : Option CallEffects.EffectSpec} {extraConf : Bool}
+    {ε : HeapKnowledge.EntryState} {ρ : Env} {W₀ : WorldT k₀} {h₀ : Heap}
+    {s s' : TolerantFrames.IndexedHeap} {k : Nat} {v : Val}
+    (hchk : checkNode G images codes sums claims conf l node c stepK deriv extraSpec extraConf = true)
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (he : EnvOk G c.context ρ s.n s.W) (he' : EnvOk G (c.type :: c.context) (push v ρ) s'.n s'.W)
+    (hρ_ok : ∀ i, RefsOk s.W (ρ i)) (_hρ'_ok : ∀ i, RefsOk s'.W (ρ i))
+    (hkS : HeapKnowledge.Holds stepK ε ρ s.h)
+    (hm₀ : h₀.length ≤ s.h.length)
+    (hroles : ∀ m, m < h₀.length → roleAt s.W m = roleAt W₀ m)
+    (hconf : ConfinedAt conf (fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0) l ρ h₀.length s.h)
+    (hold : OldPublicAt conf l ρ W₀ h₀ s.h)
+    (hval : isVal v = true)
+    (href : RefsOk s.W (instantiate 0 ρ node.expression))
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) s'.h v) (hkn : k < s.n)
+    (hextra : ∀ sp, extraSpec = some sp →
+      ∃ modLoc, (∀ m, m < h₀.length → modLoc m = isConfined W₀ m) ∧ sp.Holds modLoc ρ s.h s'.h) :
+    (∀ sp, (l, sp) ∈ conf.modOutsideNodes → (conf.at l).publicSlots ≠ [] →
+      (FrameSpec.modSpec sp (conf.at l).publicSlots (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields).SupportedIn
+        stepK ρ s.h s'.h) ∧
+    ∀ t pushed, (t, pushed) ∈ normalExits node →
+      OldPublicAt conf t.label (mapEnv t.mapping (if pushed then push v ρ else ρ)) W₀ h₀ s'.h := by
+  let pre := conf.at l
+  have hchk' := hchk
+  simp only [checkNode, Bool.and_eq_true] at hchk'
+  obtain ⟨⟨⟨⟨_, _⟩, hmodOk⟩, _⟩, _⟩ := hchk'
+  have hconf_orig := hconf
+  have hold_orig := hold
+  obtain ⟨Priv, hbd, _, hof, hoa, _, _⟩ := hconf
+  obtain ⟨hold_pub, hff⟩ := hold
+  refine ⟨?_, checkNode_sound_oldPublic_extra_gen hchk
+    (fun i hi => (meaning_value (he.2 i (c.context[i]'hi) (List.getElem?_eq_getElem hi))).1)
+    (fun hi => inertTy_sound hi (he'.2 0 c.type rfl))
+    (fun _ _ y _ _ hylt hyinert => by
+      have hget : c.context[y]? = some (c.context.getD y []) := by
+        rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hylt]; rfl
+      exact inertTy_sound hyinert (he.2 y _ hget))
+    hρ_ok hm₀ hroles hconf_orig hold_orig hval hsteps
+    (fun hcc hcl => by
+      unfold oldPublicCallNormal at hcc
+      cases hd : deriv with
+      | none => rw [hd] at hcc; cases hcc
+      | some d =>
+        rw [hd] at hcc
+        simp only [Bool.and_eq_true] at hcc
+        obtain ⟨⟨hdc, hops⟩, hfc⟩ := hcc
+        cases heff : ExpressionEffects.selectedEffect d with
+        | none => rw [heff] at hfc; cases hfc
+        | some eff =>
+          rw [heff] at hfc
+          simp only [derivChecked, Bool.and_eq_true, beq_iff_eq] at hdc
+          obtain ⟨⟨hterm, hctx⟩, htree⟩ := hdc
+          have hsafe : SafePost (excOf G) (meaning G (claim d).type)
+              (eff.callPost (isConfined s.W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim d).term))
+                (ExpressionEffects.actualsOf (instantiate 0 ρ (claim d).term)) s.h) s.n s.W s.h
+              (instantiate 0 ρ (claim d).term) := by
+            rcases Bool.or_eq_true_iff.mp htree with htree | hreq
+            · exact ExpressionEffects.selected_sound d htree hops heff hcodes hsums
+                (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) s.adm s.ok (by rw [hterm]; exact href)
+            · obtain ⟨eff', heff', hs⟩ := PromiseCalls.requiresTree_sound hcodes hsums d hreq
+              rw [heff] at heff'; cases heff'
+              exact hs (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) hkS s.adm s.ok (by rw [hterm]; exact href)
+          rw [hterm] at hsafe
+          have hcp := GraphCode.returnsPost_of_safePost hsafe k s'.h v hkn hsteps hval
+          have hpf := PromiseCalls.callerFrame_post (CallEffects.Effect.callPost_within hcp)
+          refine hcl.of_keep_below fun m hm => ?_
+          have hlt : m < s.h.length := Nat.lt_of_lt_of_le hm hm₀
+          obtain ⟨u, hu⟩ : ∃ u, s.h[m]? = some u := ⟨s.h[m], List.getElem?_eq_getElem hlt⟩
+          obtain ⟨u', hu', hch⟩ := hpf.2 m u hu
+          rcases hch with rfl | ⟨⟨r', ch'⟩, hmem', hrm', hch'⟩
+          · rw [hu', hu]
+          · have h1 := List.all_eq_true.mp hfc (r', ch') hmem'
+            simp only [Bool.or_eq_true, beq_iff_eq] at h1
+            rcases h1 with rfl | hlr
+            · simp only [Change.Holds] at hch'; rw [hu', hch', hu]
+            · exact absurd hm (Nat.not_lt.mpr (localRegion_mem_ge (fun l' hp => (hbd l' hp).1) hof hoa hff hlr hrm')))
+    (fun sp hms _ => (modCallSpec_sound hms hcodes hsums he hkS hval href hsteps hkn).2)
+    hextra
+    (fun hra hpub => by
+      simp only [callRetAliasPub, Bool.and_eq_true] at hra
+      cases hslot : callRetAliasSlot G images codes sums c node stepK deriv with
+      | none => rw [hslot] at hra; cases hra.2
+      | some a =>
+        rw [hslot] at hra
+        have hv_eq := callRetAliasSlot_sound hslot hcodes hsums he hkS hval href hsteps hkn
+        rw [hv_eq]
+        exact hpub a (List.contains_iff_mem.mp hra.2))⟩
+  intro sp hmem hne
+  obtain ⟨hcl, hpub⟩ := hold_pub hne
+  simp only [Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true] at hmodOk
+  rcases hmodOk with hno | ⟨_, hall⟩
+  · have hany : conf.modOutsideNodes.any (·.1 == l) = true :=
+      List.any_eq_true.mpr ⟨(l, sp), hmem, beq_self_eq_true l⟩
+    rw [hany] at hno; cases hno
+  · have hms : modCallSpec G images codes sums c node stepK deriv = some sp := by
+      have h1 := List.all_eq_true.mp hall (l, sp) hmem
+      simp only [Bool.or_eq_true, bne_iff_ne, beq_iff_eq] at h1
+      exact h1.resolve_left (fun h => h rfl)
+    obtain ⟨hwf, hsp⟩ := modCallSpec_sound hms hcodes hsums he hkS hval href hsteps hkn
+    intro T hT
+    exact specKeepsFootprint_supported_gen hwf hT hsp hkS s.ok hρ_ok
+      (fun x r loc hpx hr _ hm => by
+        have hx : x ∈ pre.publicSlots := List.contains_iff_mem.mp hpx
+        exact ModuleOwnership.oldPublic_not_isConfined hroles
+          (ModuleOwnership.oldPublic_region_mem hcl (hpub x hx) r hr hm))
+      (fun x acc loc hpx _ hm => by
+        have hx : x ∈ pre.publicSlots := List.contains_iff_mem.mp hpx
+        exact ModuleOwnership.oldPublic_not_isConfined hroles
+          (ModuleOwnership.oldPublic_reachMem hcl (hpub x hx) hm))
+      (fun x r r' loc hpx hr hlr _ hm => by
+        have hx : x ∈ pre.publicSlots := List.contains_iff_mem.mp hpx
+        have hlt0 := (ModuleOwnership.oldPublic_region_mem hcl (hpub x hx) r hr hm).1
+        cases hrm' : r'.mem ρ s.h loc with
+        | false => rfl
+        | true =>
+          have hge := localRegion_mem_ge (fun l' hp => (hbd l' hp).1) hof hoa hff hlr hrm'
+          exact absurd hlt0 (Nat.not_lt.mpr hge))
+      (fun x acc r' loc hpx hlr _ hm => by
+        have hx : x ∈ pre.publicSlots := List.contains_iff_mem.mp hpx
+        have hlt0 := (ModuleOwnership.oldPublic_reachMem hcl (hpub x hx) hm).1
+        cases hrm' : r'.mem ρ s.h loc with
+        | false => rfl
+        | true =>
+          have hge := localRegion_mem_ge (fun l' hp => (hbd l' hp).1) hof hoa hff hlr hrm'
+          exact absurd hlt0 (Nat.not_lt.mpr hge))
 
 theorem checkNode_sound_oldPublic {k₀ : Nat} {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {claims : List (PointClaim ι)}
@@ -2832,6 +3057,25 @@ def callLikelyOldPublicSpec (G : NormalGraph ι) (c : PointClaim ι) (node : Nod
 def callLikelyOldPublic (G : NormalGraph ι) (c : PointClaim ι) (node : Node) (pre : NodeConf) : Bool :=
   (callLikelyOldPublicSpec G c node pre).isSome
 
+/-- Untrusted proposer mirror of `callRetAliasSlot`: inspects arrows of `c.context[fi]?`
+for a return-alias postcondition (`PromiseCalls.sameLinks`). -/
+def callLikelyRetAliasSlot (G : NormalGraph ι) (c : PointClaim ι) (node : Node) : Option Nat :=
+  match node.expression with
+  | .invoke (.var fi) _ _ =>
+      match c.context[fi]? with
+      | some F =>
+          let pick (eff : CallEffects.Effect) : Option Nat :=
+            (PromiseCalls.sameLinks eff node.expression).findSome? fun lk =>
+              if lk.value > 0 && lk.value - 1 < c.context.length then some (lk.value - 1) else none
+          (expand G F).findSome? fun cl => match cl with
+            | .arrs arrs rest =>
+                arrs.findSome? (fun a => pick a.effect) <|> rest.findSome? (fun a => pick a.effect)
+            | .callable _ _ arrs rest _ =>
+                arrs.findSome? (fun a => pick a.effect) <|> rest.findSome? (fun a => pick a.effect)
+            | _ => none
+      | none => none
+  | _ => none
+
 /-- Untrusted per-node post-state mirror of `nodePostN` for fixed-point proposal. -/
 def proposePostN (G : NormalGraph ι) (node : Node) (c : PointClaim ι)
     (pre : NodeConf) (allocIntoPriv : Bool)
@@ -2842,8 +3086,12 @@ def proposePostN (G : NormalGraph ι) (node : Node) (c : PointClaim ι)
     (extraConf && extraSpec.any (specConfined pre.owned pre.ownedArr))
   let isOldPubCall := callLikelyOldPublic G c node pre
   let mSpec := (callLikelyModSpec G c node).orElse fun _ => extraSpec
+  let isRetAliasPub := isOldPubCall &&
+    match callLikelyRetAliasSlot G c node with
+    | some a => pre.publicSlots.contains a
+    | none => false
   let pub := publicPostNCore width node.expression isInert isOldPubCall mSpec
-    (fun y => inertTy G (c.context.getD y [])) pre
+    (fun y => inertTy G (c.context.getD y [])) pre isRetAliasPub
   let sh := pre.shift
   let unreach := freeSlotsNotIn width 0 pre.holders node.expression
   let (base, esc) :=
@@ -3044,7 +3292,8 @@ def propose (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι)) (
           let tryList := chosen ++ [a]
           let (t', _) := runFixedPoint G P claims start tryList startPub extraCallSpec extraConf
           let (f', o', _) := collect t'
-          if o'.length > bestO || (o'.length == bestO && f'.length > bestF) then
+          if o'.length > bestO || (o'.length == bestO && f'.length > bestF) ||
+              (forcePublic && o'.length ≥ bestO && f'.length ≥ bestF) then
             chosen := tryList
             tbl := t'
             bestO := o'.length

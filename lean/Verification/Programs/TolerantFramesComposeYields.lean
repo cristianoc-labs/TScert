@@ -161,6 +161,7 @@ structure NodeYieldedR (G : NormalGraph ι) (w : Walk ι) (startNames : List Nat
     (Tres : Fam) (m : Nat) (l : Nat) (node : Node) (c : PointClaim ι) (entry : SinglePass.State) (st : Stepped ι)
     (ys : List (PromiseCalls.Yield ι)) (K : Env → Heap → Prop) : Prop where
   judged : YieldsJudged G c.type c.context node.expression entry (w.implies l) startNames ε m st.stepK ys
+  yieldsEmpty : StepYieldsEmpty G node st → ys = []
   ret : node.continuation = .ret → ∀ ρ (s' : IndexedHeap) v, isVal v = true →
     StateHolds G ⟨st.result :: entry.names, st.store, entry.fresh⟩ (w.implies l) startNames ε (push v ρ) m s' →
     K (push v ρ) s'.h →
@@ -173,7 +174,7 @@ structure NodeYieldedR (G : NormalGraph ι) (w : Walk ι) (startNames : List Nat
     ExitDelivers (edgePreAJ G w startNames ε ctx stated «given» edgesIn) G c.type c.context
       (fun ρ' m' s' => (StateHolds G ⟨st.result :: entry.names, st.store, entry.fresh⟩ (w.implies l) startNames ε
         ρ' m' s' ∧ PromiseCalls.YieldsOk G ys ρ s'.n s'.W (ρ' 0) ∧ HeapKnowledge.Holds st.stepOut ε ρ' s'.h ∧
-          ∃ k, k < s.n ∧ Steps k s.h (instantiate 0 ρ node.expression) s'.h (ρ' 0)) ∧ K ρ' s'.h)
+          ((∃ k, k < s.n ∧ Steps k s.h (instantiate 0 ρ node.expression) s'.h (ρ' 0)) ∨ StepNonFresh node entry st)) ∧ K ρ' s'.h)
       ρ m t pushed observed promote
   handler : ∀ t, node.handler = some t → ∀ ρ (s' : IndexedHeap) e,
     StateHolds G ⟨entry.names, entry.store.dropHeap (fun _ => false), entry.fresh⟩ (w.implies l) startNames ε
@@ -191,7 +192,7 @@ theorem NodeYielded.toR {G : NormalGraph ι} {w : Walk ι} {startNames : List Na
     {ys : List (PromiseCalls.Yield ι)}
     (hY : NodeYielded G w startNames ε ctx stated given edgesIn Tres m l node c entry st ys) (K : Env → Heap → Prop) :
     NodeYieldedR G w startNames ε ctx stated given edgesIn Tres m l node c entry st ys K :=
-  ⟨hY.judged, fun hk ρ s' v hv hF _ he' hy => hY.ret hk ρ s' v hv hF he' hy,
+  ⟨hY.judged, hY.yieldsEmpty, fun hk ρ s' v hv hF _ he' hy => hY.ret hk ρ s' v hv hF he' hy,
     fun t p o q hmem ρ s hS he hk hm hr s' v hv hF he' ho =>
       hY.exits t p o q hmem ρ s hS he hk hm hr s' v hv hF.1 he' ho, hY.handler⟩
 
@@ -205,7 +206,7 @@ theorem NodeYieldedR.toPlain {G : NormalGraph ι} {w : Walk ι} {startNames : Li
     {ys : List (PromiseCalls.Yield ι)} {K : Env → Heap → Prop}
     (hY : NodeYieldedR G w startNames ε ctx stated given edgesIn Tres m l node c entry st ys K)
     (hK : ∀ ρ h, K ρ h) : NodeYielded G w startNames ε ctx stated given edgesIn Tres m l node c entry st ys :=
-  ⟨hY.judged, fun hk ρ s' v hv hF he' hy => hY.ret hk ρ s' v hv hF (hK _ _) he' hy,
+  ⟨hY.judged, hY.yieldsEmpty, fun hk ρ s' v hv hF he' hy => hY.ret hk ρ s' v hv hF (hK _ _) he' hy,
     fun t p o q hmem ρ s hS he hk hm hr s' v hv hF he' ho =>
       hY.exits t p o q hmem ρ s hS he hk hm hr s' v hv ⟨hF, hK _ _⟩ he' ho, hY.handler⟩
 
@@ -269,10 +270,11 @@ theorem stepEdgesSound_of_yieldsR {G : NormalGraph ι} {images : InstanceImageCh
       · exact normalTarget_of_exits (Fn := fun ρ' m' s'' => (StateHolds G
             ⟨na.st.result :: na.entry.names, na.st.store, na.entry.fresh⟩ (w.implies l) startNames ε ρ' m' s'' ∧
             PromiseCalls.YieldsOk G ys ρ s''.n s''.W (ρ' 0) ∧ HeapKnowledge.Holds na.st.stepOut ε ρ' s''.h ∧
-              ∃ k, k < s.n ∧ Steps k s.h (instantiate 0 ρ na.node.expression) s''.h (ρ' 0)) ∧
+              ((∃ k, k < s.n ∧ Steps k s.h (instantiate 0 ρ na.node.expression) s''.h (ρ' 0)) ∨
+                StepNonFresh na.node na.entry na.st)) ∧
             framedK (ε := ε) F S l na.st.stepK ρ' s''.h)
           (fun t p o q hmem => hY.exits t p o q hmem ρ s hS he hkS hm hr) (fun h => absurd h hk)
-          (fun _ => trivial) s' v hv ⟨⟨hF, hy, hout, hrun⟩, hK⟩ he' hshape)
+          (fun _ => trivial) s' v hv ⟨⟨hF, hy, hout, .inl hrun⟩, hK⟩ he' hshape)
     (fun s' e _ hFe he' hsc hx _ => by
       cases hh : na.node.handler with
       | none => exact ⟨hx, trivial⟩
@@ -360,13 +362,195 @@ structure NodeExitsY (G : NormalGraph ι) (w : Walk ι) (startNames : List Nat)
     ExitDelivers (edgePreAJ G w startNames ε ctx stated «given» edgesIn) G c.type c.context
       (fun ρ' m' s' => StateHolds G ⟨st.result :: entry.names, st.store, entry.fresh⟩ (w.implies l) startNames ε
         ρ' m' s' ∧ PromiseCalls.YieldsOk G ys ρ s'.n s'.W (ρ' 0) ∧ HeapKnowledge.Holds st.stepOut ε ρ' s'.h ∧
-          ∃ k, k < s.n ∧ Steps k s.h (instantiate 0 ρ node.expression) s'.h (ρ' 0))
+          ((∃ k, k < s.n ∧ Steps k s.h (instantiate 0 ρ node.expression) s'.h (ρ' 0)) ∨ StepNonFresh node entry st))
       ρ m t pushed observed promote
   handler : ∀ t, node.handler = some t → ∀ ρ (s' : IndexedHeap) e,
     StateHolds G ⟨entry.names, entry.store.dropHeap (fun _ => false), entry.fresh⟩ (w.implies l) startNames ε
       ρ m s' →
     EnvOk G c.context ρ s'.n s'.W → Scoped 0 e → excOf G s'.n s'.W e →
     edgePreAJ G w startNames ε ctx stated «given» edgesIn t.label (PointClaims.mapEnv t.mapping (push e ρ)) m s'
+
+omit [Hashable ι] [Instantiates ι] in
+theorem selectedEffect_poly_not_tree {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {k : HeapKnowledge.Knowledge} :
+    ∀ (d : ProgramCertificates.Evidence ι) {eff : CallEffects.Effect},
+      ExpressionEffects.selectedEffect d = some eff → eff.poly.isSome = true →
+      (match (ProgramCertificates.claim d).term with | .invoke .. => true | _ => false) = true →
+      ProgramCertificates.checkTreeUsing G images d codes sums = false ∧
+      PromiseCalls.requiresTree G images k codes sums d = false
+  | .node j r ps, eff, hsel, hpoly, hinv => by
+    have hne : eff.poly ≠ none := by cases hp : eff.poly with | none => simp [hp] at hpoly | some _ => simp
+    cases r with
+    | app e =>
+      simp only [ExpressionEffects.selectedEffect, Option.some.injEq] at hsel; subst hsel
+      rcases j with ⟨Γ, tm, A⟩
+      constructor
+      · cases ht : ProgramCertificates.checkTreeUsing G images (.node ⟨Γ, tm, A⟩ (.app e) ps) codes sums with
+        | false => rfl
+        | true =>
+          simp only [ProgramCertificates.checkTreeUsing_eq, Bool.and_eq_true, decide_eq_true_eq] at ht
+          have hl := ht.1; cases tm <;> try exact (hl : False).elim
+          cases ps with
+          | nil => exact (hl : False).elim
+          | cons _ ps1 => cases ps1 with
+            | nil => exact (hl : False).elim
+            | cons _ _ =>
+              obtain ⟨_, _, _, _, _, _, _, hL⟩ := hl
+              split at hL
+              · exact absurd (hL.2.2.1.resolve_left (by simp)) hne
+              · exact (hL : False).elim
+      · cases hr : PromiseCalls.requiresTree G images k codes sums (.node ⟨Γ, tm, A⟩ (.app e) ps) with
+        | false => rfl
+        | true =>
+          simp only [PromiseCalls.requiresTree, PromiseCalls.requiresApp, Bool.and_eq_true, decide_eq_true_eq] at hr
+          have hl := hr.1.1.2; cases tm <;> try exact (hl : False).elim
+          cases ps with
+          | nil => exact (hl : False).elim
+          | cons _ ps1 => cases ps1 with
+            | nil => exact (hl : False).elim
+            | cons _ _ =>
+              obtain ⟨_, _, _, _, _, _, _, hL⟩ := hl
+              split at hL
+              · exact absurd (hL.2.2.1.resolve_left (by simp)) hne
+              · exact (hL : False).elim
+    | sub c =>
+      cases ps with
+      | cons p rest =>
+        cases rest with
+        | nil =>
+          simp only [ExpressionEffects.selectedEffect] at hsel
+          constructor
+          · cases ht : ProgramCertificates.checkTreeUsing G images (.node j (.sub c) [p]) codes sums with
+            | false => rfl
+            | true =>
+              simp only [ProgramCertificates.checkTreeUsing_eq, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at ht
+              have hteq : (ProgramCertificates.claim p).term = j.term := ht.1.2.1
+              have hih := selectedEffect_poly_not_tree (G := G) (images := images) (codes := codes) (sums := sums) (k := k)
+                p hsel hpoly (by rw [hteq]; exact hinv)
+              have := ht.2 ⟨p, by simp⟩ (List.mem_attach _ _); rw [hih.1] at this; cases this
+          · cases hr : PromiseCalls.requiresTree G images k codes sums (.node j (.sub c) [p]) with
+            | false => rfl
+            | true =>
+              simp only [PromiseCalls.requiresTree, Bool.and_eq_true, decide_eq_true_eq] at hr
+              have hteq : (ProgramCertificates.claim p).term = j.term := hr.1.2.1
+              have hih := selectedEffect_poly_not_tree (G := G) (images := images) (codes := codes) (sums := sums) (k := k)
+                p hsel hpoly (by rw [hteq]; exact hinv)
+              have h2 := hih.2
+              cases p with
+              | node _ rp _ =>
+                cases rp with
+                | sub _ => simp [PromiseCalls.requiresApp] at hr
+                | _ => simp only [PromiseCalls.requiresTree] at h2; rw [h2] at hr; exact absurd hr.2 (by simp)
+        | cons _ _ => simp [ExpressionEffects.selectedEffect] at hsel
+      | nil => simp [ExpressionEffects.selectedEffect] at hsel
+    | callRest e k0 u0 fl0 P0 =>
+      simp only [ExpressionEffects.selectedEffect, Option.some.injEq] at hsel
+      have hne_e : e.poly ≠ none := by
+        subst hsel; intro h0; cases hf0 : fl0.any id <;> simp [hf0, CallEffects.Effect.withoutActuals, h0] at hpoly
+      rcases j with ⟨Γ, tm, A⟩
+      constructor
+      · cases ht : ProgramCertificates.checkTreeUsing G images (.node ⟨Γ, tm, A⟩ (.callRest e k0 u0 fl0 P0) ps) codes sums with
+        | false => rfl
+        | true =>
+          simp only [ProgramCertificates.checkTreeUsing_eq, Bool.and_eq_true, decide_eq_true_eq] at ht
+          have hl := ht.1; cases tm <;> try exact (hl : False).elim
+          cases ps with
+          | nil => exact (hl : False).elim
+          | cons _ ps1 => cases ps1 with
+            | nil => exact (hl : False).elim
+            | cons _ _ =>
+              obtain ⟨_, _, _, _, _, _, _, _, hL⟩ := hl
+              have hpl : e.plain = true := hL.2.2.2
+              simp only [CallEffects.Effect.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at hpl
+              exact absurd hpl.2 hne_e
+      · simp [PromiseCalls.requiresTree, PromiseCalls.requiresApp]
+    | construct e =>
+      rcases j with ⟨Γ, tm, A⟩
+      simp only [ProgramCertificates.claim] at hinv
+      cases tm <;> simp at hinv
+      constructor
+      · cases ht : ProgramCertificates.checkTreeUsing G images (.node ⟨Γ, _, A⟩ (.construct e) ps) codes sums with
+        | false => rfl
+        | true =>
+          simp only [ProgramCertificates.checkTreeUsing_eq, Bool.and_eq_true, decide_eq_true_eq] at ht
+          exact (ht.1 : False).elim
+      · cases hr : PromiseCalls.requiresTree G images k codes sums (.node ⟨Γ, _, A⟩ (.construct e) ps) with
+        | false => rfl
+        | true =>
+          simp only [PromiseCalls.requiresTree, PromiseCalls.requiresApp, Bool.and_eq_true, decide_eq_true_eq] at hr
+          exact (hr.1.1.2 : False).elim
+    | _ => simp [ExpressionEffects.selectedEffect] at hsel
+
+private theorem yieldsEmpty_of_checks {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {w : Walk ι} {startNames : List Nat}
+    {goal : Goal ι} {ensures : List HeapKnowledge.IndexFact} {l : Nat} {node : Node} {c : PointClaim ι}
+    {entry : SinglePass.State} {st : Stepped ι} {ys : List (PromiseCalls.Yield ι)}
+    {kept : Option (List Confinement.FrameSpec)}
+    (hc : NodeYieldChecks G images codes sums w startNames goal ensures l node c entry st ys kept)
+    (hemp : StepYieldsEmpty G node st) : ys = [] := by
+  rcases hc.kept with rfl | ⟨xs, deriv, ys0, sums', _, _, hdrv, rfl⟩
+  · rfl
+  · obtain ⟨hexpr, hprom⟩ := hemp
+    unfold checkedYields
+    split
+    · rfl
+    · have hflt : ∀ ys1 : List (PromiseCalls.Yield ι),
+          ys1.filter (PromiseCalls.yieldFollows G images c.context (slotImplOf entry.names xs) st.stepK.links node.expression) = [] := by
+        intro ys1
+        refine List.filter_eq_nil_iff.mpr fun y _ => ?_
+        cases hex : node.expression with
+        | makeAt pr _ _ =>
+          simp [PromiseCalls.yieldFollows, PromiseCalls.memberFollows, PromiseCalls.memberParts]
+        | invoke _ _ _ =>
+          simp [PromiseCalls.yieldFollows, PromiseCalls.memberFollows, PromiseCalls.memberParts]
+        | _ => rw [hex] at hexpr; cases hexpr
+      cases hp : PromiseCalls.promiseOf G deriv with
+      | none => exact hflt ys0
+      | some triple =>
+        rcases hprom with hnone | hpoly
+        · rw [hdrv] at hp; unfold SinglePass.derivOf at hp
+          cases hsd : st.stepDeriv with
+          | none =>
+            rw [hsd] at hp; simp [PromiseCalls.promiseOf] at hp
+          | some d =>
+            rw [hsd] at hnone hp
+            simp only [Option.getD_some] at hp
+            simp only [Option.bind_some, hp, Option.isNone_some] at hnone
+            cases hnone
+        · rw [hdrv]; unfold SinglePass.derivOf
+          cases hsd : st.stepDeriv with
+          | none => rw [hsd] at hpoly; simp at hpoly
+          | some d =>
+            rw [hsd] at hpoly
+            simp only [Option.getD_some, Option.bind_some] at hpoly ⊢
+            cases hse : ExpressionEffects.selectedEffect d with
+            | none => rw [hse] at hpoly; simp at hpoly
+            | some eff =>
+              rw [hse] at hpoly; simp only [Option.any_some] at hpoly
+              have hnot_pdc : SinglePass.promiseDerivChecked G images codes sums' c node st.stepK d = false := by
+                cases hpd : SinglePass.promiseDerivChecked G images codes sums' c node st.stepK d with
+                | false => rfl
+                | true =>
+                  simp only [SinglePass.promiseDerivChecked, SinglePass.stepDerivChecked, Bool.and_eq_true,
+                    beq_iff_eq, Bool.or_eq_true] at hpd
+                  have htm_eq : (ProgramCertificates.claim d).term = node.expression := hpd.1.1.1
+                  have hinv : (match (ProgramCertificates.claim d).term with | .invoke .. => true | _ => false) = true := by
+                    rw [htm_eq]
+                    cases hex : node.expression with
+                    | invoke _ _ _ => rfl
+                    | makeAt _ _ _ =>
+                      rw [hdrv] at hp; unfold SinglePass.derivOf at hp
+                      rw [hsd] at hp; simp only [Option.getD_some] at hp
+                      cases d with
+                      | node jd rd psd =>
+                        cases rd <;> simp [PromiseCalls.promiseOf] at hp
+                        simp only [ProgramCertificates.claim] at htm_eq
+                        rw [htm_eq, hex] at hp; simp at hp
+                    | _ => rw [hex] at hexpr; cases hexpr
+                  obtain ⟨h1, h2⟩ := selectedEffect_poly_not_tree (G := G) (images := images) (codes := codes)
+                    (sums := sums') (k := st.stepK) d hse hpoly hinv
+                  rcases hpd.1.2 with h | h <;> simp_all
+              simp [hnot_pdc]
 
 /-- **A node's kept yields judged and its return's goal from the checks**:
 `NodeYieldChecks` with the subtype answers sound (pass change D5) and the
@@ -385,9 +569,10 @@ theorem nodeYielded_of_checks {G : NormalGraph ι} {images : InstanceImageCheck 
     NodeYielded G w startNames ε ctx stated given edgesIn (GoalHolds G goal (goal.argument ε.env)) m l node c entry st
       ys where
   judged := by
-    rcases hc.kept with rfl | ⟨xs, deriv, ys0, sums', hsub, hss, rfl⟩
+    rcases hc.kept with rfl | ⟨xs, deriv, ys0, sums', hsub, hss, _, rfl⟩
     · exact yieldsJudged_nil
     · exact yieldsJudged_of_checked (fun ρ s hS => slotImplOf_entry hsub hS) hcodes (fun s hs => hsums s (hss s hs))
+  yieldsEmpty := yieldsEmpty_of_checks hc
   ret hk := by
     obtain ⟨start, argName, debugNode, answers, h, harg⟩ := hc.ret hk
     exact goalHolds_of_returnY hsub h harg
@@ -414,16 +599,18 @@ theorem nodeYieldedR_of_checks {G : NormalGraph ι} {images : InstanceImageCheck
     NodeYieldedR G w startNames ε ctx stated given edgesIn (GoalHolds G goal (goal.argument ε.env)) m l node c entry
       st ys (framedK (ε := ε) (framedFOf fr) (framedSOf fr) l st.stepK) where
   judged := by
-    rcases hc.kept with rfl | ⟨xs, deriv, ys0, sums', hsub, hss, rfl⟩
+    rcases hc.kept with rfl | ⟨xs, deriv, ys0, sums', hsub, hss, _, rfl⟩
     · exact yieldsJudged_nil
     · exact yieldsJudged_of_checked (fun ρ s hS => slotImplOf_entry hsub hS) hcodes (fun s hs => hsums s (hss s hs))
+  yieldsEmpty := yieldsEmpty_of_checks hc
   ret hk := by
     obtain ⟨start, argName, debugNode, answers, h, harg⟩ := hc.ret hk
     intro ρ s' v hv hF hK he' hy
     exact goalHolds_of_returnY hsub h harg ρ s' v hv (stateHolds_keep hF (keptHolds_of_framedK hK)) he' hy
   exits t p o q hmem ρ s hS he hk hm hr := fun s' v hv hF he' ho =>
     hx.exits t p o q hmem ρ s hS he hk hm hr s' v hv
-      ⟨stateHolds_keep hF.1.1 (keptHolds_of_framedK hF.2), hF.1.2.1, hF.1.2.2.1, hF.1.2.2.2⟩ he' ho
+      ⟨stateHolds_keep hF.1.1 (keptHolds_of_framedK hF.2), hF.1.2.1, hF.1.2.2.1, by
+        simpa [SinglePass.keptStep, StepNonFresh] using hF.1.2.2.2⟩ he' ho
   handler := hx.handler
 
 end Checks

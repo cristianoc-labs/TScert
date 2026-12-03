@@ -46,6 +46,14 @@ def EntryHolds (G : NormalGraph ι) (inputs : List (Ty ι)) (sep : HeapSeparatio
   EnvOk G inputs ρ n W ∧ HeapSeparation.Holds sep ρ ∧ HeapKnowledge.IndexHolds ⟨ρ, h⟩ idx ρ h ∧
     WorldAdm W ∧ HeapOk n W h
 
+/-- Entry condition generalized for `nonEscaping` callback slots `S` (`ScopedEnvOk`).
+Reduces to `EntryHolds` when `S = []`. -/
+def ScopedEntryHolds (G : NormalGraph ι) (S : List Nat) (inputs : List (Ty ι))
+    (sep : HeapSeparation.Separation) (idx : List HeapKnowledge.IndexAtom)
+    (ρ : Env) (n : Nat) (W : WorldT n) (h : Heap) : Prop :=
+  PolyCalls.ScopedEnvOk G S inputs ρ n W ∧ HeapSeparation.Holds sep ρ ∧
+    HeapKnowledge.IndexHolds ⟨ρ, h⟩ idx ρ h ∧ WorldAdm W ∧ HeapOk n W h
+
 omit [Labels ι] in
 /-- **The entry contract does not give valid references**: an object
 identity at a location no world entry gives a role meets the type `unknown`
@@ -264,20 +272,21 @@ structure PolyGraphGuarantee (G : NormalGraph ι) (admits : MixedAssignment ι �
     (sp : PolyCalls.SelfPoly) (publicEntry : Option (List Nat) := none) : Prop where
   source : P.all (fun node => ObjectCoherence.sourceTerm node.expression) = true
   polySafe : ∀ E K, GraphCode.program E K = P → ∀ η, admits η → ∀ n W h L d comp,
-    EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h →
+    ScopedEntryHolds (reassign G η) sp.scopedEntrySlots inputs sep idx (envOf L d) n W h →
     ModuleOwnership.PublicEntryHolds publicEntry inputs.length (envOf L d) W h →
     sp.confined.Holds h W (envOf L d) →
     RefsOk W (.goto E K start L d comp) →
-    ∀ (cbSigs : Nat → Fam × ArgFam),
+    ∀ (cbSigs : Nat → Fam × ArgFam × Fam),
       (∀ p ∈ sp.cbEntrySlots,
-        cbSigOf (reassign G η) (meaning (reassign G η)) (inputs.getD p.2 []) (cbSigs p.2).1 (cbSigs p.2).2) →
+        cbSigOf (reassign G η) (meaning (reassign G η)) (inputs.getD p.2 [])
+          (cbSigs p.2).1 (cbSigs p.2).2.1 (cbSigs p.2).2.2) →
       ∀ (I : Nat → Val → List Val → Heap → Heap → Prop),
         (∀ p ∈ sp.cbEntrySlots, CallEffects.Anchored (I p.1) (envOf L d p.2)) →
         (∀ idx B, sp.pe.bounds[idx]? = some B →
           ∀ r_c args_c h₁ h₂,
             CallEffects.Interleaved sp.pe.own I sp.pe.bounds.length (isConfined W)
               (selfCallEnv sp.receiverless L d) h h₁
-              (fun P => ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) →
+              (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) →
             B.Same (isConfined W) (selfCallEnv sp.receiverless L d) h h₁ →
             I idx r_c args_c h₁ h₂ →
             B.Holds (isConfined W) (selfCallEnv sp.receiverless L d) h₁ h₂) →
@@ -288,14 +297,15 @@ structure PolyGraphGuarantee (G : NormalGraph ι) (admits : MixedAssignment ι �
             WorldAdm V → ∀ (h₁ : Heap), HeapOk m V h₁ → RefsOk V cb →
               CallEffects.Interleaved sp.pe.own I sp.pe.bounds.length (isConfined W)
                 (selfCallEnv sp.receiverless L d) h h₁
-                (fun P => ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) →
+                (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) →
               (∀ B, sp.pe.bounds[p.1]? = some B →
                 B.Same (isConfined W) (selfCallEnv sp.receiverless L d) h h₁) →
               ∀ r_c, isVal r_c = true → (cbSigs p.2).1 m V r_c → RefsOk V r_c →
               ∀ args_c, CallArguments.Values args_c → (∀ a ∈ args_c, RefsOk V a) →
-                (cbSigs p.2).2 m V args_c →
+                (cbSigs p.2).2.1 m V args_c →
+                sp.cbPreHolds p (selfCallEnv sp.receiverless L d) r_c args_c h₁ →
                 ∃ res_c, CallArguments.Invoke ⟨cb, r_c, args_c⟩ res_c ∧
-                  HeapObservations.SafePostExcV (fun _ _ _ => True) (fun _ _ _ => True)
+                  HeapObservations.SafePostExcV (excOf (reassign G η)) (cbSigs p.2).2.2
                     (fun _ _ h₂ _ => I p.1 r_c args_c h₁ h₂)
                     (fun _ _ _ _ => True) m V h₁ res_c) →
         HeapObservations.SafePostExcV (excOf (reassign G η))
@@ -303,7 +313,7 @@ structure PolyGraphGuarantee (G : NormalGraph ι) (admits : MixedAssignment ι �
           (fun _ _ h' v =>
             CallEffects.Interleaved sp.pe.own I sp.pe.bounds.length (isConfined W)
               (selfCallEnv sp.receiverless L d) h h'
-              (fun P => ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) ∧
+              (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) ∧
             («ensures» ≠ [] → GraphCode.EnsuresAt «ensures» ⟨envOf L d, h⟩ h' (push v (envOf L d))))
           (fun _ _ _ _ => True) n W h (.goto E K start L d comp)
 

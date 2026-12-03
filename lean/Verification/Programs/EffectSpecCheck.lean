@@ -2907,16 +2907,14 @@ private theorem shift_modLazy_of_writeArr {n₀ n k : Nat} {W₀ : WorldT n₀} 
         exact confinedOrFreshArr_of_stepSpinesExtend hse hlen hok hρ hwr hp (hcell u hget')
     | _ => rw [hrj] at hlk; simp [fieldsOf] at hlk
 
-private theorem steps_freshArrObj_confinedOrFreshArr {ι : Type} [DecidableEq ι] {G : NormalGraph ι}
-    {Γ : List (Ty ι)} {n n₀ k : Nat} {W : WorldT n} {W₀ : WorldT n₀} {ρ : Env} {initial h h' : Heap}
-    {v : Val} {freshSpines : List Nat} {t : Tm}
-    (he : EnvOk G Γ ρ n W) (hlen : initial.length ≤ h.length)
+private theorem steps_freshArrObj_confinedOrFreshArr {n₀ k : Nat} {W₀ : WorldT n₀} {w : Nat}
+    {ρ : Env} {initial h h' : Heap} {v : Val} {freshSpines : List Nat} {t : Tm}
+    (hval_lt : ∀ i, i < w → isVal (ρ i) = true) (hscoped : ∀ i, Scoped 0 (ρ i))
+    (hlen : initial.length ≤ h.length)
     (hfs : ∀ j ∈ freshSpines, ∃ ls, ρ j = .arr ls ∧ ∀ loc, some loc ∈ ls → initial.length ≤ loc)
-    (hfa : LocalConfinement.isFreshArrObjTerm Γ.length freshSpines t = true)
+    (hfa : LocalConfinement.isFreshArrObjTerm w freshSpines t = true)
     (hv : isVal v = true) (hst : Steps k h (instantiate 0 ρ t) h' v) :
     ConfinedOrFreshArr initial.length W₀ h' v := by
-  have hval_lt : ∀ i, i < Γ.length → isVal (ρ i) = true :=
-    fun i hi => (meaning_value (he.2 i (Γ[i]'hi) (List.getElem?_eq_getElem hi))).1
   cases t with
   | makeAt pr ks es =>
     cases pr with
@@ -2984,9 +2982,8 @@ private theorem steps_freshArrObj_confinedOrFreshArr {ι : Type} [DecidableEq ι
                               simp only [LocalConfinement.isFreshArrObjTerm, Bool.and_eq_true,
                                 beq_iff_eq, decide_eq_true_eq] at hfa
                               obtain ⟨⟨⟨rfl, rfl⟩, -⟩, hpi⟩ := hfa
-                              have hpi' : pi < Γ.length := by simpa using hpi
-                              have hsc_pi : Scoped 0 (ρ pi) :=
-                                (meaning_value (he.2 pi (Γ[pi]'hpi') (List.getElem?_eq_getElem hpi'))).2
+                              have hpi' : pi < w := by simpa using hpi
+                              have hsc_pi : Scoped 0 (ρ pi) := hscoped pi
                               have hst' : Steps k h
                                   (.letE (.arrLit (instantiateArgs 0 ρ args))
                                     (.makeAt .absent [arraySpineKey, CallArguments.protoField] [.var 0, ρ pi])) h' v := by
@@ -3315,22 +3312,30 @@ and `SpecAt` holds on entry to `l`, then after normal execution of `node.express
 to `v` in `h'`, `spec.Holds entry initial h'` holds, `freshRegion` implies
 `FreshRegionAt initial.length h' v` when `node.continuation = .ret`, and `SpecAt`
 holds at every normal exit target. -/
-theorem checkNode_sound_normal {G : NormalGraph ι} {images : InstanceImageCheck G}
+theorem checkNode_sound_normal_gen {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
     {spec : CallEffects.EffectSpec} {onThrow freshRegion : Bool} {tbl : Table} {l : Nat}
     {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
     {deriv : Option (ProgramCertificates.Evidence ι)}
     {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
-    {ρ : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {v : Val} {k : Nat}
+    {ρ ρm : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {v : Val} {k : Nat}
     (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv = true)
     (hwf : spec.wf = true)
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
     (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
     (hroles : RolesPreserved W₀ s.W)
-    (he : EnvOk G c.context ρ s.n s.W) (hρ : RootsOk s.W ρ)
-    (hkS : HeapKnowledge.Holds stepK ε ρ s.h)
+    (he : EnvOk G c.context ρm s.n s.W) (hρ : RootsOk s.W ρ)
+    (hkS : HeapKnowledge.Holds stepK ε ρm s.h)
+    (hval_lt : ∀ i, i < c.context.length → isVal (ρ i) = true)
+    (hscoped : ∀ i, Scoped 0 (ρ i))
+    (hnonPure : (Purity.inspectTerm node.expression && ProgramCertificates.checkScope c.context.length node.expression) = false →
+      instantiate 0 ρm node.expression = instantiate 0 ρ node.expression ∧
+      (∀ i, ExpressionEffects.denseWriteSlot G c.context stepK node.expression = some i → ρm i = ρ i) ∧
+      (∀ i f, ExpressionEffects.fieldWriteStep G c.context node.expression = some (i, f) → ρm i = ρ i) ∧
+      (∀ i δ, ExpressionEffects.elemWriteStep G c.context node.expression = some (i, δ) → ρm i = ρ i))
     (hsat : SpecAt spec W₀ tbl ε.env ε.heap l ρ s.h)
-    (hsafe : Safe (excOf G) (meaning G c.type) s.n s.W s.h (instantiate 0 ρ node.expression))
+    {T : Fam}
+    (hsafe : Safe (excOf G) T s.n s.W s.h (instantiate 0 ρ node.expression))
     (href : RefsOk s.W (instantiate 0 ρ node.expression))
     (hval : isVal v = true)
     (hsteps : Steps k s.h (instantiate 0 ρ node.expression) h' v) (hkn : k < s.n) :
@@ -3348,8 +3353,6 @@ theorem checkNode_sound_normal {G : NormalGraph ι} {images : InstanceImageCheck
     obtain ⟨⟨hretOk, hnormOk⟩, _⟩ := hchk
     have hlen_step : s.h.length ≤ h'.length := steps_len_le hsteps
     have hlen' : ε.heap.length ≤ h'.length := Nat.le_trans hsat.len hlen_step
-    have hval_lt : ∀ i, i < c.context.length → isVal (ρ i) = true := fun i hi =>
-      (meaning_value (he.2 i (c.context[i]'hi) (List.getElem?_eq_getElem hi))).1
     have hpost_core :
         spec.Holds (isConfined W₀) ε.env ε.heap h' ∧
         (∀ p ∈ post.links, HeapKnowledge.readPath ε.heap (ε.env p.2.1) p.2.2 = some (push v ρ p.1)) ∧
@@ -3376,7 +3379,7 @@ theorem checkNode_sound_normal {G : NormalGraph ι} {images : InstanceImageCheck
       · rw [ite_eq_left h1] at hsc; cases hsc
         simp only [Bool.and_eq_true] at h1
         have hinst : Purity.inspectTerm (instantiate 0 ρ node.expression) = true :=
-          HeapExpressionRules.inspect_instantiate (d := 0) h1.1 (by simpa using h1.2) he
+          LocalConfinement.inspect_instantiate_vals (d := 0) h1.1 (by simpa using h1.2) hval_lt
         have hpref : s.h.IsPrefix h' := inspect_steps_prefix hsteps hinst (Confinement.heapVals_of_indexed s)
         have hpost_nil : Post [] ρ s.h h' := post_nil_of_prefix hpref
         have hholds' : spec.Holds (isConfined W₀) ε.env ε.heap h' :=
@@ -3516,8 +3519,7 @@ theorem checkNode_sound_normal {G : NormalGraph ι} {images : InstanceImageCheck
                                             beq_iff_eq, decide_eq_true_eq] at hfa
                                           obtain ⟨⟨⟨rfl, rfl⟩, -⟩, hpi⟩ := hfa
                                           have hpi' : pi < c.context.length := by simpa using hpi
-                                          have hsc_pi : Scoped 0 (ρ pi) :=
-                                            (meaning_value (he.2 pi (c.context[pi]'hpi') (List.getElem?_eq_getElem hpi'))).2
+                                          have hsc_pi : Scoped 0 (ρ pi) := hscoped pi
                                           have hst' : Steps k s.h
                                               (.letE (.arrLit (instantiateArgs 0 ρ args))
                                                 (.makeAt .absent [arraySpineKey, CallArguments.protoField] [.var 0, ρ pi])) h' v := by
@@ -3689,7 +3691,7 @@ theorem checkNode_sound_normal {G : NormalGraph ι} {images : InstanceImageCheck
               by_cases hfa : LocalConfinement.isFreshArrObjTerm c.context.length (tbl.at l).freshSpines node.expression = true
               · rw [hex] at hj hsteps hfa
                 simp only [hfa, ↓reduceIte, List.mem_singleton] at hj; subst hj
-                exact (steps_freshArrObj_confinedOrFreshArr he hsat.len hsat.freshSpines hfa hval hsteps).1
+                exact (steps_freshArrObj_confinedOrFreshArr hval_lt hscoped hsat.len hsat.freshSpines hfa hval hsteps).1
               · rw [hex] at hj hfa
                 simp only [hfa] at hj; cases hj
           · exact hsh_mo j hj
@@ -3735,7 +3737,7 @@ theorem checkNode_sound_normal {G : NormalGraph ι} {images : InstanceImageCheck
               by_cases hfa : LocalConfinement.isFreshArrObjTerm c.context.length (tbl.at l).freshSpines node.expression = true
               · rw [hex] at hj hsteps hfa
                 simp only [hfa, ↓reduceIte, List.mem_singleton] at hj; subst hj
-                exact steps_freshArrObj_confinedOrFreshArr he hsat.len hsat.freshSpines hfa hval hsteps
+                exact steps_freshArrObj_confinedOrFreshArr hval_lt hscoped hsat.len hsat.freshSpines hfa hval hsteps
               · rw [hex] at hj hfa
                 simp only [hfa] at hj; cases hj
           · exact hsh_ma j hj
@@ -3813,8 +3815,7 @@ theorem checkNode_sound_normal {G : NormalGraph ι} {images : InstanceImageCheck
                                   · simp only [hc, ↓reduceIte, List.mem_singleton] at hp; subst hp
                                     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.contains_iff_mem] at hc
                                     obtain ⟨⟨⟨rfl, rfl⟩, hrlt⟩, hmnm⟩ := hc
-                                    have hsc_r : Scoped 0 (ρ r) :=
-                                      (meaning_value (he.2 r (c.context[r]'hrlt) (List.getElem?_eq_getElem hrlt))).2
+                                    have hsc_r : Scoped 0 (ρ r) := hscoped r
                                     have hst' : Steps k s.h (.letE (.readAt (.str "get") (ρ r)) (.makeAt (.bound (.var 0) (ρ r) []) [] [])) h' v := by
                                       simpa [instantiate, Nat.add_comm] using hsteps
                                     exact steps_letE_boundMember_confinedGetPair hsat.len (hval_lt r hrlt) hsc_r (hsat.modNested r hmnm) hval hst'
@@ -3929,15 +3930,25 @@ theorem checkNode_sound_normal {G : NormalGraph ι} {images : InstanceImageCheck
         Bool.eq_false_iff.mpr h2
       simp only [h2f, Bool.false_eq_true, ↓reduceIte] at hsc
       -- Branch 3: Dense in-bounds array element write
+      have ⟨hinst_m, hdense_m, hfield_m, helem_m⟩ := hnonPure h1f
       cases h3 : ExpressionEffects.denseWriteSlot G c.context stepK node.expression with
       | some i =>
         rw [h3] at hsc; dsimp only at hsc
         split at hsc
         · rename_i hfit
           cases hsc
-          have hspe := ExpressionEffects.denseWriteSlot_sound h3 he s.ok hkS hsafe
-          have hpost : Post (ExpressionEffects.elemWriteFrame i .keep) ρ s.h h' :=
-            GraphCode.returnsPost_of_safePost (HeapObservations.SafePostExc.post hspe) k h' v hkn hsteps hval
+          have hspe := ExpressionEffects.denseWriteSlot_sound h3 he s.ok hkS (hinst_m.symm ▸ hsafe)
+          have hpost_m : Post (ExpressionEffects.elemWriteFrame i .keep) ρm s.h h' :=
+            GraphCode.returnsPost_of_safePost (HeapObservations.SafePostExc.post hspe) k h' v hkn (hinst_m.symm ▸ hsteps) hval
+          have hpost : Post (ExpressionEffects.elemWriteFrame i .keep) ρ s.h h' := by
+            have hi_eq := hdense_m i h3
+            refine ⟨hpost_m.1, fun loc u hu => ?_⟩
+            obtain ⟨u', hu', hr⟩ := hpost_m.2 loc u hu
+            refine ⟨u', hu', hr.imp_right ?_⟩
+            rintro ⟨e, he_m, hmem, hch⟩
+            refine ⟨e, he_m, ?_, hch⟩
+            simp only [ExpressionEffects.elemWriteFrame, List.mem_cons, List.not_mem_nil, or_false] at he_m
+            rcases he_m with rfl | rfl <;> simpa [Footprints.Region.mem, hi_eq] using hmem
           have hreb := mkRebaseEv_ok hok₀ hρ₀ s.ok hρ hwf hsat (fun _ _ h => Option.some.inj h ▸ rfl)
           have hholds' := stepFrameFitsSpecMod_sound hok₀ hρ₀ s.ok hρ hroles hwf hsat.holds hpost hreb
             (fun _ _ h => Option.some.inj h ▸ rfl) hsat.modOwned hsat.modOwnedArr hfit
@@ -3963,9 +3974,18 @@ theorem checkNode_sound_normal {G : NormalGraph ι} {images : InstanceImageCheck
           split at hsc
           · rename_i hfit
             cases hsc
-            have hspe := ExpressionEffects.fieldWriteStep_sound h4 he s.ok hsafe
-            have hpost : Post (ExpressionEffects.fieldWriteFrame i f) ρ s.h h' :=
-              (GraphCode.returnsPost_of_safePost (HeapObservations.SafePostExc.post hspe) k h' v hkn hsteps hval).1
+            have hspe := ExpressionEffects.fieldWriteStep_sound h4 he s.ok (hinst_m.symm ▸ hsafe)
+            have hpost_m : Post (ExpressionEffects.fieldWriteFrame i f) ρm s.h h' :=
+              (GraphCode.returnsPost_of_safePost (HeapObservations.SafePostExc.post hspe) k h' v hkn (hinst_m.symm ▸ hsteps) hval).1
+            have hpost : Post (ExpressionEffects.fieldWriteFrame i f) ρ s.h h' := by
+              have hi_eq := hfield_m i f h4
+              refine ⟨hpost_m.1, fun loc u hu => ?_⟩
+              obtain ⟨u', hu', hr⟩ := hpost_m.2 loc u hu
+              refine ⟨u', hu', hr.imp_right ?_⟩
+              rintro ⟨e, he_m, hmem, hch⟩
+              refine ⟨e, he_m, ?_, hch⟩
+              simp only [ExpressionEffects.fieldWriteFrame, List.mem_singleton] at he_m
+              subst he_m; simpa [Footprints.Region.mem, hi_eq] using hmem
             have hreb := mkRebaseEv_ok hok₀ hρ₀ s.ok hρ hwf hsat (fun _ _ h => Option.some.inj h ▸ rfl)
             have hholds' := stepFrameFitsSpecMod_sound hok₀ hρ₀ s.ok hρ hroles hwf hsat.holds hpost hreb
               (fun _ _ h => Option.some.inj h ▸ rfl) hsat.modOwned hsat.modOwnedArr hfit
@@ -4032,9 +4052,18 @@ theorem checkNode_sound_normal {G : NormalGraph ι} {images : InstanceImageCheck
             split at hsc
             · rename_i hfit
               cases hsc
-              have hspe := ExpressionEffects.elemWriteStep_sound h5 he s.ok hsafe
-              have hpost : Post (ExpressionEffects.elemWriteFrame i δ) ρ s.h h' :=
-                (GraphCode.returnsPost_of_safePost (HeapObservations.SafePostExc.post hspe) k h' v hkn hsteps hval).1
+              have hspe := ExpressionEffects.elemWriteStep_sound h5 he s.ok (hinst_m.symm ▸ hsafe)
+              have hpost_m : Post (ExpressionEffects.elemWriteFrame i δ) ρm s.h h' :=
+                (GraphCode.returnsPost_of_safePost (HeapObservations.SafePostExc.post hspe) k h' v hkn (hinst_m.symm ▸ hsteps) hval).1
+              have hpost : Post (ExpressionEffects.elemWriteFrame i δ) ρ s.h h' := by
+                have hi_eq := helem_m i δ h5
+                refine ⟨hpost_m.1, fun loc u hu => ?_⟩
+                obtain ⟨u', hu', hr⟩ := hpost_m.2 loc u hu
+                refine ⟨u', hu', hr.imp_right ?_⟩
+                rintro ⟨e, he_m, hmem, hch⟩
+                refine ⟨e, he_m, ?_, hch⟩
+                simp only [ExpressionEffects.elemWriteFrame, List.mem_cons, List.not_mem_nil, or_false] at he_m
+                rcases he_m with rfl | rfl <;> simpa [Footprints.Region.mem, hi_eq] using hmem
               have hreb := mkRebaseEv_ok hok₀ hρ₀ s.ok hρ hwf hsat (fun _ _ h => Option.some.inj h ▸ rfl)
               have hholds' := stepFrameFitsSpecMod_sound hok₀ hρ₀ s.ok hρ hroles hwf hsat.holds hpost hreb
                 (fun _ _ h => Option.some.inj h ▸ rfl) hsat.modOwned hsat.modOwnedArr hfit
@@ -4085,8 +4114,9 @@ theorem checkNode_sound_normal {G : NormalGraph ι} {images : InstanceImageCheck
                   split at hsc
                   · rename_i hcf
                     cases hsc
-                    have hsp_call := call_deriv_safePost hdc_ops.1 hdc_ops.2 heff hcodes hsums he hkS href
-                    have hcp := GraphCode.returnsPost_of_safePost hsp_call k h' v hkn hsteps hval
+                    have hsp_call := call_deriv_safePost hdc_ops.1 hdc_ops.2 heff hcodes hsums he hkS (hinst_m.symm ▸ href)
+                    have hcp := GraphCode.returnsPost_of_safePost hsp_call k h' v hkn (hinst_m.symm ▸ hsteps) hval
+                    rw [hinst_m] at hcp
                     let σ := CallEffects.callEnv (ExpressionEffects.receiverOf (instantiate 0 ρ node.expression))
                       (ExpressionEffects.actualsOf (instantiate 0 ρ node.expression))
                     have hσ_ok : RootsOk s.W σ := callEnv_refsOk href
@@ -4202,26 +4232,56 @@ theorem checkNode_sound_normal {G : NormalGraph ι} {images : InstanceImageCheck
         | j + 1 => RefsOk_mono hWext (RefsOk_trunc hm (hρ j))
       exact specAt_edge hedge hwf hok₀ hρ₀ hroots hholds' hlen' hlinks' hfs' hfa' hof' hofc' hmo' hma' hmn' hml' hmg'
 
-/-- **Single-node soundness on exceptional exit**: when `node.expression` raises
-`e` in `h'`, `onThrow = true` or `node.handler.isSome = true` implies
-`spec.Holds entry initial h'`, and when `node.handler = some t`, `SpecAt` holds
-at the handler target `t.label`. -/
-theorem checkNode_sound_handler {G : NormalGraph ι} {images : InstanceImageCheck G}
+theorem checkNode_sound_normal {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
     {spec : CallEffects.EffectSpec} {onThrow freshRegion : Bool} {tbl : Table} {l : Nat}
     {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
     {deriv : Option (ProgramCertificates.Evidence ι)}
     {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
-    {ρ : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {t' e : Tm} {k : Nat}
+    {ρ : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {v : Val} {k : Nat}
     (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv = true)
     (hwf : spec.wf = true)
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
     (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
     (hroles : RolesPreserved W₀ s.W)
-    (he : EnvOk G c.context ρ s.n s.W)
+    (he : EnvOk G c.context ρ s.n s.W) (hρ : RootsOk s.W ρ)
     (hkS : HeapKnowledge.Holds stepK ε ρ s.h)
     (hsat : SpecAt spec W₀ tbl ε.env ε.heap l ρ s.h)
     (hsafe : Safe (excOf G) (meaning G c.type) s.n s.W s.h (instantiate 0 ρ node.expression))
+    (href : RefsOk s.W (instantiate 0 ρ node.expression))
+    (hval : isVal v = true)
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) h' v) (hkn : k < s.n) :
+    spec.Holds (isConfined W₀) ε.env ε.heap h' ∧
+    (node.continuation = .ret → freshRegion = true → FreshRegionAt ε.heap.length h' v) ∧
+    ∀ t pushed, (t, pushed) ∈ LocalConfinement.normalExits node →
+      SpecAt spec W₀ tbl ε.env ε.heap t.label (mapEnv t.mapping (if pushed then push v ρ else ρ)) h' :=
+  checkNode_sound_normal_gen hchk hwf hcodes hsums hok₀ hρ₀ hroles he hρ hkS
+    (fun i hi => (meaning_value (he.2 i _ (List.getElem?_eq_getElem hi))).1)
+    he.1 (fun _ => ⟨rfl, fun _ _ => rfl, fun _ _ _ => rfl, fun _ _ _ => rfl⟩)
+    hsat hsafe href hval hsteps hkn
+
+/-- **Single-node soundness on exceptional exit** (generalized for masked typing). -/
+theorem checkNode_sound_handler_gen {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {spec : CallEffects.EffectSpec} {onThrow freshRegion : Bool} {tbl : Table} {l : Nat}
+    {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
+    {deriv : Option (ProgramCertificates.Evidence ι)}
+    {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
+    {ρ ρm : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {t' e : Tm} {k : Nat}
+    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv = true)
+    (hwf : spec.wf = true)
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
+    (hroles : RolesPreserved W₀ s.W)
+    (he : EnvOk G c.context ρm s.n s.W)
+    (hkS : HeapKnowledge.Holds stepK ε ρm s.h)
+    (hval_lt : ∀ i, i < c.context.length → isVal (ρ i) = true)
+    (hnonPure : (Purity.inspectTerm node.expression && ProgramCertificates.checkScope c.context.length node.expression) = false →
+      isPureThrow c.context.length node.expression = false →
+      instantiate 0 ρm node.expression = instantiate 0 ρ node.expression)
+    (hsat : SpecAt spec W₀ tbl ε.env ε.heap l ρ s.h)
+    {T : Fam}
+    (hsafe : Safe (excOf G) T s.n s.W s.h (instantiate 0 ρ node.expression))
     (href : RefsOk s.W (instantiate 0 ρ node.expression))
     (hraise : Raises t' e)
     (hsteps : Steps k s.h (instantiate 0 ρ node.expression) h' t') (hkn : k < s.n) :
@@ -4237,8 +4297,6 @@ theorem checkNode_sound_handler {G : NormalGraph ι} {images : InstanceImageChec
     simp only [Bool.and_eq_true] at hchk
     obtain ⟨⟨_, _⟩, hhandOk⟩ := hchk
     have hlen' : ε.heap.length ≤ h'.length := Nat.le_trans hsat.len (steps_len_le hsteps)
-    have hval_lt : ∀ i, i < c.context.length → isVal (ρ i) = true := fun i hi =>
-      (meaning_value (he.2 i (c.context[i]'hi) (List.getElem?_eq_getElem hi))).1
     have hholds_exc : (onThrow || node.handler.isSome) = true → spec.Holds (isConfined W₀) ε.env ε.heap h' := by
       intro hneed
       unfold stepCheck at hsc
@@ -4246,7 +4304,7 @@ theorem checkNode_sound_handler {G : NormalGraph ι} {images : InstanceImageChec
       by_cases h1 : (Purity.inspectTerm node.expression && ProgramCertificates.checkScope c.context.length node.expression) = true
       · simp only [Bool.and_eq_true] at h1
         have hinst : Purity.inspectTerm (instantiate 0 ρ node.expression) = true :=
-          HeapExpressionRules.inspect_instantiate (d := 0) h1.1 (by simpa using h1.2) he
+          LocalConfinement.inspect_instantiate_vals (d := 0) h1.1 (by simpa using h1.2) hval_lt
         have hpref := inspect_steps_prefix hsteps hinst (Confinement.heapVals_of_indexed s)
         exact EffectSpec.compose_step hsat.holds (post_nil_of_prefix (ρ := ρ) hpref) (fun _ hm => by cases hm)
       have h1f : (Purity.inspectTerm node.expression && ProgramCertificates.checkScope c.context.length node.expression) = false :=
@@ -4259,12 +4317,13 @@ theorem checkNode_sound_handler {G : NormalGraph ι} {images : InstanceImageChec
           simp only [isPureThrow, Bool.and_eq_true] at h1b
           simp only [instantiate] at hsteps
           have hinst : Purity.inspectTerm (instantiate 0 ρ a) = true :=
-            HeapExpressionRules.inspect_instantiate (d := 0) h1b.1 (by simpa using h1b.2) he
+            LocalConfinement.inspect_instantiate_vals (d := 0) h1b.1 (by simpa using h1b.2) hval_lt
           have hpref := throw_inspect_prefix hsteps hinst (Confinement.heapVals_of_indexed s)
           exact EffectSpec.compose_step hsat.holds (post_nil_of_prefix (ρ := ρ) hpref) (fun _ hm => by cases hm)
         | _ => rw [hex] at h1b; simp [isPureThrow] at h1b
       have h1bf : isPureThrow c.context.length node.expression = false := Bool.eq_false_iff.mpr h1b
       simp only [h1bf, Bool.false_eq_true, ↓reduceIte] at hsc
+      have hinst_m := hnonPure h1f h1bf
       by_cases h2 : isFreshCellWrite c.context.length spec (tbl.at l) node.expression = true
       · cases hex : node.expression with
         | writeAt k0 e1 e2 =>
@@ -4288,22 +4347,22 @@ theorem checkNode_sound_handler {G : NormalGraph ι} {images : InstanceImageChec
       simp only [h2f, Bool.false_eq_true, ↓reduceIte] at hsc
       cases h3 : ExpressionEffects.denseWriteSlot G c.context stepK node.expression with
       | some i =>
-        have hspe := ExpressionEffects.denseWriteSlot_sound h3 he s.ok hkS hsafe
-        have heq : h' = s.h := GraphCode.raisesPost_of_safePostExc hspe k h' t' e hkn hsteps hraise
+        have hspe := ExpressionEffects.denseWriteSlot_sound h3 he s.ok hkS (hinst_m.symm ▸ hsafe)
+        have heq : h' = s.h := GraphCode.raisesPost_of_safePostExc hspe k h' t' e hkn (hinst_m.symm ▸ hsteps) hraise
         rw [heq]; exact hsat.holds
       | none =>
         rw [h3] at hsc; dsimp only at hsc
         cases h4 : ExpressionEffects.fieldWriteStep G c.context node.expression with
         | some ifp =>
-          have hspe := ExpressionEffects.fieldWriteStep_sound h4 he s.ok hsafe
-          have heq : h' = s.h := GraphCode.raisesPost_of_safePostExc hspe k h' t' e hkn hsteps hraise
+          have hspe := ExpressionEffects.fieldWriteStep_sound h4 he s.ok (hinst_m.symm ▸ hsafe)
+          have heq : h' = s.h := GraphCode.raisesPost_of_safePostExc hspe k h' t' e hkn (hinst_m.symm ▸ hsteps) hraise
           rw [heq]; exact hsat.holds
         | none =>
           rw [h4] at hsc; dsimp only at hsc
           cases h5 : ExpressionEffects.elemWriteStep G c.context node.expression with
           | some idp =>
-            have hspe := ExpressionEffects.elemWriteStep_sound h5 he s.ok hsafe
-            have heq : h' = s.h := GraphCode.raisesPost_of_safePostExc hspe k h' t' e hkn hsteps hraise
+            have hspe := ExpressionEffects.elemWriteStep_sound h5 he s.ok (hinst_m.symm ▸ hsafe)
+            have heq : h' = s.h := GraphCode.raisesPost_of_safePostExc hspe k h' t' e hkn (hinst_m.symm ▸ hsteps) hraise
             rw [heq]; exact hsat.holds
           | none =>
             rw [h5] at hsc; dsimp only at hsc
@@ -4320,8 +4379,9 @@ theorem checkNode_sound_handler {G : NormalGraph ι} {images : InstanceImageChec
                   rw [heff] at hsc; dsimp only at hsc
                   split at hsc
                   · rename_i hcf
-                    have hspe := call_deriv_safePostExc hdc_ops.1 hdc_ops.2 heff hcodes hsums he hkS href
-                    have hce := GraphCode.raisesPost_of_safePostExc hspe k h' t' e hkn hsteps hraise
+                    have hspe := call_deriv_safePostExc hdc_ops.1 hdc_ops.2 heff hcodes hsums he hkS (hinst_m.symm ▸ href)
+                    have hce := GraphCode.raisesPost_of_safePostExc hspe k h' t' e hkn (hinst_m.symm ▸ hsteps) hraise
+                    rw [hinst_m] at hce
                     let σ := CallEffects.callEnv (ExpressionEffects.receiverOf (instantiate 0 ρ node.expression))
                       (ExpressionEffects.actualsOf (instantiate 0 ρ node.expression))
                     have hσ_ok : RootsOk s.W σ := callEnv_refsOk href
@@ -4379,26 +4439,60 @@ theorem checkNode_sound_handler {G : NormalGraph ι} {images : InstanceImageChec
           rw [hs1, hs2] at h1
           simpa [mapEnv, hs1, hs2, push] using hsat.modGetFn (k₁, k₂) (List.contains_iff_mem.mp h1)
 
+theorem checkNode_sound_handler {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {spec : CallEffects.EffectSpec} {onThrow freshRegion : Bool} {tbl : Table} {l : Nat}
+    {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
+    {deriv : Option (ProgramCertificates.Evidence ι)}
+    {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
+    {ρ : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {t' e : Tm} {k : Nat}
+    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv = true)
+    (hwf : spec.wf = true)
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
+    (hroles : RolesPreserved W₀ s.W)
+    (he : EnvOk G c.context ρ s.n s.W)
+    (hkS : HeapKnowledge.Holds stepK ε ρ s.h)
+    (hsat : SpecAt spec W₀ tbl ε.env ε.heap l ρ s.h)
+    (hsafe : Safe (excOf G) (meaning G c.type) s.n s.W s.h (instantiate 0 ρ node.expression))
+    (href : RefsOk s.W (instantiate 0 ρ node.expression))
+    (hraise : Raises t' e)
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) h' t') (hkn : k < s.n) :
+    ((onThrow = true ∨ node.handler.isSome = true) → spec.Holds (isConfined W₀) ε.env ε.heap h') ∧
+    ∀ t, node.handler = some t →
+      SpecAt spec W₀ tbl ε.env ε.heap t.label (mapEnv t.mapping (push e ρ)) h' :=
+  checkNode_sound_handler_gen hchk hwf hcodes hsums hok₀ hρ₀ hroles he hkS
+    (fun i hi => (meaning_value (he.2 i _ (List.getElem?_eq_getElem hi))).1)
+    (fun _ _ => rfl) hsat hsafe href hraise hsteps hkn
+
 /-- Soundness of `checkNode` on normal return / normal exit with an optional
-externally verified caller-slot `extraSpec` (e.g. a polymorphic call site's
-`resultSpec`). -/
-theorem checkNode_sound_normal_extra {G : NormalGraph ι} {images : InstanceImageCheck G}
+externally verified caller-slot `extraSpec` (generalized for masked typing). -/
+theorem checkNode_sound_normal_extra_gen {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
     {spec : CallEffects.EffectSpec} {onThrow freshRegion : Bool} {tbl : Table} {l : Nat}
     {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
     {deriv : Option (ProgramCertificates.Evidence ι)}
     {extraSpec : Option CallEffects.EffectSpec}
     {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
-    {ρ : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {v : Val} {k : Nat}
+    {ρ ρm : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {v : Val} {k : Nat}
     (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) extraSpec = true)
     (hwf : spec.wf = true)
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
     (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
     (hroles : RolesPreserved W₀ s.W)
-    (he : EnvOk G c.context ρ s.n s.W) (hρ : RootsOk s.W ρ)
-    (hkS : HeapKnowledge.Holds stepK ε ρ s.h)
+    (he : EnvOk G c.context ρm s.n s.W) (hρ : RootsOk s.W ρ)
+    (hkS : HeapKnowledge.Holds stepK ε ρm s.h)
+    (hval_lt : ∀ i, i < c.context.length → isVal (ρ i) = true)
+    (hscoped : ∀ i, Scoped 0 (ρ i))
+    (hnonPure : extraSpec = none →
+      (Purity.inspectTerm node.expression && ProgramCertificates.checkScope c.context.length node.expression) = false →
+      instantiate 0 ρm node.expression = instantiate 0 ρ node.expression ∧
+      (∀ i, ExpressionEffects.denseWriteSlot G c.context stepK node.expression = some i → ρm i = ρ i) ∧
+      (∀ i f, ExpressionEffects.fieldWriteStep G c.context node.expression = some (i, f) → ρm i = ρ i) ∧
+      (∀ i δ, ExpressionEffects.elemWriteStep G c.context node.expression = some (i, δ) → ρm i = ρ i))
     (hsat : SpecAt spec W₀ tbl ε.env ε.heap l ρ s.h)
-    (hsafe : Safe (excOf G) (meaning G c.type) s.n s.W s.h (instantiate 0 ρ node.expression))
+    {T : Fam}
+    (hsafe : Safe (excOf G) T s.n s.W s.h (instantiate 0 ρ node.expression))
     (href : RefsOk s.W (instantiate 0 ρ node.expression))
     (hval : isVal v = true)
     (hsteps : Steps k s.h (instantiate 0 ρ node.expression) h' v) (hkn : k < s.n)
@@ -4410,7 +4504,8 @@ theorem checkNode_sound_normal_extra {G : NormalGraph ι} {images : InstanceImag
   cases hes : extraSpec with
   | none =>
     rw [hes] at hchk
-    exact checkNode_sound_normal hchk hwf hcodes hsums hok₀ hρ₀ hroles he hρ hkS hsat hsafe href hval hsteps hkn
+    exact checkNode_sound_normal_gen hchk hwf hcodes hsums hok₀ hρ₀ hroles he hρ hkS
+      hval_lt hscoped (hnonPure hes) hsat hsafe href hval hsteps hkn
   | some csp =>
     rw [hes] at hchk
     have hc_holds := hextra csp hes
@@ -4462,9 +4557,86 @@ theorem checkNode_sound_normal_extra {G : NormalGraph ι} {images : InstanceImag
           (fun _ hj => by cases hj)
           (shift_modGetFn_ok hsat.modGetFn)
 
+theorem checkNode_sound_normal_extra {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {spec : CallEffects.EffectSpec} {onThrow freshRegion : Bool} {tbl : Table} {l : Nat}
+    {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
+    {deriv : Option (ProgramCertificates.Evidence ι)}
+    {extraSpec : Option CallEffects.EffectSpec}
+    {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
+    {ρ : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {v : Val} {k : Nat}
+    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) extraSpec = true)
+    (hwf : spec.wf = true)
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
+    (hroles : RolesPreserved W₀ s.W)
+    (he : EnvOk G c.context ρ s.n s.W) (hρ : RootsOk s.W ρ)
+    (hkS : HeapKnowledge.Holds stepK ε ρ s.h)
+    (hsat : SpecAt spec W₀ tbl ε.env ε.heap l ρ s.h)
+    (hsafe : Safe (excOf G) (meaning G c.type) s.n s.W s.h (instantiate 0 ρ node.expression))
+    (href : RefsOk s.W (instantiate 0 ρ node.expression))
+    (hval : isVal v = true)
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) h' v) (hkn : k < s.n)
+    (hextra : ∀ csp, extraSpec = some csp → csp.Holds (isConfined s.W) ρ s.h h') :
+    spec.Holds (isConfined W₀) ε.env ε.heap h' ∧
+    (node.continuation = .ret → freshRegion = true → FreshRegionAt ε.heap.length h' v) ∧
+    ∀ t pushed, (t, pushed) ∈ LocalConfinement.normalExits node →
+      SpecAt spec W₀ tbl ε.env ε.heap t.label (mapEnv t.mapping (if pushed then push v ρ else ρ)) h' :=
+  checkNode_sound_normal_extra_gen hchk hwf hcodes hsums hok₀ hρ₀ hroles he hρ hkS
+    (fun i hi => (meaning_value (he.2 i _ (List.getElem?_eq_getElem hi))).1)
+    he.1 (fun _ _ => ⟨rfl, fun _ _ => rfl, fun _ _ _ => rfl, fun _ _ _ => rfl⟩)
+    hsat hsafe href hval hsteps hkn hextra
+
 /-- Soundness of `checkNode` on throw / handler exit with an optional
-`extraSpec`: when `extraSpec = some csp`, `extraFitsSpec` requires `!needExc`,
-so neither `onThrow` nor a handler can be present. -/
+`extraSpec` (generalized for masked typing). -/
+theorem checkNode_sound_handler_extra_gen {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {spec : CallEffects.EffectSpec} {onThrow freshRegion : Bool} {tbl : Table} {l : Nat}
+    {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
+    {deriv : Option (ProgramCertificates.Evidence ι)}
+    {extraSpec : Option CallEffects.EffectSpec}
+    {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
+    {ρ ρm : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {t' e : Tm} {k : Nat}
+    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) extraSpec = true)
+    (hwf : spec.wf = true)
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
+    (hroles : RolesPreserved W₀ s.W)
+    (he : EnvOk G c.context ρm s.n s.W)
+    (hkS : HeapKnowledge.Holds stepK ε ρm s.h)
+    (hval_lt : ∀ i, i < c.context.length → isVal (ρ i) = true)
+    (hnonPure : extraSpec = none →
+      (Purity.inspectTerm node.expression && ProgramCertificates.checkScope c.context.length node.expression) = false →
+      isPureThrow c.context.length node.expression = false →
+      instantiate 0 ρm node.expression = instantiate 0 ρ node.expression)
+    (hsat : SpecAt spec W₀ tbl ε.env ε.heap l ρ s.h)
+    {T : Fam}
+    (hsafe : Safe (excOf G) T s.n s.W s.h (instantiate 0 ρ node.expression))
+    (href : RefsOk s.W (instantiate 0 ρ node.expression))
+    (hraise : Raises t' e)
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) h' t') (hkn : k < s.n) :
+    (onThrow = true ∨ node.handler.isSome = true → spec.Holds (isConfined W₀) ε.env ε.heap h') ∧
+    ∀ t, node.handler = some t →
+      SpecAt spec W₀ tbl ε.env ε.heap t.label (mapEnv t.mapping (push e ρ)) h' := by
+  cases hes : extraSpec with
+  | none =>
+    rw [hes] at hchk
+    exact checkNode_sound_handler_gen hchk hwf hcodes hsums hok₀ hρ₀ hroles he hkS
+      hval_lt (hnonPure hes) hsat hsafe href hraise hsteps hkn
+  | some csp =>
+    rw [hes] at hchk
+    unfold checkNode at hchk
+    simp only [Bool.false_eq_true, ↓reduceIte] at hchk
+    cases hfits : extraFitsSpec spec (onThrow || node.handler.isSome) (tbl.at l) csp with
+    | false => simp [hfits] at hchk
+    | true =>
+      simp only [extraFitsSpec, Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_false_iff] at hfits
+      obtain ⟨hon, hhn⟩ := hfits.1.1.1.1.1
+      refine ⟨fun h => ?_, fun t ht => by simp [ht] at hhn⟩
+      rcases h with h1 | h2
+      · rw [h1] at hon; cases hon
+      · rw [h2] at hhn; cases hhn
+
 theorem checkNode_sound_handler_extra {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
     {spec : CallEffects.EffectSpec} {onThrow freshRegion : Bool} {tbl : Table} {l : Nat}
@@ -4487,24 +4659,10 @@ theorem checkNode_sound_handler_extra {G : NormalGraph ι} {images : InstanceIma
     (hsteps : Steps k s.h (instantiate 0 ρ node.expression) h' t') (hkn : k < s.n) :
     (onThrow = true ∨ node.handler.isSome = true → spec.Holds (isConfined W₀) ε.env ε.heap h') ∧
     ∀ t, node.handler = some t →
-      SpecAt spec W₀ tbl ε.env ε.heap t.label (mapEnv t.mapping (push e ρ)) h' := by
-  cases hes : extraSpec with
-  | none =>
-    rw [hes] at hchk
-    exact checkNode_sound_handler hchk hwf hcodes hsums hok₀ hρ₀ hroles he hkS hsat hsafe href hraise hsteps hkn
-  | some csp =>
-    rw [hes] at hchk
-    unfold checkNode at hchk
-    simp only [Bool.false_eq_true, ↓reduceIte] at hchk
-    cases hfits : extraFitsSpec spec (onThrow || node.handler.isSome) (tbl.at l) csp with
-    | false => simp [hfits] at hchk
-    | true =>
-      simp only [extraFitsSpec, Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_false_iff] at hfits
-      obtain ⟨hon, hhn⟩ := hfits.1.1.1.1.1
-      refine ⟨fun h => ?_, fun t ht => by simp [ht] at hhn⟩
-      rcases h with h1 | h2
-      · rw [h1] at hon; cases hon
-      · rw [h2] at hhn; cases hhn
+      SpecAt spec W₀ tbl ε.env ε.heap t.label (mapEnv t.mapping (push e ρ)) h' :=
+  checkNode_sound_handler_extra_gen hchk hwf hcodes hsums hok₀ hρ₀ hroles he hkS
+    (fun i hi => (meaning_value (he.2 i _ (List.getElem?_eq_getElem hi))).1)
+    (fun _ _ _ => rfl) hsat hsafe href hraise hsteps hkn
 
 end Check
 

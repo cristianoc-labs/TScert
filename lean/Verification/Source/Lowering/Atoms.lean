@@ -1049,7 +1049,10 @@ Mappings discard only the temporaries introduced by this expression. -/
       compileAtom recursive fc
         ((operands.take i |>.map fun a => held ⟨"",some a.span⟩).reverse ++ scope)
         ((As.take i).reverse ++ Γ) arg next) make
-  | .bindWithReceiver .. | .withValue .. | .lambda .. | .ctor .. =>
+  | .lambda .. =>
+    let p ← LoweringClosures.graphClosure recursive fc scope Γ e A
+    emitPlanned e.span p (.bind next) Γ A (scope := scope)
+  | .bindWithReceiver .. | .withValue .. | .ctor .. =>
     let t ← LoweringExpression.closureExpr recursive fc scope Γ e
     emitAt e.span t.term (.bind next) Γ A (scope := scope)
   | .construct _ callee args spreads _ => do

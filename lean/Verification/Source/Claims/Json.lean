@@ -431,6 +431,32 @@ def codesInOrder {κ ε ι α : Type} (entry : κ → ε) (step : List ε → α
       (c :: cs, t, a')
     | _ => ([c], table, c.answers)
 
+/-- Like `codesInOrder`, for polymorphic units: inline closures that capture a
+base-scoped slot (`mustSkip`) or require call-site entry facts (`step` refuses)
+may be omitted from the global code table when `canSkip` holds (no assertions
+and async-admissible), leaving them to be certified at their polymorphic call
+sites by `checkPolyCodes` and verified as scoped allocations (`scopedMkNodes`). -/
+def codesInOrderPoly {κ ε ι α : Type} (entry : κ → ε)
+    (canSkip mustSkip : κ → Bool) (skipRun : κ → α → CodeRun ι α)
+    (step : List ε → α → κ → CodeRun ι α) :
+    List ε → α → List κ → List (CodeRun ι α) × List ε × List κ × α
+  | table, a, [] => ([], table, [], a)
+  | table, a, q :: rest =>
+    if mustSkip q && canSkip q then
+      let (cs, t, acc, a') := codesInOrderPoly entry canSkip mustSkip skipRun step table a rest
+      (skipRun q a :: cs, t, acc, a')
+    else
+      let c := step table a q
+      match c.outcome with
+      | .accepted =>
+        let (cs, t, acc, a') := codesInOrderPoly entry canSkip mustSkip skipRun step (table ++ [entry q]) c.answers rest
+        (c :: cs, t, q :: acc, a')
+      | _ =>
+        if canSkip q then
+          let (cs, t, acc, a') := codesInOrderPoly entry canSkip mustSkip skipRun step table a rest
+          (skipRun q a :: cs, t, acc, a')
+        else ([c], table, [], c.answers)
+
 /-- The main graph's runs, as `FilePlans.passMember` makes them: the route
 its footprint took, the last run's outcome (`Outcome.asRefusal`), counts,
 answers and trace, and on `fallbackThenRegions` the fallback run's answers. -/
@@ -864,14 +890,23 @@ def filterMapEffectSpec (f : Nat → Option Nat) (sp : CallEffects.EffectSpec) :
   { entries := sp.entries.filterMap fun (r, ch) => (r.renameM f).map (·, ch)
     dflt := sp.dflt }
 
-/-- Collect inline closure candidates `(codeRequest, codeIndex, PolyCodeKind)`
-referenced at polymorphic call sites of `r`. Untrusted: every accepted entry is
-certified independently by `checkPolyCodeOne` (`SinglePass.run`). -/
+/-- Candidate inline polymorphic closure collected at call site `callNode`. -/
+structure PolyCodeCand (ι : Type) where
+  req : CodeRequest ι
+  codeIdx : Nat
+  kind : PolyCalls.PolyCodeKind
+  callNode : Nat
+  cb : CallEffects.CallbackParamSpec
+  orig : PolyCalls.ClosureOrigin
+
+/-- Collect inline closure candidates referenced at polymorphic call sites of `r`.
+Untrusted: every accepted entry is certified independently by `checkPolyCodeOne`
+(`SinglePass.run`). -/
 def polyCodeCandidates {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
     (G : NormalGraph ι) (r : SourceElaboration.SourceRequest σ ι) :
-    List (CodeRequest ι × Nat × PolyCalls.PolyCodeKind) := Id.run do
+    List (PolyCodeCand ι) := Id.run do
   let closures := PolyCalls.proposeClosureTable r.program r.claims r.start
-  let links := PolyCalls.proposeEntryLinks r.program r.claims r.start r.confinedEntry
+  let links := PolyCalls.proposeEntryLinks G r.program r.claims r.start r.confinedEntry
   let selfSp? : Option PolyCalls.SelfPoly := r.poly.map fun pe =>
     let recv := !r.receiver
     { pe := pe
@@ -881,10 +916,9 @@ def polyCodeCandidates {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreVi
       confined := r.confinedEntry
       cbNodes := []
       nParams := r.inputs.length - r.siblings.length }
-  let mut out : List (CodeRequest ι × Nat × PolyCalls.PolyCodeKind) := []
-  let addCand (q : CodeRequest ι) (ci : Nat) (k : PolyCalls.PolyCodeKind)
-      (acc : List (CodeRequest ι × Nat × PolyCalls.PolyCodeKind)) :=
-    if acc.any fun (_, ci', k') => ci' == ci && k' == k then acc else acc ++ [(q, ci, k)]
+  let mut out : List (PolyCodeCand ι) := []
+  let addCand (c : PolyCodeCand ι) (acc : List (PolyCodeCand ι)) :=
+    if acc.any fun c' => c'.codeIdx == c.codeIdx && c'.kind == c.kind && c'.callNode == c.callNode then acc else acc ++ [c]
   for (node, l) in r.program.zipIdx do
     let some c := r.claims[l]? | continue
     let some (_, calleePe) := PolyCalls.polyCallSignatureAt G c node.expression | continue
@@ -910,33 +944,41 @@ def polyCodeCandidates {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreVi
         match pArg with
         | .closed callerSpec =>
           let codeSpec := filterMapEffectSpec callerToCode callerSpec
-          out := addCand q ci (.closed codeSpec) out
+          out := addCand ⟨q, ci, .closed codeSpec, l, cb, orig⟩ out
         | .var outerVar =>
           if let some sp := selfSp? then
             if let some (_, outerEntrySlot) := sp.cbEntrySlots.find? (·.1 == outerVar) then
               if let some (_, capCbIdx) := orig.capSlots.zipIdx.find? (fun (cs, _) => (links.at l).links.contains (cs, outerEntrySlot)) then
+                let capNonEscaping : Bool :=
+                  (sp.pe.callbacks.find? (·.effectVar == outerVar)).map (·.nonEscaping) |>.getD false
                 let codeBound : CallEffects.EffectSpec :=
                   match (sp.pe.bounds[outerVar]?.bind (PolyCalls.mapEffectSpec (PolyCalls.selfNodeSlot sp l))).bind
                       (PolyCalls.mapEffectSpec callerToCode) with
                   | some b => b
                   | none => ⟨[], .any⟩
-                out := addCand q ci (.wrapper ⟨[], .keep⟩ capCbIdx codeBound) out
+                out := addCand ⟨q, ci, .wrapper ⟨[], .keep⟩ capCbIdx codeBound capNonEscaping, l, cb, orig⟩ out
         | .join outerVar callerExtra =>
           if let some sp := selfSp? then
             if let some (_, outerEntrySlot) := sp.cbEntrySlots.find? (·.1 == outerVar) then
               if let some (_, capCbIdx) := orig.capSlots.zipIdx.find? (fun (cs, _) => (links.at l).links.contains (cs, outerEntrySlot)) then
+                let capNonEscaping : Bool :=
+                  (sp.pe.callbacks.find? (·.effectVar == outerVar)).map (·.nonEscaping) |>.getD false
                 let codeExtra := filterMapEffectSpec callerToCode callerExtra
                 let codeBound : CallEffects.EffectSpec :=
                   match (sp.pe.bounds[outerVar]?.bind (PolyCalls.mapEffectSpec (PolyCalls.selfNodeSlot sp l))).bind
                       (PolyCalls.mapEffectSpec callerToCode) with
-                  | some b => b
+                  | some b =>
+                    if codeExtra.hasModState && b.entries.any (fun (R, _) => match R with | .reach .. => true | _ => false) then
+                      ⟨[], .any⟩
+                    else b
                   | none => ⟨[], .any⟩
-                out := addCand q ci (.wrapper codeExtra capCbIdx codeBound) out
+                out := addCand ⟨q, ci, .wrapper codeExtra capCbIdx codeBound capNonEscaping, l, cb, orig⟩ out
   return out
 
 /-- Certify one inline polymorphic closure candidate (`PolyCodeKind.closed` or
-`.wrapper`) via `SinglePass.run`. Returns `(none, sumsAnswers)` unchanged when
-not accepted, so `checkPolyCodes` threads only accepted runs' read summaries. -/
+`.wrapper`) with optional scoped `entryFacts` via `SinglePass.run`. Returns
+`(none, sumsAnswers)` unchanged when not accepted, so `checkPolyCodes` threads
+only accepted runs' read summaries. -/
 def checkPolyCodeOne {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
     (G : NormalGraph ι) (I : PositiveCertificates.InstanceImageCheck G)
     (r : SourceElaboration.SourceRequest σ ι)
@@ -944,16 +986,17 @@ def checkPolyCodeOne {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView
     (knownEv : List (ProgramCertificates.Evidence ι))
     (codes : CodeEntry ι → Bool)
     (sumsAnswers : CertificateProducer.Answered G)
-    (cand : CodeRequest ι × Nat × PolyCalls.PolyCodeKind) :
+    (cand : CodeRequest ι × Nat × PolyCalls.PolyCodeKind × List HeapKnowledge.IndexAtom) :
     Option (PolyCalls.PolyCodeEntry ι) × CertificateProducer.Answered G :=
-  let (q, ci, kind) := cand
+  let (q, ci, kind, scEntryFacts) := cand
   let e := q.entry
-  if !e.spine.isNone || !(e.arity ≤ e.row.arguments.length) || !e.row.effect.pre.isEmpty then
+  if !e.spine.isNone || !(e.arity ≤ e.row.arguments.length) || !e.row.effect.pre.isEmpty || !e.row.effect.promise.isNone then
     (none, sumsAnswers)
   else
     let rq := q.asRequest r.toRequest
     let hints := (r.codeHints[ci]?).getD {}
     let codePool := CertificateProducer.vocabularyFrom vocabBase rq.claims rq.inputs
+    let codeEntryIdx := rq.entryIndices ++ scEntryFacts
     match kind with
     | .closed codeSpec =>
       let table := EffectSpecCheck.proposeTable G rq.program rq.claims rq.start codeSpec
@@ -961,19 +1004,22 @@ def checkPolyCodeOne {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView
       let conf := LocalConfinement.propose G rq.program rq.claims rq.start none
       let (fr', conf') := if conf.modHolders.isNone then (conf.framed, some conf) else ([], none)
       let (o, _, a, _) := SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs
-        e.goal hints.requirements hints.cuts hints.candidates rq.entryIndices [] knownEv
+        e.goal hints.requirements hints.cuts hints.candidates codeEntryIdx [] knownEv
         codes r.aliases .ordinary sumsAnswers #[] 1000000000 none #[] #[] [] #[] {} none false false none false
         fr' conf' #[] (some specG)
       match o with
-      | .accepted => (some { entry := e, kind := .closed codeSpec }, a)
+      | .accepted => (some { entry := e, kind := .closed codeSpec, entryFacts := scEntryFacts }, a)
       | _ => (none, sumsAnswers)
-    | .wrapper extra capCbIdx codeBound =>
+    | .wrapper extra capCbIdx codeBound capNonEscaping =>
       if !(capCbIdx < e.captures.length) then (none, sumsAnswers)
       else
         let peW : CallEffects.PolyEffect :=
-          { own := extra, bounds := [codeBound], callbacks := [{ param := 0, effectVar := 0 }] }
-        let (gW, confW) := PolyCalls.proposePolyGoal G rq.program rq.claims rq.start (some peW) false {} none []
+          { own := extra, bounds := [codeBound], callbacks := [{ param := 0, effectVar := 0, nonEscaping := capNonEscaping }] }
+        let (gW0, confW) := PolyCalls.proposePolyGoal G rq.program rq.claims rq.start (some peW) false {} none []
           (some [(0, 1 + e.arity + capCbIdx)]) (1 + e.arity)
+        let gW : PolyCalls.Goal :=
+          { gW0 with scopedSlots := (ScopedCallbacks.proposeScopedTable rq.program rq.claims rq.start
+              (if capNonEscaping then [1 + e.arity + capCbIdx] else []) []) }
         if confW.modHolders.isSome then (none, sumsAnswers)
         else match gW.selfPoly with
           | none => (none, sumsAnswers)
@@ -981,19 +1027,21 @@ def checkPolyCodeOne {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView
             if spW.pe == peW && spW.cbEntrySlots == [(0, 1 + e.arity + capCbIdx)] &&
                !spW.receiverless && spW.confined == {} && spW.nParams == 1 + e.arity then
               let (o, _, a, _) := SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs
-                e.goal hints.requirements hints.cuts hints.candidates rq.entryIndices [] knownEv
+                e.goal hints.requirements hints.cuts hints.candidates codeEntryIdx [] knownEv
                 codes r.aliases .ordinary sumsAnswers #[] 1000000000 none #[] #[] [] #[] {} none false false none false
                 (SinglePass.combinedFramed confW (some gW)) (some confW) #[] none (some gW) []
               match o with
-              | .accepted => (some { entry := e, kind := .wrapper extra capCbIdx codeBound }, a)
+              | .accepted => (some { entry := e, kind := .wrapper extra capCbIdx codeBound capNonEscaping, entryFacts := scEntryFacts }, a)
               | _ => (none, sumsAnswers)
             else (none, sumsAnswers)
 
 /-- Certify inline polymorphic closures in order, keeping every accepted
 `PolyCodeEntry` and threading its read summaries. -/
 def checkPolyCodes {ι A : Type}
-    (step : A → CodeRequest ι × Nat × PolyCalls.PolyCodeKind → Option (PolyCalls.PolyCodeEntry ι) × A) :
-    List (CodeRequest ι × Nat × PolyCalls.PolyCodeKind) → A → List (PolyCalls.PolyCodeEntry ι) × A
+    (step : A → CodeRequest ι × Nat × PolyCalls.PolyCodeKind × List HeapKnowledge.IndexAtom →
+      Option (PolyCalls.PolyCodeEntry ι) × A) :
+    List (CodeRequest ι × Nat × PolyCalls.PolyCodeKind × List HeapKnowledge.IndexAtom) →
+    A → List (PolyCalls.PolyCodeEntry ι) × A
   | [], a => ([], a)
   | x :: rest, a =>
     let (pce?, a₁) := step a x
@@ -1021,13 +1069,77 @@ def passPolyMember {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView �
   else if r.poly.isSome && (r.effectSpec.isSome || r.freshRegion) then
     { name, codes := codeRuns, outcome := .refused "effect polymorphism" }
   else
-    let cands := polyCodeCandidates G r
-    let step := checkPolyCodeOne G I r vocabBase fuel (e ++ rendered) codes
-    let (polyCodes, polyAnswers) := checkPolyCodes step cands sumsAnswers
     let recv := !r.receiver
     let nParams := r.inputs.length - r.siblings.length
-    let (gPoly, confPoly) := PolyCalls.proposePolyGoal G r.program r.claims r.start
+    let baseScopedSlots : List Nat := match r.poly with
+      | none => []
+      | some pe => pe.callbacks.filterMap fun cb =>
+          if cb.nonEscaping then some (if recv then cb.param else cb.param + 1) else none
+    let cands := polyCodeCandidates G r
+    -- Provisional walk (only when any candidate targets a `nonEscaping = true`
+    -- callback parameter) to observe `stepK` at each polymorphic call site and
+    -- propose `Callback-Inv` / `Callback-Pre` `entryFacts`. Untrusted: every
+    -- fact is re-checked by `ScopedCallbacks.checkScopedFactsAtCall`.
+    let candsWithFacts : List (CodeRequest ι × Nat × PolyCalls.PolyCodeKind × List HeapKnowledge.IndexAtom) :=
+      if !cands.any (·.cb.nonEscaping) then
+        cands.map fun c => (c.req, c.codeIdx, c.kind, [])
+      else
+        let polyCodesProv : List (PolyCalls.PolyCodeEntry ι) :=
+          cands.map fun c => { entry := c.req.entry, kind := c.kind, entryFacts := [] }
+        let (gProv, confProv) := PolyCalls.proposePolyGoal G r.program r.claims r.start
+          r.poly recv r.confinedEntry r.publicEntry polyCodesProv none nParams
+        let provMkNodes : List Nat := r.program.zipIdx.filterMap fun (nd, l) =>
+          match nd.expression with
+          | .makeAt (.graph ar E K st caps .call false _) _ _ =>
+            if cands.any fun c =>
+                let ce := c.req.entry
+                !codes ce && ce.spine.isNone && ce.arity == ar && ce.exprs == E &&
+                ce.conts == K && ce.start == st && ce.captures.length == caps.length then
+              some l
+            else none
+          | _ => none
+        let provScoped := ScopedCallbacks.proposeScopedTable r.program r.claims r.start baseScopedSlots provMkNodes
+        let provWalk := SinglePass.runWalk G I pool fuel r.program r.claims r.start r.inputs
+          r.goal r.assertions r.cuts r.candidates r.entryIndices [] (e ++ rendered) codes r.aliases
+          (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap))
+          sumsAnswers #[] 1000000000 none givenImplies givenArgs [] givenInputs r.entrySeparation
+          none false false none false (SinglePass.combinedFramed confProv (some gProv)) givenFresh true
+        match provWalk with
+        | .ok (σ, _) =>
+          cands.map fun c =>
+            let stepK : HeapKnowledge.Knowledge :=
+              ((σ.walk.labels[c.callNode]?).bind (·.stepped) |>.map (·.stepK)).getD {}
+            let argTms : List Tm := match r.program[c.callNode]? with
+              | some nd => match nd.expression with | .invoke _ _ args => args | _ => []
+              | none => []
+            let framedAtCall := gProv.framedAt (some confProv) c.callNode
+            let SAtCall := provScoped.at c.callNode
+            let proposed := ScopedCallbacks.proposeScopedEntryFacts framedAtCall stepK SAtCall
+              argTms c.cb c.orig.capSlots c.req.entry.arity
+            let filtered := proposed.filter fun a =>
+              ScopedCallbacks.checkScopedFactsAtCall framedAtCall stepK SAtCall
+                argTms c.cb c.orig.capSlots c.req.entry.arity [a]
+            (c.req, c.codeIdx, c.kind, filtered)
+        | .error _ =>
+          cands.map fun c => (c.req, c.codeIdx, c.kind, [])
+    let step := checkPolyCodeOne G I r vocabBase fuel (e ++ rendered) codes
+    let (polyCodes, polyAnswers) := checkPolyCodes step candsWithFacts sumsAnswers
+    let (gPoly0, confPoly) := PolyCalls.proposePolyGoal G r.program r.claims r.start
       r.poly recv r.confinedEntry r.publicEntry polyCodes none nParams
+    let scopedMkNodes : List (Nat × Nat) := r.program.zipIdx.filterMap fun (nd, l) =>
+      match nd.expression with
+      | .makeAt (.graph ar E K st caps .call false _) _ _ =>
+        polyCodes.zipIdx.findSome? fun (pce, idx) =>
+          let ce := pce.entry
+          if !codes ce && ce.spine.isNone && ce.arity == ar && ce.exprs == E &&
+             ce.conts == K && ce.start == st && ce.captures.length == caps.length then
+            some (l, idx)
+          else none
+      | _ => none
+    let gPoly : PolyCalls.Goal :=
+      { gPoly0 with
+        scopedMkNodes := scopedMkNodes
+        scopedSlots := ScopedCallbacks.proposeScopedTable r.program r.claims r.start baseScopedSlots (scopedMkNodes.map Prod.fst) }
     let confOk := confPoly.modHolders.isNone || confPoly.modHolders == r.publicEntry
     let matchOk := match r.poly, gPoly.selfPoly with
       | none, none => true
@@ -1060,6 +1172,41 @@ def passPolyMember {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView �
         | other => other
       { name, codes := codeRuns, main := some mainRun, summaries := some sumsOk,
         obligations := some obligations.accepted, outcome := finalO, line := countsLine counting name counts }
+
+/-- Run `codesInOrderPoly` for a polymorphic unit, deferring closures that capture
+base-scoped callback slots or rely on scoped `Callback-Inv`/`Callback-Pre` entry
+facts to `passPolyMember`. -/
+@[nospecialize] def polyCodesInOrder {σ ι γ : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (G : NormalGraph ι) (r : SourceElaboration.SourceRequest σ ι)
+    (step : List (CodeEntry ι) → CertificateProducer.Answered G →
+      CodeRequest ι × Nat → CodeRun γ (CertificateProducer.Answered G))
+    (a : CertificateProducer.Answered G) :
+    List (CodeRun γ (CertificateProducer.Answered G)) × List (CodeEntry ι) ×
+      List (CodeRequest ι × Nat) × CertificateProducer.Answered G :=
+  let baseScopedSlots : List Nat := match r.poly with
+    | none => []
+    | some pe =>
+      let recv := !r.receiver
+      pe.callbacks.filterMap fun cb =>
+        if cb.nonEscaping then some (if recv then cb.param else cb.param + 1) else none
+  let baseScopedTable := if baseScopedSlots.isEmpty then ({} : PolyCalls.ScopedTable)
+    else ScopedCallbacks.proposeScopedTable r.program r.claims r.start baseScopedSlots []
+  let capturesScoped := fun ((q, _) : CodeRequest ι × Nat) =>
+    let ce := q.entry
+    !baseScopedSlots.isEmpty && ce.spine.isNone &&
+    r.program.zipIdx.any fun (nd, l) =>
+      let S := baseScopedTable.at l
+      !S.isEmpty && ScopedCallbacks.tmMentionsAny S 0 nd.expression &&
+      match nd.expression with
+      | .makeAt (.graph ar E K st caps .call false _) _ _ =>
+          ar == ce.arity && E == ce.exprs && K == ce.conts && st == ce.start && caps.length == ce.captures.length
+      | _ => false
+  let canSkipCode := fun ((q, ci) : CodeRequest ι × Nat) =>
+    ((r.codeHints[ci]?).getD {}).requirements.isEmpty &&
+    RequestJson.asyncAdmits q.async q.entry.row.effect
+  let skipCodeRun := fun ((_, ci) : CodeRequest ι × Nat) (ans : CertificateProducer.Answered G) =>
+    ({ index := ci, outcome := .accepted, answers := ans, line := "" } : CodeRun γ _)
+  codesInOrderPoly (·.1.entry) canSkipCode capturesScoped skipCodeRun step [] a r.codes.zipIdx
 
 /-- **One member's single pass** (`SinglePass.run`), no certificate built:
 its plan through the exhaustive conversion (`FunctionPlan.certify`), the
@@ -1224,7 +1371,12 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
         observationLine "refusal-observation: " record
       { index := ci, outcome := .refused s!"code {ci}: {w}" lacks pre, answers := a, line := record }
     | o => { index := ci, outcome := .refused s!"code {ci}: {o}", answers := a, line := "" }
-  let (codeRuns, table, sumsAnswers) := codesInOrder (·.1.entry) codeStep [] next r.codes.zipIdx
+  let (codeRuns, table, _, sumsAnswers) :=
+    if isPolyUnit G r then
+      polyCodesInOrder G r codeStep next
+    else
+      let (rs, t, a) := codesInOrder (·.1.entry) codeStep [] next r.codes.zipIdx
+      (rs, t, r.codes.zipIdx, a)
   if let some c := codeRuns.find? fun c => !(c.outcome matches .accepted) then
     return { name, codes := codeRuns, outcome := c.outcome, line := c.line }
   let codes := GraphCode.admits table
@@ -1825,7 +1977,7 @@ theorem passMemberGraphPrepared_eq {f g : FilePlans} {fuel i : Nat}
         (StoreView.projection r₂.types) fuel r₂.obligations { answers with summaries := #[], summaryAnswers := {} } =
         .ok en := by
       rw [hlabels, hr]; exact he
-    simp (config := { zeta := false }) only [hbd1, hbd2, hq2, Option.isSome_none, Bool.and_false,
+    simp (config := { zeta := false }) only [hbd1, hbd2, hq2, hnp2, Option.isSome_none, Bool.and_false,
       Bool.false_eq_true, ↓reduceIte, SinglePass.timedKind, he2, except_bind_ok] at h
     extract_lets codeStep codes walk mainRun counts trace obligations sumsOk o₁ o₂ checked jp₂
       _ _ _ _ _ _ _ _ _ _ _ jp₁ at h
@@ -1891,7 +2043,7 @@ theorem passMemberGraphPrepared_eq {f g : FilePlans} {fuel i : Nat}
       have hr0 : List.range (1 - 1) = [] := rfl
       simp (config := { zeta := false }) only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, hr0] at h
       simp (config := { zeta := false }) only [ForIn.forIn, ForIn'.forIn', List.forIn', List.forIn'.loop,
-        Pure.pure, Except.pure, except_bind_ok, hnp2, Bool.false_eq_true, ↓reduceIte] at h
+        Pure.pure, Except.pure, except_bind_ok] at h
       have hjp12 : jp₁ () = jp₂ () := by
         unfold jp₁; rw [htr]
         cases o₂ <;> simp only [Bool.false_eq_true, ↓reduceIte]

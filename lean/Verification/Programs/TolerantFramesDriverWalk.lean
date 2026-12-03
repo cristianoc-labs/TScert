@@ -227,7 +227,8 @@ theorem poly_of_accepts {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Tar
     {after : Answered G} {g : PolyCalls.Goal} {conf : LocalConfinement.Table}
     (h : c.AcceptsWalk after) (hp : c.poly = some g) (hc : c.confinement = some conf)
     {σ reach} (hw : RunCall.walk c = .ok (σ, reach)) :
-    SinglePass.checkWalkPoly G I c.codes after.summaries.toList c.P c.claims c.start c.inputs c.polyCodes g conf σ.walk = true := by
+    ScopedCallbacks.assertionsDisjointFrom c.claims g c.assertions = true ∧
+    SinglePass.checkWalkPoly G I c.codes after.summaries.toList c.P c.claims c.start c.inputs c.polyCodes g conf σ.walk c.entryIndices c.ensures c.goal.slot = true := by
   obtain ⟨counts, trace, h⟩ := h
   unfold Target.RunCall.result SinglePass.run at h
   unfold RunCall.walk at hw
@@ -235,7 +236,7 @@ theorem poly_of_accepts {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Tar
   have ho0 := (Prod.mk.inj h).1
   have ha : σ.answers = after := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj h).2).2).1
   subst ha
-  exact (outcome_after_poly ho0).2 g conf hp hc
+  exact Bool.and_eq_true _ _ |>.mp ((outcome_after_poly ho0).2 g conf hp hc)
 
 variable (ι) in
 /-- **A stopped walk is never accepted**: every outcome `runWalk` stops

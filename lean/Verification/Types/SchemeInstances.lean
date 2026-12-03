@@ -186,7 +186,7 @@ with every operand listed in one order of all their labels. -/
 
 /-- A clause's meaning depends on its operands' members only. -/
 theorem semWithArgs_members [DecidableEq ι] {X : List ι → Fam} {P : List ι → ArgFam}
-    {C : List ι → Fam → ArgFam → Prop}
+    {C : List ι → Fam → ArgFam → Fam → Prop}
     (hX : ∀ S T, sameLabels S T = true → X S = X T)
     (hP : ∀ S T, sameLabels S T = true → P S = P T)
     (hC : ∀ S T, sameLabels S T = true → C S = C T)
@@ -214,7 +214,7 @@ theorem sameLabels_cbSigOf [DecidableEq ι] {G : NormalGraph ι} {X : List ι �
     simp only [List.all_eq_true]; exact ⟨fun hp i hi => hp i ((hmem i).mpr hi), fun hp i hi => hp i ((hmem i).mp hi)⟩
   have hfl : ∀ c, c ∈ S.flatMap G.clauses ↔ c ∈ T.flatMap G.clauses := fun c => by
     simp only [List.mem_flatMap, hmem]
-  funext rc acc
+  funext rc acc res
   apply propext
   unfold cbSigOf
   simp only [hpl, hfl]
@@ -1934,11 +1934,17 @@ theorem inst_covers_sound [DecidableEq ι] {G : NormalGraph ι} (η : MixedAssig
   refine ⟨⟨hinv, fun q' hq' => ?_⟩, ⟨hinv, fun r' hr' => ?_⟩⟩
   · obtain ⟨q, hqL, rfl⟩ := List.mem_map.mp hq'
     obtain ⟨p, hps, prs, hprs, hle⟩ := hL q hqL
+    obtain ⟨hlen', heffect, hqpoly, ps, r, h2, h3, hsub, hrecv⟩ := sigPremises_some hprs
+    have hqpoly' : q.effect.poly = none := Option.isNone_iff_eq_none.mp hqpoly
+    have hppoly' : p.effect.poly = none := (Effect.covers_sound heffect).2.2.2.trans hqpoly'
     have hpr := hc.1.2 _ (List.mem_map_of_mem hps)
-    change PromiseWith (excOf G) p.effect (ArgsShort (p.arguments.map (mixedValues G (assign η s.binders As))))
+    change PromiseWith (excOf G) p.effect (CallEffects.PolyArgsShort p.effect (p.arguments.map (mixedValues G (assign η s.binders As))))
       (mixedValues G (assign η s.binders As) p.receiver)
       (mixedValues G (assign η s.binders As) p.result) n W v at hpr
-    obtain ⟨hlen', heffect, _, ps, r, h2, h3, hsub, hrecv⟩ := sigPremises_some hprs
+    rw [CallEffects.PolyArgsShort.eq_none hppoly'] at hpr
+    change PromiseWith (excOf G) q.effect (CallEffects.PolyArgsShort q.effect (q.arguments.map (mixedValues G η)))
+      (mixedValues G η q.receiver) (mixedValues G η q.result) n W v
+    rw [CallEffects.PolyArgsShort.eq_none hqpoly']
     have e2 := hargs _ _ h2
     have e3 := hfam _ _ h3
     rw [e2, e3] at hpr

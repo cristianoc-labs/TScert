@@ -1476,13 +1476,13 @@ def callbackParamOf (d : Nat) (j : Json) : Except String CallbackParamSpec := do
     ← under "nonEscaping" (boolOf ne), ← under "callbackPre" (optOf (callbackPreOf d) pre)⟩
 
 def polyEffectJ (pe : PolyEffect) : Json :=
-  obj ["bounds", "own", "callbacks"]
-    [listJ effectSpecJ pe.bounds, effectSpecJ pe.own, listJ callbackParamJ pe.callbacks]
+  obj ["bounds", "own", "callbacks", "ownConfined"]
+    [listJ effectSpecJ pe.bounds, effectSpecJ pe.own, listJ callbackParamJ pe.callbacks, Json.bool pe.ownConfined]
 
 def polyEffectOf (d : Nat) (j : Json) : Except String PolyEffect := do
-  let [bs, own, cbs] ← fields j ["bounds", "own", "callbacks"] | throw "polyEffect"
+  let [bs, own, cbs, oc] ← fields j ["bounds", "own", "callbacks", "ownConfined"] | throw "polyEffect"
   pure ⟨← under "bounds" (listOf effectSpecOf bs), ← under "own" (effectSpecOf own),
-    ← under "callbacks" (listOf (callbackParamOf d) cbs)⟩
+    ← under "callbacks" (listOf (callbackParamOf d) cbs), ← under "ownConfined" (boolOf oc)⟩
 
 private theorem callbackPreOf_callbackPreJ (p : Nat × List IndexFact) (d : Nat)
     (h : maxOf factDepth p.2 ≤ d) : callbackPreOf d (callbackPreJ p) = .ok p := by

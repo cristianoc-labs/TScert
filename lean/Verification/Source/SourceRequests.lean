@@ -542,6 +542,10 @@ def SourceRequest.over (F : Frozen) (r : SourceRequest EquationStore.State Tree)
       | some pe => pe.own.entries.any (fun e => e.1 == .modState) ||
           pe.bounds.any (fun b => b.entries.any fun e => e.1 == .modState)
       | none => false)
+    (r.polyCallArgs.any fun (_, args) =>
+      args.any fun
+        | .closed sp | .join _ sp => sp.hasModState
+        | .var _ => false) ||
     (r.program.zip claims).any fun (node, c) =>
       match node.expression with
       | .invoke (.var fi) _ _ =>

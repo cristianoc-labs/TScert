@@ -73,7 +73,7 @@ theorem member_async {f : FilePlans} {j : Nat} {name : String} {pos : Span} {r :
     (hm : MemberAccepted f j) (hp : PlanAt f j name pos r) (ha : r.async = true) : r.footprint = .top := by
   have hd : declaredEffect r = true := by
     cases hm with
-    | ordinary name' pos' r' _ _ hplan _ hdecl _ _ _ => rw [planAt_unique hp hplan]; exact hdecl
+    | ordinary name' pos' r' _ _ _ hplan _ hdecl _ _ _ _ => rw [planAt_unique hp hplan]; exact hdecl
     | qualified name' pos' r' _ _ _ _ hplan _ hdecl _ _ _ _ _ _ _ _ _ _ _ _ => rw [planAt_unique hp hplan]; exact hdecl
   simp only [declaredEffect, RequestJson.asyncEffects, Bool.and_eq_true, ha,
     Bool.not_true, Bool.false_or, beq_iff_eq] at hd
@@ -100,12 +100,16 @@ theorem codes_async {f : FilePlans} {j : Nat} {name : String} {pos : Span} {r : 
     ∀ q ∈ r.codes, q.async = true → q.entry.row.effect.admitsAll = true := by
   intro q hq ha
   cases hm with
-  | ordinary name' pos' r' _ _ hplan _ _ _ hcodes _ =>
-    rw [← planAt_unique hp hplan] at hcodes
+  | ordinary name' pos' r' acceptedCodes _ _ hplan _ _ _ hcov hcodes _ =>
+    have heq := planAt_unique hp hplan
+    subst heq
     obtain ⟨ci, hci⟩ : ∃ ci, (q, ci) ∈ r.codes.zipIdx := by
       obtain ⟨ci, hci, rfl⟩ := List.getElem_of_mem hq
       exact ⟨ci, List.mk_mem_zipIdx_iff_getElem?.mpr (by simp [hci])⟩
-    have h := codesAccepted_async hcodes (q, ci) hci
+    have h : RequestJson.asyncAdmits q.async q.entry.row.effect = true := by
+      rcases hcov (q, ci) hci with hmem | ⟨_, has⟩
+      · exact codesAccepted_async hcodes (q, ci) hmem
+      · exact has
     simp only [RequestJson.asyncAdmits, ha, Bool.not_true, Bool.false_or] at h
     exact h
   | qualified name' pos' r' _ _ _ _ hplan _ _ _ _ _ _ _ _ _ _ hcodes _ _ _ _ _ _ =>

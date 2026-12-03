@@ -794,6 +794,7 @@ theorem callsT_of_graph {G : NormalGraph ι} {arity E K start Cs vs n W} {kind :
   have hpoly : p.effect.poly = none := hspec.2.2.1
   simp only [CallEffects.PromiseWith, hpoly]
   intro j hj U hx hu heap hh hvr r hrv hr hrr args hvals har ha hreq
+  rw [CallEffects.PolyArgsShort.eq_none hpoly] at ha
   exact ⟨_, .graph hrv hvals (hb p hp j U r hr), graph_invoke hspec (hvs.withSelf hlen hself)
     (Values.withSelf hvalues rfl) hj hx hu hh hr ha (fun F hF => hreq.2 F hF)
     (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by

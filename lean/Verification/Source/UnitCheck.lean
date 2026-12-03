@@ -422,7 +422,7 @@ def unitOutputAccepted (bytes : String) : Bool :=
 private def stripFunctionContract (fn : Json) : Json :=
   match fn with
   | .obj m =>
-    (Json.obj (((m.erase "statedSpec").erase "effectParams").erase "polyCallbacks")).setObjVal! "stated" Json.null
+    (Json.obj ((((m.erase "statedSpec").erase "effectParams").erase "polyCallbacks").erase "callbackRequires")).setObjVal! "stated" Json.null
       |>.setObjVal! "guard" Json.null
       |>.setObjVal! "ensures" (.arr #[])
   | other => other
@@ -454,7 +454,7 @@ private def applyCalleeAssumptionToStub (fn : Json) : Option CalleeAssumption �
         | some p =>
           let existing := fn.getObjValD "guard"
           if guardMatchesPromise existing p then existing else Json.null
-      let base := (Json.obj (((m.erase "statedSpec").erase "effectParams").erase "polyCallbacks")).setObjVal! "stated" statedJson
+      let base := (Json.obj ((((m.erase "statedSpec").erase "effectParams").erase "polyCallbacks").erase "callbackRequires")).setObjVal! "stated" statedJson
         |>.setObjVal! "guard" guardJson
         |>.setObjVal! "ensures" (toJson post)
       match s.spec with
@@ -1228,15 +1228,9 @@ private def inspectPreparedModule (pm : PreparedModule) (location : String) (has
     let localDeps := mentions.filter fun n => fnNames.contains n
     let initReads := mentions.filter fun n => initTargetNames.contains n
     let impReads := mentions.filterMap valueImports.get?
-    let hasStated := fn.stated.isSome || fn.guard.isSome || !fn.ensures.isEmpty || !fn.effectParams.isEmpty
+    let hasStated := fn.stated.isSome || fn.guard.isSome || !fn.ensures.isEmpty || !fn.effectParams.isEmpty || !fn.callbackRequires.isEmpty
     let statedJson : Json := if !hasStated then Json.null else
-      let polyOpt : Option CallEffects.PolyEffect :=
-        if fn.effectParams.isEmpty then none
-        else some {
-          own := (fn.stated.bind (·.spec)).getD ⟨[], .keep⟩
-          bounds := fn.effectParams.map (·.bound)
-          callbacks := fn.polyCallbacks.map fun cb => { param := cb.param, effectVar := cb.effectVar }
-        }
+      let polyOpt : Option CallEffects.PolyEffect := fn.basePolyEffect
       let eff : QualifiedEffect := match fn.stated with
         | some s => ({ s with poly := polyOpt }, .top)
         | none => QualifiedEffect.ofClosed .top false .top (poly := polyOpt)
