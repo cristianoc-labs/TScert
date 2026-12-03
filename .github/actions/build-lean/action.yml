@@ -22,6 +22,8 @@ runs:
       env:
         EXACT_HIT: ${{ steps.lake.outputs.cache-hit }}
         MATCHED_KEY: ${{ steps.lake.outputs.cache-matched-key }}
+        LEAN_RECORD_READS: "1"
+        LAKE_READ_CUTOFF: "1"
       run: |
         log=$(mktemp)
         trap 'rm -f "$log"' EXIT
@@ -49,9 +51,10 @@ runs:
             }
             /\] Replayed / { replayed++ }
             /\] Reused / { reused++ }
+            /kept .* by recorded reads/ { cutoff++ }
             END {
               printf "Built: %d (%d Lean modules, %d C objects, %d executable links)\n\n", built, modules, objects, links
-              printf "Cached jobs: %d (%d replayed, %d reused)\n", replayed + reused, replayed, reused
+              printf "Cached jobs: %d (%d replayed, %d reused, %d kept by read cutoff)\n", replayed + reused, replayed, reused, cutoff
             }
           ' "$log"
         } | tee -a "$GITHUB_STEP_SUMMARY"
