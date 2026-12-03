@@ -287,8 +287,8 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
     const analysis = analyzeText(only.text, profile, whiteSpace, wordBreak, language)
     const singleSegCount = analysis.flags.length
     const itemSegments: Dense<number[]> = []
-    padItemSegments(itemSegments, onlyIndex, 0, null)
-    padItemSegments(itemSegments, itemCount, singleSegCount, null)
+    padItemSegmentsTo(itemSegments, onlyIndex, 0)
+    padItemSegmentsTo(itemSegments, itemCount, singleSegCount)
     const data = prepareSingleSegments(analysis, singleSegCount, only.font, readLetterSpacing(only.letterSpacing, profile), profile, language)
     // REFACTOR (branch-split): split on data.items === undefined before constructing the handle so the verifier discharges data.items !== undefined || onlyItem >= 0
     if (data.items === undefined) {
@@ -385,8 +385,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
   const sourceStarts: Dense<number[]> = []
   const sourceEnds: Dense<number[]> = []
   // REFACTOR (map-materialization): collect sparse sourceUnits in Map and materialize after the main loop
-  const sourceUnitsMap = new Map<number, Dense<number[]>>()
-  let hasSourceUnits = false
+  let sourceUnitsMap: Map<number, Dense<number[]>> | null = null
   const itemSegments: Dense<number[]> = []
   // What only some segments have, each made whole at the first one that does: a zero or a null for
   // every segment the paragraph can have, `flags.length` of them, which is more than it has where
@@ -395,8 +394,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
   // made whole than with each filled by a call and a push a segment (RESEARCH.md, Keeping Work
   // Bounded, JavaScript Engines, under A paragraph's sparse lists made whole).
   // REFACTOR (map-materialization): collect sparse breakableLineStartExtras in Map and validate/materialize after the main loop so sparse writes do not clobber breakableFitAdvances invariants
-  const breakableLineStartExtrasMap = new Map<number, number[]>()
-  let hasBreakableLineStartExtras = false
+  let breakableLineStartExtrasMap: Map<number, number[]> | null = null
   let lineStartExtras: Dense<number[]> | null = null
   let lineEndTrims: Dense<number[]> | null = null
   let overflowLineEndTrims: Dense<number[]> | null = null
@@ -454,7 +452,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
     const offset = offsets[segmentStart]!
     const index = findItemIndex(starts, itemSegments.length === 0 ? 0 : itemSegments.length - 1, offset, starts.length)
     const item = items[index]!
-    padItemSegments(itemSegments, index, widths.length, null)
+    padItemSegmentsTo(itemSegments, index, widths.length)
     const itemEnd = index + 1 < starts.length ? starts[index + 1]! : source.length
     const to = findItemEnd(analysis, offsets, from, count, itemEnd)
 
@@ -581,7 +579,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
             const spaces = prevSegment.length
             const advances = equalAdvances(widths[at - 1]!, spaces)
             const idx = at - 1
-            if (hasBreakableLineStartExtras) breakableLineStartExtrasMap.delete(idx)
+            if (breakableLineStartExtrasMap !== null) breakableLineStartExtrasMap.delete(idx)
             breakableFitAdvances[idx] = advances
           }
         }
@@ -677,14 +675,14 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
       }
       const units = getSourceUnits(offsets, normalizedStart, textEnd, starts[index]!)
       if (units !== null) {
-        hasSourceUnits = true
+        sourceUnitsMap ??= new Map<number, Dense<number[]>>()
         sourceUnitsMap.set(at, units)
       }
       const subStartExtras = sub.breakableLineStartExtras
       if (subStartExtras !== null) {
         const subStartExtra = subStartExtras[s] ?? null
         if (subStartExtra !== null) {
-          hasBreakableLineStartExtras = true
+          breakableLineStartExtrasMap ??= new Map<number, number[]>()
           breakableLineStartExtrasMap.set(at, subStartExtra)
         }
       }
@@ -776,7 +774,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
     segs = widths.length
   }
   const segmentCount: SafeInt = widths.length
-  padItemSegments(itemSegments, items.length, segmentCount, null)
+  padItemSegmentsTo(itemSegments, items.length, segmentCount)
 
   let onlyItem: SafeInt = -1
   /** @invariant itemSegments.length === items.length + 1 && segmentCount <= flags.length */
@@ -830,8 +828,8 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
   const preparedSegments = norm.segments
   const clampedItemSegments = norm.itemSegments
 
-  const sourceUnits = hasSourceUnits ? materializeIndexedMap(sourceUnitsMap, flags.length) : null
-  const breakableLineStartExtras = hasBreakableLineStartExtras ? checkBreakableLineStartExtras(breakableFitAdvances, breakableLineStartExtrasMap, segmentCount) : null
+  const sourceUnits = sourceUnitsMap !== null ? materializeIndexedMap(sourceUnitsMap, flags.length) : null
+  const breakableLineStartExtras = breakableLineStartExtrasMap !== null ? checkBreakableLineStartExtras(breakableFitAdvances, breakableLineStartExtrasMap, segmentCount) : null
   const segmentHyphenWidths = readsItemFonts && fontsDiffer ? buildSegmentNumbers(hyphenWidths, itemSegments, segmentItems) : null
   const segmentTabStopAdvances = readsItemFonts && fontsDiffer ? buildSegmentNumbers(tabStopAdvances, itemSegments, segmentItems) : null
   const segmentMinimumTabAdvances = readsItemFonts && fontsDiffer ? buildSegmentNumbers(minimumTabAdvances, itemSegments, segmentItems) : null
@@ -1324,19 +1322,20 @@ type NormalizedSegments = {
 }
 
 /** @requires safeInteger(index) && safeInteger(value) && 0 <= index && 0 <= value && itemSegments.length <= index + 1
- *  @ensures itemSegments.length === index + 1
- *  @ensures bound === null || result.itemSegments.length === index + 1 && result.segments.length === value */
-function padItemSegments(itemSegments: Dense<number[]>, index: number, value: number, bound: Dense<string[]> | null): Effects<{ "itemSegments[*]": "extend" }, NormalizedSegments> {
+ *  @ensures itemSegments.length === index + 1 */
+function padItemSegmentsTo(itemSegments: Dense<number[]>, index: number, value: number): Effects<{ "itemSegments[*]": "extend" }, void> {
   /** @invariant safeInteger(index) && safeInteger(value) && 0 <= index && 0 <= value && itemSegments.length <= index + 1 */
   while (itemSegments.length <= index) itemSegments.push(value)
-  if (bound === null) {
-    const emptyItemSegs: Dense<number[]> = []
-    const emptySegs: Dense<string[]> = []
-    return { itemSegments: emptyItemSegs, segments: emptySegs }
-  }
-  const boundArr: Dense<string[]> = bound
-  const segLen = boundArr.length
-  const preparedSegments: Dense<string[]> = segLen === value ? boundArr : new Array<string>(value).fill('')
+}
+
+/** @requires safeInteger(index) && safeInteger(value) && 0 <= index && 0 <= value && itemSegments.length <= index + 1
+ *  @ensures itemSegments.length === index + 1
+ *  @ensures result.itemSegments.length === index + 1 && result.segments.length === value */
+function padItemSegments(itemSegments: Dense<number[]>, index: number, value: number, bound: Dense<string[]>): Effects<{ "itemSegments[*]": "extend" }, NormalizedSegments> {
+  /** @invariant safeInteger(index) && safeInteger(value) && 0 <= index && 0 <= value && itemSegments.length <= index + 1 */
+  while (itemSegments.length <= index) itemSegments.push(value)
+  const segLen = bound.length
+  const preparedSegments: Dense<string[]> = segLen === value ? bound : new Array<string>(value).fill('')
   const out: Dense<number[]> = []
   /** @invariant safeInteger(k) && safeInteger(index) && safeInteger(value) && 0 <= index && 0 <= k && k <= itemSegments.length && itemSegments.length === index + 1 && preparedSegments.length === value && out.length === k && out !== itemSegments && out !== preparedSegments
    *  @invariant forall j in out: safeInteger(out[j]) && 0 <= out[j] && out[j] <= preparedSegments.length */
