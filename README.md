@@ -140,9 +140,21 @@ Excluded constructs are listed in
 [SOURCE-FRAGMENT.md](docs/SOURCE-FRAGMENT.md#fragment-boundary).
 
 Benchmark ([CENSUS.md](docs/CENSUS.md)): at
-[v0.94](https://github.com/cristianoc/TScert/releases/tag/v0.94), 643 of 686
-top-level functions in `tools/` shallow-verify (census of `ae20a6c6`,
-2026-11-04). Current status lives in [WORK.md](WORK.md#status).
+[v1.1.0](https://github.com/cristianoc/TScert/releases/tag/v1.1.0), TScert's
+own front end in `tools/` verifies in full: 1,155 of its 1,174 top-level
+functions shallow-verify and the other 19 are trusted externs, so 25,656 of
+25,656 verifiable statements verify (census of `ff653a638`, 2026-12-03). The
+census workflow requires 100% of the verifiable code. Current status lives in
+[WORK.md](WORK.md#status).
+
+Pretext: in paper-rules mode, TScert accepts all 267 units of
+[Pretext](https://github.com/chenglou/pretext)'s 12 library modules with
+every array element read left bare, no bounds check in the code
+([chenglou/pretext#538](https://github.com/chenglou/pretext/pull/538);
+TScert's copy is `dev/paper-rules/pretext/`, its remaining run-time checks
+audited by `dev/pretext-guard-audit.mts`). The work found two upstream bounds
+bugs, reproduced by `dev/pretext-bug-repros.mts`. Paper-rules verdicts rest on
+one stated axiom ([paper-rules mode](#paper-rules-mode-bounded-effect-variables-and-pretext)).
 
 ## Install the CLI
 
