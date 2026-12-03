@@ -319,21 +319,21 @@ def summariesChecked {σ ι : Type} [Labels ι] [StoreView σ ι] (r : SourceReq
   sums.all (RequestJson.validSummary (StoreView.valid r.types)) &&
     (ProgramCertificates.checkReadSummariesResult (RequestJson.graph r.toRequest) (StoreView.images r.types) sums).accepted
 
-/-- The closed `EffectSpec` and fresh-region obligation a source request checks
-through `EffectSpecCheck`, if any. -/
+/-- The closed `EffectSpec`, fresh-region obligation, and confined entry seed
+a source request checks through `EffectSpecCheck`, if any. -/
 def specGoalOf {σ ι : Type} [Labels ι] [StoreView σ ι] (r : SourceRequest σ ι) :
-    Option (CallEffects.EffectSpec × Bool × Bool) :=
+    Option (CallEffects.EffectSpec × Bool × Bool × EffectSpecCheck.ConfinedEntry) :=
   match r.effectSpec with
-  | some (sp, ot) => some (sp, ot, r.freshRegion)
-  | none => if r.freshRegion then some ({ entries := [], dflt := .any }, false, true) else none
+  | some (sp, ot) => some (sp, ot, r.freshRegion, r.confinedEntry)
+  | none => if r.freshRegion then some ({ entries := [], dflt := .any }, false, true, r.confinedEntry) else none
 
 /-- Build the untrusted `EffectSpecCheck.Goal` (with proposed table) for a
 source request's `specGoalOf`. -/
 def buildSpecGoal {σ ι : Type} [Labels ι] [StoreView σ ι]
     (G : NormalGraph ι) (r : SourceRequest σ ι) : Option EffectSpecCheck.Goal :=
-  (specGoalOf r).map fun (sp, ot, fr) =>
-    { spec := sp, onThrow := ot, freshRegion := fr,
-      table := EffectSpecCheck.proposeTable G r.program r.claims r.start sp }
+  (specGoalOf r).map fun (sp, ot, fr, ce) =>
+    { spec := sp, onThrow := ot, freshRegion := fr, confined := ce,
+      table := EffectSpecCheck.proposeTable G r.program r.claims r.start sp ce }
 
 /-- Build the `EffectSpecCheck.Goal` fallback for a regional request when
 `ArgumentRegionGraph` does not certify it (e.g. nullable-array reassignment
@@ -708,11 +708,33 @@ close over them: its calls may read and write every one, so it frames
 none. -/
 def proposeConfinement {ι : Type} [DecidableEq ι] (inputsHoldAllocations : Bool) (G : NormalGraph ι)
     (P : ControlFlow.Program) (claims : List (CertificateProducer.PointClaim ι)) (start : Nat)
-    (framed : List (Nat × List Confinement.FrameSpec)) : Option LocalConfinement.Table :=
+    (framed : List (Nat × List Confinement.FrameSpec))
+    (publicEntry : Option (List Nat) := none) : Option LocalConfinement.Table :=
   if framed.isEmpty && !inputsHoldAllocations then
-    let conf := LocalConfinement.propose G P claims start
-    if conf.framedNodes.isEmpty && conf.outsideNodes.isEmpty then none else some conf
+    let conf := LocalConfinement.propose G P claims start publicEntry
+    if conf.framedNodes.isEmpty && conf.outsideNodes.isEmpty && conf.modOutsideNodes.isEmpty then none
+    else if conf.modHolders.isNone || conf.modHolders == publicEntry then some conf
+    else none
   else none
+
+theorem proposeConfinement_modHolders {ι : Type} [DecidableEq ι] {inputsHoldAllocations : Bool}
+    {G : NormalGraph ι} {P : ControlFlow.Program} {claims : List (CertificateProducer.PointClaim ι)}
+    {start : Nat} {framed : List (Nat × List Confinement.FrameSpec)} {publicEntry : Option (List Nat)}
+    {conf : LocalConfinement.Table}
+    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry = some conf) :
+    conf.modHolders = none ∨ conf.modHolders = publicEntry := by
+  unfold proposeConfinement at h
+  split at h
+  · dsimp only at h
+    split at h
+    · cases h
+    · split at h
+      · rename_i hok
+        cases h
+        simp only [Bool.or_eq_true, Option.isNone_iff_eq_none, beq_iff_eq] at hok
+        exact hok
+      · cases h
+  · cases h
 
 /-- Whether a node's expression yields a fresh spine (a copy of a fresh slot, a
 spine allocation, or a call/construction whose callee's signatures all declare a
@@ -1059,7 +1081,7 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
             cands r.entryIndices [] (e ++ rendered) codes r.aliases (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap)) sumsAnswers reference debugNode bound
             givenImplies givenArgs r.ensures givenInputs r.entrySeparation ob false false regional false fr none givenFresh specG).1
         framedProbeReport runAt framedAt r.candidates L observed)
-      (proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start framed)
+      (proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start framed r.publicEntry)
   let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional (buildSpecGoal G r)
   -- A footprint the walk refuses node by node, checked regionally with no
   -- regions where the result is not fresh; then the unit's own regions,
@@ -1266,7 +1288,7 @@ def FilePlans.prepareMember (f : FilePlans) (fuel : Nat) (i : Nat)
         | .refused w lacks pre => { index := ci, outcome := .refused s!"code {ci}: {w}" lacks pre, answers := a, line := "" }
         | o => { index := ci, outcome := .refused s!"code {ci}: {o}", answers := a, line := "" }
       let (codeRuns, table, sumsAnswers) := codesInOrder (·.1.entry) codeStep [] next r.codes.zipIdx
-      let confinement := proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start []
+      let confinement := proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry
       some ⟨e, rendered, pool, givenFresh, codeRuns, table, sumsAnswers, confinement⟩
   | _ => none
 
@@ -1646,7 +1668,7 @@ theorem passMemberGraphPrepared_eq {f g : FilePlans} {fuel i : Nat}
       have ho21 : o₂ = o₁ := by unfold o₂; rw [hobs]; cases o₁ <;> rfl
       have hpool : pool = prep.pool := by unfold pool vocabBase; simp only [SinglePass.timedKind, hlabels]; rw [hr]; exact hpp
       have hfresh : givenFresh = prep.givenFresh := by unfold givenFresh; rw [hr]; exact hpf
-      have hconf : proposeConfinement (frg.isInitialization i) G r₂.program r₂.claims r₂.start [] = prep.confinement := by
+      have hconf : proposeConfinement (frg.isInitialization i) G r₂.program r₂.claims r₂.start [] r₂.publicEntry = prep.confinement := by
         rw [hr]; exact hpc
       have hmain_eq : main = mainp := by
         unfold main mainp; cases line <;> rfl

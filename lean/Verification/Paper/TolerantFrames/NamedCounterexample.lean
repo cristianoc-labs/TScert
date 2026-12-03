@@ -30,9 +30,9 @@ def oneState (v : Val) (hv : isVal v = true) (hs : isSourceVal v = true) (hn : r
       simp only [lookup, toList, entries_ofEntries] at hl
       rcases l with _ | l <;> simp at hl
       subst hl
-      exact ⟨fun _ _ _ _ _ _ hv => hv, fun _ _ _ _ hv => hv⟩, fun l f N buf hr => by
+      exact ⟨fun _ _ _ _ _ _ hv => hv, fun _ _ _ _ hv => hv⟩, fun l f N buf o hr => by
       simp only [roleAt, roles, entries_ofEntries] at hr
-      rcases l with _ | l <;> simp at hr⟩,
+      rcases l with _ | l <;> simp [Role.field] at hr⟩,
     ⟨⟨by simp, fun l c hl => by
       simp only [lookup, toList, entries_ofEntries] at hl
       rcases l with _ | l <;> simp at hl

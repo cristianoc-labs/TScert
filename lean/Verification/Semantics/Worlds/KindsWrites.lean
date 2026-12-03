@@ -69,10 +69,10 @@ theorem writeOrdinary_shaped {k : Nat} {W : WorldT k} {h : Heap} {fs : List (Pro
   refine (writeField_shaped hsh href hl fun r hr => ?_).1
   obtain ⟨r', hr', hs⟩ := fieldTarget_role hobj hl
   rw [hr] at hr'; cases hr'
-  cases r with
-  | field | cell | elem => exact hsrc
-  | spine fm => cases fm <;> simp only [SlotRole] at hs <;> simp_all
-  | identity => simp [SlotRole] at hs
+  cases hb : r.base with
+  | field | cell | elem => simp [Cat, hb, hsrc]
+  | spine fm => cases fm <;> cases r <;> simp_all [SlotRole]
+  | identity => cases r; simp_all [SlotRole]
 
 /-- **A binding update** writes a binding cell's location, a cell; a
 source value is its category. -/
@@ -93,12 +93,13 @@ theorem spineWrite_shaped {k : Nat} {W : WorldT k} {h : Heap} {fs : List (PropKe
   obtain ⟨r', hr', hs⟩ := fieldTarget_role hobj hl
   rw [hr] at hr'; cases hr'
   cases r with
-  | spine fm =>
-    cases fm with
-    | array => exact ⟨ls, rfl⟩
-    | view fm N => simp [SlotRole] at hs
-  | field | cell => simp [SlotRole] at hs
-  | elem | identity => simp [SlotRole] at hs
+  | mk b o =>
+    cases b with
+    | spine fm =>
+      cases fm with
+      | array => exact ⟨ls, rfl⟩
+      | view fm N => simp [SlotRole] at hs
+    | field | cell | elem | identity => simp [SlotRole] at hs
 
 /-- A length write's spine lists cells of the old spine: shortened, or
 padded with holes. -/
@@ -131,7 +132,8 @@ theorem setPresent_shaped {k : Nat} {W : WorldT k} {h : Heap} {ls : List (Option
     Shaped W (h.set l v) ∧ RefsOk W (.arr ls) := by
   have hs : RefsOk W (.arr ls) := fun r hr => href r (by simp only [refs] at hr ⊢; simp [hr])
   have hv : RefsOk W v := fun r hr => href r (by simp [refs, hr])
-  exact ⟨Shaped_set hsh (RefsOk_arr_iff.mp hs l (elemLoc_mem hl)) ⟨hsrc, hv⟩, hs⟩
+  obtain ⟨o, hrl⟩ := RefsOk_arr_iff.mp hs l (elemLoc_mem hl)
+  exact ⟨Shaped_set hsh hrl ⟨hsrc, hv⟩, hs⟩
 
 theorem mem_placeAt {ls : List (Option Nat)} {k m l : Nat} (h : some l ∈ placeAt ls k m) :
     some l ∈ ls ∨ l = m := by
@@ -143,23 +145,32 @@ theorem mem_placeAt {ls : List (Option Nat)} {k m l : Nat} (h : some l ∈ place
   · cases h; exact .inr rfl
 
 /-- **A hole's or past-the-end write preserves kinds** (`Step.setGrow`): the
-fresh location is an element cell the returned spine lists beside the old
-ones. Typing premise: `v` is a source value. -/
-theorem setGrow_shaped {k : Nat} {W : WorldT k} {h : Heap} {ls : List (Option Nat)} {i v : Tm}
-    {kk : Nat} (c : Ctr k) (hlen : h.length = (entries W).length) (hsh : Shaped W h)
+fresh location is an element cell (at optional module owner `o`) the returned
+spine lists beside the old ones. Typing premise: `v` is a source value. -/
+theorem setGrow_shaped_owned {k : Nat} {W : WorldT k} {h : Heap} {ls : List (Option Nat)} {i v : Tm}
+    {kk : Nat} (o : ComponentTag) (c : Ctr k) (hlen : h.length = (entries W).length) (hsh : Shaped W h)
     (href : RefsOk W (.setElem (.arr ls) i v)) (hsrc : isSourceVal v = true) :
-    Shaped (appendWs W [(.elem, c)]) (h ++ [v]) ∧
-      RefsOk (appendWs W [(.elem, c)]) (.arr (placeAt ls kk h.length)) := by
+    Shaped (appendWs W [(⟨.elem, o⟩, c)]) (h ++ [v]) ∧
+      RefsOk (appendWs W [(⟨.elem, o⟩, c)]) (.arr (placeAt ls kk h.length)) := by
   have hs : RefsOk W (.arr ls) := fun r hr => href r (by simp only [refs] at hr ⊢; simp [hr])
   have hv : RefsOk W v := fun r hr => href r (by simp [refs, hr])
-  have hxt := WExt_appendWs W [(.elem, c)]
+  have hxt := WExt_appendWs W [(⟨.elem, o⟩, c)]
   refine ⟨Shaped_appendWs hlen hsh (fun i r w hr hw => ?_) rfl, RefsOk_arr_iff.mpr fun l hl => ?_⟩
   · obtain rfl : i = 0 := by have := (List.getElem?_eq_some_iff.mp hr).1; simpa using this
     simp at hr hw; subst hr hw
     exact ⟨hsrc, RefsOk_mono hxt hv⟩
   · rcases mem_placeAt hl with hl | rfl
-    · exact WExt_roleAt hxt (RefsOk_arr_iff.mp hs l hl)
-    · rw [hlen, show (entries W).length = (entries W).length + 0 from rfl, roleAt_appendWs']; rfl
+    · obtain ⟨o', ho'⟩ := RefsOk_arr_iff.mp hs l hl
+      exact ⟨o', WExt_roleAt hxt ho'⟩
+    · refine ⟨o, ?_⟩
+      rw [hlen, show (entries W).length = (entries W).length + 0 from rfl, roleAt_appendWs']; rfl
+
+theorem setGrow_shaped {k : Nat} {W : WorldT k} {h : Heap} {ls : List (Option Nat)} {i v : Tm}
+    {kk : Nat} (c : Ctr k) (hlen : h.length = (entries W).length) (hsh : Shaped W h)
+    (href : RefsOk W (.setElem (.arr ls) i v)) (hsrc : isSourceVal v = true) :
+    Shaped (appendWs W [(.elem, c)]) (h ++ [v]) ∧
+      RefsOk (appendWs W [(.elem, c)]) (.arr (placeAt ls kk h.length)) :=
+  setGrow_shaped_owned none c hlen hsh href hsrc
 
 
 /-! ## Administrative steps keep references valid -/
@@ -500,12 +511,13 @@ theorem toString_ne_spine (n : Nat) : toString n ≠ "[]" := by
   simp at this
 
 theorem heapVal_src {k : Nat} {W : WorldT k} {h : Heap} {l : Nat} {r : Role}
-    (hsh : Shaped W h) (hr : roleAt W l = some r) (hc : (∃ key, r = .field key) ∨ (∃ key, r = .cell key) ∨ r = .elem) :
+    (hsh : Shaped W h) (hr : roleAt W l = some r)
+    (hc : (∃ key, r.base = .field key) ∨ (∃ key, r.base = .cell key) ∨ r.base = .elem) :
     isSourceVal (heapVal h l) = true := by
   obtain ⟨u, hu, hcat, -⟩ := hsh l r hr
   simp only [heapVal, hu]
   split
-  · rcases hc with ⟨_, rfl⟩ | ⟨_, rfl⟩ | rfl <;> exact hcat
+  · rcases hc with ⟨_, hb⟩ | ⟨_, hb⟩ | hb <;> simp only [Cat, hb] at hcat <;> exact hcat
   · rfl
 
 theorem slot_src {k : Nat} {W : WorldT k} {h : Heap} {fs : List (PropKey × Nat)} {c : CallCode}
@@ -520,11 +532,13 @@ theorem slot_src {k : Nat} {W : WorldT k} {h : Heap} {fs : List (PropKey × Nat)
   · rw [hr] at this
     refine heapVal_src hsh hr ?_
     cases r with
-    | field => exact .inl ⟨_, rfl⟩
-    | cell => exact .inr (.inl ⟨_, rfl⟩)
-    | elem => cases this
-    | identity => cases this
-    | spine fm => cases fm <;> simp [SlotRole] at this <;> simp_all
+    | mk b o =>
+      cases b with
+      | field _ => exact .inl ⟨_, rfl⟩
+      | cell _ => exact .inr (.inl ⟨_, rfl⟩)
+      | elem => cases this
+      | identity => cases this
+      | spine fm => cases fm <;> simp [SlotRole] at this <;> simp_all
 
 /-- **A copy allocates source values under ordinary keys**: every property a
 merge reads is under a key other than `[]`, and holds a source value. Its
@@ -594,7 +608,8 @@ theorem mergeParts_cat {k : Nat} {W : WorldT k} {h : Heap} {d : List PropKey} {a
                   have hm : some m ∈ ls := by
                     have := List.mem_zipIdx hx
                     rw [this.2.2]; exact List.getElem_mem _
-                  exact heapVal_src hsh (RefsOk_arr_iff.mp hs m hm) (.inr (.inr rfl))
+                  obtain ⟨om, hrm⟩ := RefsOk_arr_iff.mp hs m hm
+                  exact heapVal_src hsh hrm (.inr (.inr rfl))
             · simp at he
           · simp at he
     · simp only [Option.some.injEq] at hq; subst hq

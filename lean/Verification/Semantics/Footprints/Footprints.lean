@@ -727,7 +727,7 @@ theorem isSpineCell_of_spineCells {h : Heap} {v : Val} {l : Nat}
   exact hm.elim isSpineCell_of_entriesAt isSpineCell_of_entriesAt
 
 theorem HeapOk.isSpineCell_role {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W h)
-    {l : Nat} (hm : isSpineCell h l = true) : roleAt W l = some .elem := by
+    {l : Nat} (hm : isSpineCell h l = true) : ∃ o, roleAt W l = some (.owned o .elem) := by
   obtain ⟨v, hv_mem, hv_sp⟩ := List.any_eq_true.mp hm
   obtain ⟨s, hs_lt, rfl⟩ := List.getElem_of_mem hv_mem
   have hs : h[s]? = some h[s] := List.getElem?_eq_getElem hs_lt

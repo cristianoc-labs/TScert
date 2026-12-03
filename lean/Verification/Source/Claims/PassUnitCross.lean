@@ -207,7 +207,8 @@ theorem crossModule_safe
     (hread : ∀ u ∈ layout.D, ∀ k e, kinds u k = .established e → ∃ m ∈ order, e ∈ est m)
     (hslots : ChosenSlots layout kinds Chosen W₀) (hdecl : KindMet layout kinds (· = .declared) W₀)
     (hstand : KindMet layout kinds (· = .standIn) W₀) (hhost : KindMet layout kinds (· = .host) W₀)
-    (hcell : KindMet layout kinds (· = .moduleCell) W₀) :
+    (hcell : KindMet layout kinds (· = .moduleCell) W₀)
+    (hconf : ∀ u ∈ layout.D, CapturesConfined layout.code W₀ u) :
     (∀ u ∈ layout.D, ∀ n, ∀ m ≤ n, ∀ W : WorldT m, Above W₀ W →
       meaning (graphOf f) (layout.iface u) m W (approx layout.code n u)) ∧
     (∀ u ∈ layout.D, ∀ n (W : WorldT n), Above W₀ W → EnvOk (graphOf f) (layout.code u).captures
@@ -217,7 +218,7 @@ theorem crossModule_safe
     obtain ⟨m, hm, he⟩ := hread u hu k e hk
     exact hreal m hm e he) hslots
   exact passPlans_safe hover hsafe layout
-    (outsideContracts_of_kinds (established_met hest) hdecl hstand hhost hcell)
+    (outsideContracts_of_kinds (established_met hest) hdecl hstand hhost hcell hconf)
 
 /-! ## Uniform SCC-DAG composition (`UnitScc`, `sccDag_safe`) -/
 
@@ -271,13 +272,14 @@ theorem sccDag_safe
     (hread : ∀ u ∈ layout.D, ∀ k e, kinds u k = .established e → ∃ scc ∈ order, e ∈ est scc)
     (hslots : SccSlots layout kinds Chosen W₀) (hdecl : KindMet layout kinds (· = .declared) W₀)
     (hstand : KindMet layout kinds (· = .standIn) W₀) (hhost : KindMet layout kinds (· = .host) W₀)
-    (hcell : KindMet layout kinds (· = .moduleCell) W₀) :
+    (hcell : KindMet layout kinds (· = .moduleCell) W₀)
+    (hconf : ∀ u ∈ layout.D, CapturesConfined layout.code W₀ u) :
     (∀ u ∈ layout.D, ∀ n, ∀ m ≤ n, ∀ W : WorldT m, Above W₀ W →
       meaning (graphOf f) (layout.iface u) m W (approx layout.code n u)) ∧
     (∀ u ∈ layout.D, ∀ n (W : WorldT n), Above W₀ W → EnvOk (graphOf f) (layout.code u).captures
       (envOf ((layout.code u).captured (approx layout.code n) n) .nul) n W) :=
   crossModule_safe (M := UnitScc) hrun hkeep order est reads hord hstep hover hsafe layout kinds W₀
-    hread (chosenSlots_of_sccSlots hslots) hdecl hstand hhost hcell
+    hread (chosenSlots_of_sccSlots hslots) hdecl hstand hhost hcell hconf
 
 /-- **Direct per-SCC DAG composition** (proved): composes per-SCC unit
 realizations over any topological order `order : List UnitScc` directly via
@@ -294,7 +296,8 @@ theorem sccDag_units_safe
     (hread : ∀ u ∈ layout.D, ∀ k e, kinds u k = .established e → ∃ scc ∈ order, e ∈ est scc)
     (hslots : SccSlots layout kinds Chosen W₀) (hdecl : KindMet layout kinds (· = .declared) W₀)
     (hstand : KindMet layout kinds (· = .standIn) W₀) (hhost : KindMet layout kinds (· = .host) W₀)
-    (hcell : KindMet layout kinds (· = .moduleCell) W₀) :
+    (hcell : KindMet layout kinds (· = .moduleCell) W₀)
+    (hconf : ∀ u ∈ layout.D, CapturesConfined layout.code W₀ u) :
     (∀ u ∈ layout.D, ∀ n, ∀ m ≤ n, ∀ W : WorldT m, Above W₀ W →
       meaning (graphOf f) (layout.iface u) m W (approx layout.code n u)) ∧
     (∀ u ∈ layout.D, ∀ n (W : WorldT n), Above W₀ W → EnvOk (graphOf f) (layout.code u).captures
@@ -304,6 +307,6 @@ theorem sccDag_units_safe
     obtain ⟨scc, hscc, he⟩ := hread u hu k e hk
     exact hreal scc hscc e he) (chosenSlots_of_sccSlots hslots)
   exact passPlans_safe hover hsafe layout
-    (outsideContracts_of_kinds (established_met hest) hdecl hstand hhost hcell)
+    (outsideContracts_of_kinds (established_met hest) hdecl hstand hhost hcell hconf)
 
 end Verification.SourceClaimJson.PassUnit

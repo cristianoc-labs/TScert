@@ -343,11 +343,11 @@ theorem callback_writeback {n : Nat} {U : WorldT n} {h : Heap} (hok : HeapOk n U
   refine ⟨hx, hadm', write_sound n U' (h ++ vs) s c _ _ hok' hc hsU' (hctr c hc) ⟨⟨ls', rfl⟩, ?_⟩⟩
   refine RefsOk_arr_iff.mpr fun l hl => ?_
   rcases hcells l hl with ho | ⟨h1, h2⟩
-  · have := hok.spine_cells horig ho
-    exact WExt_roleAt hx this.1
+  · obtain ⟨⟨o, hro⟩, -⟩ := hok.spine_cells horig ho
+    exact ⟨o, WExt_roleAt hx hro⟩
   · obtain ⟨i, rfl⟩ : ∃ i, l = h.length + i := ⟨l - h.length, by omega⟩
     rw [hlenU, roleAt_appendWs']
-    simp [es, hlen ▸ (show i < vs.length by omega)]
+    exact ⟨none, by simp [es, hlen ▸ (show i < vs.length by omega)]⟩
 
 /-! ## Footprint relations alone
 
@@ -408,10 +408,13 @@ theorem allocation_not_respects : ¬ RespectsKinds (fun h h' => h.IsPrefix h') :
   obtain ⟨u, hu, hc, href⟩ := hsh 0 r hr
   simp at hu; subst hu
   cases r with
-  | spine f =>
-    have := roleAt_lt (RefsOk_arr_iff.mp href 5 (by simp))
-    omega
-  | field | cell | elem => simp [Cat, isSourceVal] at hc
-  | identity => simp [Cat] at hc
+  | mk b o =>
+    cases b with
+    | spine f =>
+      obtain ⟨_, hr5⟩ := RefsOk_arr_iff.mp href 5 (by simp)
+      have := roleAt_lt hr5
+      omega
+    | field _ | cell _ | elem => simp [Cat, isSourceVal] at hc
+    | identity => simp [Cat] at hc
 
 end Verification.Kinds

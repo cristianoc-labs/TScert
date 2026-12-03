@@ -39,10 +39,11 @@ theorem SafePostExcV.weaken_reached {Ξ T : Fam} {Q Q' : WPost} {R R' : WExcV} {
 /-! ## A signature's exit guarantee (schema + optional `EffectSpec`) -/
 
 /-- A completion's guarantee of a signature `e`: its schema exit postcondition
-and, on normal return, its optional closed `EffectSpec`. -/
+and, on normal return, its optional closed `EffectSpec` at the entry world's
+confined-location predicate `isConfined s.W`. -/
 def Effect.exitPost (e : Effect) (c : Completion) (r : Tm) (args : List Tm) (s s' : IndexedHeap)
     (v : Tm) : Prop :=
-  e.schema.exitPost c r args s s' v ∧ (c = .normal → e.specHolds r args s.h s'.h)
+  e.schema.exitPost c r args s s' v ∧ (c = .normal → e.specHolds (isConfined s.W) r args s.h s'.h)
 
 /-- A signature's completion guarantee at worlds and heaps. -/
 def Effect.exitPostW (e : Effect) (c : Completion) (r : Tm) (args : List Tm) {j : Nat} (U : WorldT j)
@@ -65,7 +66,7 @@ theorem Effect.exitPostW_of_spec_none {e : Effect} (hsp : e.spec = none) {c : Co
     {args : List Tm} {j : Nat} {U : WorldT j} {before : Heap} {k : Nat} {V : WorldT k}
     {after : Heap} {v : Tm} (h : e.schema.exitPostW c r args U before k V after v) :
     e.exitPostW c r args U before k V after v :=
-  fun hj hu hh hk hv hh' => ⟨h hj hu hh hk hv hh', fun _ => Effect.specHolds_none hsp r args before after⟩
+  fun hj hu hh hk hv hh' => ⟨h hj hu hh hk hv hh', fun _ => Effect.specHolds_none hsp (isConfined U) r args before after⟩
 
 theorem Effect.exitPostW_exceptional_iff (e : Effect) (r : Tm) (args : List Tm)
     {j : Nat} (U : WorldT j) (before : Heap) {k : Nat} (V : WorldT k) (after : Heap) (v : Tm) :
@@ -82,9 +83,10 @@ theorem Effect.exitPostW_independent {e : Effect} {c : Completion}
   rw [Exits.exitPostW_iff, Exits.exitPostW_iff] at hsch
   exact and_congr hsch (by rw [heq])
 
-def Effect.heapPost (e : Effect) (c : Completion) (r : Tm) (args : List Tm)
+def Effect.heapPost (e : Effect) (modLoc : Nat → Bool) (c : Completion) (r : Tm) (args : List Tm)
     (before after : Heap) (v : Tm) : Prop :=
-  ∃ s s' : IndexedHeap, s.h = before ∧ s'.h = after ∧ e.exitPost c r args s s' v
+  ∃ s s' : IndexedHeap, s.h = before ∧ s'.h = after ∧
+    (∀ l, l < before.length → isConfined s.W l = modLoc l) ∧ e.exitPost c r args s s' v
 
 def Effect.fromEntry (e : Effect) (c : Completion) (r : Tm) (args : List Tm)
     (P : IndexedHeap → Prop) : ExitPostW :=
@@ -162,16 +164,23 @@ theorem SafePostExcV.effect_fromEntry_of_exact {Ξ T : Fam} {e : Effect} {r : Tm
 theorem SafePostExcV.effect_heldPosts {Ξ T : Fam} {e : Effect} {r : Tm} {args : List Tm} {n : Nat}
     {W : WorldT n} {h : Heap} {t : Tm} (hw : WorldAdm W) (hh : HeapOk n W h)
     (hs : SafePostExcV Ξ T (e.heldPost r args W h) (e.heldExc r args W h) n W h t) :
-    SafePostExc Ξ T (e.heapPost .normal r args h)
-      (fun h' => (∃ v, e.heapPost .exceptional r args h h' v) ∨ h' = h) n W h t := by
+    SafePostExc Ξ T (e.heapPost (isConfined W) .normal r args h)
+      (fun h' => (∃ v, e.heapPost (isConfined W) .exceptional r args h h' v) ∨ h' = h) n W h t := by
   cases n with
   | zero => exact hs
   | succ n =>
+    have hmod : ∀ s : IndexedHeap, HeldEntry W h s → ∀ l, l < h.length → isConfined s.W l = isConfined W l := by
+      rintro s ⟨-, hle, hx⟩ l hlt
+      have hlenW : (entries W).length = h.length := by
+        have := hh.1.1; simp only [toList, List.length_map] at this; exact this.symm
+      obtain ⟨r0, hr0⟩ := roleAt_some (show l < (entries W).length by omega)
+      have hr1 : roleAt s.W l = some r0 := WExt_roleAt hx (by simpa [roleAt_trunc] using hr0)
+      simp [isConfined, hr0, hr1]
     refine SafePostExcV.erase_reached ⟨n + 1, W, h, Nat.succ_pos _, hw, hh⟩ ?_ ?_ hs
-    · rintro s' v - ⟨s, ⟨hsh, -⟩, hp⟩
-      exact ⟨s, s', hsh, rfl, hp s.pos s.adm s.ok s'.pos s'.adm s'.ok⟩
-    · rintro s' v - (⟨s, ⟨hsh, -⟩, hp⟩ | heq)
-      · exact .inl ⟨v, s, s', hsh, rfl, hp s.pos s.adm s.ok s'.pos s'.adm s'.ok⟩
+    · rintro s' v - ⟨s, hheld, hp⟩
+      exact ⟨s, s', hheld.1, rfl, hmod s hheld, hp s.pos s.adm s.ok s'.pos s'.adm s'.ok⟩
+    · rintro s' v - (⟨s, hheld, hp⟩ | heq)
+      · exact .inl ⟨v, s, s', hheld.1, rfl, hmod s hheld, hp s.pos s.adm s.ok s'.pos s'.adm s'.ok⟩
       · exact .inr heq
 
 /-- **Invocation at a callable's exits** (the note's Call at the evaluated
@@ -356,9 +365,9 @@ its postconditions (`Effect.callPost_within`, `Effect.callPost_spec`,
 `Effect.callPost_elements`, `Effect.callPost_ensures`,
 `Effect.callPost_spineGrows`, `Effect.callPost_appends`,
 `Effect.callPost_viewGrowth`, `Effect.callPost_exactWrite`). -/
-def Effect.callPost (e : Effect) (r : Tm) (args : List Tm) (before : Heap) : Post :=
+def Effect.callPost (e : Effect) (modLoc : Nat → Bool) (r : Tm) (args : List Tm) (before : Heap) : Post :=
   fun after v => ∃ pad : List Tm, (∀ a ∈ pad, a = .undef) ∧ (pad = [] ∨ Footprints.spineOf r = none) ∧
-    e.heapPost .normal r (args ++ pad) before after v
+    e.heapPost modLoc .normal r (args ++ pad) before after v
 
 /-- **The receiver's extension as a frame**: what a normal return of the
 note's Push may change, `{x.spine: extend}`, within its `{x.spine: grow}`,
@@ -370,42 +379,42 @@ def receiverExtendFrame : Footprint := [(.field 0 arraySpineKey, .extend)]
 followed by the omitted positions' `undefined`, read at heaps, or a throw of
 the call's evaluation, which leaves the heap. -/
 def Effect.callExc (e : Effect) (r : Tm) (args : List Tm) (before : Heap) : Heap → Prop :=
-  fun after => (∃ (pad : List Tm) (v : Tm), (∀ a ∈ pad, a = .undef) ∧
-    e.heapPost .exceptional r (args ++ pad) before after v) ∨ after = before
+  fun after => (∃ (pad : List Tm) (v : Tm) (modLoc : Nat → Bool), (∀ a ∈ pad, a = .undef) ∧
+    e.heapPost modLoc .exceptional r (args ++ pad) before after v) ∨ after = before
 
 section CallPost
-variable {e : Effect} {r : Tm} {args : List Tm} {before after : Heap} {v : Tm}
+variable {e : Effect} {modLoc : Nat → Bool} {r : Tm} {args : List Tm} {before after : Heap} {v : Tm}
 
 /-- **Every postcondition of the normal exit holds**, instantiated at the
 evaluated actuals followed by the omitted positions' `undefined`, at indexed
 states with the call's heaps. -/
-theorem Effect.callPost_holds (hp : e.callPost r args before after v) :
+theorem Effect.callPost_holds (hp : e.callPost modLoc r args before after v) :
     ∃ pad : List Tm, (∀ a ∈ pad, a = .undef) ∧ (pad = [] ∨ Footprints.spineOf r = none) ∧
       ∃ s s' : IndexedHeap, s.h = before ∧ s'.h = after ∧ Admissible s s' ∧
         ∀ F ∈ e.schema.normal.ensures, Parity.Holds AssertionArena.empty
           (callState r (args ++ pad) v before.length s s')
           (instantiateFormula (e.schema.callInstantiation (args ++ pad).length) F) := by
-  obtain ⟨pad, hpad, hrecv, s, s', rfl, rfl, hx, -⟩ := hp
+  obtain ⟨pad, hpad, hrecv, s, s', rfl, rfl, -, hx, -⟩ := hp
   exact ⟨pad, hpad, hrecv, s, s', rfl, rfl, Exits.exitPost_admissible hx, Exits.exitPost_ensures hx⟩
 
 /-- **The frame**: the call's heaps meet the normal exit's frame. -/
-theorem Effect.callPost_within (hp : e.callPost r args before after v) : e.within r args before after := by
-  obtain ⟨pad, hpad, -, s, s', rfl, rfl, hx, -⟩ := hp
+theorem Effect.callPost_within (hp : e.callPost modLoc r args before after v) : e.within r args before after := by
+  obtain ⟨pad, hpad, -, s, s', rfl, rfl, -, hx, -⟩ := hp
   have hf := Exits.exitPost_frame hx
   change Post e.schema.normal.frame (callEnv r (args ++ pad)) s.h s'.h at hf
   rwa [callEnv_pad r args hpad] at hf
 
 /-- **The optional closed `EffectSpec`**: where the signature carries `spec = some sp`,
-the call's heaps meet `sp.Holds` at the call's positions. -/
+the call's heaps meet `sp.Holds modLoc` at the call's positions. -/
 theorem Effect.callPost_spec {sp : EffectSpec} (hsp : e.spec = some sp)
-    (hp : e.callPost r args before after v) : sp.Holds (callEnv r args) before after := by
-  obtain ⟨pad, hpad, -, s, s', rfl, rfl, -, hspec⟩ := hp
-  have h := hspec rfl sp hsp
+    (hp : e.callPost modLoc r args before after v) : sp.Holds modLoc (callEnv r args) before after := by
+  obtain ⟨pad, hpad, -, s, s', rfl, rfl, hmod, -, hspec⟩ := hp
+  have h := (EffectSpec.holds_modLoc_congr hmod).mp (hspec rfl sp hsp)
   rwa [callEnv_pad r args hpad] at h
 
 /-- **A fresh result spine**, where the normal exit states one
 (`ExitSchema.freshResult`). -/
-theorem Effect.callPost_fresh (hf : e.schema.normal.freshResult = true) (hp : e.callPost r args before after v) :
+theorem Effect.callPost_fresh (hf : e.schema.normal.freshResult = true) (hp : e.callPost modLoc r args before after v) :
     Footprints.FreshAt before.length v := by
   obtain ⟨pad, -, -, s, s', rfl, -, -, hH⟩ := Effect.callPost_holds hp
   exact hH (.operation (.freshSpine 0)) (by simpa [ExitSchema.freshResult] using hf)
@@ -413,42 +422,54 @@ theorem Effect.callPost_fresh (hf : e.schema.normal.freshResult = true) (hp : e.
 /-- **A fresh result object**, where the normal exit states one
 (`ExitSchema.freshObjectResult`). -/
 theorem Effect.callPost_freshObject (hf : e.schema.normal.freshObjectResult = true)
-    (hp : e.callPost r args before after v) : Footprints.FreshObjectAt before.length v := by
+    (hp : e.callPost modLoc r args before after v) : Footprints.FreshObjectAt before.length v := by
   obtain ⟨pad, -, -, s, s', rfl, -, -, hH⟩ := Effect.callPost_holds hp
   exact hH (.operation (.freshObject 0)) (by simpa [ExitSchema.freshObjectResult] using hf)
 
 /-- **A fresh result array region** (spine and element cells), where the normal
 exit states one (`ExitSchema.freshRegionResult`). -/
 theorem Effect.callPost_freshRegion (hf : e.schema.normal.freshRegionResult = true)
-    (hp : e.callPost r args before after v) : Footprints.FreshRegionAt before.length after v := by
+    (hp : e.callPost modLoc r args before after v) : Footprints.FreshRegionAt before.length after v := by
   obtain ⟨pad, -, -, s, s', rfl, rfl, -, hH⟩ := Effect.callPost_holds hp
   exact hH (.operation (.freshRegion 0)) (by simpa [ExitSchema.freshRegionResult] using hf)
 
 /-- **A fresh result view buffer**, where the normal exit states one
 (`ExitSchema.freshBufferResult`). -/
 theorem Effect.callPost_freshBuffer (hf : e.schema.normal.freshBufferResult = true)
-    (hp : e.callPost r args before after v) : Footprints.FreshBufferAt before.length after v := by
+    (hp : e.callPost modLoc r args before after v) : Footprints.FreshBufferAt before.length after v := by
   obtain ⟨pad, -, -, s, s', rfl, rfl, -, hH⟩ := Effect.callPost_holds hp
   exact hH (.operation (.freshBuffer 0)) (by simpa [ExitSchema.freshBufferResult] using hf)
 
 /-- **A shallow copy of the receiver**, where the normal exit states one
 (`ExitSchema.shallowCopyResult`). -/
 theorem Effect.callPost_shallowCopy (hs : e.schema.normal.shallowCopyResult = true)
-    (hp : e.callPost r args before after v) : ShallowCopy r v before after := by
+    (hp : e.callPost modLoc r args before after v) : ShallowCopy r v before after := by
   obtain ⟨pad, -, -, s, s', rfl, rfl, -, hH⟩ := Effect.callPost_holds hp
   exact hH (.operation (.shallowCopy 0 0)) (by simpa [ExitSchema.shallowCopyResult] using hs)
+
+/-- **Array spine locations stay within entry + fresh locations**
+(`Arr.Within`), where the normal exit states `spineWithin x`. -/
+theorem Effect.callPost_spineWithin {x : Nat}
+    (hs : (.operation (.spineWithin x) : Parity.FormulaSchema) ∈ e.schema.normal.ensures)
+    (hp : e.callPost modLoc r args before after v) :
+    ∀ st ls, spineOf (callEnv r args x) = some st → before[st]? = some (.arr ls) →
+      ∃ ls', after[st]? = some (.arr ls') ∧ ∀ l, some l ∈ ls' → some l ∈ ls ∨ before.length ≤ l := by
+  obtain ⟨pad, hpad, -, s, s', rfl, rfl, -, hH⟩ := Effect.callPost_holds hp
+  have h := hH (.operation (.spineWithin x)) hs
+  simpa [instantiateFormula, Parity.FormulaF.map, Parity.OperationPostF.map,
+    Parity.Holds, Parity.OperationPostF.Holds, callState, callEnv_pad r args hpad] using h
 
 /-- **The receiver's elements** where the result is `true`, for each
 element predicate the normal exit states (`ExitSchema.elementsWhenTrue`). -/
 theorem Effect.callPost_elements {R : ElemPred} (hR : R ∈ e.schema.normal.elementsWhenTrue) (hv : v = .tru)
-    (hp : e.callPost r args before after v) : ElemsAt R r after := by
+    (hp : e.callPost modLoc r args before after v) : ElemsAt R r after := by
   obtain ⟨pad, -, -, s, s', -, rfl, -, hH⟩ := Effect.callPost_holds hp
   exact hH (.operation (.elementsWhen 0 .tru 1 R)) (ExitSchema.mem_elementsWhenTrue.mp hR) hv
 
 /-- **Each index fact the normal exit states** (`ExitSchema.facts`), read at
 the call's positions. -/
 theorem Effect.callPost_ensures {F : HeapKnowledge.IndexFact} (hF : F ∈ e.schema.normal.facts)
-    (hp : e.callPost r args before after v) :
+    (hp : e.callPost modLoc r args before after v) :
     F.HoldsAt ⟨callEnv r args, before⟩ (ensuresEnv v r args) after := by
   obtain ⟨pad, hpad, -, s, s', rfl, rfl, -, hH⟩ := Effect.callPost_holds hp
   have h := hH (.operation (.fact .after 0 F)) (ExitSchema.mem_facts.mp hF)
@@ -462,7 +483,7 @@ theorem Effect.callPost_ensures {F : HeapKnowledge.IndexFact} (hF : F ∈ e.sche
 theorem Effect.callPost_spineGrows
     (h1 : (.transition [(.field 0 arraySpineKey, .any)] : FormulaSchema) ∈ e.schema.normal.ensures)
     (h2 : (.operation (.spineExtends 0) : FormulaSchema) ∈ e.schema.normal.ensures)
-    (hp : e.callPost r args before after v) : ReceiverGrows r before after := by
+    (hp : e.callPost modLoc r args before after v) : ReceiverGrows r before after := by
   obtain ⟨pad, -, -, s, s', rfl, rfl, hadm, hH⟩ := Effect.callPost_holds hp
   exact (receiverGrows_iff (args := args ++ pad) hadm).mp ⟨hH _ h1, hH _ h2⟩
 
@@ -470,7 +491,7 @@ theorem Effect.callPost_spineGrows
 of the actuals from position `1` on (`receiverAppends_iff`). -/
 theorem Effect.callPost_appends
     (ha : (.operation (.push 0 1 (.restFrom 1)) : FormulaSchema) ∈ e.schema.normal.ensures)
-    (hp : e.callPost r args before after v) : ReceiverAppends r args before after := by
+    (hp : e.callPost modLoc r args before after v) : ReceiverAppends r args before after := by
   obtain ⟨pad, -, hrecv, s, s', rfl, rfl, -, hH⟩ := Effect.callPost_holds hp
   have hF := hH _ ha
   simp only [instantiateFormula, FormulaF.map, OperationPostF.map, Exits.callInstantiation, restFrom_one] at hF
@@ -517,7 +538,7 @@ theorem Effect.callPost_receiverExtendFrame
     (h1 : (.transition [(.field 0 arraySpineKey, .any)] : FormulaSchema) ∈ e.schema.normal.ensures)
     (h2 : (.operation (.spineExtends 0) : FormulaSchema) ∈ e.schema.normal.ensures)
     (h3 : (.operation (.push 0 1 (.restFrom 1)) : FormulaSchema) ∈ e.schema.normal.ensures)
-    (hp : e.callPost r args before after v) : Post receiverExtendFrame (callEnv r args) before after := by
+    (hp : e.callPost modLoc r args before after v) : Post receiverExtendFrame (callEnv r args) before after := by
   obtain ⟨pad, -, -, s, s', rfl, rfl, hadm, hH⟩ := Effect.callPost_holds hp
   have hg := (receiverGrows_iff (args := args ++ pad) hadm).mp ⟨hH _ h1, hH _ h2⟩
   have hF := hH _ h3
@@ -531,7 +552,7 @@ views' growth `{all-views: grow}` (`Kinds.ViewWrite.frame_iff`,
 `Kinds.ViewWrite.changes`). -/
 theorem Effect.callPost_viewGrowth
     (hg : (.transition [(.cls .views, .grow)] : FormulaSchema) ∈ e.schema.normal.ensures)
-    (hp : e.callPost r args before after v) : ElementWrite.spines.changes.Holds before after := by
+    (hp : e.callPost modLoc r args before after v) : ElementWrite.spines.changes.Holds before after := by
   obtain ⟨pad, -, -, s, s', rfl, rfl, -, hH⟩ := Effect.callPost_holds hp
   have hF := hH _ hg
   have hw : Kinds.ViewWrite s.W s.h s'.W s'.h :=
@@ -543,7 +564,7 @@ write modifies only view spines, leaving every ordinary array spine, element
 cell, and object field untouched (`Kinds.ViewWrite.keep`). -/
 theorem Effect.callPost_nonView_kept
     (hg : (.transition [(.cls .views, .grow)] : FormulaSchema) ∈ e.schema.normal.ensures)
-    (hp : e.callPost r args before after v) :
+    (hp : e.callPost modLoc r args before after v) :
     ∀ (l : Nat) (u : Val), before[l]? = some u → (∀ f b cs, u ≠ Tm.viewSpine f b cs) → after[l]? = some u := by
   obtain ⟨pad, -, -, s, s', rfl, rfl, -, hH⟩ := Effect.callPost_holds hp
   have hF := hH _ hg
@@ -562,10 +583,11 @@ theorem Effect.callPost_nonView_kept
       exact absurd (List.getElem?_eq_none_iff.mp hget) (by omega)
     | some r => exact ⟨r, rfl⟩
   have hkeq := hw.keep l r hr fun f N buf heq => by
-    subst heq
-    obtain ⟨u', hu', hsh⟩ := s.ok.2 l (.spine (.view f N buf)) hr
+    obtain ⟨u', hu', hsh⟩ := s.ok.2 l r hr
     rw [hu] at hu'; cases hu'
-    obtain ⟨cs, rfl, -⟩ := hsh.1
+    have hcat := hsh.1
+    simp only [Cat, heq] at hcat
+    obtain ⟨cs, rfl, -⟩ := hcat
     exact hnv f buf cs rfl
   rw [hkeq, hu]
 
@@ -575,7 +597,7 @@ the element type's format and the facts of its precondition
 theorem Effect.callPost_exactWrite {k : ElementKind}
     (hw : (.operation (.viewWrite 1 2 3 (some k.format)) : FormulaSchema) ∈ e.schema.normal.ensures)
     (hpre : ∀ F ∈ k.preFacts, (.operation (.fact .before 0 F) : FormulaSchema) ∈ e.schema.normal.ensures)
-    (hp : e.callPost r args before after v) : ExactWrite k args before after ∧ ExactPre k args := by
+    (hp : e.callPost modLoc r args before after v) : ExactWrite k args before after ∧ ExactPre k args := by
   obtain ⟨pad, hpad, -, s, s', rfl, rfl, -, hH⟩ := Effect.callPost_holds hp
   have hx : ExactWrite k (args ++ pad) s.h s'.h := hH _ hw _ rfl
   have hq : ExactPre k (args ++ pad) := (exactPre_iff (r := r) k s.h).mp fun F hF => hH _ (hpre F hF)
@@ -588,7 +610,7 @@ theorem Effect.callPost_exactWrite {k : ElementKind}
 positions; a throw of the evaluation leaves the heap. -/
 theorem Effect.callExc_exitFrame (hp : e.callExc r args before after) :
     Post e.schema.exceptional.frame (callEnv r args) before after := by
-  rcases hp with ⟨pad, v, hpad, s, s', rfl, rfl, hx, -⟩ | rfl
+  rcases hp with ⟨pad, v, -, hpad, s, s', rfl, rfl, -, hx, -⟩ | rfl
   · have hf := Exits.exitPost_frame hx
     rwa [callEnv_pad r args hpad] at hf
   · exact Footprints.Post.refl _ _ _
@@ -605,9 +627,9 @@ theorem Effect.heldPosts_call {Ξ T : Fam} {pad : List Tm} (hpad : ∀ a ∈ pad
     (hrecv : pad = [] ∨ Footprints.spineOf r = none) {n : Nat} {W : WorldT n} {h : Heap} {t : Tm}
     (hw : WorldAdm W) (hh : HeapOk n W h)
     (hs : SafePostExcV Ξ T (e.heldPost r (args ++ pad) W h) (e.heldExc r (args ++ pad) W h) n W h t) :
-    SafePostExc Ξ T (e.callPost r args h) (e.callExc r args h) n W h t :=
+    SafePostExc Ξ T (e.callPost (isConfined W) r args h) (e.callExc r args h) n W h t :=
   SafePostExc.weaken (fun _ _ hp => ⟨pad, hpad, hrecv, hp⟩)
-    (fun _ hp => hp.imp (fun ⟨v, hv⟩ => ⟨pad, v, hpad, hv⟩) id) (SafePostExcV.effect_heldPosts hw hh hs)
+    (fun _ hp => hp.imp (fun ⟨v, hv⟩ => ⟨pad, v, isConfined W, hpad, hv⟩) id) (SafePostExcV.effect_heldPosts hw hh hs)
 
 end CallPost
 

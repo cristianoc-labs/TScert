@@ -46,25 +46,28 @@ theorem GraphGuarantee.toTarget {G : NormalGraph ι} {admits : MixedAssignment �
     {idx : List HeapKnowledge.IndexAtom} {assertions : List (Nat × HeapKnowledge.Knowledge)}
     {bound : Option RunBound} {ensures : List HeapKnowledge.IndexFact}
     {regional : Option (Footprints.Closed × List Footprints.ArgumentSpineRegion × Bool)}
-    {effectSpec : Option (CallEffects.EffectSpec × Bool × Bool)}
+    {effectSpec : Option (CallEffects.EffectSpec × Bool × Bool × EffectSpecCheck.ConfinedEntry)}
     (hsrc : P.all (fun node => ObjectCoherence.sourceTerm node.expression) = true)
     (g : GraphGuarantee G admits P start goal inputs sep idx assertions bound ensures regional)
-    (hspec : ∀ sp onThrow freshRegion, effectSpec = some (sp, onThrow, freshRegion) →
+    (hspec : ∀ sp onThrow freshRegion ce, effectSpec = some (sp, onThrow, freshRegion, ce) →
       ∀ E K, GraphCode.program E K = P → ∀ η, admits η → ∀ n W h L d comp,
-      EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h → RefsOk W (.goto E K start L d comp) →
+      EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h →
+      ModuleOwnership.PublicEntryHolds none inputs.length (envOf L d) W h →
+      ce.Holds h W (envOf L d) →
+      RefsOk W (.goto E K start L d comp) →
       HeapObservations.SafePostExc (excOf (reassign G η))
         (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
-        (fun h' v => sp.Holds (envOf L d) h h' ∧ (freshRegion = true → Footprints.FreshRegionAt h.length h' v))
-        (fun h' => onThrow = true → sp.Holds (envOf L d) h h')
+        (fun h' v => sp.Holds (isConfined W) (envOf L d) h h' ∧ (freshRegion = true → Footprints.FreshRegionAt h.length h' v))
+        (fun h' => onThrow = true → sp.Holds (isConfined W) (envOf L d) h h')
         n W h (.goto E K start L d comp)) :
-    Target.GraphGuarantee G admits P start goal inputs sep idx assertions bound ensures regional effectSpec where
+    Target.GraphGuarantee G admits P start goal inputs sep idx assertions bound ensures regional effectSpec none where
   source := hsrc
-  safe := g.safe
-  bounded := g.bounded
-  ensured := g.ensured
-  regionally := g.regionally
+  safe η hη n W h ρ he _ hPn hρ := g.safe η hη n W h ρ he hPn hρ
+  bounded Φ Ψ fresh hb E K hP η hη n W h L d comp he _ hgo hv hd := g.bounded Φ Ψ fresh hb E K hP η hη n W h L d comp he hgo hv hd
+  ensured hne E K hP η hη n W h L d comp he _ hgo := g.ensured hne E K hP η hη n W h L d comp he hgo
+  regionally Φ regions exc hr E K hP η hη n W h L d comp he _ hgo := g.regionally Φ regions exc hr E K hP η hη n W h L d comp he hgo
   specd := hspec
-  asserted η hη n W h ρ he hPn hρ l k hl j h' ρ' hj hr := g.asserted η hη n W h ρ he hPn hρ l k hl j h' ρ' hj
+  asserted η hη n W h ρ he _ hPn hρ l k hl j h' ρ' hj hr := g.asserted η hη n W h ρ he hPn hρ l k hl j h' ρ' hj
     (transitions_of_reachesIn hr)
 
 /-- **A checker's scope gives the checker at each admitted assignment**:

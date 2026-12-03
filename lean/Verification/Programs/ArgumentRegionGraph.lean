@@ -192,17 +192,20 @@ theorem cellsFrom_of_frameSpinesGrow {Ψ : Footprint} {entry : Env} {initial h :
       simp only [fieldsOf] at hs
       have hmem : Ref.slot arraySpineKey s ∈ refs (.objAt fs cd oid) := slot_mem_refs hs
       have hsr : SlotRole arraySpineKey (roleAt W₀ s) := hv _ hmem
-      have hrole : roleAt W₀ s = some (.spine .array) := by
+      have hrole : ∃ o, roleAt W₀ s = some ⟨.spine .array, o⟩ := by
         rcases hr0 : roleAt W₀ s with _ | role
         · rw [hr0] at hsr; cases hsr
         · rw [hr0] at hsr
           cases role with
-          | spine sp =>
-            cases sp with
-            | array => rfl
-            | view _ _ => simp [SlotRole] at hsr
-          | _ => simp [SlotRole] at hsr
-      obtain ⟨w, hw, hsh, -⟩ := hh₀.2 s (.spine .array) hrole
+          | mk base owner =>
+            cases base with
+            | spine sp =>
+              cases sp with
+              | array => exact ⟨owner, rfl⟩
+              | view _ _ _ => simp [SlotRole] at hsr
+            | _ => simp [SlotRole] at hsr
+      obtain ⟨o, hrole⟩ := hrole
+      obtain ⟨w, hw, hsh, -⟩ := hh₀.2 s ⟨.spine .array, o⟩ hrole
       have hlt : s < initial.length := (List.getElem?_eq_some_iff.mp hw).1
       obtain ⟨ls, rfl⟩ := hsh
       exact ⟨hlt, hgrow s (.arr ls) hw (.inl rfl)⟩
@@ -216,11 +219,11 @@ theorem cellsFrom_of_frameSpinesGrow {Ψ : Footprint} {entry : Env} {initial h :
         subst hs
         have hmem : Ref.view sp f m (fs.lookup arraySpineKey).isNone ∈ refs (.objAt fs (.view sp f m) oid) := by
           simp [refs]
-        have hrole : roleAt W₀ sp = some (.spine (.view f m)) := (hv _ hmem).2
-        obtain ⟨w, hw, hsh, -⟩ := hh₀.2 sp (.spine (.view f m)) hrole
+        obtain ⟨buf, ov, hrole⟩ := (hv _ hmem).2
+        obtain ⟨w, hw, hsh, -⟩ := hh₀.2 sp ⟨.spine (.view f m buf), ov⟩ hrole
         have hlt : sp < initial.length := (List.getElem?_eq_some_iff.mp hw).1
         obtain ⟨cs, rfl, -⟩ := hsh
-        exact ⟨hlt, hgrow sp (.viewSpine f cs) hw (.inr rfl)⟩
+        exact ⟨hlt, hgrow sp (.viewSpine f buf cs) hw (.inr rfl)⟩
       | _ => simp [HeapKnowledge.descriptorSpine] at hs
     | _ => simp [HeapKnowledge.descriptorSpine] at hs
 
@@ -325,13 +328,13 @@ theorem nodeRebase_ok {Φ : Footprints.Closed} {regions : List ArgumentSpineRegi
     | true =>
       have hlh : l < h.length := Nat.lt_of_lt_of_le hl hp.1
       obtain ⟨role, hrole, hbound⟩ := Region.bound_sound hh hσr r hlh hm
-      have helem : roleAt W l = some .elem := hst.2 l hsp
+      obtain ⟨o, helem⟩ := hst.2 l hsp
       rw [helem] at hrole; cases hrole
-      have hne : r.bound.contains Role.elem.kind = false := by
+      have hne : r.bound.contains (Role.owned o .elem).kind = false := by
         cases r with
         | field _ k | path _ _ k =>
           have hk : k ≠ arraySpineKey := by simpa [Region.isNonSpineField] using hnf
-          simp [Region.bound, Footprints.slotBound, hk, Role.kind, KindSet.contains, KindSet.fieldsAndCells]
+          simp [Region.bound, Footprints.slotBound, hk, Role.kind, Role.owned, BaseRole.kind, KindSet.contains, KindSet.fieldsAndCells]
         | fields _ | pathFields _ _ => rfl
         | _ => simp [Region.isNonSpineField] at hnf
       rw [hne] at hbound; cases hbound

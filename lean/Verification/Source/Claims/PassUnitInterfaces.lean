@@ -67,8 +67,9 @@ theorem outsideContracts_of_kinds {f : FilePlans} {selection : Option (List Stri
     {m : ModuleLayout f selection S} {kinds : String → Nat → OutsideKind} {N : Nat} {W₀ : WorldT N}
     (hest : KindMet m kinds IsEstablished W₀) (hdecl : KindMet m kinds (· = .declared) W₀)
     (hstand : KindMet m kinds (· = .standIn) W₀) (hhost : KindMet m kinds (· = .host) W₀)
-    (hcell : KindMet m kinds (· = .moduleCell) W₀) : OutsideContracts m W₀ := by
-  intro u hu k v A hs hA
+    (hcell : KindMet m kinds (· = .moduleCell) W₀)
+    (hconf : ∀ u ∈ m.D, CapturesConfined m.code W₀ u) : OutsideContracts m W₀ := by
+  refine ⟨fun u hu k v A hs hA => ?_, hconf⟩
   cases hk : kinds u k with
   | established e => exact hest u hu k v A hs hA (by rw [hk]; trivial)
   | declared => exact hdecl u hu k v A hs hA hk
@@ -334,7 +335,8 @@ theorem passFile_safe_kinds
     (kinds : String → Nat → OutsideKind) {N : Nat} (W₀ : WorldT N)
     (hest : EstablishedSlots layout kinds W₀) (hdecl : KindMet layout kinds (· = .declared) W₀)
     (hstand : KindMet layout kinds (· = .standIn) W₀) (hhost : KindMet layout kinds (· = .host) W₀)
-    (hcell : KindMet layout kinds (· = .moduleCell) W₀) :
+    (hcell : KindMet layout kinds (· = .moduleCell) W₀)
+    (hconf : ∀ u ∈ layout.D, CapturesConfined layout.code W₀ u) :
     let S := closedUnits (fileVerdicts f selection givenLines infer force keep fuel compare debugNode repeats given observe counting located)
     (∀ u ∈ S, ∃ i ∈ f.fr.selected selection, f.fr.unitId i = u ∧ PassUnitSafe (f.withHeadFacts givenLines false infer) i) ∧
     (∀ u ∈ layout.D, ∀ n, ∀ m ≤ n, ∀ W : WorldT m, Above W₀ W →
@@ -342,7 +344,7 @@ theorem passFile_safe_kinds
     (∀ u ∈ layout.D, ∀ n (W : WorldT n), Above W₀ W → EnvOk (graphOf (f.withHeadFacts givenLines false infer)) (layout.code u).captures
       (envOf ((layout.code u).captured (approx layout.code n) n) .nul) n W) :=
   passFile_safe hrun hkeep hplans layout W₀
-    (outsideContracts_of_kinds (established_met hest) hdecl hstand hhost hcell)
+    (outsideContracts_of_kinds (established_met hest) hdecl hstand hhost hcell hconf)
 
 /-! ## Mode 8's plans as the command line computes them -/
 

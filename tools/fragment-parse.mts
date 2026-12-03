@@ -1777,6 +1777,7 @@ type PartitionedFile = {
   initNodes: Statement[];
   ambientNames: Identifier[];
   exportedNames: Set<string>;
+  exportedBindings: Set<string>;
 };
 
 type BindingValueScans = {
@@ -2181,6 +2182,24 @@ function partitionFileStatements(source: SourceFile, checker: Checker, gate: Gat
   const exportedNames = new Set<string>(source.statements.flatMap(st =>
     ts.isExportDeclaration(st) && !st.moduleSpecifier && st.exportClause && ts.isNamedExports(st.exportClause)
       ? st.exportClause.elements.map(e => (e.propertyName ?? e.name).text) : []));
+  const exportedBindings = new Set<string>(exportedNames);
+  const addBoundNames = (name: ts.BindingName): void => {
+    if (ts.isIdentifier(name)) exportedBindings.add(name.text);
+    else for (const el of name.elements) if (ts.isBindingElement(el) && el.name) addBoundNames(el.name);
+  };
+  const addExportExprIds = (node: Node): void => {
+    if (ts.isTypeNode(node)) return;
+    if (ts.isIdentifier(node)) exportedBindings.add(node.text);
+    else node.forEachChild(addExportExprIds);
+  };
+  for (const st of source.statements) {
+    if (ts.isExportAssignment(st) && !st.isExportEquals) addExportExprIds(st.expression);
+    else if (ts.isVariableStatement(st) && st.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword))
+      for (const d of st.declarationList.declarations) addBoundNames(d.name);
+    else if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) &&
+        st.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) && st.name)
+      exportedBindings.add(st.name.text);
+  }
   const ambientNames: Identifier[] = [];
   const prologue = gate.useStrict(source.statements);
   gate.strict = prologue.strict;
@@ -2304,7 +2323,7 @@ function partitionFileStatements(source: SourceFile, checker: Checker, gate: Gat
         st.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)));
   return {
     aliasNodes, interfaceNodes, classNodes, fnNodes, fnConstNodes,
-    importNodes, reexportNodes, enumNodes, initNodes, ambientNames, exportedNames,
+    importNodes, reexportNodes, enumNodes, initNodes, ambientNames, exportedNames, exportedBindings,
   };
 }
 
@@ -3259,10 +3278,11 @@ function lowerDeclarationsAndInit(source: SourceFile, checker: Checker, gate: Ga
     : null;
   const importedFrom = importedModules(importNodes, members, checker, declarations.values, root);
   const selfParts = renameSelfParts({ declarations, init, functions: parsed }, selfFile, file);
+  const exportedBindings = [...partitioned.exportedBindings].sort();
   const ast: Ast = { file, sourceSha256, declarations: selfParts.declarations, functions: selfParts.functions,
-    init: selfParts.init, omittedMentions: [...ctx.omittedMentions].sort(), modules: [] };
+    init: selfParts.init, omittedMentions: [...ctx.omittedMentions].sort(), exportedBindings, modules: [] };
   const module: ModuleAst | null = location === null ? null : renamedModule({ location, sourceSha256,
-    declarations, init, functions: parsed, absent }, selfFile, location);
+    declarations, init, functions: parsed, absent, exportedBindings }, selfFile, location);
   if (deferredInAst(ast) || (module !== null && deferredInModule(module)))
     gate.fail(null, "a mapped type's value names its key, over a named type read before its definitions were complete");
   return { ast, module, imported: importedFrom };

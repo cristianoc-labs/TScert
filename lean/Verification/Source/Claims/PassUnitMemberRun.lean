@@ -184,7 +184,7 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
         ensures := r.ensures, givenInputs := givenInputs, entrySeparation := r.entrySeparation, observe := none,
         tracing := false, observeEntry := false, regional := none, effectSpec := none }
       _ after hplanAt hq hdecl' hfp hot hfr hens hreg hspNone hfrReg hcodes
-      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl rfl rfl ⟨⟨counts, tr, ?_⟩, Or.inr rfl⟩ hsok
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, Or.inl rfl⟩ rfl rfl rfl ⟨⟨counts, tr, ?_⟩, Or.inr rfl⟩ hsok
     unfold RunCall.result
     dsimp only
     exact hrun
@@ -235,7 +235,7 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
           reference := #[], debugNode := 1000000000, bound := codeBound', givenImplies := codeImplies,
           givenArgs := codeArgs, ensures := [], givenInputs := #[], entrySeparation := {}, observe := none,
           tracing := false, observeEntry := false, regional := none, effectSpec := none },
-        rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, ⟨⟨cnt, tr, ?_⟩, Or.inr rfl⟩⟩
+        rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, ⟨⟨cnt, tr, ?_⟩, Or.inr rfl⟩⟩
       unfold RunCall.result
       dsimp only
       exact hrun
@@ -312,23 +312,27 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
               givenInputs := givenInputs,
               entrySeparation := r.entrySeparation, observe := SourceClaimJson.observedIn observe k observed, tracing := tracing, observeEntry := false,
               regional := rg, framed := fr', confinement := conf', givenFresh := givenFresh, effectSpec := sg }
-        have hmain : ∀ fr' conf', MainCall r (mkCall fr' conf') (GraphCode.admits (r.codes.map (·.entry))) .ordinary sumsAnswers :=
-          fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcodesEq, rfl, rfl, rfl, rfl⟩
+        have hmain : ∀ fr' conf',
+            (Verification.TolerantFrames.Target.publicEntryOf conf' = none ∨
+              Verification.TolerantFrames.Target.publicEntryOf conf' = r.publicEntry) →
+            MainCall r (mkCall fr' conf') (GraphCode.admits (r.codes.map (·.entry))) .ordinary sumsAnswers :=
+          fun _ _ hpe => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcodesEq, rfl, rfl, rfl, rfl, hpe⟩
         have hwalk_eq : walk k bnd rg sg = SourceClaimJson.runWithConfinement
             (fun fr' conf' => (mkCall fr' conf').result) fr []
-            (SourceClaimJson.proposeConfinement (f.fr.isInitialization j) G r.program r.claims r.start fr) := by
+            (SourceClaimJson.proposeConfinement (f.fr.isInitialization j) G r.program r.claims r.start fr r.publicEntry) := by
           simp only [walk, SinglePass.work, SinglePass.runRecorded, probeTrace_nil, mkCall, RunCall.result,
             SinglePass.PassChecker.ofLayer]
         rw [hwalk_eq]
         unfold SourceClaimJson.runWithConfinement
-        cases hcf : SourceClaimJson.proposeConfinement (f.fr.isInitialization j) G r.program r.claims r.start fr with
+        cases hcf : SourceClaimJson.proposeConfinement (f.fr.isInitialization j) G r.program r.claims r.start fr r.publicEntry with
         | none =>
-          exact ⟨mkCall fr none, hmain fr none, rfl, rfl, rfl, Or.inr rfl, by simp only [List.append_nil]⟩
+          exact ⟨mkCall fr none, hmain fr none (Or.inl rfl), rfl, rfl, rfl, Or.inr rfl, by simp only [List.append_nil]⟩
         | some conf =>
           simp only [List.append_nil]
+          have hpe := SourceClaimJson.proposeConfinement_modHolders hcf
           split
-          · exact ⟨mkCall fr none, hmain fr none, rfl, rfl, rfl, Or.inr rfl, rfl⟩
-          · exact ⟨mkCall conf.framed (some conf), hmain conf.framed (some conf), rfl, rfl, rfl, Or.inl rfl, rfl⟩
+          · exact ⟨mkCall fr none, hmain fr none (Or.inl rfl), rfl, rfl, rfl, Or.inr rfl, rfl⟩
+          · exact ⟨mkCall conf.framed (some conf), hmain conf.framed (some conf) hpe, rfl, rfl, rfl, Or.inl rfl, rfl⟩
       have hrof : ∀ k Φ R ex, regionOf (some (regionalOf k Φ R ex)) = some (Φ, R, ex) := by
         intro k Φ R ex; simp only [regionOf, regionalOf, Option.map_some]
       have hspec : regionOf regional = regionalSpec r := by

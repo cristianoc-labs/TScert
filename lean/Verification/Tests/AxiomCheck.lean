@@ -23,6 +23,7 @@ import all Verification.Programs.HeapExpressionRules
 import all Verification.Programs.IndexWrites
 import all Verification.Programs.JsonTraversal
 import all Verification.Programs.LocalConfinement
+import all Verification.Programs.ModuleConfinement
 import all Verification.Programs.ObjectMerge
 import all Verification.Programs.OperatorTyping
 import all Verification.Programs.Parametricity
@@ -224,6 +225,7 @@ import all Verification.Semantics.Framing.SeparationEvidence
 import all Verification.Semantics.Framing.Survival
 import all Verification.Semantics.Framing.SurvivalSeparation
 import all Verification.Semantics.Reach.Confinement
+import all Verification.Semantics.Reach.ModuleOwnership
 import all Verification.Semantics.Reach.Runs
 import all Verification.Semantics.Reach.Scoped
 import all Verification.Semantics.Reach.Steps

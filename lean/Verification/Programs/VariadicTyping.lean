@@ -565,7 +565,7 @@ theorem graphRest_invoke {G : NormalGraph ι} {arity E K start Cs A vs n W}
       exact ⟨hstable.1 _ _ _ ⟨j, U, heap, hj0, hu0, hh0⟩ _ _ _
         (TolerantFrames.WorldReach.trans ⟨hi, hy⟩ ⟨Nat.le_succ _, by rw [eq_of_heq hW]; exact WExt_refl _⟩) hprefix
         ((CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mp hp).1,
-        fun _ => CallEffects.Effect.specHolds_none hspecNone _ _ _ _⟩
+        fun _ => CallEffects.Effect.specHolds_none hspecNone _ _ _ _ _⟩
 
 /-- **Graph code with a rest meets its variadic signatures**: the actuals past
 its fixed parameters are collected, not discarded (`restsT_of_graph` is the

@@ -245,6 +245,7 @@ export type InspectedModule = {
   unitIds: Map<string, string>;
   initBindings: InspectedInitBinding[];
   ownedCells: string[];
+  confinedBindings: { name: string; kind: string }[];
   stableFunctions: string[];
   classes: string[];
   hasApplications: boolean;
@@ -442,6 +443,13 @@ function decodeInspectedModule(parsed: Canonical): InspectedModule {
     unitIds,
     initBindings,
     ownedCells: asStringArray(obj["ownedCells"], "inspect-module.ownedCells"),
+    confinedBindings: asArray(obj["confinedBindings"] ?? [], "inspect-module.confinedBindings").map((raw, i) => {
+      const b = asObject(raw, `inspect-module.confinedBindings[${i}]`);
+      return {
+        name: asString(b["name"], `confinedBindings[${i}].name`),
+        kind: asString(b["kind"], `confinedBindings[${i}].kind`),
+      };
+    }),
     stableFunctions: asStringArray(obj["stableFunctions"], "inspect-module.stableFunctions"),
     classes: asStringArray(obj["classes"], "inspect-module.classes"),
     hasApplications: obj["hasApplications"] === true,
@@ -1263,6 +1271,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         functions: m["functions"] ?? [],
         modules: [],
         omittedMentions: [],
+        exportedBindings: m["exportedBindings"] ?? [],
       };
       const modAstBuf = jsonBuf(doc);
       const modId = sha256(modAstBuf);
@@ -1299,6 +1308,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
           ["moduleId", entry.moduleIdBuf],
           ["location", jsonBuf(entry.location)],
         ];
+        if (entry.absentNames.size > 0) parts.push(["hasAbsent", jsonBuf(true)]);
         if (includeAst) parts.push(["ast", entry.astBuf]);
         return buildJsonLine(parts);
       },
@@ -2138,6 +2148,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       ["needDeclMap", jsonBuf(node.isMain)],
     ];
     if (includeInit) baseReqParts.push(["includeInit", jsonBuf(true)]);
+    if (modEntry.absentNames.size > 0) baseReqParts.push(["hasAbsent", jsonBuf(true)]);
     inFlightProjects++;
     pool.submitWithModule(
       modEntry.moduleId,
@@ -2471,6 +2482,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         ["verdict", out.verdict.rawBuf],
       ];
       if (includeInit) baseReqParts.push(["includeInit", jsonBuf(true)]);
+      if (modEntry.absentNames.size > 0) baseReqParts.push(["hasAbsent", jsonBuf(true)]);
       const reply = pool.callSyncWithModule(
         modEntry.moduleId,
         (includeAst) => buildJsonLine(includeAst ? [...baseReqParts, ["ast", modEntry.astBuf]] : baseReqParts),

@@ -97,6 +97,7 @@ def OperationPostF.map {S S' : Type} (f : S → S') : OperationPostF S → Opera
   | .freshBuffer x => .freshBuffer x
   | .elementsWhen x v y R => .elementsWhen x v y R
   | .spineExtends x => .spineExtends x
+  | .spineWithin x => .spineWithin x
   | .viewWrite x i v g => .viewWrite x i v g
   | .shallowCopy x x' => .shallowCopy x x'
 

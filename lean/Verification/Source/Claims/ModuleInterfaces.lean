@@ -12,7 +12,9 @@ open Lean ProgramTyping SourceElaboration
 def interfaceModuleJson (m : Fragment.ModuleAst) : Json :=
   Json.mkObj [("location", toJson m.location), ("sourceSha256", toJson m.sourceSha256),
     ("declarations", m.document.getObjValD "declarations"), ("init", m.document.getObjValD "init"),
-    ("functions", m.document.getObjValD "functions"), ("absent", toJson (m.absent.map fun (n, p, r) =>
+    ("functions", m.document.getObjValD "functions"),
+    ("exportedBindings", m.document.getObjValD "exportedBindings"),
+    ("absent", toJson (m.absent.map fun (n, p, r) =>
       Json.mkObj [("name", toJson n), ("namePos", toJson p), ("reason", toJson r)]))]
 
 /-- One projection per module, including an ordinary row for every function

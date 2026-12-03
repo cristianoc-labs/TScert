@@ -74,44 +74,56 @@ structure GraphGuarantee (G : NormalGraph ι) (admits : MixedAssignment ι → P
     (idx : List HeapKnowledge.IndexAtom) (assertions : List (Nat × HeapKnowledge.Knowledge))
     (bound : Option RunBound) («ensures» : List HeapKnowledge.IndexFact)
     (regional : Option (Footprints.Closed × List Footprints.ArgumentSpineRegion × Bool))
-    (effectSpec : Option (CallEffects.EffectSpec × Bool × Bool) := none) : Prop where
+    (effectSpec : Option (CallEffects.EffectSpec × Bool × Bool × EffectSpecCheck.ConfinedEntry) := none)
+    (publicEntry : Option (List Nat) := none) : Prop where
   /-- The graph's node expressions mention no location
   (`ObjectCoherence.sourceTerm`): their references are valid in every world
   (`ControlFlow.program_source_refsOk`). -/
   source : P.all (fun node => ObjectCoherence.sourceTerm node.expression) = true
   safe : ∀ η, admits η → ∀ n W h ρ, EntryHolds (reassign G η) inputs sep idx ρ n W h →
+    ModuleOwnership.PublicEntryHolds publicEntry inputs.length ρ W h →
     (∀ node ∈ P, RefsOk W node.expression) → (∀ i, RefsOk W (ρ i)) →
     SafeGraph (excOf (reassign G η)) P (GoalHolds (reassign G η) goal (goal.argument ρ)) n W h (.at start ρ)
   bounded : ∀ Φ Ψ fresh, bound = some (⟨Φ, Ψ⟩, fresh) → ∀ E K, GraphCode.program E K = P →
     ∀ η, admits η → ∀ n W h L d comp,
-    EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h → RefsOk W (.goto E K start L d comp) →
+    EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h →
+    ModuleOwnership.PublicEntryHolds publicEntry inputs.length (envOf L d) W h →
+    RefsOk W (.goto E K start L d comp) →
     (∀ v ∈ L, isVal v = true) → isVal d = true →
     HeapObservations.SafePostExc (excOf (reassign G η))
       (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
       (fun h' v => Φ.Holds h h' ∧ (fresh = true → Footprints.FreshAt h.length v))
       (fun h' => Ψ ≠ .top → Ψ.Holds h h') n W h (.goto E K start L d comp)
   ensured : «ensures» ≠ [] → ∀ E K, GraphCode.program E K = P → ∀ η, admits η → ∀ n W h L d comp,
-    EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h → RefsOk W (.goto E K start L d comp) →
+    EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h →
+    ModuleOwnership.PublicEntryHolds publicEntry inputs.length (envOf L d) W h →
+    RefsOk W (.goto E K start L d comp) →
     HeapObservations.SafePost (excOf (reassign G η))
       (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
       (fun h' v => GraphCode.EnsuresAt «ensures» ⟨envOf L d, h⟩ h' (push v (envOf L d))) n W h (.goto E K start L d comp)
   regionally : ∀ Φ regions exc, regional = some (Φ, regions, exc) → ∀ E K, GraphCode.program E K = P →
     ∀ η, admits η → ∀ n W h L d comp,
-    EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h → RefsOk W (.goto E K start L d comp) →
+    EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h →
+    ModuleOwnership.PublicEntryHolds publicEntry inputs.length (envOf L d) W h →
+    RefsOk W (.goto E K start L d comp) →
     HeapObservations.SafePostExc (excOf (reassign G η))
       (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
       (fun h' _ => Footprints.ArgumentSpineRegionsWithin Φ regions (envOf L d) h h')
       (fun h' => exc = true → Footprints.ArgumentSpineRegionsWithin Φ regions (envOf L d) h h')
       n W h (.goto E K start L d comp)
-  specd : ∀ sp onThrow freshRegion, effectSpec = some (sp, onThrow, freshRegion) →
+  specd : ∀ sp onThrow freshRegion ce, effectSpec = some (sp, onThrow, freshRegion, ce) →
     ∀ E K, GraphCode.program E K = P → ∀ η, admits η → ∀ n W h L d comp,
-    EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h → RefsOk W (.goto E K start L d comp) →
+    EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h →
+    ModuleOwnership.PublicEntryHolds publicEntry inputs.length (envOf L d) W h →
+    ce.Holds h W (envOf L d) →
+    RefsOk W (.goto E K start L d comp) →
     HeapObservations.SafePostExc (excOf (reassign G η))
       (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
-      (fun h' v => sp.Holds (envOf L d) h h' ∧ (freshRegion = true → Footprints.FreshRegionAt h.length h' v))
-      (fun h' => onThrow = true → sp.Holds (envOf L d) h h')
+      (fun h' v => sp.Holds (isConfined W) (envOf L d) h h' ∧ (freshRegion = true → Footprints.FreshRegionAt h.length h' v))
+      (fun h' => onThrow = true → sp.Holds (isConfined W) (envOf L d) h h')
       n W h (.goto E K start L d comp)
   asserted : ∀ η, admits η → ∀ n W h ρ, EntryHolds (reassign G η) inputs sep idx ρ n W h →
+    ModuleOwnership.PublicEntryHolds publicEntry inputs.length ρ W h →
     (∀ node ∈ P, RefsOk W node.expression) → (∀ i, RefsOk W (ρ i)) →
     ∀ l k, (l, k) ∈ assertions → ∀ j h' ρ', j < n → ReachesIn P j h (.at start ρ) h' (.at l ρ') →
       HeapKnowledge.Holds k ⟨ρ, h⟩ ρ' h'
@@ -203,9 +215,15 @@ def regionOf (rg : Option SinglePass.Regional) :
     Option (Footprints.Closed × List Footprints.ArgumentSpineRegion × Bool) :=
   rg.map fun g => (g.Φ, g.regions, g.exc)
 
-/-- An effect-spec goal's spec, throw flag, and fresh-region return flag. -/
-def specOf (es : Option EffectSpecCheck.Goal) : Option (CallEffects.EffectSpec × Bool × Bool) :=
-  es.map fun g => (g.spec, g.onThrow, g.freshRegion)
+/-- An effect-spec goal's spec, throw flag, fresh-region return flag, and confined entry seed. -/
+def specOf (es : Option EffectSpecCheck.Goal) :
+    Option (CallEffects.EffectSpec × Bool × Bool × EffectSpecCheck.ConfinedEntry) :=
+  es.map fun g => (g.spec, g.onThrow, g.freshRegion, g.confined)
+
+/-- The entry-publicness assumption of a confinement table (`none` when no
+caller-side `@state` framing is active). -/
+def publicEntryOf (cf : Option LocalConfinement.Table) : Option (List Nat) :=
+  cf.bind (·.modHolders)
 
 /-- **The graph-level hypothesis** (the tolerant-frames lane's target): an
 accepted call of the pass, whose checker covers `admits`, run with sound
@@ -224,7 +242,7 @@ def RunSound (ι : Type) [Labels ι] : Prop :=
     (∀ Φ regions exc, regionOf c.regional = some (Φ, regions, exc) →
       GraphCode.ArgumentPathTracking.checkEntryFields G c.inputs regions = true) →
     GraphGuarantee G admits c.P c.start c.goal c.inputs c.entrySeparation c.entryIndices c.assertions c.bound
-      c.ensures (regionOf c.regional) (specOf c.effectSpec)
+      c.ensures (regionOf c.regional) (specOf c.effectSpec) (publicEntryOf c.confinement)
 
 /-- **The pass keeps the read summaries it was given**: every summary of
 the answers a call starts from is among those it leaves. -/

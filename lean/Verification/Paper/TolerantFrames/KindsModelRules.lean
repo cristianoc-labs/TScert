@@ -171,14 +171,14 @@ theorem viewWrite_overlap (n : Nat) :
       roleAt (roleWorld (k := n) overlapRoles) 4 = some (.spine .array) ∧
       overlapAfter[4]? = overlapBefore[4]? := by
   refine ⟨overlapBefore_ok n, ⟨⟨Nat.le_refl n, by rw [trunc_id]; exact roleWorld_ext _ _,
-    overlapAfter_ok n, fun l r hr hne => ?_, fun l f N buf cs cs' hr hl hl' c hc => ?_⟩, fun _ hk => ?_, fun hk => by cases hk⟩,
+    overlapAfter_ok n, fun l r hr hne => ?_, fun l f N buf o cs cs' hr hl hl' c hc => ?_⟩, fun _ hk => ?_, fun hk => by cases hk⟩,
     by simp [overlapAfter, overlapBefore], by simp [overlapAfter, overlapBefore],
     by simp [overlapRoles], rfl⟩
   · rw [roleAt_roleWorld] at hr
     rcases l with _ | _ | _ | _ | _ | _ | l <;> simp [overlapRoles] at hr <;> subst hr <;>
       first | rfl | exact absurd rfl (hne .uint8 1 0)
   · rw [roleAt_roleWorld] at hr
-    rcases l with _ | _ | _ | _ | _ | _ | l <;> simp [overlapRoles] at hr <;>
+    rcases l with _ | _ | _ | _ | _ | _ | l <;> simp [overlapRoles, Role.spine, Role.elem] at hr <;>
       simp [overlapAfter] at hl' <;> obtain ⟨-, -, rfl⟩ := hl' <;> simp at hc <;> subst hc <;>
       exact .inr (by simp [overlapBefore])
   · cases hk
@@ -332,13 +332,13 @@ theorem host_viewWrite (n : Nat) :
     ViewWriteOf (.exact .uint8) [hostView, .num 0, .num oneBits] (hostWorld (k := n)) hostBefore
       (hostWorld' (k := n)) hostAfter ∧ hostAfter[0]? ≠ hostBefore[0]? ∧ hostAfter[3]? = hostBefore[3]? := by
   refine ⟨⟨⟨Nat.le_refl n, by rw [trunc_id]; exact ⟨[(.elem, viewCellCtr n .uint8)], by simp [hostWorld, hostWorld']⟩,
-    hostAfter_ok n, fun l r hr hne => ?_, fun l f N buf cs cs' hr hl hl' c hc => ?_⟩, fun _ hk => ?_, fun hk => by cases hk⟩,
+    hostAfter_ok n, fun l r hr hne => ?_, fun l f N buf o cs cs' hr hl hl' c hc => ?_⟩, fun _ hk => ?_, fun hk => by cases hk⟩,
     by simp [hostAfter, hostBefore], rfl⟩
   · simp only [hostWorld, roleAt_ofEntries] at hr
     rcases l with _ | _ | _ | _ | _ | _ | _ | _ | l <;> simp [hostEntries] at hr <;> subst hr <;>
       first | rfl | exact absurd rfl (hne .uint8 1 0)
   · simp only [hostWorld, roleAt_ofEntries] at hr
-    rcases l with _ | _ | _ | _ | _ | _ | _ | _ | l <;> simp [hostEntries] at hr <;>
+    rcases l with _ | _ | _ | _ | _ | _ | _ | _ | l <;> simp [hostEntries, Role.spine, Role.elem, Role.field, Role.identity] at hr <;>
       simp [hostAfter] at hl' <;> obtain ⟨-, -, rfl⟩ := hl' <;> simp at hc <;> subst hc <;>
       exact .inr (by simp [hostBefore])
   · cases hk
@@ -373,7 +373,7 @@ def familiesEnv : Env := fun i =>
   | 5 => hostClosure | 6 => hostBound | _ => .undef
 
 theorem familiesWorld_adm {k : Nat} : WorldAdm (familiesWorld (k := k)) := by
-  refine ⟨fun l c hc => ?_, fun l f N buf hr => ?_⟩
+  refine ⟨fun l c hc => ?_, fun l f N buf o hr => ?_⟩
   · simp only [lookup, toList, familiesWorld, entries_ofEntries, List.getElem?_map, Option.map_eq_some_iff] at hc
     obtain ⟨e, he, rfl⟩ := hc
     rcases l with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | l <;>
@@ -386,8 +386,8 @@ theorem familiesWorld_adm {k : Nat} : WorldAdm (familiesWorld (k := k)) := by
         | exact ⟨fun _ _ _ _ _ _ hv => hv, fun _ _ _ _ hv => by rw [hv]; rfl⟩
   · simp only [familiesWorld, roleAt_ofEntries] at hr
     rcases l with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | l <;>
-      simp [familiesEntries, hostEntries] at hr
-    obtain ⟨rfl, rfl, rfl⟩ := hr
+      simp [familiesEntries, hostEntries, Role.spine, Role.elem, Role.field, Role.cell, Role.identity] at hr
+    obtain ⟨⟨rfl, rfl, rfl⟩, -⟩ := hr
     exact ⟨_, by simp [lookup, toList, familiesWorld, familiesEntries, hostEntries], fun _ _ _ _ => Iff.rfl⟩
 
 theorem familiesWorld_ext {k : Nat} : WExt (hostWorld (k := k)) (familiesWorld (k := k)) :=
@@ -500,7 +500,7 @@ theorem empty_state (n : Nat) :
     HeapOk n (ofEntries [] : WorldT n) [] ∧ WorldAdm (ofEntries [] : WorldT n) ∧
       RootsOk (ofEntries [] : WorldT n) (fun _ => .undef) := by
   refine ⟨⟨entries_meets rfl fun i e v he _ => by simp at he, fun l r hr => by simp at hr⟩,
-    ⟨fun l c hc => by simp [lookup, toList] at hc, fun l f N buf hr => by simp at hr⟩, fun _ => RefsOk_undef⟩
+    ⟨fun l c hc => by simp [lookup, toList] at hc, fun l f N buf o hr => by simp at hr⟩, fun _ => RefsOk_undef⟩
 
 open AllocationWorlds in
 /-- **A declared object allocated from a well-formed state** (`allocation_safe`

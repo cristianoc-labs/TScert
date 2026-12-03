@@ -28,9 +28,10 @@ theorem init_asserted {r : SourceRequest σ ι} (hsafe : RequestSafe r) {l : Nat
     (hk : (l, K) ∈ r.assertions) :
     ∀ η, r.Admits η → ∀ n W h ρ,
       EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices ρ n W h →
+      ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length ρ W h →
       RootsOk W ρ →
       ∀ j h' ρ', j < n → ReachesIn r.program j h (.at r.start ρ) h' (.at l ρ') → HeapKnowledge.Holds K ⟨ρ, h⟩ ρ' h' :=
-  fun η hη n W h ρ he hρ j h' ρ' hj hr => hsafe.2.2.2.2.1 η hη n W h ρ he hρ l K hk j h' ρ' hj hr
+  fun η hη n W h ρ he hpub hρ j h' ρ' hj hr => hsafe.2.2.2.2.1 η hη n W h ρ he hpub hρ l K hk j h' ρ' hj hr
 
 end
 

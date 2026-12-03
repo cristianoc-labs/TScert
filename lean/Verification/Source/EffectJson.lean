@@ -220,9 +220,9 @@ def effectSpecPastReceiver (spec : CallEffects.EffectSpec) : Option CallEffects.
     (e.1.renameM fun p => if p = 0 then none else some (p - 1)).map (·, e.2)).map fun es =>
     { entries := es, dflt := spec.dflt }
 
-private theorem effectRegion_mem_of_eq {r : CallEffects.EffectRegion} {n : Nat} {ρ₁ ρ₂ : Env} {h : Heap} {l : Nat}
+private theorem effectRegion_mem_of_eq {r : CallEffects.EffectRegion} {modLoc : Nat → Bool} {n : Nat} {ρ₁ ρ₂ : Env} {h : Heap} {l : Nat}
     (hb : r.belowRow n = true) (heq : ∀ x ≤ n, ρ₁ x = ρ₂ x) :
-    r.mem ρ₁ h l = r.mem ρ₂ h l := by
+    r.mem modLoc ρ₁ h l = r.mem modLoc ρ₂ h l := by
   cases r with
   | base br =>
     cases br with
@@ -233,26 +233,27 @@ private theorem effectRegion_mem_of_eq {r : CallEffects.EffectRegion} {n : Nat} 
   | reach x acc =>
     have hx : x ≤ n := by simpa [CallEffects.EffectRegion.belowRow] using hb
     simp [CallEffects.EffectRegion.mem, CallEffects.reachMem, heq x hx]
+  | modState => rfl
 
-theorem effectSpec_holds_of_env {spec : CallEffects.EffectSpec} {n : Nat} {ρ₁ ρ₂ : Env} {h₀ h : Heap}
+theorem effectSpec_holds_of_env {spec : CallEffects.EffectSpec} {modLoc : Nat → Bool} {n : Nat} {ρ₁ ρ₂ : Env} {h₀ h : Heap}
     (hb : spec.belowRow n = true) (heq : ∀ x ≤ n, ρ₁ x = ρ₂ x)
-    (hh : spec.Holds ρ₁ h₀ h) : spec.Holds ρ₂ h₀ h := by
+    (hh : spec.Holds modLoc ρ₁ h₀ h) : spec.Holds modLoc ρ₂ h₀ h := by
   refine ⟨hh.1, fun l v hv => ?_⟩
   obtain ⟨v', hv', hch⟩ := hh.2 l v hv
   refine ⟨v', hv', ?_⟩
-  have hcov : spec.cov ρ₁ h₀ l = spec.cov ρ₂ h₀ l := by
+  have hcov : spec.cov modLoc ρ₁ h₀ l = spec.cov modLoc ρ₂ h₀ l := by
     simp only [CallEffects.EffectSpec.cov]
     congr 1
     exact List.filter_congr fun e he =>
       effectRegion_mem_of_eq (List.all_eq_true.mp hb e he) heq
   simpa [CallEffects.EffectSpec.bnd, hcov] using hch
 
-private theorem list_mapM_filter_cov {sub : Nat → Option Nat} {ρ₁ ρ₂ : Env}
+private theorem list_mapM_filter_cov {modLoc : Nat → Bool} {sub : Nat → Option Nat} {ρ₁ ρ₂ : Env}
     (hsub : ∀ x y, sub x = some y → ρ₂ y = ρ₁ x) (h : Heap) (l : Nat) :
     ∀ {es es' : List (CallEffects.EffectRegion × Footprints.Change)},
       es.mapM (fun (e : CallEffects.EffectRegion × Footprints.Change) => (e.1.renameM sub).map (·, e.2)) = some es' →
-      (es'.filter fun e => e.1.mem ρ₂ h l).map Prod.snd =
-      (es.filter fun e => e.1.mem ρ₁ h l).map Prod.snd
+      (es'.filter fun e => e.1.mem modLoc ρ₂ h l).map Prod.snd =
+      (es.filter fun e => e.1.mem modLoc ρ₁ h l).map Prod.snd
   | [], _, hm => by
     simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hm
     subst hm; rfl
@@ -261,15 +262,15 @@ private theorem list_mapM_filter_cov {sub : Nat → Option Nat} {ρ₁ ρ₂ : E
       Option.pure_def, Option.some.injEq] at hm
     obtain ⟨⟨r', c'⟩, ⟨r'', hr, heq⟩, rest', hrest, rfl⟩ := hm
     cases heq
-    have ih := list_mapM_filter_cov hsub h l hrest
-    have hmem : r'.mem ρ₂ h l = r.mem ρ₁ h l := CallEffects.EffectRegion.renameM_mem hsub hr h l
+    have ih := list_mapM_filter_cov (modLoc := modLoc) hsub h l hrest
+    have hmem : r'.mem modLoc ρ₂ h l = r.mem modLoc ρ₁ h l := CallEffects.EffectRegion.renameM_mem hsub hr h l
     simp only [List.filter_cons]
     rw [hmem]
-    cases r.mem ρ₁ h l <;> simpa using ih
+    cases r.mem modLoc ρ₁ h l <;> simpa using ih
 
-theorem effectSpec_holds_pastReceiver {spec spec' : CallEffects.EffectSpec} {ρ₁ ρ₂ : Env} {h₀ h : Heap}
+theorem effectSpec_holds_pastReceiver {spec spec' : CallEffects.EffectSpec} {modLoc : Nat → Bool} {ρ₁ ρ₂ : Env} {h₀ h : Heap}
     (hp : effectSpecPastReceiver spec = some spec') (heq : ∀ x, ρ₂ x = ρ₁ (x + 1))
-    (hh : spec'.Holds ρ₂ h₀ h) : spec.Holds ρ₁ h₀ h := by
+    (hh : spec'.Holds modLoc ρ₂ h₀ h) : spec.Holds modLoc ρ₁ h₀ h := by
   simp only [effectSpecPastReceiver, Option.map_eq_some_iff] at hp
   obtain ⟨es', hes', rfl⟩ := hp
   have hsub : ∀ x y, (if x = 0 then none else some (x - 1)) = some y → ρ₂ y = ρ₁ x := by
@@ -282,8 +283,8 @@ theorem effectSpec_holds_pastReceiver {spec spec' : CallEffects.EffectSpec} {ρ�
       rw [heq (x - 1), this]
   refine ⟨hh.1, fun l v hv => ?_⟩
   obtain ⟨v', hv', hch⟩ := hh.2 l v hv
-  have hcov : ({ entries := es', dflt := spec.dflt } : CallEffects.EffectSpec).cov ρ₂ h₀ l =
-      spec.cov ρ₁ h₀ l := list_mapM_filter_cov hsub h₀ l hes'
+  have hcov : ({ entries := es', dflt := spec.dflt } : CallEffects.EffectSpec).cov modLoc ρ₂ h₀ l =
+      spec.cov modLoc ρ₁ h₀ l := list_mapM_filter_cov hsub h₀ l hes'
   refine ⟨v', hv', ?_⟩
   simpa [CallEffects.EffectSpec.bnd, hcov] using hch
 

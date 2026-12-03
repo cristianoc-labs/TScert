@@ -126,7 +126,7 @@ theorem callFresh_of_checked {G : NormalGraph ι} {images : InstanceImageCheck G
     rw [heff] at hfr
     simp only at hfr
     have hs : SafePost (excOf G) (meaning G (claim d).type)
-        (eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ (claim d).term))
+        (eff.callPost (isConfined s.W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim d).term))
           (ExpressionEffects.actualsOf (instantiate 0 ρ (claim d).term)) s.h) s.n s.W s.h
         (instantiate 0 ρ (claim d).term) := by
       rcases Bool.or_eq_true_iff.mp htree with htree | hreq

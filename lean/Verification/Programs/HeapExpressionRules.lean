@@ -1156,13 +1156,15 @@ private theorem heap_val_isVal {n : Nat} {W : WorldT n} {h : Heap} (hh : HeapOk 
   obtain ⟨u, hu, hsh⟩ := hh.2 l r hr
   rw [hv] at hu; cases hu
   cases r with
-  | field _ | cell _ | elem =>
-    have hc := hsh.1
-    cases v <;> simp_all [Cat, isSourceVal, isVal]
-  | spine f => cases f with
-    | array => obtain ⟨ls, rfl⟩ := hsh.1; rfl
-    | view f N => obtain ⟨cs, rfl, _⟩ := hsh.1; rfl
-  | identity => rw [hsh.1]; rfl
+  | mk b o =>
+    cases b with
+    | field _ | cell _ | elem =>
+      have hc := hsh.1
+      cases v <;> simp_all [Cat, isSourceVal, isVal]
+    | spine f => cases f with
+      | array => obtain ⟨ls, rfl⟩ := hsh.1; rfl
+      | view f N => obtain ⟨cs, rfl, _⟩ := hsh.1; rfl
+    | identity => rw [hsh.1]; rfl
 
 private theorem merge_readPath_eq [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι)} {k : Knowledge}
     {d : List PropKey} {a b : Nat} {ρ : Env} {n : Nat} {W : WorldT n} {h : Heap} {ps : List (PropKey × Tm)}
@@ -2027,7 +2029,7 @@ theorem clauseViewOrNonObj_sound [DecidableEq ι] {G : NormalGraph ι} {c : Posi
     {n W w st} (hc : clauseViewOrNonObj c = true)
     (hsem : PositiveNormalization.semWithArgs (builtinExc G (builtinValues G)) (meaning G) (argMeaning G) c n W w)
     (hr : RefsOk W w) (he : HeapKnowledge.elementsOf w = some st) :
-    ∃ f N buf, roleAt W st = some (.spine (.view f N buf)) := by
+    ∃ f N buf o, roleAt W st = some (.owned o (.spine (.view f N buf))) := by
   cases c with
   | nul => rw [hsem] at he; simp [HeapKnowledge.elementsOf] at he
   | undef => rw [hsem] at he; simp [HeapKnowledge.elementsOf] at he
@@ -2053,8 +2055,8 @@ theorem clauseViewOrNonObj_sound [DecidableEq ι] {G : NormalGraph ι} {c : Posi
     have hnone : fs.lookup arraySpineKey = none := Option.isNone_iff_eq_none.mp hv.1
     simp only [HeapKnowledge.elementsOf, hnone, Option.some.injEq] at he
     subst he
-    obtain ⟨buf, hrole⟩ := hv.2
-    exact ⟨f, m, buf, hrole⟩
+    obtain ⟨buf, o, ho⟩ := hv.2
+    exact ⟨f, m, buf, o, ho⟩
   | _ => simp [clauseViewOrNonObj] at hc
 
 /-- Whether a type's every well-formed member with `elementsOf w = some st` holds
@@ -2065,7 +2067,7 @@ a typed-array view spine. -/
 theorem tyViewOrNonObj_sound [DecidableEq ι] {G : NormalGraph ι} {A : Ty ι} {n W w st}
     (ht : tyViewOrNonObj G A = true) (hm : meaning G A n W w)
     (hr : RefsOk W w) (he : HeapKnowledge.elementsOf w = some st) :
-    ∃ f N buf, roleAt W st = some (.spine (.view f N buf)) := by
+    ∃ f N buf o, roleAt W st = some (.owned o (.spine (.view f N buf))) := by
   simp only [tyViewOrNonObj, Bool.and_eq_true, List.all_eq_true] at ht
   obtain ⟨c, hc, hsem, -⟩ := (expand_sem G A ht.1 n W w).mp hm
   exact clauseViewOrNonObj_sound (ht.2 c hc) hsem hr he
@@ -2639,14 +2641,17 @@ theorem arrayPathOf_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty �
     refine ⟨hsp, fun ls hls => ?_⟩
     have hsr := Footprints.slotRole_of_refs (Footprints.readPath_refs hh p (hρ x) hr)
       (k := arraySpineKey) (l := st) (by simpa [Footprints.spineOf] using hsp)
-    have hrole : roleAt W st = some (.spine .array) := by
+    have hrole : ∃ o, roleAt W st = some (.owned o (.spine .array)) := by
       cases hrt : roleAt W st with
       | none => rw [hrt] at hsr; cases hsr
       | some r =>
         rw [hrt] at hsr
         cases r with
-        | spine f => cases f with | array => rfl | view => simp [SlotRole] at hsr
-        | _ => simp [SlotRole] at hsr
+        | mk b o =>
+          cases b with
+          | spine f => cases f with | array => exact ⟨o, rfl⟩ | view => simp [SlotRole] at hsr
+          | _ => simp [SlotRole] at hsr
+    obtain ⟨o, hrole⟩ := hrole
     obtain ⟨u, hu, hsh⟩ := hh.2 st _ hrole
     obtain ⟨ls', rfl⟩ := hsh.1
     rw [hu] at hls
@@ -2845,7 +2850,7 @@ theorem viewPathOf_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι
     (he : EnvOk G Γ ρ (n + 1) W) (hh : HeapOk (n + 1) W h) :
     ∀ x p w st, viewPathOf G Γ x p = true → HeapKnowledge.readPath h (ρ x) p = some w →
       RefsOk W w → HeapKnowledge.elementsOf w = some st →
-      ∃ f N buf, roleAt W st = some (.spine (.view f N buf)) := by
+      ∃ f N buf o, roleAt W st = some (.owned o (.spine (.view f N buf))) := by
   intro x p w st ha hr hwr hel
   simp only [viewPathOf, Bool.and_eq_true, decide_eq_true_eq] at ha
   obtain ⟨hp, ha⟩ := ha
@@ -2856,8 +2861,8 @@ theorem viewPathOf_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι
     obtain ⟨B, hB, hwB⟩ := pathTys_sound he hh (by omega) hT hr
     have hwr' : RefsOk (trunc (n + 1 - p.length) (Nat.sub_le (n + 1) p.length) W) w :=
       RefsOk_trunc (Nat.sub_le (n + 1) p.length) hwr
-    obtain ⟨f, N, buf, hrole⟩ := tyViewOrNonObj_sound (ha B hB) hwB hwr' hel
-    exact ⟨f, N, buf, by simpa using hrole⟩
+    obtain ⟨f, N, buf, o, hrole⟩ := tyViewOrNonObj_sound (ha B hB) hwB hwr' hel
+    exact ⟨f, N, buf, o, by simpa using hrole⟩
 
 /-- Whether a clause excludes every number value. -/
 def clauseNonNumber {α : Type} : PositiveNormalization.Clause α → Bool
@@ -3601,10 +3606,12 @@ theorem writeKeeps_ne {k : Knowledge} {i : Nat} {fld g : PropKey}
     · rw [hr] at h1; cases h1
     · rw [hr] at h1 h2
       cases role with
-      | field key => simp only [SlotRole] at h1 h2; exact hgf' (h2.1.trans h1.1.symm)
-      | cell key => simp only [SlotRole] at h1 h2; exact hgf' (h2.1.trans h1.1.symm)
-      | spine f => cases f <;> simp only [SlotRole] at h1 h2 <;> first | exact hgf' (h2.trans h1.symm) | exact h1.elim
-      | _ => simp [SlotRole] at h1
+      | mk b o =>
+        cases b with
+        | field key => simp only [SlotRole] at h1 h2; exact hgf' (h2.1.trans h1.1.symm)
+        | cell key => simp only [SlotRole] at h1 h2; exact hgf' (h2.1.trans h1.1.symm)
+        | spine f => cases f <;> simp only [SlotRole] at h1 h2 <;> first | exact hgf' (h2.trans h1.symm) | exact h1.elim
+        | _ => simp [SlotRole] at h1
 
 theorem write_inv {f h a b h' t} (ha : isVal a = true) (hb : isVal b = true)
     (hs : Step h (.writeAt f a b) h' t) :

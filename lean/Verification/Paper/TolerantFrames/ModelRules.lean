@@ -205,12 +205,12 @@ def apartWorld : WorldT 1 :=
     (.identity, anyCtr)]
 
 theorem apartWorld_adm : WorldAdm apartWorld := by
-  refine ⟨fun l c hl => ?_, fun l f N buf hr => ?_⟩
+  refine ⟨fun l c hl => ?_, fun l f N buf o hr => ?_⟩
   · simp only [lookup, apartWorld, toList, entries_ofEntries] at hl
     rcases l with _ | _ | _ | _ | _ | l <;> simp at hl <;> subst hl <;>
       exact ⟨fun _ _ _ _ _ _ hv => hv, fun _ _ _ _ hv => hv⟩
   · simp only [roleAt, roles, apartWorld, entries_ofEntries] at hr
-    rcases l with _ | _ | _ | _ | _ | l <;> simp at hr
+    rcases l with _ | _ | _ | _ | _ | l <;> simp [Role.spine, Role.elem, Role.identity] at hr
 
 /-- A heap of `apartWorld`: `y`'s spine listing cell 1, and `x`'s spine
 listing cells among cell 1. -/
@@ -222,10 +222,10 @@ theorem apartWorld_ok {xs : List (Option Nat)} (hxs : ∀ l, some l ∈ xs → l
   · simp only [roleAt, roles, apartWorld, entries_ofEntries] at hr
     rcases l with _ | _ | _ | _ | _ | l <;> simp at hr <;> subst hr
     · exact ⟨_, rfl, ⟨_, rfl⟩, RefsOk_arr_iff.mpr fun l hl => by
-        simp at hl; subst hl; simp [roleAt, roles, apartWorld]⟩
+        simp at hl; subst hl; exact ⟨none, by simp [roleAt, roles, apartWorld, Role.elem]⟩⟩
     · exact ⟨_, rfl, rfl, RefsOk_of_nil rfl⟩
     · exact ⟨_, rfl, ⟨_, rfl⟩, RefsOk_arr_iff.mpr fun l hl => by
-        obtain rfl := hxs l hl; simp [roleAt, roles, apartWorld]⟩
+        obtain rfl := hxs l hl; exact ⟨none, by simp [roleAt, roles, apartWorld, Role.elem]⟩⟩
     · exact ⟨_, rfl, rfl, RefsOk_of_nil rfl⟩
     · exact ⟨_, rfl, rfl, RefsOk_of_nil rfl⟩
 

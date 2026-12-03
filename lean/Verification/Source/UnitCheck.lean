@@ -87,6 +87,7 @@ structure UnitInput where
   ast : Json
   initOrder : Option String := none
   ownedCells : List String := []
+  confinedBindings : List ModuleConfinement.ConfinedBinding := []
   callees : List (String × CalleeAssumption) := []
   bindings : List (String × BindingInterface) := []
   bindingStubs : List (String × Span × Option Json) := []
@@ -122,6 +123,8 @@ end Verification.UnitCheck
 namespace Verification.ReplayKey
 open Lean
 
+replay_codec ConfinedKind for ModuleConfinement.ConfinedKind
+replay_codec ConfinedBinding for ModuleConfinement.ConfinedBinding
 replay_codec BindingInterface for UnitCheck.BindingInterface
 replay_codec CalleeAssumption for UnitCheck.CalleeAssumption
 replay_codec UnitInput for UnitCheck.UnitInput
@@ -334,6 +337,7 @@ def encodeUnitInput (u : UnitInput) : Json :=
     ("ast", u.ast),
     ("initOrder", toJson u.initOrder),
     ("ownedCells", toJson u.ownedCells),
+    ("confinedBindings", toJson u.confinedBindings),
     ("callees", Json.arr (u.callees.map fun (n, c) => toJson (n, encodeCalleeAssumption c)).toArray),
     ("bindings", Json.arr (u.bindings.map fun (n, b) => toJson (n, encodeBindingInterface b)).toArray),
     ("bindingStubs", toJson u.bindingStubs),
@@ -349,13 +353,14 @@ def encodeUnitInput (u : UnitInput) : Json :=
 
 def decodeUnitInput (j : Json) : Except String UnitInput := do
   fieldsExactly j [
-    "members", "ast", "initOrder", "ownedCells", "callees", "bindings", "bindingStubs",
+    "members", "ast", "initOrder", "ownedCells", "confinedBindings", "callees", "bindings", "bindingStubs",
     "unbound", "missing", "mode", "fuel", "budget", "force", "counting", "familySelection"
   ]
   let members : List UnitRef ← fromJson? (← jField j "members")
   let ast ← jField j "ast"
   let initOrder : Option String ← fromJson? (← jField j "initOrder")
   let ownedCells : List String ← fromJson? (← jField j "ownedCells")
+  let confinedBindings : List ModuleConfinement.ConfinedBinding ← fromJson? (← jField j "confinedBindings")
   let rawCallees : List (String × Json) ← fromJson? (← jField j "callees")
   let callees ← rawCallees.mapM fun (n, cj) => return (n, ← decodeCalleeAssumption cj)
   let rawBindings : List (String × Json) ← fromJson? (← jField j "bindings")
@@ -370,7 +375,7 @@ def decodeUnitInput (j : Json) : Except String UnitInput := do
   let counting ← j.getObjValAs? Bool "counting"
   let familySelection ← j.getObjValAs? String "familySelection"
   return {
-    members, ast, initOrder, ownedCells, callees, bindings, bindingStubs,
+    members, ast, initOrder, ownedCells, confinedBindings, callees, bindings, bindingStubs,
     unbound, missing, mode, fuel, budget, force, counting, familySelection
   }
 
@@ -633,7 +638,7 @@ with `(f₀, updated)`, `i` is selected, and `passGroupMode8` accepts `f.fr.grou
     let hasInit := u.members.any UnitRef.isInit
     let owned := (u.ownedCells ++ (u.bindings.filter (·.2.ownedCell)).map (·.1)).eraseDups
     let initOrd := if hasInit then u.initOrder <|> raw.initOrder else u.initOrder
-    let fr₀ := { raw with moduleOwned := owned, initOrder := initOrd, initRef := unitInitRef u.members }
+    let fr₀ := { raw with moduleOwned := owned, moduleConfined := u.confinedBindings, initOrder := initOrd, initRef := unitInitRef u.members }
     let refs := (UnitNames.ofFront fr₀).references
     (refs.finIdxOf? leader).map Fin.val = some i ∧
     u.members.mapM (fun id => match (Std.HashMap.ofList refs.toList.zipIdx).get? id with
@@ -773,7 +778,7 @@ private def computeUnit (u : UnitInput) : UnitOutput × UnitAcceptance u :=
       let hasInit := u.members.any UnitRef.isInit
       let owned := (u.ownedCells ++ (u.bindings.filter (·.2.ownedCell)).map (·.1)).eraseDups
       let initOrd := if hasInit then u.initOrder <|> raw.initOrder else u.initOrder
-      let fr₀ := { raw with moduleOwned := owned, initOrder := initOrd, initRef := unitInitRef u.members }
+      let fr₀ := { raw with moduleOwned := owned, moduleConfined := u.confinedBindings, initOrder := initOrd, initRef := unitInitRef u.members }
       let refs := (UnitNames.ofFront fr₀).references
       let some ⟨leaderRef, hleader⟩ := u.members.head?.attach | throw "empty unit member list"
       let some ⟨idx, hidx⟩ := (refs.finIdxOf? leaderRef).attach | throw "missing unit leader"
@@ -1088,6 +1093,7 @@ private structure PreparedModule where
   genericClasses : List String
   initPartition : InitPartition
   moduleOwned : List String
+  moduleConfined : List ModuleConfinement.ConfinedBinding
   fnRefs : List (Nat × UnitRef × Fragment.Fn)
   unitIds : List (UnitRef × String)
   initArr : Array Json
@@ -1107,10 +1113,12 @@ private def prepareModule (rawAst : Json) : Except String PreparedModule := do
   let all ← Fragment.decodeAstWithParams bare
   let initStmts ← Fragment.decodeInit ast
   let omitted ← Fragment.decodeOmittedMentions ast
+  let exported ← Fragment.decodeExportedBindings ast
   let moduleOwned := SourceElaboration.ownedModuleCells initStmts (all.map (·.1.body)) omitted
   let classes := SourceElaboration.sourceClasses initStmts
   let genericClasses := SourceClaimJson.genericClassNames (ast.getObjValD "init")
   let initPartition := partitionInit all initStmts classes genericClasses
+  let moduleConfined := ModuleConfinement.classifyModule initStmts (all.map (·.1)) omitted exported false
   let mut fnCounts : Std.HashMap String Nat := {}
   let mut fnRefs : List (Nat × UnitRef × Fragment.Fn) := []
   let mut unitIds : List (UnitRef × String) := []
@@ -1133,16 +1141,18 @@ private def prepareModule (rawAst : Json) : Except String PreparedModule := do
       | .ok () => none
       | .error reason => some reason
   return {
-    ast, declIndex, declSites, all, initStmts, genericClasses, initPartition, moduleOwned,
+    ast, declIndex, declSites, all, initStmts, genericClasses, initPartition, moduleOwned, moduleConfined,
     fnRefs, unitIds, initArr, hasArrayProto, hasApplications := !apps.isEmpty, initOrder
   }
 
 /-- Extract a module's declaration graph metadata from a `PreparedModule`. -/
-private def inspectPreparedModule (pm : PreparedModule) (location : String) : Except String Json := do
+private def inspectPreparedModule (pm : PreparedModule) (location : String) (hasAbsent : Bool := false) :
+    Except String Json := do
   let ast := pm.ast
   let all := pm.all
   let init := pm.initStmts
   let ownedCells := pm.moduleOwned
+  let confinedBindings := if hasAbsent then [] else pm.moduleConfined
   let code := init ++ all.flatMap (·.1.body)
   let fnNames := (all.map (·.1.name)).eraseDups
   let stableFunctions := fnNames.filter fun n => !code.any (SourceElaboration.assignsStmt n)
@@ -1318,6 +1328,7 @@ private def inspectPreparedModule (pm : PreparedModule) (location : String) : Ex
     ("unitIds", toJson unitIds),
     ("initBindings", Json.arr initBindings.toArray),
     ("ownedCells", toJson ownedCells),
+    ("confinedBindings", toJson confinedBindings),
     ("stableFunctions", toJson stableFunctions),
     ("classes", toJson classes),
     ("hasApplications", toJson pm.hasApplications)
@@ -1402,7 +1413,7 @@ private def projectUnitRaw (pm : PreparedModule) (req : Json) (extraOptional : L
   checkAllowedFields req [
     "location", "members", "callees", "bindings",
     "unbound", "fuel", "budget", "force", "counting", "familySelection"
-  ] ("ast" :: "moduleId" :: "includeInit" :: "needDeclMap" :: extraOptional)
+  ] ("ast" :: "moduleId" :: "includeInit" :: "needDeclMap" :: "hasAbsent" :: extraOptional)
   let _ ← req.getObjValAs? String "location"
   let members : List UnitRef ← fromJson? (← jField req "members")
   let rawCallees : List (String × Json) ← fromJson? (← jField req "callees")
@@ -1418,11 +1429,15 @@ private def projectUnitRaw (pm : PreparedModule) (req : Json) (extraOptional : L
   let includeInit : Bool ← match req.getObjVal? "includeInit" with
     | .ok v => fromJson? v
     | .error _ => pure false
+  let hasAbsent : Bool ← match req.getObjVal? "hasAbsent" with
+    | .ok v => fromJson? v
+    | .error _ => pure false
   let ast := pm.ast
   let declIndex := pm.declIndex
   let declSites := pm.declSites
   let initStmts := pm.initStmts
   let moduleOwned := pm.moduleOwned
+  let moduleConfined := if hasAbsent then [] else pm.moduleConfined
   let fnRefs := pm.fnRefs
   let unitIds := pm.unitIds
   -- Include all overloads sharing any member function's name so
@@ -1485,11 +1500,12 @@ private def projectUnitRaw (pm : PreparedModule) (req : Json) (extraOptional : L
     (captured := if hasCellBinding then [Fragment.throwUninitializedName] else []) (keepApplications := false)
   let sliced := sliced.setObjVal! "declarations" declarations
   let owned := ownedIn moduleOwned names code
+  let confined := ModuleConfinement.confinedIn moduleConfined names
   let initOrder : Option String := if hasInit then pm.initOrder else none
   let (normAst, sites, normForce, normMissing, normStubs) :=
     normalizeUnitAst sliced declSites force missing canonStubs "self.ts"
   let unitInput : UnitInput := {
-    members, ast := normAst, initOrder, ownedCells := owned,
+    members, ast := normAst, initOrder, ownedCells := owned, confinedBindings := confined,
     callees, bindings := effectiveBindings, bindingStubs := normStubs, unbound, missing := normMissing,
     mode := 8, fuel, budget, force := normForce, counting, familySelection
   }
@@ -1497,7 +1513,7 @@ private def projectUnitRaw (pm : PreparedModule) (req : Json) (extraOptional : L
     (n, { bi with bindingEnv := { bi.bindingEnv with
       origins := bi.bindingEnv.origins.map (·.map fun id => declSites.physicalIds.getD id id) } })
   let physicalInput : UnitInput := {
-    members, ast := sliced, initOrder, ownedCells := owned,
+    members, ast := sliced, initOrder, ownedCells := owned, confinedBindings := confined,
     callees, bindings := physicalBindings, bindingStubs := physicalStubs, unbound, missing,
     mode := 8, fuel, budget, force, counting, familySelection
   }
@@ -1534,7 +1550,7 @@ private def planPhysicalUnit (u : UnitInput) : Except String (FilePlans × Nat) 
   let hasInit := u.members.any UnitRef.isInit
   let owned := (u.ownedCells ++ (u.bindings.filter (·.2.ownedCell)).map (·.1)).eraseDups
   let initOrd := if hasInit then u.initOrder <|> raw.initOrder else u.initOrder
-  let fr := { raw with moduleOwned := owned, initOrder := initOrd, initRef := unitInitRef u.members }
+  let fr := { raw with moduleOwned := owned, moduleConfined := u.confinedBindings, initOrder := initOrd, initRef := unitInitRef u.members }
   let refs := (UnitNames.ofFront fr).references
   let some leaderRef := u.members.head? | throw "empty unit member list"
   let some idx := refs.finIdxOf? leaderRef | throw "missing unit leader"
@@ -1654,10 +1670,13 @@ private def handleWorkerRequestCached (cache : Std.HashMap String PreparedModule
     let ok := rowTablesAgree callee calleeName caller callerName
     return ((Json.mkObj [("ok", toJson ok)]).compress, cache)
   | "inspect-module" =>
-    checkAllowedFields j ["op", "location"] ["ast", "moduleId"]
+    checkAllowedFields j ["op", "location"] ["ast", "moduleId", "hasAbsent"]
     let (pm, cache') ← resolvePreparedModule cache j
     let loc ← j.getObjValAs? String "location"
-    let res ← inspectPreparedModule pm loc
+    let hasAbsent : Bool ← match j.getObjVal? "hasAbsent" with
+      | .ok v => fromJson? v
+      | .error _ => pure false
+    let res ← inspectPreparedModule pm loc hasAbsent
     return (res.compress, cache')
   | "check-applications" =>
     checkAllowedFields j ["op", "budget"] ["ast", "moduleId"]

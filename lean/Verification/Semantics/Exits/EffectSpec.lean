@@ -42,10 +42,12 @@ structure AccPath where
   deriving DecidableEq, Repr
 
 /-- A region in a closed effect specification: either a concrete footprint
-region (`base`) or the declared reach of a position (`reach`). -/
+region (`base`), the declared reach of a position (`reach`), or module-private
+confined state (`modState`, `"@state"`). -/
 inductive EffectRegion where
   | base (r : Region)
   | reach (x : Nat) (acc : List AccPath)
+  | modState
   deriving DecidableEq, Repr
 
 /-- A closed effect specification: explicit region/change entries plus a default
@@ -132,22 +134,24 @@ def reachMem (acc : List AccPath) (ρ : Env) (h : Heap) (x l : Nat) : Bool :=
 
 /-! ## `EffectRegion` operations -/
 
-def EffectRegion.mem (ρ : Env) (h : Heap) : EffectRegion → Nat → Bool
+def EffectRegion.mem (modLoc : Nat → Bool) (ρ : Env) (h : Heap) : EffectRegion → Nat → Bool
   | .base r, l => r.mem ρ h l
   | .reach x acc, l => reachMem acc ρ h x l
+  | .modState, l => modLoc l
 
 /-- Whether every position named by `r` is at most `n`. -/
 def EffectRegion.belowRow (n : Nat) : EffectRegion → Bool
-  | .base (.field x _) | .base (.fields x) | .base (.cells x)
+  | .base (.field x _) | .base (.fields x) | .base (.cells x) | .base (.viewBuffer x _)
   | .base (.path x _ _) | .base (.pathFields x _) | .base (.pathCells x _)
   | .base (.spine x _) | .base (.elemSpines x _) | .reach x _ => decide (x ≤ n)
-  | .base (.cls _) | .base .all | .base .allFields => true
+  | .base (.cls _) | .base .all | .base .allFields | .modState => true
 
 /-- Partial renaming of a concrete `Footprints.Region` along `sub`. -/
 def renameBaseRegionM (sub : Nat → Option Nat) : Region → Option Region
   | .field x k => (sub x).map (Region.field · k)
   | .fields x => (sub x).map Region.fields
   | .cells x => (sub x).map Region.cells
+  | .viewBuffer x p => (sub x).map (Region.viewBuffer · p)
   | .path x p k => (sub x).map (Region.path · p k)
   | .pathFields x p => (sub x).map (Region.pathFields · p)
   | .pathCells x p => (sub x).map (Region.pathCells · p)
@@ -161,16 +165,19 @@ def renameBaseRegionM (sub : Nat → Option Nat) : Region → Option Region
 def EffectRegion.renameM (sub : Nat → Option Nat) : EffectRegion → Option EffectRegion
   | .base r => (renameBaseRegionM sub r).map .base
   | .reach x acc => (sub x).map (EffectRegion.reach · acc)
+  | .modState => some .modState
 
 /-- Location-kind bound of an `EffectRegion`. -/
 def EffectRegion.bound : EffectRegion → KindSet
   | .base r => r.bound
   | .reach _ acc => AccPath.bound acc
+  | .modState => KindSet.all
 
 /-- Whether every `reach` tree in `r` is prefix-closed. -/
 def EffectRegion.wf : EffectRegion → Bool
   | .base _ => true
   | .reach _ acc => AccPath.prefixClosed acc
+  | .modState => true
 
 /-- Whether a concrete `Footprints.Region` `r` is provably disjoint from a
 declared reach `reach x acc` by location kinds or fixed field keys. -/
@@ -187,6 +194,7 @@ environments). -/
 def EffectRegion.disjointBase (r : Region) : EffectRegion → Bool
   | .base b => boundQuery.disjoint r b
   | .reach _ acc => regionDisjointReach r acc
+  | .modState => false
 
 /-- Whether two `EffectRegion`s are provably disjoint at any well-formed state. -/
 def EffectRegion.disjoint : EffectRegion → EffectRegion → Bool
@@ -194,6 +202,8 @@ def EffectRegion.disjoint : EffectRegion → EffectRegion → Bool
   | R, .base r => R.disjointBase r
   | .reach _ acc₁, .reach _ acc₂ =>
     ((AccPath.bound acc₁).inter (AccPath.bound acc₂)).isEmpty
+  | .modState, _ => false
+  | _, .modState => false
 
 /-- Whether a concrete key `k` is declared at path `a` in `acc` (treating `"[]"`
 as the array spine key when `array = true`). -/
@@ -211,7 +221,7 @@ def baseSubReach (r : Region) (x : Nat) (acc : List AccPath) : Bool :=
   | .cells y => y == x && acc.any fun e => e.path == [] && e.array
   | .pathCells y p => y == x && !(p.contains "[*]") && acc.any fun e => e.path == p && e.array
   | .elemSpines y p => y == x && !(p.contains "[*]") && acc.any fun e => e.path == p ++ ["[*]"] && e.array
-  | .fields _ | .pathFields _ _ | .cls _ | .all | .allFields => false
+  | .fields _ | .pathFields _ _ | .viewBuffer _ _ | .cls _ | .all | .allFields => false
 
 /-- Sufficient syntactic inclusion between `EffectRegion`s. -/
 def EffectRegion.sub : EffectRegion → EffectRegion → Bool
@@ -221,29 +231,45 @@ def EffectRegion.sub : EffectRegion → EffectRegion → Bool
   | .reach x₁ acc₁, .reach x₂ acc₂ => x₁ == x₂ && acc₁ == acc₂
   | .reach _ _, .base .all => true
   | .reach _ _, .base _ => false
+  | .modState, .modState => true
+  | .modState, .base .all => true
+  | .modState, _ => false
+  | _, .modState => false
 
 /-! ## `EffectSpec` operations -/
+
+/-- The canonical module-state-only closed effect specification (`{ "@state": "any" }`). -/
+def EffectSpec.modStateOnly : EffectSpec := ⟨[(.modState, .any)], .keep⟩
+
+/-- Whether `spec` mentions `.modState` with any change above `.keep`. -/
+def EffectSpec.hasModState (spec : EffectSpec) : Bool :=
+  spec.entries.any fun (R, c) => R == .modState && c != .keep
+
+/-- Whether `spec` modifies at most module-private confined state (`@state`)
+and keeps every non-confined location. -/
+def EffectSpec.isModStateOnly (spec : EffectSpec) : Bool :=
+  spec.dflt == .keep && spec.entries.all fun (R, c) => R == .modState || c == .keep
 
 /-- Lift a concrete `Footprint` to an `EffectSpec` with default `keep`. -/
 def EffectSpec.ofFootprint (Φ : Footprint) : EffectSpec :=
   ⟨Φ.map fun (r, c) => (.base r, c), .keep⟩
 
-/-- The list of changes of entries in `spec` that cover `l` at `(ρ, h)`. -/
-def EffectSpec.cov (spec : EffectSpec) (ρ : Env) (h : Heap) (l : Nat) : List Change :=
-  (spec.entries.filter fun e => e.1.mem ρ h l).map Prod.snd
+/-- The list of changes of entries in `spec` that cover `l` at `(modLoc, ρ, h)`. -/
+def EffectSpec.cov (spec : EffectSpec) (modLoc : Nat → Bool) (ρ : Env) (h : Heap) (l : Nat) : List Change :=
+  (spec.entries.filter fun e => e.1.mem modLoc ρ h l).map Prod.snd
 
-/-- The change `spec` permits at location `l` (read at `(ρ, h)`): the largest
-covering entry's change, or `spec.dflt` when no entry covers `l`. -/
-def EffectSpec.bnd (spec : EffectSpec) (ρ : Env) (h : Heap) (l : Nat) : Change :=
-  match spec.cov ρ h l with
+/-- The change `spec` permits at location `l` (read at `(modLoc, ρ, h)`): the
+largest covering entry's change, or `spec.dflt` when no entry covers `l`. -/
+def EffectSpec.bnd (spec : EffectSpec) (modLoc : Nat → Bool) (ρ : Env) (h : Heap) (l : Nat) : Change :=
+  match spec.cov modLoc ρ h l with
   | [] => spec.dflt
   | cs => maxChanges cs
 
-/-- What `spec` requires of a heap transition `h₀ → h` at environment `ρ`:
+/-- What `spec` requires of a heap transition `h₀ → h` at `(modLoc, ρ)`:
 the heap does not shrink and every location of `h₀` changes within `spec.bnd`. -/
-def EffectSpec.Holds (spec : EffectSpec) (ρ : Env) (h₀ h : Heap) : Prop :=
+def EffectSpec.Holds (spec : EffectSpec) (modLoc : Nat → Bool) (ρ : Env) (h₀ h : Heap) : Prop :=
   h₀.length ≤ h.length ∧
-    ∀ l v, h₀[l]? = some v → ∃ v', h[l]? = some v' ∧ (spec.bnd ρ h₀ l).Holds h₀.length v v'
+    ∀ l v, h₀[l]? = some v → ∃ v', h[l]? = some v' ∧ (spec.bnd modLoc ρ h₀ l).Holds h₀.length v v'
 
 /-- Whether every position named by `spec` is at most `n`. -/
 def EffectSpec.belowRow (n : Nat) (spec : EffectSpec) : Bool :=
@@ -461,9 +487,11 @@ theorem accEntryLocs_role {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W 
         | cons _ _ => rfl⟩
     have hkind : (AccPath.bound acc).contains role.kind = true := by
       cases role with
-      | field _ => simp [AccPath.bound, Role.kind, KindSet.contains, hhasF]
-      | cell _ => simp [AccPath.bound, Role.kind, KindSet.contains, hhasF]
-      | _ => simp [Role.key?] at hkey
+      | mk base owner =>
+        cases base with
+        | field _ => simp [AccPath.bound, Role.kind, BaseRole.kind, KindSet.contains, hhasF]
+        | cell _ => simp [AccPath.bound, Role.kind, BaseRole.kind, KindSet.contains, hhasF]
+        | _ => simp [Role.key?] at hkey
     exact ⟨hlt_of_role hrole, role, hrole, hkind, fun k hk => ⟨f, hfm, by rw [hkey] at hk; cases hk; rfl⟩⟩
   · split at ha
     · rename_i harr
@@ -475,14 +503,16 @@ theorem accEntryLocs_role {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W 
         · rw [hrole] at hsr; cases hsr
         · rw [hrole] at hsr
           cases role with
-          | spine sp =>
-            cases sp with
-            | array =>
-              exact ⟨hlt_of_role hrole, .spine .array, rfl,
-                by simp [AccPath.bound, Role.kind, KindSet.contains, hhasA],
-                fun _ hk => by simp [Role.key?] at hk⟩
-            | view _ _ => simp [SlotRole] at hsr
-          | _ => simp [SlotRole] at hsr
+          | mk base owner =>
+            cases base with
+            | spine sp =>
+              cases sp with
+              | array =>
+                exact ⟨hlt_of_role hrole, ⟨.spine .array, owner⟩, rfl,
+                  by simp [AccPath.bound, Role.kind, BaseRole.kind, KindSet.contains, hhasA],
+                  fun _ hk => by simp [Role.key?] at hk⟩
+              | view _ _ _ => simp [SlotRole] at hsr
+            | _ => simp [SlotRole] at hsr
       · cases u with
         | objAt fs c i =>
           cases c with
@@ -491,9 +521,9 @@ theorem accEntryLocs_role {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W 
             subst hd
             have hmem : Ref.view s f m (fs.lookup arraySpineKey).isNone ∈ refs (.objAt fs (.view s f m) i) := by
               simp [refs]
-            have hrole : roleAt W s = some (.spine (.view f m)) := (hu _ hmem).2
-            exact ⟨hlt_of_role hrole, .spine (.view f m), hrole,
-              by simp [AccPath.bound, Role.kind, KindSet.contains, hhasA],
+            obtain ⟨buf, ov, hrole⟩ := (hu _ hmem).2
+            exact ⟨hlt_of_role hrole, ⟨.spine (.view f m buf), ov⟩, hrole,
+              by simp [AccPath.bound, Role.kind, BaseRole.kind, KindSet.contains, hhasA],
               fun _ hk => by simp [Role.key?] at hk⟩
           | _ => simp [HeapKnowledge.descriptorSpine] at hd
         | _ => simp [HeapKnowledge.descriptorSpine] at hd
@@ -504,12 +534,14 @@ theorem accEntryLocs_role {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W 
           subst hoid
           obtain ⟨role, hrole, hk⟩ := cells_bound hok (List.contains_iff_mem.mpr ho)
           cases role with
-          | elem =>
-            exact ⟨hlt_of_role hrole, .elem, hrole,
-              by simp [AccPath.bound, Role.kind, KindSet.contains, hhasA],
-              fun _ hkey => by simp [Role.key?] at hkey⟩
-          | spine sp => cases sp <;> simp [Role.kind, KindSet.contains, KindSet.elems] at hk
-          | _ => simp [Role.kind, KindSet.contains, KindSet.elems] at hk
+          | mk base owner =>
+            cases base with
+            | elem =>
+              exact ⟨hlt_of_role hrole, ⟨.elem, owner⟩, hrole,
+                by simp [AccPath.bound, Role.kind, BaseRole.kind, KindSet.contains, hhasA],
+                fun _ hkey => by simp [Role.key?] at hkey⟩
+            | spine sp => cases sp <;> simp [Role.kind, BaseRole.kind, KindSet.contains, KindSet.elems] at hk
+            | _ => simp [Role.kind, BaseRole.kind, KindSet.contains, KindSet.elems] at hk
     · simp at ha
 
 theorem reachMem_role {n : Nat} {W : WorldT n} {h : Heap} {ρ : Env}
@@ -697,11 +729,11 @@ theorem regionDisjointReach_sound {n : Nat} {W : WorldT n} {h : Heap} {σ ρ₀ 
         have := List.contains_iff_mem.mpr hfm
         rw [hkeyD] at this; cases this
 
-theorem EffectRegion.disjointBase_sound {n : Nat} {W : WorldT n} {h : Heap} {σ ρ₀ : Env}
+theorem EffectRegion.disjointBase_sound {n : Nat} {W : WorldT n} {h : Heap} {modLoc : Nat → Bool} {σ ρ₀ : Env}
     (hok : HeapOk n W h) (hσ : RootsOk W σ) (hρ : RootsOk W ρ₀)
     {r : Region} {R : EffectRegion} (hwf : R.wf = true)
     (hd : R.disjointBase r = true) {l : Nat} (hlt : l < h.length)
-    (hr : r.mem σ h l = true) (hR : R.mem ρ₀ h l = true) : False := by
+    (hr : r.mem σ h l = true) (hR : R.mem modLoc ρ₀ h l = true) : False := by
   cases R with
   | base b =>
     simp only [EffectRegion.disjointBase, boundQuery, Bool.or_eq_true] at hd
@@ -728,12 +760,14 @@ theorem EffectRegion.disjointBase_sound {n : Nat} {W : WorldT n} {h : Heap} {σ 
           (by simp [Region.allFieldsApart, hc]) hr (by simpa [EffectRegion.mem, Region.mem] using hR)
   | reach x acc =>
     exact regionDisjointReach_sound hok hσ hρ hwf hd hr hR
+  | modState =>
+    simp [EffectRegion.disjointBase] at hd
 
-theorem EffectRegion.disjoint_sound {n : Nat} {W : WorldT n} {h : Heap} {σ ρ₀ : Env}
+theorem EffectRegion.disjoint_sound {n : Nat} {W : WorldT n} {h : Heap} {modLoc : Nat → Bool} {σ ρ₀ : Env}
     (hok : HeapOk n W h) (hσ : RootsOk W σ) (hρ : RootsOk W ρ₀)
     {R₁ R₂ : EffectRegion} (hwf₁ : R₁.wf = true) (hwf₂ : R₂.wf = true)
     (hd : R₁.disjoint R₂ = true) {l : Nat} (hlt : l < h.length)
-    (h₁ : R₁.mem σ h l = true) (h₂ : R₂.mem ρ₀ h l = true) : False := by
+    (h₁ : R₁.mem modLoc σ h l = true) (h₂ : R₂.mem modLoc ρ₀ h l = true) : False := by
   cases R₁ with
   | base r₁ => exact EffectRegion.disjointBase_sound hok hσ hρ hwf₂ hd hlt h₁ h₂
   | reach x₁ acc₁ =>
@@ -745,6 +779,8 @@ theorem EffectRegion.disjoint_sound {n : Nat} {W : WorldT n} {h : Heap} {σ ρ�
       rw [hrole₁] at hrole₂; cases hrole₂
       have := KindSet.inter_isEmpty hd hk₁
       rw [hk₂] at this; cases this
+    | modState => simp [EffectRegion.disjoint] at hd
+  | modState => cases R₂ <;> simp [EffectRegion.disjoint, EffectRegion.disjointBase] at hd
 
 theorem declaresAt_mem_accEntryLocs {h : Heap} {acc : List AccPath} {a : List String} {k : PropKey}
     (hd : declaresAt acc a k = true) {ρ : Env} {x : Nat} {u : Val}
@@ -849,12 +885,12 @@ theorem baseSubReach_sound {ρ : Env} {h : Heap} {r : Region} {x : Nat} {acc : L
           refine List.any_eq_true.mpr ⟨e, he, List.any_eq_true.mpr ⟨u, hu, List.contains_iff_mem.mpr ?_⟩⟩
           simp only [accEntryLocs, harr, ite_true, List.mem_append, Option.mem_toList]
           exact .inr (.inl (.inl hlk))
-  | fields _ | pathFields _ _ | cls _ | all | allFields => simp [baseSubReach] at hs
+  | fields _ | pathFields _ _ | viewBuffer _ _ | cls _ | all | allFields => simp [baseSubReach] at hs
 
-theorem EffectRegion.sub_sound {ρ : Env} {h : Heap}
+theorem EffectRegion.sub_sound {modLoc : Nat → Bool} {ρ : Env} {h : Heap}
     (hc : ClassOk intrinsicClasses ρ h) {R₁ R₂ : EffectRegion}
-    (hs : R₁.sub R₂ = true) {l : Nat} (hlt : l < h.length) (hm : R₁.mem ρ h l = true) :
-    R₂.mem ρ h l = true := by
+    (hs : R₁.sub R₂ = true) {l : Nat} (hlt : l < h.length) (hm : R₁.mem modLoc ρ h l = true) :
+    R₂.mem modLoc ρ h l = true := by
   cases R₁ with
   | base r₁ =>
     cases R₂ with
@@ -864,6 +900,7 @@ theorem EffectRegion.sub_sound {ρ : Env} {h : Heap}
       · exact hm
       · exact Region.sub_mem hs hc hlt hm
     | reach x acc => exact baseSubReach_sound hs hm
+    | modState => simp [EffectRegion.sub] at hs
   | reach x₁ acc₁ =>
     cases R₂ with
     | base r₂ =>
@@ -874,18 +911,27 @@ theorem EffectRegion.sub_sound {ρ : Env} {h : Heap}
       simp only [EffectRegion.sub, Bool.and_eq_true, beq_iff_eq] at hs
       obtain ⟨rfl, rfl⟩ := hs
       exact hm
+    | modState => simp [EffectRegion.sub] at hs
+  | modState =>
+    cases R₂ with
+    | modState => exact hm
+    | base r₂ =>
+      cases r₂ with
+      | all => simpa [EffectRegion.mem, Region.mem] using hlt
+      | _ => simp [EffectRegion.sub] at hs
+    | reach _ _ => simp [EffectRegion.sub] at hs
 
 /-! ## `EffectSpec` soundness theorems -/
 
-theorem EffectSpec.holds_refl (spec : EffectSpec) (ρ : Env) (h : Heap) :
-    spec.Holds ρ h h :=
+theorem EffectSpec.holds_refl (spec : EffectSpec) (modLoc : Nat → Bool) (ρ : Env) (h : Heap) :
+    spec.Holds modLoc ρ h h :=
   ⟨Nat.le_refl _, fun _ v hv => ⟨v, hv, Change.Holds.refl _ _ _⟩⟩
 
-theorem EffectSpec.holds_base_keep_iff (Φ : Footprint) (ρ : Env) (h₀ h : Heap) :
-    (EffectSpec.ofFootprint Φ).Holds ρ h₀ h ↔ Post Φ ρ h₀ h := by
+theorem EffectSpec.holds_base_keep_iff (Φ : Footprint) (modLoc : Nat → Bool) (ρ : Env) (h₀ h : Heap) :
+    (EffectSpec.ofFootprint Φ).Holds modLoc ρ h₀ h ↔ Post Φ ρ h₀ h := by
   refine and_congr Iff.rfl (forall₂_congr fun l v => imp_congr Iff.rfl (exists_congr fun v' =>
     and_congr Iff.rfl ?_))
-  have hcov : (EffectSpec.ofFootprint Φ).cov ρ h₀ l =
+  have hcov : (EffectSpec.ofFootprint Φ).cov modLoc ρ h₀ l =
       (Φ.filter fun e => e.1.mem ρ h₀ l).map Prod.snd := by
     simp only [EffectSpec.cov, EffectSpec.ofFootprint]
     induction Φ with
@@ -893,7 +939,7 @@ theorem EffectSpec.holds_base_keep_iff (Φ : Footprint) (ρ : Env) (h₀ h : Hea
     | cons e es ih =>
       rcases e with ⟨r, c⟩
       simp only [List.map_cons, List.filter_cons]
-      have hm : EffectRegion.mem ρ h₀ (.base r) l = r.mem ρ h₀ l := rfl
+      have hm : EffectRegion.mem modLoc ρ h₀ (.base r) l = r.mem ρ h₀ l := rfl
       rw [hm]
       cases r.mem ρ h₀ l <;> simpa using ih
   unfold EffectSpec.bnd
@@ -930,7 +976,7 @@ private theorem renameBaseRegionM_mem {sub : Nat → Option Nat} {ρ₁ ρ₂ : 
   cases r with
   | cls c => cases hr; rfl
   | all | allFields => cases hr; rfl
-  | field x k | fields x | cells x | path x p k | pathFields x p | pathCells x p | spine x p | elemSpines x p =>
+  | field x k | fields x | cells x | viewBuffer x p | path x p k | pathFields x p | pathCells x p | spine x p | elemSpines x p =>
     simp only [renameBaseRegionM] at hr
     cases hx : sub x with
     | none => simp [hx] at hr
@@ -939,10 +985,10 @@ private theorem renameBaseRegionM_mem {sub : Nat → Option Nat} {ρ₁ ρ₂ : 
       subst hr
       simp [Region.mem, hsub x y hx]
 
-theorem EffectRegion.renameM_mem {sub : Nat → Option Nat} {ρ₁ ρ₂ : Env}
+theorem EffectRegion.renameM_mem {sub : Nat → Option Nat} {modLoc : Nat → Bool} {ρ₁ ρ₂ : Env}
     (hsub : ∀ x y, sub x = some y → ρ₂ y = ρ₁ x) {R R' : EffectRegion}
     (hR : R.renameM sub = some R') (h : Heap) (l : Nat) :
-    R'.mem ρ₂ h l = R.mem ρ₁ h l := by
+    R'.mem modLoc ρ₂ h l = R.mem modLoc ρ₁ h l := by
   cases R with
   | base r =>
     simp only [EffectRegion.renameM] at hR
@@ -960,6 +1006,8 @@ theorem EffectRegion.renameM_mem {sub : Nat → Option Nat} {ρ₁ ρ₂ : Env}
       simp only [hx, Option.map_some, Option.some.injEq] at hR
       subst hR
       simp [EffectRegion.mem, reachMem, hsub x y hx]
+  | modState =>
+    cases hR; rfl
 
 private theorem foldr_droppedMax_ge {sub : Nat → Option Nat} :
     ∀ (es : List (EffectRegion × Change)) {e : EffectRegion × Change},
@@ -978,30 +1026,30 @@ private theorem foldr_droppedMax_ge {sub : Nat → Option Nat} :
 
 /-- **Soundness of partial renaming** (`EffectSpec.renameM`): every location's
 bound under `spec` at `ρ₁` is at most its bound under `spec.renameM sub` at `ρ₂`. -/
-theorem EffectSpec.bnd_renameM_le {sub : Nat → Option Nat} {ρ₁ ρ₂ : Env}
+theorem EffectSpec.bnd_renameM_le {sub : Nat → Option Nat} {modLoc : Nat → Bool} {ρ₁ ρ₂ : Env}
     (hsub : ∀ x y, sub x = some y → ρ₂ y = ρ₁ x) (spec : EffectSpec) (h : Heap) (l : Nat) :
-    (spec.bnd ρ₁ h l).le ((spec.renameM sub).bnd ρ₂ h l) = true := by
+    (spec.bnd modLoc ρ₁ h l).le ((spec.renameM sub).bnd modLoc ρ₂ h l) = true := by
   let droppedMax := spec.entries.foldr (fun e acc =>
     match e.1.renameM sub with | some _ => acc | none => e.2.max acc) .keep
-  have hcov2 : (spec.renameM sub).cov ρ₂ h l =
+  have hcov2 : (spec.renameM sub).cov modLoc ρ₂ h l =
       ((spec.entries.filterMap fun (e : EffectRegion × Change) =>
         (e.1.renameM sub).map fun r' => (r', e.2.max droppedMax)).filter
-        (fun e => e.1.mem ρ₂ h l)).map Prod.snd := rfl
+        (fun e => e.1.mem modLoc ρ₂ h l)).map Prod.snd := rfl
   unfold EffectSpec.bnd
-  cases h2 : (spec.renameM sub).cov ρ₂ h l with
+  cases h2 : (spec.renameM sub).cov modLoc ρ₂ h l with
   | nil =>
-    have hnoKept : ∀ e ∈ spec.entries, e.1.mem ρ₁ h l = true → e.1.renameM sub = none := by
+    have hnoKept : ∀ e ∈ spec.entries, e.1.mem modLoc ρ₁ h l = true → e.1.renameM sub = none := by
       intro e he hm
       cases hr : e.1.renameM sub with
       | none => rfl
       | some r' =>
-        have hmem2 : e.2.max droppedMax ∈ (spec.renameM sub).cov ρ₂ h l := by
+        have hmem2 : e.2.max droppedMax ∈ (spec.renameM sub).cov modLoc ρ₂ h l := by
           rw [hcov2]
           refine List.mem_map.mpr ⟨(r', e.2.max droppedMax), List.mem_filter.mpr ⟨?_, ?_⟩, rfl⟩
           · exact List.mem_filterMap.mpr ⟨e, he, by simp [hr]⟩
           · rw [EffectRegion.renameM_mem hsub hr h l]; exact hm
         rw [h2] at hmem2; cases hmem2
-    cases h1 : spec.cov ρ₁ h l with
+    cases h1 : spec.cov modLoc ρ₁ h l with
     | nil => exact Change.le_max_left spec.dflt droppedMax
     | cons c cs =>
       refine maxChanges_le_of_all fun d hd => ?_
@@ -1011,7 +1059,7 @@ theorem EffectSpec.bnd_renameM_le {sub : Nat → Option Nat} {ρ₁ ρ₂ : Env}
       exact change_le_trans (foldr_droppedMax_ge spec.entries heS (hnoKept e heS hm))
         (Change.le_max_right spec.dflt droppedMax)
   | cons c₂ cs₂ =>
-    have hc₂Mem : c₂ ∈ (spec.renameM sub).cov ρ₂ h l := by rw [h2]; exact List.mem_cons_self ..
+    have hc₂Mem : c₂ ∈ (spec.renameM sub).cov modLoc ρ₂ h l := by rw [h2]; exact List.mem_cons_self ..
     rw [hcov2] at hc₂Mem
     obtain ⟨⟨r₂, c₂'⟩, hflt, rfl⟩ := List.mem_map.mp hc₂Mem
     obtain ⟨hfm, hm₂⟩ := List.mem_filter.mp hflt
@@ -1021,14 +1069,14 @@ theorem EffectSpec.bnd_renameM_le {sub : Nat → Option Nat} {ρ₁ ρ₂ : Env}
     | some r₂' =>
       simp only [hr₂, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hmap₂
       obtain ⟨rfl, rfl⟩ := hmap₂
-      have hm₂' : e₂.1.mem ρ₁ h l = true := by
+      have hm₂' : e₂.1.mem modLoc ρ₁ h l = true := by
         rwa [← EffectRegion.renameM_mem hsub hr₂ h l]
-      have h1Ne : spec.cov ρ₁ h l ≠ [] := by
+      have h1Ne : spec.cov modLoc ρ₁ h l ≠ [] := by
         intro hnil
-        have : e₂.2 ∈ spec.cov ρ₁ h l :=
+        have : e₂.2 ∈ spec.cov modLoc ρ₁ h l :=
           List.mem_map.mpr ⟨e₂, List.mem_filter.mpr ⟨he₂, hm₂'⟩, rfl⟩
         rw [hnil] at this; cases this
-      cases h1 : spec.cov ρ₁ h l with
+      cases h1 : spec.cov modLoc ρ₁ h l with
       | nil => exact absurd h1 h1Ne
       | cons c₁ cs₁ =>
         refine maxChanges_le_of_all fun d hd => ?_
@@ -1048,20 +1096,20 @@ theorem EffectSpec.bnd_renameM_le {sub : Nat → Option Nat} {ρ₁ ρ₂ : Env}
           have hle2 : droppedMax.le (e₂.2.max droppedMax) = true := Change.le_max_right _ _
           exact change_le_trans hdm (change_le_trans hle2 (maxChanges_ge_mem (List.mem_cons_self ..)))
 
-theorem EffectSpec.holds_renameM {sub : Nat → Option Nat} {ρ₁ ρ₂ : Env}
+theorem EffectSpec.holds_renameM {sub : Nat → Option Nat} {modLoc : Nat → Bool} {ρ₁ ρ₂ : Env}
     (hsub : ∀ x y, sub x = some y → ρ₂ y = ρ₁ x) {spec : EffectSpec} {h₀ h : Heap}
-    (hs : spec.Holds ρ₁ h₀ h) : (spec.renameM sub).Holds ρ₂ h₀ h := by
+    (hs : spec.Holds modLoc ρ₁ h₀ h) : (spec.renameM sub).Holds modLoc ρ₂ h₀ h := by
   refine ⟨hs.1, fun l v hv => ?_⟩
   obtain ⟨v', hv', hc⟩ := hs.2 l v hv
   exact ⟨v', hv', hc.mono (EffectSpec.bnd_renameM_le hsub spec h₀ l)⟩
 
-theorem EffectSpec.holds_congr {spec : EffectSpec} {ρ₁ ρ₂ : Env} {h₀ h : Heap}
+theorem EffectSpec.holds_congr {spec : EffectSpec} {modLoc : Nat → Bool} {ρ₁ ρ₂ : Env} {h₀ h : Heap}
     {n : Nat} (hb : spec.belowRow n = true) (hsub : ∀ x ≤ n, ρ₂ x = ρ₁ x)
-    (hs : spec.Holds ρ₁ h₀ h) :
-    spec.Holds ρ₂ h₀ h := by
-  have heq : ∀ l, spec.bnd ρ₂ h₀ l = spec.bnd ρ₁ h₀ l := by
+    (hs : spec.Holds modLoc ρ₁ h₀ h) :
+    spec.Holds modLoc ρ₂ h₀ h := by
+  have heq : ∀ l, spec.bnd modLoc ρ₂ h₀ l = spec.bnd modLoc ρ₁ h₀ l := by
     intro l
-    have hcov : spec.cov ρ₂ h₀ l = spec.cov ρ₁ h₀ l := by
+    have hcov : spec.cov modLoc ρ₂ h₀ l = spec.cov modLoc ρ₁ h₀ l := by
       unfold EffectSpec.cov
       congr 1
       apply List.filter_congr
@@ -1071,10 +1119,11 @@ theorem EffectSpec.holds_congr {spec : EffectSpec} {ρ₁ ρ₂ : Env} {h₀ h :
       | reach x acc =>
         simp only [hr, EffectRegion.belowRow, decide_eq_true_eq] at hbe
         simp [EffectRegion.mem, reachMem, hsub x hbe]
+      | modState => rfl
       | base r =>
         cases r with
         | cls _ | all | allFields => rfl
-        | field x _ | fields x | cells x | path x _ _ | pathFields x _ | pathCells x _ | spine x _ | elemSpines x _ =>
+        | field x _ | fields x | cells x | viewBuffer x _ | path x _ _ | pathFields x _ | pathCells x _ | spine x _ | elemSpines x _ =>
           simp only [hr, EffectRegion.belowRow, decide_eq_true_eq] at hbe
           simp [EffectRegion.mem, Region.mem, hsub x hbe]
     simp [EffectSpec.bnd, hcov]
@@ -1083,11 +1132,11 @@ theorem EffectSpec.holds_congr {spec : EffectSpec} {ρ₁ ρ₂ : Env} {h₀ h :
   exact ⟨v', hv', by rw [heq l]; exact hc⟩
 
 /-- **Soundness of `EffectSpec.covers`**: at a well-formed entry state,
-`s₁.covers s₂ = true` implies `s₁.Holds ρ h₀ h → s₂.Holds ρ h₀ h`. -/
-theorem EffectSpec.covers_sound {n : Nat} {W : WorldT n} {h₀ h : Heap} {ρ : Env}
+`s₁.covers s₂ = true` implies `s₁.Holds modLoc ρ h₀ h → s₂.Holds modLoc ρ h₀ h`. -/
+theorem EffectSpec.covers_sound {n : Nat} {W : WorldT n} {h₀ h : Heap} {modLoc : Nat → Bool} {ρ : Env}
     (hok : HeapOk n W h₀) (hρ : RootsOk W ρ)
     {s₁ s₂ : EffectSpec} (hwf₁ : s₁.wf = true) (hwf₂ : s₂.wf = true)
-    (hcov : s₁.covers s₂ = true) (hs : s₁.Holds ρ h₀ h) : s₂.Holds ρ h₀ h := by
+    (hcov : s₁.covers s₂ = true) (hs : s₁.Holds modLoc ρ h₀ h) : s₂.Holds modLoc ρ h₀ h := by
   simp only [EffectSpec.covers, Bool.or_eq_true, beq_iff_eq] at hcov
   rcases hcov with rfl | hcov
   · exact hs
@@ -1099,31 +1148,31 @@ theorem EffectSpec.covers_sound {n : Nat} {W : WorldT n} {h₀ h : Heap} {ρ : E
   obtain ⟨v', hv', hc⟩ := hs.2 l v hv
   refine ⟨v', hv', hc.mono ?_⟩
   have bnd2_ge_of_all : ∀ (c : Change), c.le s₂.dflt = true →
-      (∀ e₂ ∈ s₂.entries, e₂.1.mem ρ h₀ l = true → c.le e₂.2 = true) →
-      c.le (s₂.bnd ρ h₀ l) = true := by
+      (∀ e₂ ∈ s₂.entries, e₂.1.mem modLoc ρ h₀ l = true → c.le e₂.2 = true) →
+      c.le (s₂.bnd modLoc ρ h₀ l) = true := by
     intro c hcd hall
     unfold EffectSpec.bnd
-    cases hc2 : s₂.cov ρ h₀ l with
+    cases hc2 : s₂.cov modLoc ρ h₀ l with
     | nil => exact hcd
     | cons d ds =>
-      have hdMem : d ∈ s₂.cov ρ h₀ l := by rw [hc2]; exact List.mem_cons_self ..
+      have hdMem : d ∈ s₂.cov modLoc ρ h₀ l := by rw [hc2]; exact List.mem_cons_self ..
       obtain ⟨e₂, he₂, rfl⟩ := List.mem_map.mp hdMem
       obtain ⟨he₂s, hm₂⟩ := List.mem_filter.mp he₂
       exact change_le_trans (hall e₂ he₂s hm₂) (maxChanges_ge_mem (List.mem_cons_self ..))
   unfold EffectSpec.bnd
-  cases hc1 : s₁.cov ρ h₀ l with
+  cases hc1 : s₁.cov modLoc ρ h₀ l with
   | nil =>
     refine bnd2_ge_of_all s₁.dflt hdflt fun e₂ he₂ hm₂ => ?_
     have h2e := List.all_eq_true.mp h2 e₂ he₂
     simp only [Bool.or_eq_true, List.any_eq_true] at h2e
     rcases h2e with hle | ⟨e₁, he₁, hsub⟩
     · exact hle
-    · have hm₁ : e₁.1.mem ρ h₀ l = true := EffectRegion.sub_sound hcls hsub hlt hm₂
-      have : e₁.2 ∈ s₁.cov ρ h₀ l := List.mem_map.mpr ⟨e₁, List.mem_filter.mpr ⟨he₁, hm₁⟩, rfl⟩
+    · have hm₁ : e₁.1.mem modLoc ρ h₀ l = true := EffectRegion.sub_sound hcls hsub hlt hm₂
+      have : e₁.2 ∈ s₁.cov modLoc ρ h₀ l := List.mem_map.mpr ⟨e₁, List.mem_filter.mpr ⟨he₁, hm₁⟩, rfl⟩
       rw [hc1] at this; cases this
   | cons d₁ ds₁ =>
     dsimp only
-    have hd₁Mem : maxChanges (d₁ :: ds₁) ∈ s₁.cov ρ h₀ l := by
+    have hd₁Mem : maxChanges (d₁ :: ds₁) ∈ s₁.cov modLoc ρ h₀ l := by
       rw [hc1]; exact maxChanges_mem_of_ne_nil (by simp)
     obtain ⟨e₁, he₁, heq₁⟩ := List.mem_map.mp hd₁Mem
     obtain ⟨he₁s, hm₁⟩ := List.mem_filter.mp he₁
@@ -1131,14 +1180,14 @@ theorem EffectSpec.covers_sound {n : Nat} {W : WorldT n} {h₀ h : Heap} {ρ : E
     have h1e := List.all_eq_true.mp h1 e₁ he₁s
     simp only [Bool.or_eq_true, Bool.and_eq_true, List.any_eq_true] at h1e
     rcases h1e with ⟨e₂, he₂, hsub, hle⟩ | ⟨hcd, hdisj⟩
-    · have hm₂ : e₂.1.mem ρ h₀ l = true := EffectRegion.sub_sound hcls hsub hlt hm₁
-      have hmem₂ : e₂.2 ∈ s₂.cov ρ h₀ l := List.mem_map.mpr ⟨e₂, List.mem_filter.mpr ⟨he₂, hm₂⟩, rfl⟩
-      cases hc2 : s₂.cov ρ h₀ l with
+    · have hm₂ : e₂.1.mem modLoc ρ h₀ l = true := EffectRegion.sub_sound hcls hsub hlt hm₁
+      have hmem₂ : e₂.2 ∈ s₂.cov modLoc ρ h₀ l := List.mem_map.mpr ⟨e₂, List.mem_filter.mpr ⟨he₂, hm₂⟩, rfl⟩
+      cases hc2 : s₂.cov modLoc ρ h₀ l with
       | nil => rw [hc2] at hmem₂; cases hmem₂
       | cons d₂ ds₂ =>
         rw [hc2] at hmem₂
         exact change_le_trans hle (maxChanges_ge_mem hmem₂)
-    · change e₁.2.le (s₂.bnd ρ h₀ l) = true
+    · change e₁.2.le (s₂.bnd modLoc ρ h₀ l) = true
       refine bnd2_ge_of_all e₁.2 hcd fun e₂ he₂ hm₂ => ?_
       have hde := List.all_eq_true.mp hdisj e₂ he₂
       simp only [Bool.or_eq_true] at hde
@@ -1151,12 +1200,12 @@ theorem EffectSpec.covers_sound {n : Nat} {W : WorldT n} {h₀ h : Heap} {ρ : E
 
 /-- **Composing an `EffectSpec` with one step's footprint `Post Ψ σ h h'`**:
 if `spec` holds from `h₀` to `h` and every entry `(r, c) ∈ Ψ` maps every old
-location `l < h₀.length` it touches into a region where `c ≤ spec.bnd ρ₀ h₀ l`,
+location `l < h₀.length` it touches into a region where `c ≤ spec.bnd modLoc ρ₀ h₀ l`,
 then `spec` holds from `h₀` to `h'`. -/
-theorem EffectSpec.compose_step {spec : EffectSpec} {ρ₀ σ : Env} {h₀ h h' : Heap} {Ψ : Footprint}
-    (hs : spec.Holds ρ₀ h₀ h) (hstep : Post Ψ σ h h')
-    (hfit : ∀ e ∈ Ψ, ∀ l < h₀.length, e.1.mem σ h l = true → e.2.le (spec.bnd ρ₀ h₀ l) = true) :
-    spec.Holds ρ₀ h₀ h' := by
+theorem EffectSpec.compose_step {spec : EffectSpec} {modLoc : Nat → Bool} {ρ₀ σ : Env} {h₀ h h' : Heap} {Ψ : Footprint}
+    (hs : spec.Holds modLoc ρ₀ h₀ h) (hstep : Post Ψ σ h h')
+    (hfit : ∀ e ∈ Ψ, ∀ l < h₀.length, e.1.mem σ h l = true → e.2.le (spec.bnd modLoc ρ₀ h₀ l) = true) :
+    spec.Holds modLoc ρ₀ h₀ h' := by
   refine ⟨Nat.le_trans hs.1 hstep.1, fun l v₀ hv₀ => ?_⟩
   have hlt : l < h₀.length := (List.getElem?_eq_some_iff.mp hv₀).1
   obtain ⟨v₁, hv₁, hc₁⟩ := hs.2 l v₀ hv₀
@@ -1166,14 +1215,14 @@ theorem EffectSpec.compose_step {spec : EffectSpec} {ρ₀ σ : Env} {h₀ h h' 
   · exact hc₁
   · exact hc₁.trans hs.1 (hce.mono (hfit e he l hlt hm))
 
-/-- When `spec` has `bnd ρ₀ h₀ l = .keep` for every `l` in `reach x acc` (at a
-well-formed entry state with `prefixClosed acc`), `spec.Holds ρ₀ h₀ h` implies
+/-- When `spec` has `bnd modLoc ρ₀ h₀ l = .keep` for every `l` in `reach x acc` (at a
+well-formed entry state with `prefixClosed acc`), `spec.Holds modLoc ρ₀ h₀ h` implies
 `reachMem acc ρ₀ h x = reachMem acc ρ₀ h₀ x`. -/
-theorem EffectSpec.reach_stable {n : Nat} {W : WorldT n} {spec : EffectSpec} {ρ₀ : Env} {h₀ h : Heap}
+theorem EffectSpec.reach_stable {n : Nat} {W : WorldT n} {spec : EffectSpec} {modLoc : Nat → Bool} {ρ₀ : Env} {h₀ h : Heap}
     (hok : HeapOk n W h₀) (hρ : RootsOk W ρ₀) {x : Nat} {acc : List AccPath}
     (hwf : AccPath.prefixClosed acc = true)
-    (hkeep : ∀ l < h₀.length, reachMem acc ρ₀ h₀ x l = true → spec.bnd ρ₀ h₀ l = .keep)
-    (hs : spec.Holds ρ₀ h₀ h) (l : Nat) :
+    (hkeep : ∀ l < h₀.length, reachMem acc ρ₀ h₀ x l = true → spec.bnd modLoc ρ₀ h₀ l = .keep)
+    (hs : spec.Holds modLoc ρ₀ h₀ h) (l : Nat) :
     reachMem acc ρ₀ h x l = reachMem acc ρ₀ h₀ x l := by
   refine reachMem_stable hwf (fun m hm => ?_) l
   have hlt := reachMem_lt_length hok hρ hwf hm
@@ -1185,17 +1234,17 @@ theorem EffectSpec.reach_stable {n : Nat} {W : WorldT n} {spec : EffectSpec} {ρ
 
 /-- When an `EffectSpec` keeps a reach entry `(.reach x acc, .keep)` and every
 other entry of `spec` whose change is not `.keep` is disjoint from `.reach x acc`,
-every `l < h₀.length` in `reach x acc` has `spec.bnd ρ₀ h₀ l = .keep`. -/
-theorem EffectSpec.bnd_keep_of_reach {n : Nat} {W : WorldT n} {spec : EffectSpec} {ρ₀ : Env} {h₀ : Heap}
+every `l < h₀.length` in `reach x acc` has `spec.bnd modLoc ρ₀ h₀ l = .keep`. -/
+theorem EffectSpec.bnd_keep_of_reach {n : Nat} {W : WorldT n} {spec : EffectSpec} {modLoc : Nat → Bool} {ρ₀ : Env} {h₀ : Heap}
     (hok : HeapOk n W h₀) (hρ : RootsOk W ρ₀) (hwf : spec.wf = true)
     {x : Nat} {acc : List AccPath} (hmem : (.reach x acc, .keep) ∈ spec.entries)
     (hother : ∀ e ∈ spec.entries, e.2 = .keep ∨ e.1.disjoint (.reach x acc) = true)
     {l : Nat} (hlt : l < h₀.length) (hl : reachMem acc ρ₀ h₀ x l = true) :
-    spec.bnd ρ₀ h₀ l = .keep := by
+    spec.bnd modLoc ρ₀ h₀ l = .keep := by
   have hwfR : (EffectRegion.reach x acc).wf = true := List.all_eq_true.mp hwf _ hmem
-  have hcovMem : Change.keep ∈ spec.cov ρ₀ h₀ l :=
+  have hcovMem : Change.keep ∈ spec.cov modLoc ρ₀ h₀ l :=
     List.mem_map.mpr ⟨(.reach x acc, .keep), List.mem_filter.mpr ⟨hmem, hl⟩, rfl⟩
-  have hallKeep : ∀ c ∈ spec.cov ρ₀ h₀ l, c = .keep := by
+  have hallKeep : ∀ c ∈ spec.cov modLoc ρ₀ h₀ l, c = .keep := by
     intro c hc
     obtain ⟨e, he, rfl⟩ := List.mem_map.mp hc
     obtain ⟨heS, hm⟩ := List.mem_filter.mp he
@@ -1204,11 +1253,11 @@ theorem EffectSpec.bnd_keep_of_reach {n : Nat} {W : WorldT n} {spec : EffectSpec
     · exact False.elim (EffectRegion.disjoint_sound hok hρ hρ
         (List.all_eq_true.mp hwf e heS) hwfR hd hlt hm hl)
   unfold EffectSpec.bnd
-  cases hcs : spec.cov ρ₀ h₀ l with
+  cases hcs : spec.cov modLoc ρ₀ h₀ l with
   | nil => rw [hcs] at hcovMem; cases hcovMem
   | cons c cs =>
     dsimp only
-    have hmax : maxChanges (c :: cs) ∈ spec.cov ρ₀ h₀ l := by
+    have hmax : maxChanges (c :: cs) ∈ spec.cov modLoc ρ₀ h₀ l := by
       rw [hcs]; exact maxChanges_mem_of_ne_nil (by simp)
     exact hallKeep _ hmax
 
@@ -1223,7 +1272,7 @@ def inReachPairs (pairs : List (Nat × List AccPath × List String)) : Region �
   | .cells x => pairs.any fun (s, acc, a) => s == x && acc.any fun e => e.path == a && e.array
   | .pathCells x p => !(p.contains "[*]") && pairs.any fun (s, acc, a) => s == x && acc.any fun e => e.path == a ++ p && e.array
   | .elemSpines x p => !(p.contains "[*]") && pairs.any fun (s, acc, a) => s == x && acc.any fun e => e.path == a ++ p ++ ["[*]"] && e.array
-  | .fields _ | .pathFields _ _ | .cls _ | .all | .allFields => false
+  | .fields _ | .pathFields _ _ | .viewBuffer _ _ | .cls _ | .all | .allFields => false
 
 /-- **Soundness of `inReachPairs`**: if every pair `(s, acc, a) ∈ pairs` holds
 `ρ s ∈ reachVals h (ρ root) a` for some root with `reachMem acc ρ h root` in
@@ -1236,7 +1285,7 @@ theorem inReachPairs_mem {ρ : Env} {h : Heap}
     {r : Region} (hir : inReachPairs pairs r = true) {l : Nat} (hm : r.mem ρ h l = true) :
     ∃ root acc, P root acc ∧ reachMem acc ρ h root l = true := by
   cases r with
-  | fields _ | pathFields _ _ | cls _ | all | allFields => simp [inReachPairs] at hir
+  | fields _ | pathFields _ _ | viewBuffer _ _ | cls _ | all | allFields => simp [inReachPairs] at hir
   | field x k =>
     simp only [inReachPairs, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at hir
     obtain ⟨⟨s, acc, a⟩, hmem, rfl, hd⟩ := hir
@@ -1336,5 +1385,100 @@ theorem inReachPairs_mem {ρ : Env} {h : Heap}
             ⟨u, hu, List.contains_iff_mem.mpr ?_⟩⟩⟩
           simp only [accEntryLocs, harr, ite_true, List.mem_append, Option.mem_toList]
           exact .inr (.inl (.inl hlk))
+
+/-! ## Module-confined state (`@state`) `modLoc` theorems -/
+
+/-- `EffectSpec.Holds` depends on `modLoc` only on allocated locations `< h₀.length`. -/
+theorem EffectSpec.holds_modLoc_congr {spec : EffectSpec} {m₁ m₂ : Nat → Bool} {ρ : Env} {h₀ h : Heap}
+    (heq : ∀ l < h₀.length, m₁ l = m₂ l) :
+    spec.Holds m₁ ρ h₀ h ↔ spec.Holds m₂ ρ h₀ h := by
+  have hb : ∀ l < h₀.length, spec.bnd m₁ ρ h₀ l = spec.bnd m₂ ρ h₀ l := by
+    intro l hlt
+    have hc : spec.cov m₁ ρ h₀ l = spec.cov m₂ ρ h₀ l := by
+      unfold EffectSpec.cov
+      congr 1
+      apply List.filter_congr
+      intro e _
+      cases e.1 <;> simp [EffectRegion.mem, heq l hlt]
+    simp [EffectSpec.bnd, hc]
+  refine and_congr Iff.rfl (forall₂_congr fun l v => imp_congr_right fun hv => ?_)
+  have hlt : l < h₀.length := (List.getElem?_eq_some_iff.mp hv).1
+  rw [hb l hlt]
+
+/-- When `spec` contains no `.modState` entry, `spec.Holds` is independent of `modLoc`. -/
+theorem EffectSpec.holds_modLoc_irrel {spec : EffectSpec} {m₁ m₂ : Nat → Bool} {ρ : Env} {h₀ h : Heap}
+    (hno : spec.entries.all (fun e => e.1 != .modState) = true) :
+    spec.Holds m₁ ρ h₀ h ↔ spec.Holds m₂ ρ h₀ h := by
+  have hb : ∀ l, spec.bnd m₁ ρ h₀ l = spec.bnd m₂ ρ h₀ l := by
+    intro l
+    have hc : spec.cov m₁ ρ h₀ l = spec.cov m₂ ρ h₀ l := by
+      unfold EffectSpec.cov
+      congr 1
+      apply List.filter_congr
+      intro e he
+      have hne := List.all_eq_true.mp hno e he
+      cases hr : e.1 with
+      | base _ | reach _ _ => rfl
+      | modState => simp [hr] at hne
+    simp [EffectSpec.bnd, hc]
+  exact and_congr Iff.rfl (forall₂_congr fun l _ => imp_congr_right fun _ => by rw [hb l])
+
+/-- Any heap-growing transition that keeps every public location (`modLoc l = false`)
+unchanged satisfies any `EffectSpec` that admits `(.modState, .any)`. -/
+theorem EffectSpec.holds_of_keep_outside_confined {spec : EffectSpec} {modLoc : Nat → Bool}
+    {ρ : Env} {h₀ h : Heap}
+    (hmem : (.modState, .any) ∈ spec.entries)
+    (hlen : h₀.length ≤ h.length)
+    (hkeep : ∀ l < h₀.length, modLoc l = false → h[l]? = h₀[l]?) :
+    spec.Holds modLoc ρ h₀ h := by
+  refine ⟨hlen, fun l v hv => ?_⟩
+  have hlt : l < h₀.length := (List.getElem?_eq_some_iff.mp hv).1
+  cases hm : modLoc l with
+  | false =>
+    exact ⟨v, (hkeep l hlt hm).trans hv, Change.Holds.refl _ _ _⟩
+  | true =>
+    have hlt' : l < h.length := Nat.lt_of_lt_of_le hlt hlen
+    refine ⟨h[l]'hlt', List.getElem?_eq_getElem hlt', ?_⟩
+    have hcovMem : Change.any ∈ spec.cov modLoc ρ h₀ l :=
+      List.mem_map.mpr ⟨(.modState, .any), List.mem_filter.mpr ⟨hmem, by simpa [EffectRegion.mem] using hm⟩, rfl⟩
+    unfold EffectSpec.bnd
+    cases hcs : spec.cov modLoc ρ h₀ l with
+    | nil => rw [hcs] at hcovMem; cases hcovMem
+    | cons c cs =>
+      have hge := maxChanges_ge_mem (cs := c :: cs) (c := .any) (by rw [← hcs]; exact hcovMem)
+      have heq : maxChanges (c :: cs) = .any := by
+        cases hmx : maxChanges (c :: cs) <;> simp [hmx, Change.le, Change.rank] at hge ⊢
+      dsimp only; rw [heq]; trivial
+
+/-- Any `isModStateOnly` specification keeps every old non-confined location
+(`modLoc l = false`) unchanged. -/
+theorem EffectSpec.holds_modStateOnly_keeps_public {spec : EffectSpec} {modLoc : Nat → Bool}
+    {ρ : Env} {h₀ h : Heap}
+    (hmo : spec.isModStateOnly = true)
+    (hs : spec.Holds modLoc ρ h₀ h)
+    {l : Nat} (hlt : l < h₀.length) (hnc : modLoc l = false) :
+    h[l]? = h₀[l]? := by
+  simp only [EffectSpec.isModStateOnly, Bool.and_eq_true, beq_iff_eq, List.all_eq_true,
+    Bool.or_eq_true] at hmo
+  obtain ⟨hdflt, hentries⟩ := hmo
+  have hv : h₀[l]? = some (h₀[l]'hlt) := List.getElem?_eq_getElem hlt
+  obtain ⟨v', hv', hch⟩ := hs.2 l _ hv
+  have hbnd : spec.bnd modLoc ρ h₀ l = .keep := by
+    unfold EffectSpec.bnd
+    cases hcs : spec.cov modLoc ρ h₀ l with
+    | nil => exact hdflt
+    | cons c cs =>
+      dsimp only
+      have hmax : maxChanges (c :: cs) ∈ spec.cov modLoc ρ h₀ l := by
+        rw [hcs]; exact maxChanges_mem_of_ne_nil (by simp)
+      obtain ⟨e, he, heq⟩ := List.mem_map.mp hmax
+      obtain ⟨heS, hm⟩ := List.mem_filter.mp he
+      rw [← heq]
+      rcases hentries e heS with heMod | heKeep
+      · rw [heMod] at hm; simp [EffectRegion.mem, hnc] at hm
+      · exact heKeep
+  rw [hbnd] at hch
+  simp only [Change.Holds] at hch
+  rw [hv', hv, hch]
 
 end Verification.CallEffects

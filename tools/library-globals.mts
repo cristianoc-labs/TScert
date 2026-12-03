@@ -430,8 +430,10 @@ const bytesEntries: GlobalEntry[] = [
  * allocates: it runs no code of the client's and writes no location it did
  * not allocate. */
 const lengthTerm = (kind: "value" | "view", slot: number): LinearTerm => ({ kind, slot, path: [] });
+const freshObjectEffect: CallEffect = footprintEffect(emptyFootprint, { freshObject: true });
 const viewOfLength: CallEffect = footprintEffect(emptyFootprint, {
   freshBuffer: true,
+  freshObject: true,
   // At a call's positions: 1 the length, `(int(1) ∧ 0 ≤ 1) ∨ past(1)`, a
   // safe integer at least 0 or the double 2^53, at which ToIndex throws.
   pre: [{ either: { left: { int: { slot: 1 } }, right: { pastSafe: { slot: 1 } } } },
@@ -442,7 +444,7 @@ const viewOfLength: CallEffect = footprintEffect(emptyFootprint, {
     { every: { slot: 0, path: [], start: { base: null, offset: 0 }, stop: { base: lengthTerm("view", 0), offset: 0 }, body: [] } },
     { linear: { fact: { le: { form: [[lengthTerm("view", 0), 1], [lengthTerm("value", 2), -1]], bound: 0 } } } },
     { linear: { fact: { le: { form: [[lengthTerm("view", 0), -1], [lengthTerm("value", 2), 1]], bound: 0 } } } }] });
-const freshViewEffect: CallEffect = footprintEffect(emptyFootprint, { freshBuffer: true });
+const freshViewEffect: CallEffect = footprintEffect(emptyFootprint, { freshBuffer: true, freshObject: true });
 const typedArrayEntries: GlobalEntry[] = viewKinds.map(({ name, type }): GlobalEntry => (
   { host: transparent("a length or an array of numbers, which no node list is"), trust: withinB("ECMA-262 sec-typedarray-constructors", "top"), global: name,
     signature: `${name}: ${name}Constructor`, constructs: true, effect: freshViewEffect,
@@ -1056,15 +1058,15 @@ export const globalsOverlay: readonly GlobalEntry[] = [
   // expressions"). It writes nothing it did not allocate, on its throw too.
   { host: contract, trust: withinB("ECMA-262 sec-regexp-pattern-flags", "footprint"), global: "RegExp",
     signature: "new (pattern: RegExp | string, flags?: string): RegExp;",
-    effect: footprintEffect(emptyFootprint, { onThrow: true }),
+    effect: footprintEffect(emptyFootprint, { onThrow: true, freshObject: true }),
     stated: (library): Stated => ({ binders: [], params: [atom("string"), optional(atom("string"))], result: library("RegExp", []) }) },
   { host: contract, trust: withinB("ECMA-262 sec-regexp-pattern-flags", "footprint"), global: "RegExp",
     signature: "new (pattern: string, flags?: string): RegExp;",
-    effect: footprintEffect(emptyFootprint, { onThrow: true }),
+    effect: footprintEffect(emptyFootprint, { onThrow: true, freshObject: true }),
     stated: (library): Stated => ({ binders: [], params: [atom("string"), optional(atom("string"))], result: library("RegExp", []) }) },
   { host: contract, trust: withinB("ECMA-262 sec-regexp-pattern-flags", "footprint"), global: "RegExp",
     signature: "new (pattern: RegExp | string): RegExp;",
-    effect: footprintEffect(emptyFootprint, { onThrow: true }),
+    effect: footprintEffect(emptyFootprint, { onThrow: true, freshObject: true }),
     stated: (library): Stated => ({ binders: [], params: [atom("string")], result: library("RegExp", []) }) },
   // `e instanceof Error` and the standard `NativeError` constructors
   // (`EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`, `TypeError`,
@@ -1121,10 +1123,10 @@ export const globalsOverlay: readonly GlobalEntry[] = [
   // is the untampered `Set.prototype`. It reads `s` and allocates.
   // A further form admits an array or the host view at one element type,
   // including a host set with an empty-array fallback.
-  { host: transparent("the array's spine: a node list's table"), trust: withinB("ECMA-262 sec-set-iterable", "top"), global: "Set", signature: "new <T = any>(values?: readonly T[] | null): Set<T>;", effect: emptyEffect,
+  { host: transparent("the array's spine: a node list's table"), trust: withinB("ECMA-262 sec-set-iterable", "top"), global: "Set", signature: "new <T = any>(values?: readonly T[] | null): Set<T>;", effect: freshObjectEffect,
     stated: (library): Stated => ({ binders: ["T"], params: [optional(readonlyArray(binder("T")))],
       result: library("Set", [binder("T")]) }) },
-  { host: transparent("the array's spine: a node list's table"), trust: withinB("ECMA-262 sec-set-iterable", "top"), global: "Set", signature: "new <T>(iterable?: Iterable<T> | null): Set<T>;", effect: emptyEffect,
+  { host: transparent("the array's spine: a node list's table"), trust: withinB("ECMA-262 sec-set-iterable", "top"), global: "Set", signature: "new <T>(iterable?: Iterable<T> | null): Set<T>;", effect: freshObjectEffect,
     forms: (library, view): Stated[] => [
       { binders: ["T"], params: [optional(readonlyArray(binder("T")))], result: library("Set", [binder("T")]) },
       { binders: ["T"], params: [atom("string")], result: library("Set", [atom("string")]) },
@@ -1133,11 +1135,11 @@ export const globalsOverlay: readonly GlobalEntry[] = [
   // Only empty construction: no iterator, entry access or overridden adder runs.
   { host: transparent("empty native collection allocation"), trust: withinB("ECMA-262 sec-weakmap-iterable", "top"), global: "WeakMap",
     signature: "new <K extends WeakKey = WeakKey, V = any>(entries?: readonly (readonly [K, V])[] | null): WeakMap<K, V>;",
-    effect: emptyEffect, stated: (library): Stated => ({ binders: ["K", "V"], params: [],
+    effect: freshObjectEffect, stated: (library): Stated => ({ binders: ["K", "V"], params: [],
       result: library("WeakMap", [binder("K"), binder("V")]) }) },
   { host: transparent("empty native collection allocation"), trust: withinB("ECMA-262 sec-weakmap-iterable", "top"), global: "WeakMap",
     signature: "new <K extends WeakKey = WeakKey, V = any>(iterable?: Iterable<readonly [K, V]> | null): WeakMap<K, V>;",
-    effect: emptyEffect, stated: (library): Stated => ({ binders: ["K", "V"], params: [],
+    effect: freshObjectEffect, stated: (library): Stated => ({ binders: ["K", "V"], params: [],
       result: library("WeakMap", [binder("K"), binder("V")]) }) },
   // `new Map<K, V>(es)` is a fresh map of the array's pairs, each read at
   // its indices 0 and 1, and `new Map()` an empty one, at every `K` and `V`.
@@ -1155,7 +1157,7 @@ export const globalsOverlay: readonly GlobalEntry[] = [
   // type, including a host map with an empty-array fallback.
   ...["new (): Map<any, any>;", "new <K, V>(entries?: readonly (readonly [K, V])[] | null): Map<K, V>;",
     "new <K, V>(iterable?: Iterable<readonly [K, V]> | null): Map<K, V>;"]
-    .map((signature): GlobalEntry => ({ host: transparent("an array of pairs, which no node list is"), trust: withinB("ECMA-262 sec-map-iterable", "top"), global: "Map", signature, effect: emptyEffect,
+    .map((signature): GlobalEntry => ({ host: transparent("an array of pairs, which no node list is"), trust: withinB("ECMA-262 sec-map-iterable", "top"), global: "Map", signature, effect: freshObjectEffect,
       forms: (library, view) => {
         const pairArray = readonlyArray({ k: "tuple", presence: "dense", readonly: true, required: [binder("K"), binder("V")],
           optional: [], rest: null, span: at });

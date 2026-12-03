@@ -143,13 +143,13 @@ def StableNow (fields : List (Nat × String)) (entry : Env) (h₀ : Heap) {n : N
   (∀ p ∈ fields, (Footprints.fieldsOf (entry p.1)).lookup (.str p.2) = none ∨
     ∃ v, isVal v = true ∧ HeapKnowledge.readPath h₀ (entry p.1) [p.2] = some v ∧
       StablePath W (entry p.1) [p.2] v) ∧
-  (∀ l, Footprints.isSpineCell h₀ l = true → roleAt W l = some .elem)
+  (∀ l, Footprints.isSpineCell h₀ l = true → ∃ o, roleAt W l = some (.owned o .elem))
 
 theorem StableNow.transfer {fields : List (Nat × String)} {entry : Env} {h₀ : Heap} {n m : Nat}
     {W : WorldT n} {U : WorldT m} (hs : StableNow fields entry h₀ W) (hm : m ≤ n)
     (hx : WExt (trunc m hm W) U) : StableNow fields entry h₀ U :=
   ⟨fun p hp => (hs.1 p hp).imp id fun ⟨v, hv, hr, hsp⟩ => ⟨v, hv, hr, hsp.transfer hm hx⟩,
-   fun l hl => WExt_roleAt hx (by simpa using hs.2 l hl)⟩
+   fun l hl => let ⟨o, ho⟩ := hs.2 l hl; ⟨o, WExt_roleAt hx (by simpa using ho)⟩⟩
 
 /-- **Conditional agreement.** Where the current heap reads a traversed
 field of its entry value, the entry heap read the same value. -/

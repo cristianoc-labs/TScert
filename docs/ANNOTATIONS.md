@@ -232,10 +232,11 @@ verifier certifies it from the function's code.
 ### `Effects<P, T>`
 
 Synonym for `Modifies<P, T>` in `tools/resolvable.d.ts`, stating a closed
-effect over class keys (`values`, `spines`, `views`), parameter regions
-(`"x[*]"`, `"x[#]"`, `"x.f"`, `"x.*"`), declared reach (`"x.**"`), and
-optional default `else` (omitted means `"keep"`). TypeScript reads it as `T`;
-the verifier certifies it from the function's code.
+effect over class keys (`values`, `fields`, `spines`, `views`), parameter
+regions (`"x[*]"`, `"x[#]"`, `"x.f"`, `"x.*"`), declared reach (`"x.**"`),
+module-private confined state (`"@state"`), and optional default `else`
+(omitted means `"keep"`). TypeScript reads it as `T`; the verifier certifies
+it from the function's code and the defining module's confinement classification.
 [Stated effects](SOURCE-ELABORATION.md#stated-effects).
 
 ```ts

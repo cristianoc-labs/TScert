@@ -139,9 +139,12 @@ const elementPredicates: readonly { kind: ElementKind; type: TypeTerm }[] = [
   { kind: "boolean", type: atomOf("boolean") },
 ];
 const guarded: TypeTerm = { k: "binder", name: "S", span: at };
-/** A destructive member's: within `{value: any, spine: keep}` but for its
- * receiver's spine, which it may change arbitrarily. */
-const receiverSpineEffect: CallEffect = footprintEffect({ value: "any", spine: "keep" }, { receiverSpine: true });
+/** A destructive member's: changes only its receiver's element cells and its
+ * receiver's spine (`receiverSpine`). */
+const receiverSpineEffect: CallEffect = frameEffect(
+  [{ region: { cells: { x: 0 } }, change: "any" }],
+  { receiverSpine: true },
+);
 /** `sort`'s at a comparator whose spine changes are at most `grow`: its
  * writeback grows the receiver's spine over the whole call (`sort_grow`) and
  * changes element contents. */
@@ -496,7 +499,7 @@ export const overlay: readonly OverlayEntry[] = [
   { name: "pop", from: "Array", trust: withinB("ECMA-262 sec-array.prototype.pop", "top"), signature: "pop(): T | undefined;", effect: receiverSpineEffect },
   { name: "shift", from: "Array", trust: withinB("ECMA-262 sec-array.prototype.shift", "top"), signature: "shift(): T | undefined;", effect: receiverSpineEffect },
   { name: "unshift", from: "Array", trust: withinB("ECMA-262 sec-array.prototype.unshift", "top"), signature: "unshift(...items: T[]): number;",
-    effect: footprintEffect({ value: "any", spine: "grow" }) },
+    effect: frameEffect([{ region: { field: { x: 0, key: "[]" } }, change: "grow" }, { region: { cells: { x: 0 } }, change: "any" }]) },
   { name: "reverse", from: "Array", trust: withinB("ECMA-262 sec-array.prototype.reverse", "top"), signature: "reverse(): T[];", effect: receiverSpineEffect },
   // `splice` converts primitive numeric offsets, copies the removed range
   // with its holes to fresh array storage, shifts the remaining indices and
@@ -506,7 +509,7 @@ export const overlay: readonly OverlayEntry[] = [
   // have different deletion counts but the same result and effect contracts.
   { name: "splice", from: "Array", trust: withinB("ECMA-262 sec-array.prototype.splice", "top"), signature: "splice(start: number, deleteCount: number, ...items: T[]): T[];",
     stated: [{ params: [atomOf("number"), optionalNumber], rest: element, result: arrayOf(element, false),
-      effect: footprintEffect({ value: "any", spine: "keep" }, { receiverSpine: true, fresh: true }) }] },
+      effect: frameEffect([{ region: { cells: { x: 0 } }, change: "any" }], { receiverSpine: true, fresh: true }) }] },
   // Iteration: `ArrayIterator<T>` extends `IteratorObject<T,
   // BuiltinIteratorReturn, unknown>`, an `Iterator<T, BuiltinIteratorReturn,
   // unknown>`, which meets `Iterator<T>`, the result `Iterable<T>` asks for.

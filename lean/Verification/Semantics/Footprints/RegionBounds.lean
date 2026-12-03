@@ -108,14 +108,16 @@ theorem slotBound_sound {n : Nat} {W : WorldT n} {k : PropKey} {l : Nat}
   · rw [hr] at hs
     refine ⟨role, rfl, ?_⟩
     cases role with
-    | spine f =>
-      cases f with
-      | array => simp only [SlotRole] at hs; simp [slotBound, hs, Role.kind, KindSet.contains, KindSet.arraySpine]
-      | view => simp [SlotRole] at hs
-    | field | cell =>
-      simp only [SlotRole] at hs
-      simp [slotBound, hs.2, Role.kind, KindSet.contains, KindSet.fieldsAndCells]
-    | _ => simp [SlotRole] at hs
+    | mk b o =>
+      cases b with
+      | spine f =>
+        cases f with
+        | array => simp only [SlotRole] at hs; simp [slotBound, hs, Role.kind, BaseRole.kind, KindSet.contains, KindSet.arraySpine]
+        | view => simp [SlotRole] at hs
+      | field | cell =>
+        simp only [SlotRole] at hs
+        simp [slotBound, hs.2, Role.kind, BaseRole.kind, KindSet.contains, KindSet.fieldsAndCells]
+      | _ => simp [SlotRole] at hs
 
 /-- A field of a value with valid references (`field`, `path`). -/
 theorem field_bound {n : Nat} {W : WorldT n} {v : Val} (hv : RefsOk W v) {k : PropKey} {l : Nat}
@@ -141,7 +143,7 @@ theorem fields_bound {n : Nat} {W : WorldT n} {v : Val} (hv : RefsOk W v) {l : N
 theorem cells_bound {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W h) {v : Val} {l : Nat}
     (hm : (spineCells h v).contains (some l) = true) :
     ∃ role, roleAt W l = some role ∧ KindSet.elems.contains role.kind = true := by
-  have key : ∀ o : Option Nat, some l ∈ entriesAt h o → roleAt W l = some .elem := by
+  have key : ∀ o : Option Nat, some l ∈ entriesAt h o → ∃ ow, roleAt W l = some ⟨.elem, ow⟩ := by
     intro o ho
     cases o with
     | none => simp [entriesAt] at ho
@@ -153,8 +155,8 @@ theorem cells_bound {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W h) {v 
         rw [he] at ho
         exact (hok.entries_cells he (by simpa using ho)).1
   simp only [spineCells, List.contains_iff_mem, List.mem_append] at hm
-  have hr : roleAt W l = some .elem := hm.elim (key _) (key _)
-  exact ⟨.elem, hr, rfl⟩
+  obtain ⟨ow, hr⟩ := hm.elim (key _) (key _)
+  exact ⟨⟨.elem, ow⟩, hr, rfl⟩
 
 /-- The spine a value with valid references selects (`spine`): an array
 spine under its spine key, or the view spine its descriptor names. -/
@@ -173,8 +175,10 @@ theorem spine_bound {n : Nat} {W : WorldT n} {v : Val} (hv : RefsOk W v) {l : Na
       · rw [hr] at hs
         refine ⟨role, rfl, ?_⟩
         cases role with
-        | spine f => cases f <;> rfl
-        | _ => simp [SlotRole] at hs
+        | mk b o =>
+          cases b with
+          | spine f => cases f <;> rfl
+          | _ => simp [SlotRole] at hs
     | none =>
       rw [hk] at hm
       cases c with
@@ -182,8 +186,8 @@ theorem spine_bound {n : Nat} {W : WorldT n} {v : Val} (hv : RefsOk W v) {l : Na
         cases hm
         have hmem : Ref.view l f m (fs.lookup arraySpineKey).isNone ∈ refs (.objAt fs (.view l f m) i) := by
           simp [refs]
-        obtain ⟨buf, hr⟩ := (hv _ hmem).2
-        exact ⟨_, hr, rfl⟩
+        obtain ⟨buf, o, hr⟩ := (hv _ hmem).2
+        exact ⟨⟨.spine (.view f m buf), o⟩, hr, rfl⟩
       | _ => simp at hm
   | _ => simp [elementsOf] at hm
 
@@ -270,7 +274,8 @@ theorem Region.bound_sound {n : Nat} {W : WorldT n} {h : Heap} {ρ : Env}
         obtain ⟨u, hu, hcat, -⟩ := hok.2 l role hr
         rw [hv] at hu; cases hu
         refine ⟨role, hr, ?_⟩
-        cases role with
+        rcases role with ⟨base, owner⟩
+        cases base with
         | spine sf =>
           cases sf with
           | array => obtain ⟨_, he⟩ := hcat; cases he
@@ -382,10 +387,12 @@ theorem slotRole_key {n : Nat} {W : WorldT n} {k : PropKey} {l : Nat} (hk : k �
   · rw [hr] at hs
     refine ⟨role, rfl, ?_⟩
     cases role with
-    | field k' => simp only [SlotRole] at hs; simp [Role.key?, hs.1]
-    | cell k' => simp only [SlotRole] at hs; simp [Role.key?, hs.1]
-    | spine f => cases f <;> simp [SlotRole] at hs; exact absurd hs hk
-    | _ => simp [SlotRole] at hs
+    | mk b o =>
+      cases b with
+      | field k' => simp only [SlotRole] at hs; simp [Role.key?, hs.1]
+      | cell k' => simp only [SlotRole] at hs; simp [Role.key?, hs.1]
+      | spine f => cases f <;> simp [SlotRole] at hs; exact absurd hs hk
+      | _ => simp [SlotRole] at hs
 
 /-- **Key soundness**: in a well-formed state, every allocated location of a
 region whose form fixes a key is a location of that key. -/

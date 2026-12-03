@@ -703,23 +703,39 @@ def accPathOf (j : Json) : Except String AccPath := do
 def effectRegionJ : EffectRegion → Json
   | .base r => regionJ r
   | .reach x acc => tagged "reach" (obj ["x", "acc"] [natJ x, listJ accPathJ acc])
+  | .modState => Json.str "modState"
 
-def effectRegionOf (j : Json) : Except String EffectRegion := do
-  let (k, v) ← tagOf j
-  if k == "reach" then
-    under "reach" do
-      let [x, acc] ← fields v ["x", "acc"] | throw "a reach region"
-      pure (.reach (← under "x" (natOf x)) (← under "acc" (listOf accPathOf acc)))
-  else
-    .base <$> regionOf j
+def effectRegionOf (j : Json) : Except String EffectRegion :=
+  match j with
+  | .str "modState" => pure .modState
+  | _ => do
+    let (k, v) ← tagOf j
+    if k == "reach" then
+      under "reach" do
+        let [x, acc] ← fields v ["x", "acc"] | throw "a reach region"
+        pure (.reach (← under "x" (natOf x)) (← under "acc" (listOf accPathOf acc)))
+    else
+      .base <$> regionOf j
+
+private theorem effectRegionOf_tagged (k : String) (v : Json) :
+    effectRegionOf (tagged k v) = (do
+      let (k', v') ← tagOf (tagged k v)
+      if k' == "reach" then
+        under "reach" do
+          let [x, acc] ← fields v' ["x", "acc"] | throw "a reach region"
+          pure (.reach (← under "x" (natOf x)) (← under "acc" (listOf accPathOf acc)))
+      else
+        .base <$> regionOf (tagged k v)) := rfl
 
 @[simp] theorem effectRegionOf_effectRegionJ (r : EffectRegion) : effectRegionOf (effectRegionJ r) = .ok r := by
   cases r with
   | base r =>
-    cases r <;> simp [effectRegionJ, effectRegionOf, regionJ, regionOf, fields_obj] <;> try rfl
+    cases r <;> simp [effectRegionJ, regionJ, effectRegionOf_tagged, regionOf, fields_obj] <;> try rfl
   | reach x acc =>
     have ha := listOf_listJ accPathOf accPathJ acc fun a _ => accPathOf_accPathJ a
-    simp [effectRegionJ, effectRegionOf, fields_obj, ha]
+    simp [effectRegionJ, effectRegionOf_tagged, fields_obj, ha]
+  | modState =>
+    rfl
 
 def specEntryJ (e : EffectRegion × Change) : Json :=
   obj ["region", "change"] [effectRegionJ e.1, changeJ e.2]
@@ -1230,6 +1246,7 @@ def postJ : OperationPostF WitnessSeq → Json
   | .elementsWhen x v y R => tagged "elementsWhen"
       (obj ["x", "value", "y", "predicate"] [natJ x, litJ v, natJ y, predJ R])
   | .spineExtends x => tagged "spineExtends" (obj ["x"] [natJ x])
+  | .spineWithin x => tagged "spineWithin" (obj ["x"] [natJ x])
   | .shallowCopy x x' => tagged "shallowCopy" (obj ["x", "exit"] [natJ x, natJ x'])
   | .viewWrite x i v g => tagged "viewWrite" (obj ["x", "i", "v", "format"] [natJ x, natJ i, natJ v, optJ formatJ g])
 
@@ -1277,6 +1294,9 @@ def postOf (n : Nat) (j : Json) : Except String (OperationPostF WitnessSeq) := d
   | "spineExtends" => do
     let [x] ← fields v ["x"] | throw "spineExtends"
     pure (.spineExtends (← under "x" (natOf x)))
+  | "spineWithin" => do
+    let [x] ← fields v ["x"] | throw "spineWithin"
+    pure (.spineWithin (← under "x" (natOf x)))
   | "shallowCopy" => do
     let [x, x'] ← fields v ["x", "exit"] | throw "shallowCopy"
     pure (.shallowCopy (← under "x" (natOf x)) (← under "exit" (natOf x')))

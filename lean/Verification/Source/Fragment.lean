@@ -1502,7 +1502,7 @@ structure ModuleAst where
   absent : List (String × Span × String)
 
 def decodeModule (j : Json) : Except String ModuleAst := do
-  fieldsExactly j ["location", "sourceSha256", "declarations", "init", "functions", "absent"]
+  fieldsExactly j ["location", "sourceSha256", "declarations", "init", "functions", "absent", "exportedBindings"]
   let location ← jStr (← jField j "location")
   let sha ← jStr (← jField j "sourceSha256")
   let absent ← (← jArr j "absent").mapM fun a => do
@@ -1511,14 +1511,15 @@ def decodeModule (j : Json) : Except String ModuleAst := do
       | .ok p => pure p
       | .error e => throw e
     return (← jStr (← jField a "name"), pos, ← jStr (← jField a "reason"))
+  let exportedBindings ← jField j "exportedBindings"
   let document := Json.mkObj [("file", toJson location), ("sourceSha256", toJson sha),
     ("declarations", ← jField j "declarations"), ("init", ← jField j "init"),
     ("functions", ← jField j "functions"), ("modules", Json.arr #[]),
-    ("omittedMentions", Json.arr #[])]
+    ("omittedMentions", Json.arr #[]), ("exportedBindings", exportedBindings)]
   return ⟨location, sha, document, absent⟩
 
 def decodeAstWithParams (j : Json) : Except String (List (Fn × List TypeParam)) := do
-  fieldsExactly j ["file", "sourceSha256", "declarations", "init", "functions", "modules", "omittedMentions"]
+  fieldsExactly j ["file", "sourceSha256", "declarations", "init", "functions", "modules", "omittedMentions", "exportedBindings"]
   -- A document's modules are read apart from it (`planImports`).
   if !(← jArr j "modules").isEmpty then throw "a document's modules are read apart from it"
   let document ← jField j "declarations"
@@ -1533,6 +1534,11 @@ def decodeAstWithParams (j : Json) : Except String (List (Fn × List TypeParam))
 functions and statements). -/
 def decodeOmittedMentions (j : Json) : Except String (List String) := do
   (← jArr j "omittedMentions").mapM jStr
+
+/-- Top-level binding names exported by the module (`export ...`, `export { ... }`,
+and identifiers referenced by `export default ...`). -/
+def decodeExportedBindings (j : Json) : Except String (List String) := do
+  (← jArr j "exportedBindings").mapM jStr
 
 /-- The module's top-level code, in source order. -/
 def decodeInit (j : Json) : Except String (List Stmt) := do

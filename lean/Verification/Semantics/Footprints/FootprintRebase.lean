@@ -105,28 +105,30 @@ theorem HeapOk.categories {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W 
       rw [hu] at hu'; cases hu'
       unfold keyClass
       cases r with
-      | spine f =>
-        cases f with
-        | array =>
-          obtain ⟨ls, rfl⟩ := hc; simp [SlotRole] at hs
-          simp [hs, Selector.selects, Selector.arrays, Selector.has, contentsCategory]
-        | view N _ => simp [SlotRole] at hs
-      | field | cell =>
-        simp only [SlotRole] at hs
-        obtain ⟨rfl, hs⟩ := hs
-        simp only [hs, ite_false]
-        cases u <;> simp_all [Cat, isSourceVal, Selector.selects, Selector.values, Selector.has, contentsCategory]
-      | elem | identity => simp [SlotRole] at hs
+      | mk b o =>
+        cases b with
+        | spine f =>
+          cases f with
+          | array =>
+            obtain ⟨ls, rfl⟩ := hc; simp [SlotRole] at hs
+            simp [hs, Selector.selects, Selector.arrays, Selector.has, contentsCategory]
+          | view N _ _ => simp [SlotRole] at hs
+        | field _ | cell _ =>
+          simp only [SlotRole] at hs
+          obtain ⟨rfl, hs⟩ := hs
+          simp only [hs, ite_false]
+          cases u <;> simp_all [Cat, isSourceVal, Selector.selects, Selector.values, Selector.has, contentsCategory]
+        | elem | identity => simp [SlotRole] at hs
   cells s ls l u hs hl hu := by
-    obtain ⟨hr, -⟩ := hok.entries_cells hs hl
-    obtain ⟨u', hu', hc, -⟩ := hok.2 l .elem hr
+    obtain ⟨⟨o, hr⟩, -⟩ := hok.entries_cells hs hl
+    obtain ⟨u', hu', hc, -⟩ := hok.2 l _ hr
     rw [hu] at hu'; cases hu'
     cases u <;> simp_all [Cat, isSourceVal, isArr]
   views l₀ fs i s f n u hv hu := by
     have hr := HeapOk.contents_refs hok hv
     have hin : Ref.view s f n (fs.lookup arraySpineKey).isNone ∈ refs (.viewAt fs i s f n) := by
       simp [refs]
-    obtain ⟨buf, hrole⟩ := (hr _ hin).2
+    obtain ⟨buf, o, hrole⟩ := (hr _ hin).2
     obtain ⟨u', hu', hc, -⟩ := hok.2 s _ hrole
     rw [hu] at hu'; cases hu'
     obtain ⟨cs, rfl, -⟩ := hc

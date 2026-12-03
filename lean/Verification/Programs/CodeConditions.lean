@@ -133,7 +133,7 @@ theorem exportsEstablished_frame_spec_sound {e : Effect} {facts : List HeapKnowl
     {heap : Heap} {t : Tm} (hu : WorldAdm U) (hh : HeapOk j U heap)
     (hs : HeapObservations.SafePostExc Ξ T
       (fun h' v => Footprints.Post e.schema.normal.frame (callEnv r args) heap h' ∧
-        e.specHolds r args heap h' ∧
+        e.specHolds (isConfined U) r args heap h' ∧
         (e.schema.normal.freshResult = true → Footprints.FreshAt heap.length v) ∧
         (e.schema.normal.freshRegionResult = true → Footprints.FreshRegionAt heap.length h' v) ∧
         ∀ F ∈ facts, F.HoldsAt ⟨callEnv r args, heap⟩ (ensuresEnv v r args) h')
@@ -161,7 +161,7 @@ theorem exportsEstablished_frame_sound {e : Effect} {facts : List HeapKnowledge.
       (e.exitPostW .exceptional r args U heap) j U heap t :=
   exportsEstablished_frame_spec_sound hx hu hh
     (HeapObservations.SafePostExc.weaken
-      (fun _ _ hp => ⟨hp.1, Effect.specHolds_none hsp _ _ _ _, hp.2.1, fun h => by simp [hfr] at h, hp.2.2⟩)
+      (fun _ _ hp => ⟨hp.1, Effect.specHolds_none hsp _ _ _ _ _, hp.2.1, fun h => by simp [hfr] at h, hp.2.2⟩)
       (fun _ h => h) hs)
 
 theorem exportsEstablished_sound {e : Effect} {facts : List HeapKnowledge.IndexFact}

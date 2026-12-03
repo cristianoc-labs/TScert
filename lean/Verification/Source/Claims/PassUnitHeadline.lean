@@ -74,7 +74,7 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
   have hsums := summaries_of_checked htypes hs
   have hsub : ∀ s ∈ a₁.summaries.toList, s ∈ after.summaries.toList := by
     intro s hs'
-    obtain ⟨-, -, -, -, -, -, -, -, -, hans, -, -⟩ := hm
+    obtain ⟨-, -, -, -, -, -, -, -, -, hans, -, -, -⟩ := hm
     obtain ⟨⟨counts, trace, hres⟩, -⟩ := hacc
     have := hkeep _ _ c s (hans ▸ hs')
     rwa [hres] at this
@@ -92,7 +92,7 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
         GraphCode.ArgumentPathTracking.checkEntryFields (StoreView.graph f.F.store) r.inputs regions = true) →
       GraphGuarantee (StoreView.graph f.F.store) (fun _ => True) r.program r.start r.goal r.inputs
         r.entrySeparation r.entryIndices r.assertions c'.bound r.ensures (regionOf c'.regional)
-        (specOf c'.effectSpec) :=
+        (specOf c'.effectSpec) (Verification.TolerantFrames.Target.publicEntryOf c'.confinement) :=
     fun c' after' hm' hacc' hs' hreg' =>
       main_guarantee hrun hm' .ordinary htable hacc' (summaries_of_checked htypes hs') hreg'
   have stated : ∀ (c' : RunCall (StoreView.graph f.F.store) (StoreView.images f.F.store)),
@@ -118,100 +118,112 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
     intro c' hc' _ _ _ h; rw [hc'] at h; cases h
   have hprimary : ∃ (bound : Option RunBound)
       (regional : Option (Footprints.Closed × List Footprints.ArgumentSpineRegion × Bool))
-      (es : Option (CallEffects.EffectSpec × Bool × Bool)),
+      (es : Option (CallEffects.EffectSpec × Bool × Bool × EffectSpecCheck.ConfinedEntry))
+      (pub : Option (List Nat)),
+      (pub = none ∨ pub = r.publicEntry) ∧
       GraphGuarantee (StoreView.graph f.F.store) (fun _ => True) r.program
-        r.start r.goal r.inputs r.entrySeparation r.entryIndices r.assertions bound r.ensures regional es := by
+        r.start r.goal r.inputs r.entrySeparation r.entryIndices r.assertions bound r.ensures regional es pub := by
     cases hmain with
-    | direct c after hm _ hreg _ hacc hs => exact ⟨_, _, _, guarantee c after hm hacc hs (stated c hreg)⟩
-    | fallback c₁ a₂ _ _ hm _ hreg _ hacc hs _ => exact ⟨_, _, _, guarantee c₁ a₂ hm hacc hs (fallbackRegions c₁ hreg)⟩
+    | direct c after hm _ hreg _ hacc hs => exact ⟨_, _, _, _, hm.2.2.2.2.2.2.2.2.2.2.2.2, guarantee c after hm hacc hs (stated c hreg)⟩
+    | fallback c₁ a₂ _ _ hm _ hreg _ hacc hs _ => exact ⟨_, _, _, _, hm.2.2.2.2.2.2.2.2.2.2.2.2, guarantee c₁ a₂ hm hacc hs (fallbackRegions c₁ hreg)⟩
     | regionalSpec _ _ c after _ _ _ _ _ _ _ hm _ hreg _ hacc hs =>
-      exact ⟨_, _, _, guarantee c after hm hacc hs (noRegions c hreg)⟩
-  obtain ⟨bound, regional, es, g⟩ := hprimary
-  refine ⟨fun η _ n W h ρ he hρ => g.safe η trivial n W h ρ he (program_source_refsOk g.source W) hρ, ?_, ?_, ?_,
-    fun η _ n W h ρ he hρ => g.asserted η trivial n W h ρ he (program_source_refsOk g.source W) hρ, ?_, ?_⟩
+      exact ⟨_, _, _, _, hm.2.2.2.2.2.2.2.2.2.2.2.2, guarantee c after hm hacc hs (noRegions c hreg)⟩
+  obtain ⟨bound, regional, es, pub, hpubSub, g⟩ := hprimary
+  refine ⟨fun η _ n W h ρ he hpub hρ => g.safe η trivial n W h ρ he (ModuleOwnership.PublicEntryHolds.of_sub hpubSub hpub) (program_source_refsOk g.source W) hρ, ?_, ?_, ?_,
+    fun η _ n W h ρ he hpub hρ => g.asserted η trivial n W h ρ he (ModuleOwnership.PublicEntryHolds.of_sub hpubSub hpub) (program_source_refsOk g.source W) hρ, ?_, ?_⟩
   · -- The footprint: by the bound, the purity, or the regional fallback.
-    intro heffect η n W h L d he href hvalues hd
+    intro heffect η n W h L d he hpub href hvalues hd
     cases hmain with
     | direct c after hm hb hreg _ hacc hs =>
       have g' := guarantee c after hm hacc hs (stated c hreg)
       rw [hb] at g'
-      exact footprint_of_bound g' heffect η n W h L d he href hvalues hd
+      exact footprint_of_bound g' heffect η n W h L d he (ModuleOwnership.PublicEntryHolds.of_sub hm.2.2.2.2.2.2.2.2.2.2.2.2 hpub) href hvalues hd
     | fallback c₁ a₂ _ hfr hm _ hreg _ hacc hs _ =>
       have g' := guarantee c₁ a₂ hm hacc hs (fallbackRegions c₁ hreg)
       rw [hreg] at g'
-      exact footprint_of_fallback g' hfr η n W h L d he href
+      exact footprint_of_fallback g' hfr η n W h L d he (ModuleOwnership.PublicEntryHolds.of_sub hm.2.2.2.2.2.2.2.2.2.2.2.2 hpub) href
     | regionalSpec _ _ _ _ _ _ hfr _ _ hfp hot _ _ _ _ _ _ =>
       rcases heffect with h | h | h
       · exact absurd hfp h
       · rw [hot] at h; cases h
       · rw [hfr] at h; cases h
-  · intro hne η n W h L d he href
-    exact g.ensured hne _ _ (program_nodes r.program) η trivial n W h L d r.comp he (gotoOf_refsOk g.source href)
+  · intro hne η n W h L d he hpub href
+    exact g.ensured hne _ _ (program_nodes r.program) η trivial n W h L d r.comp he
+      (ModuleOwnership.PublicEntryHolds.of_sub hpubSub hpub) (gotoOf_refsOk g.source href)
   · -- The stated regions: the direct run's, the regional run after the fallback,
     -- or the `EffectSpecCheck` fallback via `EffectSpec.holds_base_keep_iff`.
-    intro Φ regions hr η n W h L d he href
+    intro Φ regions hr η n W h L d he hpub href
     have hspec : regionalSpec r = some (Φ, regions, r.stated.any (·.onThrow)) := by
       simp [regionalSpec, hr]
     cases hmain with
     | direct c after hm _ hreg _ hacc hs =>
       have g' := guarantee c after hm hacc hs (stated c hreg)
-      exact g'.regionally Φ regions _ (hreg.trans hspec) _ _ (program_nodes r.program) η trivial n W h L d r.comp he (gotoOf_refsOk g'.source href)
+      exact g'.regionally Φ regions _ (hreg.trans hspec) _ _ (program_nodes r.program) η trivial n W h L d r.comp he
+        (ModuleOwnership.PublicEntryHolds.of_sub hm.2.2.2.2.2.2.2.2.2.2.2.2 hpub) (gotoOf_refsOk g'.source href)
     | fallback _ _ _ _ _ _ _ _ _ _ hrest =>
       rcases hrest with hnone' | ⟨c₂, a₂, hm, _, hreg, _, hacc, hs⟩
       · rw [hnone'] at hr; cases hr
       · have g' := guarantee c₂ a₂ hm hacc hs (stated c₂ hreg)
-        exact g'.regionally Φ regions _ (hreg.trans hspec) _ _ (program_nodes r.program) η trivial n W h L d r.comp he (gotoOf_refsOk g'.source href)
+        exact g'.regionally Φ regions _ (hreg.trans hspec) _ _ (program_nodes r.program) η trivial n W h L d r.comp he
+          (ModuleOwnership.PublicEntryHolds.of_sub hm.2.2.2.2.2.2.2.2.2.2.2.2 hpub) (gotoOf_refsOk g'.source href)
     | regionalSpec Φ' regions' c after _ hr' _ _ _ _ _ hm _ hreg hsp hacc hs =>
       rw [hr] at hr'; cases hr'
       have g' := guarantee c after hm hacc hs (noRegions c hreg)
-      have hsd := g'.specd _ _ _ hsp _ _ (program_nodes r.program) η trivial n W h L d r.comp he (gotoOf_refsOk g'.source href)
+      have hsd := g'.specd _ _ _ {} hsp _ _ (program_nodes r.program) η trivial n W h L d r.comp he
+        (ModuleOwnership.PublicEntryHolds.of_sub hm.2.2.2.2.2.2.2.2.2.2.2.2 hpub)
+        (EffectSpecCheck.ConfinedEntry.holds_empty h W (envOf L d)) (gotoOf_refsOk g'.source href)
       refine HeapObservations.SafePostExc.weaken (fun h' _ hq => ?_) (fun h' hq hot => ?_) hsd
       · exact Footprints.ArgumentSpineRegionsWithin.iff_post.mpr
-          ((CallEffects.EffectSpec.holds_base_keep_iff _ (envOf L d) h h').mp hq.1)
+          ((CallEffects.EffectSpec.holds_base_keep_iff _ (isConfined W) (envOf L d) h h').mp hq.1)
       · exact Footprints.ArgumentSpineRegionsWithin.iff_post.mpr
-          ((CallEffects.EffectSpec.holds_base_keep_iff _ (envOf L d) h h').mp (hq hot))
+          ((CallEffects.EffectSpec.holds_base_keep_iff _ (isConfined W) (envOf L d) h h').mp (hq hot))
   · -- Each code's assertions, from its run's guarantee.
     intro ci q hci η n W h ρ he hρ l k hk j h' ρ' hj hreach
     have hmem : (q, ci) ∈ r.codes.zipIdx := List.mk_mem_zipIdx_iff_getElem?.mpr hci
-    exact (hcodeG (q, ci) hmem).asserted η trivial n W h ρ he
+    exact (hcodeG (q, ci) hmem).asserted η trivial n W h ρ he trivial
       (program_source_refsOk (hcodeG (q, ci) hmem).source W) hρ l k hk j h' ρ' hj hreach
   · -- Closed `EffectSpec` and `FreshRegionAt` obligations (`SpecClause`).
-    have hspecRun : ∀ sp ot fr, specGoalOf r = some (sp, ot, fr) →
+    have hspecRun : ∀ sp ot fr ce, specGoalOf r = some (sp, ot, fr, ce) →
         ∀ η n W h (L : List Tm) (d : Tm),
           EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
-            (envOf L d) n W h → RootsOk W (envOf L d) →
+            (envOf L d) n W h →
+          ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length (envOf L d) W h →
+          ce.Holds h W (envOf L d) →
+          RootsOk W (envOf L d) →
           HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
             (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
-            (fun h' v => sp.Holds (envOf L d) h h' ∧ (fr = true → Footprints.FreshRegionAt h.length h' v))
-            (fun h' => ot = true → sp.Holds (envOf L d) h h')
+            (fun h' v => sp.Holds (isConfined W) (envOf L d) h h' ∧ (fr = true → Footprints.FreshRegionAt h.length h' v))
+            (fun h' => ot = true → sp.Holds (isConfined W) (envOf L d) h h')
             n W h (gotoOf r.program r.start L d r.comp) := by
-      intro sp ot fr hsg η n W h L d he href
+      intro sp ot fr ce hsg η n W h L d he hpub hce href
       cases hmain with
       | direct c after hm _ hreg hsp hacc hs =>
         have g' := guarantee c after hm hacc hs (stated c hreg)
-        exact g'.specd sp ot fr (hsp.trans hsg) _ _ (program_nodes r.program) η trivial n W h L d r.comp he
+        exact g'.specd sp ot fr ce (hsp.trans hsg) _ _ (program_nodes r.program) η trivial n W h L d r.comp he
+          (ModuleOwnership.PublicEntryHolds.of_sub hm.2.2.2.2.2.2.2.2.2.2.2.2 hpub) hce
           (gotoOf_refsOk g'.source href)
       | fallback c₁ a₂ _ _ hm _ hreg hsp hacc hs _ =>
         have g' := guarantee c₁ a₂ hm hacc hs (fallbackRegions c₁ hreg)
-        exact g'.specd sp ot fr (hsp.trans hsg) _ _ (program_nodes r.program) η trivial n W h L d r.comp he
+        exact g'.specd sp ot fr ce (hsp.trans hsg) _ _ (program_nodes r.program) η trivial n W h L d r.comp he
+          (ModuleOwnership.PublicEntryHolds.of_sub hm.2.2.2.2.2.2.2.2.2.2.2.2 hpub) hce
           (gotoOf_refsOk g'.source href)
       | regionalSpec _ _ _ _ _ _ _ hfrReg hspNone _ _ _ _ _ _ _ _ =>
         simp [specGoalOf, hspNone, hfrReg] at hsg
-    refine ⟨fun sp ot hsp η n W h L d he href => ?_, fun hfr η n W h L d he href => ?_⟩
-    · have hsg : specGoalOf r = some (sp, ot, r.freshRegion) := by simp [specGoalOf, hsp]
+    refine ⟨fun sp ot hsp η n W h L d he hpub hce href => ?_, fun hfr η n W h L d he hpub hce href => ?_⟩
+    · have hsg : specGoalOf r = some (sp, ot, r.freshRegion, r.confinedEntry) := by simp [specGoalOf, hsp]
       exact HeapObservations.SafePostExc.weaken (fun _ _ hq => hq.1) (fun _ h => h)
-        (hspecRun sp ot r.freshRegion hsg η n W h L d he href)
+        (hspecRun sp ot r.freshRegion r.confinedEntry hsg η n W h L d he hpub hce href)
     · cases hsp : r.effectSpec with
       | some p =>
         obtain ⟨sp, ot⟩ := p
-        have hsg : specGoalOf r = some (sp, ot, true) := by simp [specGoalOf, hsp, hfr]
+        have hsg : specGoalOf r = some (sp, ot, true, r.confinedEntry) := by simp [specGoalOf, hsp, hfr]
         exact HeapObservations.SafePostExc.weaken (fun _ _ hq => hq.2 rfl) (fun _ _ => trivial)
-          (hspecRun sp ot true hsg η n W h L d he href)
+          (hspecRun sp ot true r.confinedEntry hsg η n W h L d he hpub hce href)
       | none =>
-        have hsg : specGoalOf r = some ({ entries := [], dflt := .any }, false, true) := by
+        have hsg : specGoalOf r = some ({ entries := [], dflt := .any }, false, true, r.confinedEntry) := by
           simp [specGoalOf, hsp, hfr]
         exact HeapObservations.SafePostExc.weaken (fun _ _ hq => hq.2 rfl) (fun _ _ => trivial)
-          (hspecRun { entries := [], dflt := .any } false true hsg η n W h L d he href)
+          (hspecRun { entries := [], dflt := .any } false true r.confinedEntry hsg η n W h L d he hpub hce href)
 
 /-- **A qualified member is safe** (proved, under `RunSound`): its one call
 at its checker gives safety and assertions at its admitted instances; its
@@ -233,8 +245,8 @@ theorem qualified_requestSafe {f : FilePlans} {r : Req f}
   have g := main_guarantee hrun hm (.qualified q) hnone hacc
     (ProgramCertificates.checkReadSummaries_sound hs.2) (fun _ _ _ h => by rw [hregc] at h; cases h)
   have hadm : ∀ η, r.Admits η → q.Admits η := fun η h => by simpa [SourceRequest.Admits, hq] using h
-  refine ⟨fun η ha n W h ρ he hρ => g.safe η (hadm η ha) n W h ρ he (program_source_refsOk g.source W) hρ, ?_, ?_, ?_,
-    fun η ha n W h ρ he hρ => g.asserted η (hadm η ha) n W h ρ he (program_source_refsOk g.source W) hρ, ?_, ?_⟩
+  refine ⟨fun η ha n W h ρ he hpub hρ => g.safe η (hadm η ha) n W h ρ he (ModuleOwnership.PublicEntryHolds.of_sub hm.2.2.2.2.2.2.2.2.2.2.2.2 hpub) (program_source_refsOk g.source W) hρ, ?_, ?_, ?_,
+    fun η ha n W h ρ he hpub hρ => g.asserted η (hadm η ha) n W h ρ he (ModuleOwnership.PublicEntryHolds.of_sub hm.2.2.2.2.2.2.2.2.2.2.2.2 hpub) (program_source_refsOk g.source W) hρ, ?_, ?_⟩
   · intro heffect
     rcases heffect with h | h | h
     · exact absurd hfp h

@@ -60,7 +60,7 @@ private theorem checkNode_of_walkEffectSpec {G : NormalGraph ι} {I : InstanceIm
     (hlw : w.labels[l]? = some lw) (hvis : lw.visited = true)
     (hP : P[l]? = some node) (hst : lw.stepped = some st) :
     g.spec.wf = true ∧
-    EffectSpecCheck.checkStartEntry g.table start = true ∧
+    EffectSpecCheck.checkStartEntry g.table start g.confined = true ∧
     ∃ cl, claims[l]? = some cl ∧
       EffectSpecCheck.checkNode G I codes sums g.spec g.onThrow g.freshRegion g.table l
         node cl st.stepK st.stepDeriv = true := by
@@ -98,20 +98,20 @@ theorem effectSpecKept_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {
     {η : MixedAssignment ι} (hη : admits η)
     {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
     (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env) :
-    EffectSpecCheck.checkStartEntry g.table c.start = true ∧
+    EffectSpecCheck.checkStartEntry g.table c.start g.confined = true ∧
     NodesKeep c.P
       (fun l ρ m s => passPreT (reassign G η) r.w (List.range c.inputs.length) ε r.ctx l ρ m s ∧
         EffectSpecCheck.RolesPreserved W₀ s.W)
-      (fun l ρ h => EffectSpecCheck.SpecAt g.spec g.table ε.env ε.heap l ρ h)
-      (fun h' v => g.spec.Holds ε.env ε.heap h' ∧ (g.freshRegion = true → Footprints.FreshRegionAt ε.heap.length h' v))
-      (fun h' => g.onThrow = true → g.spec.Holds ε.env ε.heap h')
+      (fun l ρ h => EffectSpecCheck.SpecAt g.spec W₀ g.table ε.env ε.heap l ρ h)
+      (fun h' v => g.spec.Holds (isConfined W₀) ε.env ε.heap h' ∧ (g.freshRegion = true → Footprints.FreshRegionAt ε.heap.length h' v))
+      (fun h' => g.onThrow = true → g.spec.Holds (isConfined W₀) ε.env ε.heap h')
       ε.heap.length := by
   obtain ⟨hacc, hscope, hcodes, hsums, _⟩ := hp
   obtain ⟨dead, hd, hgiven, hmerging, σ, reach, hw, hweq, hst_eq⟩ := hchk
   have hwes := effectSpec_of_accepts hacc hes hw
   have hwf : g.spec.wf = true := by
     simp only [SinglePass.checkWalkEffectSpec, Bool.and_eq_true] at hwes; exact hwes.1.1
-  have hstart : EffectSpecCheck.checkStartEntry g.table c.start = true := by
+  have hstart : EffectSpecCheck.checkStartEntry g.table c.start g.confined = true := by
     simp only [SinglePass.checkWalkEffectSpec, Bool.and_eq_true] at hwes; exact hwes.1.2
   refine ⟨hstart, ?_⟩
   obtain ⟨pc', hpc⟩ := scope_reassign hscope hη
@@ -189,36 +189,40 @@ theorem effectSpecKept_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {
 whose assertion entails `passPreT`, for both unframed and confined runs. -/
 theorem specd_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Target.RunCall G I}
     {after : Answered G} {admits : MixedAssignment ι → Prop}
+    (publicEntry : Option (List Nat) := none)
     (hp : RunPremises G I c after admits)
     {r : RunWalkA G I c} (hchk : WalkChecked c r)
-    {pre : MixedAssignment ι → HeapKnowledge.EntryState → Nat → Nat → Assertion}
-    (hwalk : ∀ η, admits η → ∀ (ε : HeapKnowledge.EntryState),
+    {pre : MixedAssignment ι → (k₀ : Nat) → WorldT k₀ → HeapKnowledge.EntryState → Nat → Nat → Assertion}
+    (hwalk : ∀ η, admits η → ∀ {k₀ : Nat} (W₀ : WorldT k₀) (ε : HeapKnowledge.EntryState),
       (∀ node ∈ c.P, Confinement.TmRefsBelow ε.heap.length node.expression) →
-      NodesChecked c.P (pre η ε ε.heap.length) (excOf (reassign G η))
+      NodesChecked c.P (pre η k₀ W₀ ε ε.heap.length) (excOf (reassign G η))
         (GoalHolds (reassign G η) c.goal (c.goal.argument ε.env)) (fun _ => True) (fun _ => True) ε.heap.length)
-    (hac : ∀ η ε, AdminClosed (pre η ε ε.heap.length) ε.heap.length)
-    (hanti : ∀ η ε l ρ s, pre η ε ε.heap.length l ρ ε.heap.length s →
+    (hac : ∀ η {k₀ : Nat} (W₀ : WorldT k₀) ε, AdminClosed (pre η k₀ W₀ ε ε.heap.length) ε.heap.length)
+    (hanti : ∀ η {k₀ : Nat} (W₀ : WorldT k₀) ε l ρ s, pre η k₀ W₀ ε ε.heap.length l ρ ε.heap.length s →
       passPreT (reassign G η) r.w (List.range c.inputs.length) ε r.ctx l ρ ε.heap.length s)
     (hstart : ∀ η, admits η → ∀ ρ (s : IndexedHeap),
       EnvOk (reassign G η) c.inputs ρ s.n s.W → HeapSeparation.Holds c.entrySeparation ρ →
       HeapKnowledge.IndexHolds ⟨ρ, s.h⟩ c.entryIndices ρ s.h →
-      pre η ⟨ρ, s.h⟩ s.h.length c.start ρ s.h.length s) :
-    ∀ sp onThrow freshRegion, Target.specOf c.effectSpec = some (sp, onThrow, freshRegion) →
+      ModuleOwnership.PublicEntryHolds publicEntry c.inputs.length ρ s.W s.h →
+      pre η s.n s.W ⟨ρ, s.h⟩ s.h.length c.start ρ s.h.length s) :
+    ∀ sp onThrow freshRegion ce, Target.specOf c.effectSpec = some (sp, onThrow, freshRegion, ce) →
       ∀ E K, GraphCode.program E K = c.P → ∀ η, admits η → ∀ n W h L d comp,
       EntryHolds (reassign G η) c.inputs c.entrySeparation c.entryIndices (envOf L d) n W h →
+      ModuleOwnership.PublicEntryHolds publicEntry c.inputs.length (envOf L d) W h →
+      ce.Holds h W (envOf L d) →
       RefsOk W (.goto E K c.start L d comp) →
       SafePostExc (excOf (reassign G η))
         (GoalHolds (reassign G η) c.goal (c.goal.argument (envOf L d)))
-        (fun h' v => sp.Holds (envOf L d) h h' ∧ (freshRegion = true → Footprints.FreshRegionAt h.length h' v))
-        (fun h' => onThrow = true → sp.Holds (envOf L d) h h')
+        (fun h' v => sp.Holds (isConfined W) (envOf L d) h h' ∧ (freshRegion = true → Footprints.FreshRegionAt h.length h' v))
+        (fun h' => onThrow = true → sp.Holds (isConfined W) (envOf L d) h h')
         n W h (.goto E K c.start L d comp) := by
-  intro sp onThrow freshRegion hsp E K hP η hη n W h L d comp he hgo
+  intro sp onThrow freshRegion ce hsp E K hP η hη n W h L d comp he hpub hce hgo
   cases hes : c.effectSpec with
   | none => rw [hes] at hsp; cases hsp
   | some g =>
     rw [hes] at hsp
     simp only [Target.specOf, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hsp
-    obtain ⟨rfl, rfl, rfl⟩ := hsp
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := hsp
     obtain ⟨hv, hs, hi, ha, ho⟩ := he
     have htb : ∀ node ∈ c.P, Confinement.TmRefsBelow h.length node.expression := by
       intro node hm
@@ -227,17 +231,17 @@ theorem specd_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Targe
         exact (List.of_mem_zip hz).1
       exact Confinement.refsOk_tmRefsBelow ho ((GraphCode.goto_refs hgo).1 node.expression hne)
     obtain ⟨hstart_tbl, hkeep⟩ := effectSpecKept_of_walk (ε := ⟨envOf L d, h⟩) hp hchk hes hη ho (GraphCode.goto_refs hgo).2
-    have hnc := nodesChecked_rolesPreserved (W₀ := W) (hwalk η hη ⟨envOf L d, h⟩ htb)
+    have hnc := nodesChecked_rolesPreserved (W₀ := W) (hwalk η hη W ⟨envOf L d, h⟩ htb)
     have hanti' : ∀ l ρ (s : IndexedHeap),
-        (pre η ⟨envOf L d, h⟩ h.length l ρ h.length s ∧ EffectSpecCheck.RolesPreserved W s.W) →
+        (pre η n W ⟨envOf L d, h⟩ h.length l ρ h.length s ∧ EffectSpecCheck.RolesPreserved W s.W) →
         (passPreT (reassign G η) r.w (List.range c.inputs.length) ⟨envOf L d, h⟩ r.ctx l ρ h.length s ∧
           EffectSpecCheck.RolesPreserved W s.W) :=
-      fun l ρ s ⟨hp1, hp2⟩ => ⟨hanti η ⟨envOf L d, h⟩ l ρ s hp1, hp2⟩
-    exact keeps_postExc (hP ▸ hnc) (adminClosed_rolesPreserved (hac η ⟨envOf L d, h⟩))
+      fun l ρ s ⟨hp1, hp2⟩ => ⟨hanti η W ⟨envOf L d, h⟩ l ρ s hp1, hp2⟩
+    exact keeps_postExc (hP ▸ hnc) (adminClosed_rolesPreserved (hac η W ⟨envOf L d, h⟩))
       (nodesKeep_anti hanti' (hP ▸ hkeep)) (fun _ _ _ h' => h')
       n W h _ _ .goto ha ho (GraphCode.goto_refs hgo).1 (GraphCode.goto_refs hgo).2
-      (fun hq ha' ho' => ⟨hstart η hη (envOf L d) ⟨n, W, h, hq, ha', ho'⟩ hv hs hi, fun _ _ h' => h'⟩)
-      (EffectSpecCheck.specAt_start hstart_tbl)
+      (fun hq ha' ho' => ⟨hstart η hη (envOf L d) ⟨n, W, h, hq, ha', ho'⟩ hv hs hi hpub, fun _ _ h' => h'⟩)
+      (EffectSpecCheck.specAt_start hstart_tbl hce)
 
 end SpecSound
 

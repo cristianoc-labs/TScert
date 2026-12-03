@@ -435,6 +435,9 @@ export interface ModuleAst {
   init: Stmt[];
   functions: FunctionAst[];
   absent: { name: string; namePos: Span; reason: string }[];
+  /** Top-level binding names exported by the module (`export ...`, `export { ... }`,
+   * and identifiers referenced by `export default ...`). */
+  exportedBindings: string[];
 }
 
 export interface Ast {
@@ -453,4 +456,7 @@ export interface Ast {
    * functions and statements) mentions: the module's own objects are decided
    * over every mention, so a module binding named here is none. */
   omittedMentions: string[];
+  /** Top-level binding names exported by the module (`export ...`, `export { ... }`,
+   * and identifiers referenced by `export default ...`). */
+  exportedBindings: string[];
 }

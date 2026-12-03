@@ -32,6 +32,7 @@ public import Verification.Source.Lowering.Flow
 public import Verification.Source.SourceFacts
 -- SourceRequests.lean defines the requests and validates their evidence.
 public import Verification.Source.SourceRequests
+public import Verification.Programs.ModuleConfinement
 public import Verification.Source.Fragment
 -- FlowGraph.lean owns the execution identities and control destinations that typed lowering consumes.
 public import Verification.Source.FlowGraph
@@ -113,7 +114,8 @@ gives of the names it read. -/
     (module : List (ModuleValue Tree) := []) (classes : List String := [])
     (freshConstructors : List (String × Span) := []) (moduleOwned : List String := [])
     (values : List String → List ContractRead := fun _ => [])
-    (componentAt : Span → ComponentTag) :
+    (componentAt : Span → ComponentTag)
+    (moduleConfined : List ModuleConfinement.ConfinedBinding := []) :
     Except String (SourceRequest EquationStore.State Tree) := do
   if f.name != fc.name || f.namePos != fc.namePos then throw "function claim identity mismatch"
   let scope : List (ScopeBinding Tree) := f.params.map (fun p => held ⟨p.name,none⟩)
@@ -342,6 +344,20 @@ gives of the names it read. -/
   let hasRestParam := match f.params.getLast? with
     | some p => p.rest && (Fragment.arrayElement p.ty (readonly := true)).isNone
     | none => false
+  let paramSlots := inputs.length - siblings.length
+  let confinedEntry : EffectSpecCheck.ConfinedEntry :=
+    siblings.zipIdx.foldl (fun (acc : EffectSpecCheck.ConfinedEntry) (mv, idx) =>
+      let slot := paramSlots + idx
+      match moduleConfined.find? (·.name == mv.1) with
+      | some cb =>
+        match cb.kind with
+        | .cell => { acc with modOwned := acc.modOwned ++ [slot] }
+        | .container => { acc with modOwned := acc.modOwned ++ [slot], modOwnedArr := acc.modOwnedArr ++ [slot] }
+        | .nestedContainer => { acc with modOwned := acc.modOwned ++ [slot], modNested := acc.modNested ++ [slot] }
+        | .lazyContainer => { acc with modOwned := acc.modOwned ++ [slot], modLazy := acc.modLazy ++ [slot] }
+        | .regex => { acc with modOwned := acc.modOwned ++ [slot] }
+        | .closure => acc
+      | none => acc) {}
   return {
     toRequest := ⟨built.types, program, claims, R, start, inputs, built.codes, promise,
       entrySeparation, entryIndices⟩
@@ -359,6 +375,7 @@ gives of the names it read. -/
     regional := regional
     effectSpec := effectSpec
     freshRegion := fc.freshRegion
+    confinedEntry := confinedEntry
     ensures := ensures
     async := f.async
     stated := f.stated

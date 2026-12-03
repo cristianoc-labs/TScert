@@ -77,7 +77,9 @@ theorem Admissible.cls_mem {s s' : IndexedHeap} (ha : Admissible s s') {l : Nat}
 /-- A listed cell stays an element cell after every admissible transition. -/
 theorem Admissible.elem_kept {s s' : IndexedHeap} (ha : Admissible s s') {st : Nat}
     {ls : List (Option Nat)} (hs : s.h[st]? = some (.arr ls)) {l : Nat} (hl : some l ∈ ls) :
-    Verification.roleAt s'.W l = some .elem := ha.roleAt (s.ok.spine_cells hs hl).1
+    ∃ o, Verification.roleAt s'.W l = some (.owned o .elem) :=
+  let ⟨o, hr⟩ := (s.ok.spine_cells hs hl).1
+  ⟨o, ha.roleAt hr⟩
 
 /-- **Admissibility keeps the roots valid.** -/
 theorem _root_.Verification.RootsOk.admissible {s s' : IndexedHeap} (ha : Admissible s s') {ρ : Env}
@@ -97,7 +99,7 @@ valid references, so each cell it lists has the element role, a location of
 the world and so of the heap. -/
 theorem rootCells_holds (x : Nat) (ρ : Env) (m : Nat) (s : IndexedHeap) : RootCells x ρ m s := by
   intro st ls _ hv l hl
-  have hrole := RefsOk_arr_iff.mp (s.ok.refs_at hv) l hl
+  obtain ⟨_, hrole⟩ := RefsOk_arr_iff.mp (s.ok.refs_at hv) l hl
   have hlt : l < (roles s.W).length := (List.getElem?_eq_some_iff.mp hrole).1
   rw [s.ok.1.1, toList_length]
   simpa [roles] using hlt

@@ -151,20 +151,22 @@ theorem spineSite_mem {ρ : Env} {h : Heap} {l : Nat} :
 theorem spineSite_role {n : Nat} {W : WorldT n} {ρ : Env} {h : Heap} {l : Nat}
     (hok : HeapOk n W h) (hρ : RootsOk W ρ) {r : Region} {x : Nat} {p : List String}
     (hs : spineSite r = some (x, p)) (hm : r.mem ρ h l = true) :
-    roleAt W l = some (.spine .array) := by
+    ∃ o, roleAt W l = some (.owned o (.spine .array)) := by
   obtain ⟨u, hu, hsp⟩ := spineSite_mem hs hm
   have hsr := slotRole_of_refs (readPath_refs hok p (hρ x) hu) (k := arraySpineKey) (l := l) (by simpa [spineOf] using hsp)
   rcases hr : roleAt W l with _ | role
   · rw [hr] at hsr; cases hsr
   · rw [hr] at hsr
     cases role with
-    | spine f => cases f with
-      | array => rfl
-      | view => simp [SlotRole] at hsr
-    | _ => simp [SlotRole] at hsr
+    | mk b o =>
+      cases b with
+      | spine f => cases f with
+        | array => exact ⟨o, rfl⟩
+        | view => simp [SlotRole] at hsr
+      | _ => simp [SlotRole] at hsr
 
 theorem selectedSpineSite_array_mem {n : Nat} {W : WorldT n} {ρ : Env} {h : Heap} {l : Nat}
-    (hok : HeapOk n W h) (hρ : RootsOk W ρ) (hrole : roleAt W l = some (.spine .array)) :
+    (hok : HeapOk n W h) (hρ : RootsOk W ρ) (hrole : ∃ o, roleAt W l = some (.owned o (.spine .array))) :
     ∀ {r : Region} {x : Nat} {p : List String}, selectedSpineSite r = some (x, p) → r.mem ρ h l = true →
       ∃ u, readPath h (ρ x) p = some u ∧ spineOf u = some l := by
   intro r
@@ -197,7 +199,8 @@ theorem selectedSpineSite_array_mem {n : Nat} {W : WorldT n} {ρ : Env} {h : Hea
             cases hm
             have hmem : Ref.view l f m (fs.lookup arraySpineKey).isNone ∈ refs (.objAt fs (.view l f m) i) := by
               simp [refs]
-            obtain ⟨buf, hvr⟩ := (href _ hmem).2
+            obtain ⟨buf, ov, hvr⟩ := (href _ hmem).2
+            obtain ⟨oa, hrole⟩ := hrole
             rw [hrole] at hvr; cases hvr
           | _ => simp at hm
       | _ => simp [elementsOf] at hm
@@ -303,11 +306,12 @@ theorem bufferSite_view_mem {n : Nat} {W : WorldT n} {ρ : Env} {h : Heap} {l : 
           rcases hrl : roleAt W l with _ | role
           · rw [hrl] at hsr; cases hsr
           · rw [hrl] at hsr
-            cases role with
+            rcases role with ⟨base, owner⟩
+            cases base with
             | spine sf =>
               cases sf with
               | array =>
-                obtain ⟨v', hv', hcat, -⟩ := hok.2 l (.spine .array) hrl
+                obtain ⟨v', hv', hcat, -⟩ := hok.2 l ⟨.spine .array, owner⟩ hrl
                 rw [hl] at hv'; cases hv'
                 obtain ⟨_, he⟩ := hcat; cases he
               | view => simp [SlotRole] at hsr

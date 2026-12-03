@@ -51,6 +51,7 @@ def codeHintsAt (r : SourceRequest σ ι) (ci : Nat) : RequestJson.CodeHints := 
 def SafeClause (r : SourceRequest σ ι) : Prop :=
   ∀ η, r.Admits η → ∀ n W h ρ,
     EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices ρ n W h →
+    ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length ρ W h →
     RootsOk W ρ →
     SafeGraph (excOf (reassign (RequestJson.graph r.toRequest) η)) r.program
       (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument ρ)) n W h (.at r.start ρ)
@@ -61,7 +62,9 @@ def FootprintClause (r : SourceRequest σ ι) : Prop :=
   r.footprint ≠ .top ∨ r.onThrow = true ∨ r.fresh = true →
     ∀ η n W h (L : List Tm) (d : Tm),
       EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
-        (envOf L d) n W h → RootsOk W (envOf L d) →
+        (envOf L d) n W h →
+      ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length (envOf L d) W h →
+      RootsOk W (envOf L d) →
       (∀ v ∈ L, isVal v = true) → isVal d = true →
       HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
         (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
@@ -72,7 +75,9 @@ def FootprintClause (r : SourceRequest σ ι) : Prop :=
 def EnsuresClause (r : SourceRequest σ ι) : Prop :=
   r.ensures ≠ [] → ∀ η n W h (L : List Tm) (d : Tm),
     EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
-      (envOf L d) n W h → RootsOk W (envOf L d) →
+      (envOf L d) n W h →
+    ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length (envOf L d) W h →
+    RootsOk W (envOf L d) →
     HeapObservations.SafePost (excOf (reassign (RequestJson.graph r.toRequest) η))
       (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
       (fun h' v => GraphCode.EnsuresAt r.ensures ⟨envOf L d, h⟩ h' (push v (envOf L d))) n W h (gotoOf r.program r.start L d r.comp)
@@ -81,7 +86,9 @@ def EnsuresClause (r : SourceRequest σ ι) : Prop :=
 def RegionalClause (r : SourceRequest σ ι) : Prop :=
   ∀ Φ regions, r.regional = some (Φ, regions) → ∀ η n W h (L : List Tm) (d : Tm),
     EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
-      (envOf L d) n W h → RootsOk W (envOf L d) →
+      (envOf L d) n W h →
+    ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length (envOf L d) W h →
+    RootsOk W (envOf L d) →
     HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
       (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
       (fun h' _ => Footprints.ArgumentSpineRegionsWithin Φ regions (envOf L d) h h')
@@ -94,6 +101,7 @@ label within the budget, at every admitted assignment. -/
 def AssertionsClause (r : SourceRequest σ ι) : Prop :=
   ∀ η, r.Admits η → ∀ n W h ρ,
     EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices ρ n W h →
+    ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length ρ W h →
     RootsOk W ρ →
     ∀ l k, (l, k) ∈ r.assertions → ∀ j h' ρ', j < n → ReachesIn r.program j h (.at r.start ρ) h' (.at l ρ') →
       HeapKnowledge.Holds k ⟨ρ, h⟩ ρ' h'
@@ -114,15 +122,21 @@ where promised (`EffectSpecCheck`). -/
 def SpecClause (r : SourceRequest σ ι) : Prop :=
   (∀ sp ot, r.effectSpec = some (sp, ot) → ∀ η n W h (L : List Tm) (d : Tm),
     EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
-      (envOf L d) n W h → RootsOk W (envOf L d) →
+      (envOf L d) n W h →
+    ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length (envOf L d) W h →
+    r.confinedEntry.Holds h W (envOf L d) →
+    RootsOk W (envOf L d) →
     HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
       (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
-      (fun h' _ => sp.Holds (envOf L d) h h')
-      (fun h' => ot = true → sp.Holds (envOf L d) h h')
+      (fun h' _ => sp.Holds (isConfined W) (envOf L d) h h')
+      (fun h' => ot = true → sp.Holds (isConfined W) (envOf L d) h h')
       n W h (gotoOf r.program r.start L d r.comp)) ∧
   (r.freshRegion = true → ∀ η n W h (L : List Tm) (d : Tm),
     EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
-      (envOf L d) n W h → RootsOk W (envOf L d) →
+      (envOf L d) n W h →
+    ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length (envOf L d) W h →
+    r.confinedEntry.Holds h W (envOf L d) →
+    RootsOk W (envOf L d) →
     HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
       (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
       (fun h' v => Footprints.FreshRegionAt h.length h' v)

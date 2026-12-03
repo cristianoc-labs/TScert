@@ -353,8 +353,8 @@ theorem next_lt {s : IndexedHeap} {v : Val} {a : Label} {l : Nat} (hv : RefsOkN 
         rw [← hn]
         have := hv _ (by simp [refs] : Ref.view s' f n (fs.lookup arraySpineKey).isNone ∈ refs (.objAt fs (.view s' f n) i))
           (by simp)
-        obtain ⟨buf, hrole⟩ := this.2
-        exact lt_of_role hrole
+        obtain ⟨buf, _, hr⟩ := this.2
+        exact lt_of_role hr
       all_goals simp [HeapKnowledge.descriptorSpine] at hn
     all_goals simp [HeapKnowledge.descriptorSpine] at hn
   | cell i =>
@@ -373,7 +373,8 @@ theorem next_lt {s : IndexedHeap} {v : Val} {a : Label} {l : Nat} (hv : RefsOkN 
       have : Ref.elem l ∈ refs (.arr ls) := by
         simp only [refs, spineRefs, List.mem_filterMap]
         exact ⟨some l, hm, rfl⟩
-      exact lt_of_role (hv _ this (by simp))
+      obtain ⟨_, hr⟩ := hv _ this (by simp)
+      exact lt_of_role hr
     case viewSpine f b cs =>
       simp only [spineEntries] at hn
       have hm : l ∈ cs := by
@@ -387,7 +388,8 @@ theorem next_lt {s : IndexedHeap} {v : Val} {a : Label} {l : Nat} (hv : RefsOkN 
       have : Ref.elem l ∈ refs (.viewSpine f b cs) := by
         simp only [refs, List.mem_cons, List.mem_map]
         exact .inr ⟨l, hm, rfl⟩
-      exact lt_of_role (hv _ this (by simp))
+      obtain ⟨_, hr⟩ := hv _ this (by simp)
+      exact lt_of_role hr
     all_goals simp [spineEntries] at hn
 
 /-- The contents of an allocated location of a well-formed heap are valid. -/

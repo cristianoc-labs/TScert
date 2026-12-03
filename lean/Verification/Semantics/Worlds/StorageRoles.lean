@@ -89,15 +89,17 @@ theorem mem_mapStored {α β : Type} {f : α → β} {fs : List (Stored α)} {k 
 /-- The roles a storage role tag names: a field or a cell of any key, the
 key being the slot's (`SlotRole`), or an array spine. -/
 def StorageRole.permits : StorageRole → Role → Prop
-  | .field, r => ∃ k, r = .field k
-  | .cell, r => ∃ k, r = .cell k
-  | .arraySpine, r => r = .spine .array
+  | .field, r => ∃ k, r.base = .field k
+  | .cell, r => ∃ k, r.base = .cell k
+  | .arraySpine, r => r.base = .spine .array
 
 /-- **Distinct tags name disjoint roles**: a role determines the tag naming it. -/
 theorem StorageRole.permits_unique {s s' : StorageRole} {r : Role}
     (h : s.permits r) (h' : s'.permits r) : s = s' := by
   cases s <;> cases s' <;> simp only [StorageRole.permits] at h h' <;>
-    first | rfl | (obtain ⟨_, rfl⟩ := h; simp_all) | (subst h; simp_all)
+    first | rfl | (obtain ⟨_, h1⟩ := h; obtain ⟨_, h2⟩ := h'; rw [h1] at h2; cases h2)
+          | (obtain ⟨_, h1⟩ := h; rw [h1] at h'; cases h')
+          | (obtain ⟨_, h2⟩ := h'; rw [h] at h2; cases h2)
 
 /-- Every tag names some role. -/
 theorem StorageRole.inhabited (s : StorageRole) : ∃ r, s.permits r := by

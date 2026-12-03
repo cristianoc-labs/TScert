@@ -3108,15 +3108,15 @@ structure Stepped (ι : Type) where
   stepEffect : Option (HeapExpressionRules.StepEvidence ι) := none
 
 /-- Whether every entry of `T` is covered by some support spec in `Ss`
-(`Confinement.FrameSpec.covers`). -/
-def footprintSupportedIn (Ss : List Confinement.FrameSpec) (T : Footprints.Footprint) : Bool :=
-  Ss.any fun S => S.covers T
+(`Confinement.FrameSpec.coversIn`). -/
+def footprintSupportedIn (Ss : List Confinement.FrameSpec) (k : Knowledge) (T : Footprints.Footprint) : Bool :=
+  Ss.any fun S => S.coversIn k T
 
 /-- A fact's produced support (`IndexFact.support?`, no stable key) is covered
 by one of the support specs `Ss`. -/
-def supportedIn (Ss : List Confinement.FrameSpec) (F : HeapKnowledge.IndexFact) : Bool :=
+def supportedIn (Ss : List Confinement.FrameSpec) (k : Knowledge) (F : HeapKnowledge.IndexFact) : Bool :=
   match F.support? {} with
-  | some T => footprintSupportedIn Ss T
+  | some T => footprintSupportedIn Ss k T
   | none => false
 
 /-- **The facts a framed node's return keeps** (the draft "Framed
@@ -3125,12 +3125,12 @@ knowledge (cells, links, elements, and index atoms) whose support is covered
 by a support spec it keeps (`footprintSupportedIn`, `supportedIn`), renamed past
 the node's result. -/
 def framedKept (Ss : List Confinement.FrameSpec) (k : Knowledge) : List Atom :=
-  (HeapFacts.shift (k.cells.filter fun f => footprintSupportedIn Ss (Footprints.FactKind.cell f).support)).map Atom.cell ++
-  (HeapLinks.pull (k.links.filter fun g => footprintSupportedIn Ss (Footprints.FactKind.link g).support)
+  (HeapFacts.shift (k.cells.filter fun f => footprintSupportedIn Ss k (Footprints.FactKind.cell f).support)).map Atom.cell ++
+  (HeapLinks.pull (k.links.filter fun g => footprintSupportedIn Ss k (Footprints.FactKind.link g).support)
     (fun i => [i + 1])).map Atom.link ++
   (HeapKnowledge.shiftElems (k.elems.filter fun a =>
-    footprintSupportedIn Ss (Footprints.FactKind.elems a.slot a.pred).support)).map Atom.elem ++
-  (HeapKnowledge.shiftIndices (k.indices.filter fun a => supportedIn Ss a.fact)).map Atom.index
+    footprintSupportedIn Ss k (Footprints.FactKind.elems a.slot a.pred).support)).map Atom.elem ++
+  (HeapKnowledge.shiftIndices (k.indices.filter fun a => supportedIn Ss k a.fact)).map Atom.index
 
 /-- The support specs a framed node keeps, among the framed nodes `framed`
 with their support specs; none at a node no entry names. -/
@@ -5153,14 +5153,25 @@ def runWalk (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (T
   let reachable := (env.reached.toList.filter id).length
   return dumpWalk (fun _ => walkText env.nodes env.live σ.walk) (σ, reachable)
 
+/-- Check the start node of a local-confinement table: owned/holder sets are
+empty, and `publicSlots` is empty when `modHolders = none` or consists only of
+non-holder entry slots `< inputsLen` when `modHolders = some mh`. -/
+def checkStartConfinement (inputsLen : Nat) (start : Nat) (conf : LocalConfinement.Table) : Bool :=
+  let st := conf.at start
+  st.owned.isEmpty && st.ownedArr.isEmpty && st.ownedSpines.isEmpty && st.holders.isEmpty && st.freshFields.isEmpty &&
+  match conf.modHolders with
+  | none => st.publicSlots.isEmpty && conf.modOutsideNodes.isEmpty
+  | some mh => st.publicSlots.all fun i => i < inputsLen && !mh.contains i
+
 /-- Check a local-confinement table `conf` against a completed walk `w`: the
-start entry is empty, every framed node is in bounds, and every visited node
-passes `LocalConfinement.checkNode` at its recorded `stepK` and `stepDeriv`. -/
+start entry passes `checkStartConfinement`, every framed node is in bounds, and
+every visited node passes `LocalConfinement.checkNode` at its recorded `stepK`
+and `stepDeriv`. -/
 def checkWalkConfinement (G : NormalGraph ι) (images : InstanceImageCheck G)
     (codes : CodeEntry ι → Bool) (sums : List (ProgramCertificates.ReadSummary ι))
-    (P : Program) (claims : List (PointClaim ι)) (start : Nat)
+    (P : Program) (claims : List (PointClaim ι)) (start inputsLen : Nat)
     (conf : LocalConfinement.Table) (w : Walk ι) : Bool :=
-  (conf.at start == {}) &&
+  checkStartConfinement inputsLen start conf &&
   conf.framedNodes.all (· < P.length) &&
   (List.range P.length).all fun l =>
     match w.labels[l]? with
@@ -5182,7 +5193,7 @@ def checkWalkEffectSpec (G : NormalGraph ι) (images : InstanceImageCheck G)
     (P : Program) (claims : List (PointClaim ι)) (start : Nat)
     (g : EffectSpecCheck.Goal) (w : Walk ι) : Bool :=
   g.spec.wf &&
-  EffectSpecCheck.checkStartEntry g.table start &&
+  EffectSpecCheck.checkStartEntry g.table start g.confined &&
   (List.range P.length).all fun l =>
     match w.labels[l]? with
     | some lw =>
@@ -5246,7 +5257,7 @@ def run (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty ι
       | none => σ.walk.outcome reachable
       | some conf =>
           if framed == conf.framed &&
-             checkWalkConfinement G images codes σ.answers.summaries.toList P claims start conf σ.walk then
+             checkWalkConfinement G images codes σ.answers.summaries.toList P claims start inputs.length conf σ.walk then
             σ.walk.outcome reachable
           else
             .refused "local confinement"

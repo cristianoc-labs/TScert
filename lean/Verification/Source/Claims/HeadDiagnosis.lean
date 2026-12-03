@@ -106,7 +106,7 @@ def FilePlans.lackingAt (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Opti
     let (codeRuns, table, sumsAnswers) := codesInOrder (·.1.entry) codeStep [] next r.codes.zipIdx
     if anyCodeFailed codeRuns then [] else
     lackingMain f fuel i given droppable layer name r pool (e ++ rendered) table sumsAnswers
-      (((proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start []).map (·.framed)).getD [])
+      (((proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry).map (·.framed)).getD [])
   | _ => []
 
 /-- `lackingAt` at `layer := none` reusing a precomputed `MemberPrep`. -/
@@ -224,7 +224,7 @@ theorem lackingAtPrepared_eq {f g : FilePlans} {fuel i : Nat}
           (en.1 ++ (ExpressionClaims.renderKnownUsing (StoreView.graph Fg.store) (StoreView.images Fg.store)
             r₁.searchLabels (StoreView.valid r₁.types) r₁.nodePlans en.2).1)
           table sumsAnswers
-          (((proposeConfinement (frg.isInitialization i) (StoreView.graph Fg.store) r₁.program r₁.claims r₁.start []).map (·.framed)).getD []))
+          (((proposeConfinement (frg.isInitialization i) (StoreView.graph Fg.store) r₁.program r₁.claims r₁.start [] r₁.publicEntry).map (·.framed)).getD []))
     dsimp only
     rw [← hpcr, ← hpt, ← hps]
     apply codesInOrder_outcome_eq

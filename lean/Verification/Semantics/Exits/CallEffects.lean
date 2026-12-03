@@ -165,7 +165,7 @@ def Effect.specCovers (a b : Effect) : Bool :=
 theorem Effect.specCovers_sound {a b : Effect} (h : a.specCovers b = true)
     {r : Tm} {args : List Tm} {s s' : TolerantFrames.IndexedHeap} {v : Tm}
     (hr : RootsOk s.W (callEnv r args)) (ha : a.exitPost .normal r args s s' v) :
-    b.specHolds r args s.h s'.h := by
+    b.specHolds (isConfined s.W) r args s.h s'.h := by
   intro sp₂ hsp₂
   simp only [Effect.specCovers, hsp₂, Bool.and_eq_true] at h
   obtain ⟨⟨hwfa, hwfb⟩, hcov⟩ := h
@@ -177,8 +177,8 @@ theorem Effect.specCovers_sound {a b : Effect} (h : a.specCovers b = true)
     simp only [Effect.effectiveSpec, hspa] at hcov
     have hwf1 : (EffectSpec.ofFootprint a.exits.normal.frame).wf = true := by
       simp [EffectSpec.ofFootprint, EffectSpec.wf, EffectRegion.wf]
-    have hholds : (EffectSpec.ofFootprint a.exits.normal.frame).Holds (callEnv r args) s.h s'.h :=
-      (EffectSpec.holds_base_keep_iff a.exits.normal.frame (callEnv r args) s.h s'.h).mpr
+    have hholds : (EffectSpec.ofFootprint a.exits.normal.frame).Holds (isConfined s.W) (callEnv r args) s.h s'.h :=
+      (EffectSpec.holds_base_keep_iff a.exits.normal.frame (isConfined s.W) (callEnv r args) s.h s'.h).mpr
         (Exits.exitPost_frame ha.1)
     exact EffectSpec.covers_sound s.ok hr hwf1 hwfb hcov hholds
 
@@ -579,7 +579,7 @@ theorem PromiseWith.bound {effect : Effect} {Acc Rest : ArgFam} {Rt R Rc : Fam}
         have hq' := hq s0.pos s0.adm s0.ok h4 h5 h6
         have hdrop := Effect.drop_exits (r := r) (callEnv_rootsOk (RefsOk_trunc _ hobj.2.1) hall') hq'
         exact ⟨Exits.exitPost_entry (s := s0) (Effect.drop_arenaFree _ effect c) ⟨Nat.le_succ _, WExt_refl _⟩ rfl hdrop.1,
-          hdrop.2⟩
+          fun hc sp hsp => (EffectSpec.holds_modLoc_congr fun l _ => by simp [isConfined_trunc]).mp (hdrop.2 hc sp hsp)⟩
       exact SafePostExcV.weaken (back .normal) (back .exceptional) hsafe
 
 /-- **A call at a signature's exits from the invocation's entry** (the
@@ -625,7 +625,7 @@ theorem call_safe_exc {effect : Effect} {P : ArgFam} {Rc R : Fam}
     (hrv : isVal r = true) (hv : CallArguments.Values vs) (ha : P n W vs)
     (hw : WorldAdm W) (hh : HeapOk n W heap) (hq : effect.Requires r vs heap)
     (href : RefsOk W (.invoke f r vs)) :
-    SafePostExc Ξ (effect.result R (effect.promised vs)) (effect.callPost r vs heap) (effect.callExc r vs heap)
+    SafePostExc Ξ (effect.result R (effect.promised vs)) (effect.callPost (isConfined W) r vs heap) (effect.callExc r vs heap)
       n W heap (.invoke f r vs) :=
   Effect.heldPosts_call (pad := []) (by simp) (.inl rfl) hw hh
     (SafePostExcV.weaken (R' := effect.heldExc _ _ W heap) (fun _ _ _ _ hp => by simpa using hp)
@@ -637,7 +637,7 @@ theorem call_safe {effect : Effect} {P : ArgFam} {Rc R : Fam}
     (hrv : isVal r = true) (hv : CallArguments.Values vs) (ha : P n W vs)
     (hw : WorldAdm W) (hh : HeapOk n W heap) (hq : effect.Requires r vs heap)
     (href : RefsOk W (.invoke f r vs)) :
-    SafePost Ξ (effect.result R (effect.promised vs)) (effect.callPost r vs heap) n W heap (.invoke f r vs) :=
+    SafePost Ξ (effect.result R (effect.promised vs)) (effect.callPost (isConfined W) r vs heap) n W heap (.invoke f r vs) :=
   (call_safe_exc hP hRc hf hr hrv hv ha hw hh hq href).post
 
 /-- Trailing `undefined` actuals change no precondition: a construction's

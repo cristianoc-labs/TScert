@@ -61,7 +61,9 @@ def MainCall {G : NormalGraph ι} {I : InstanceImageCheck G} (r : SourceRequest 
   c.P = r.program ∧ c.claims = r.claims ∧ c.start = r.start ∧ c.inputs = r.inputs ∧ c.goal = r.goal ∧
     c.assertions = r.assertions ∧
     c.entryIndices = r.entryIndices ∧ c.codes = codes ∧ c.passChecker = checker ∧ c.answers = a ∧
-    c.ensures = r.ensures ∧ c.entrySeparation = r.entrySeparation
+    c.ensures = r.ensures ∧ c.entrySeparation = r.entrySeparation ∧
+    (Verification.TolerantFrames.Target.publicEntryOf c.confinement = none ∨
+      Verification.TolerantFrames.Target.publicEntryOf c.confinement = r.publicEntry)
 
 /-- **A run accepted at framed nodes `fr`**: its walk accepted, framing
 those nodes. -/
@@ -95,7 +97,7 @@ inductive MainAcceptedAt (G : NormalGraph ι) (I : InstanceImageCheck G) (r : So
       r.effectSpec = none → r.footprint = .top → r.onThrow = false →
       MainCall r c codes .ordinary a → c.bound = none → c.regional = none →
       specOf c.effectSpec = some (CallEffects.EffectSpec.ofFootprint (Φ.fp ++ regions.map Footprints.ArgumentSpineRegion.entry),
-        r.stated.any (·.onThrow), false) →
+        r.stated.any (·.onThrow), false, {}) →
       c.AcceptsAt after fr → summariesChecked r after.summaries.toList = true →
       MainAcceptedAt G I r codes fr fb a
 

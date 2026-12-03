@@ -1910,6 +1910,7 @@ function statementOf(scope: TermScope, written: TypeNode, at: Node | null): Stat
   let hasElse = false;
   let dflt: Change = "keep";
   let hasReach = false;
+  let hasModState = false;
   let onThrow = false;
   const regions: SpineRegion[] = [];
   const specEntries: { readonly region: EffectRegion; readonly change: Change }[] = [];
@@ -1942,6 +1943,11 @@ function statementOf(scope: TermScope, written: TypeNode, at: Node | null): Stat
       dflt = change;
     } else if (ts.isIdentifier(member.name) && key === "onThrow" && literal?.kind === ts.SyntaxKind.TrueKeyword) {
       onThrow = true;
+    } else if (ts.isStringLiteral(member.name) && key === "@state" && change !== null) {
+      hasModState = true;
+      specEntries.push({ region: "modState", change });
+    } else if (ts.isStringLiteral(member.name) && key === "@state") {
+      return scope.fail(member, `"@state" is stated at a change: a class map at "@state" is outside the fragment`);
     } else if (ts.isStringLiteral(member.name) && locationKey(key)) {
       const classMap = ts.isTypeLiteralNode(type) && type.members.every(m =>
         ts.isPropertySignatureDeclaration(m) && ts.isIdentifier(m.name) && !m.postfixToken && m.type &&
@@ -1998,7 +2004,7 @@ function statementOf(scope: TermScope, written: TypeNode, at: Node | null): Stat
     else if (!ts.isIdentifier(member.name) || key === "values" || key === "fields" || key === "spines" || key === "views" || key === "else" || key === "onThrow") return scope.fail(member, shape);
     else return scope.fail(member, `\`${key}\` is no key of a frame: a location is a quoted key (\`"x.f"\`, \`"x[*]"\`, \`"x[#]"\`, \`"x.*"\`, \`"x.**"\`), and a module cell is written \`"cell(${key})"\``);
   }
-  if (hasReach || (hasElse && dflt !== "keep")) {
+  if (hasReach || hasModState || (hasElse && dflt !== "keep")) {
     const entries: { readonly region: EffectRegion; readonly change: Change }[] = [];
     if (explicitValues !== null)
       entries.push({ region: { cls: { value: true, array: false, view: false } }, change: onValue(explicitValues) });

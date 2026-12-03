@@ -138,7 +138,7 @@ theorem walk_of_accepts' {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Ta
         | none => σ.walk.outcome reach
         | some conf =>
           if c.framed == conf.framed &&
-              SinglePass.checkWalkConfinement G I c.codes σ.answers.summaries.toList c.P c.claims c.start conf σ.walk then
+              SinglePass.checkWalkConfinement G I c.codes σ.answers.summaries.toList c.P c.claims c.start c.inputs.length conf σ.walk then
             σ.walk.outcome reach
           else SinglePass.Outcome.refused "local confinement"), c.effectSpec with
       | .accepted, some g =>
@@ -169,13 +169,13 @@ theorem confinement_of_accepts {G : NormalGraph ι} {I : InstanceImageCheck G} {
     (h : c.AcceptsWalk after) (hc : c.confinement = some conf)
     {σ reach} (hw : RunCall.walk c = .ok (σ, reach)) :
     c.framed = conf.framed ∧
-      SinglePass.checkWalkConfinement G I c.codes after.summaries.toList c.P c.claims c.start conf σ.walk = true := by
+      SinglePass.checkWalkConfinement G I c.codes after.summaries.toList c.P c.claims c.start c.inputs.length conf σ.walk = true := by
   obtain ⟨counts, trace, h⟩ := h
   unfold Target.RunCall.result SinglePass.run at h
   unfold RunCall.walk at hw
   rw [hw, hc] at h
   have ho : (match (if c.framed == conf.framed &&
-      SinglePass.checkWalkConfinement G I c.codes σ.answers.summaries.toList c.P c.claims c.start conf σ.walk then
+      SinglePass.checkWalkConfinement G I c.codes σ.answers.summaries.toList c.P c.claims c.start c.inputs.length conf σ.walk then
       σ.walk.outcome reach else SinglePass.Outcome.refused "local confinement"), c.effectSpec with
     | .accepted, some g =>
         if SinglePass.checkWalkEffectSpec G I c.codes σ.answers.summaries.toList c.P c.claims c.start g σ.walk then
@@ -206,7 +206,7 @@ theorem effectSpec_of_accepts {G : NormalGraph ι} {I : InstanceImageCheck G} {c
       | none => σ.walk.outcome reach
       | some conf =>
         if c.framed == conf.framed &&
-            SinglePass.checkWalkConfinement G I c.codes σ.answers.summaries.toList c.P c.claims c.start conf σ.walk then
+            SinglePass.checkWalkConfinement G I c.codes σ.answers.summaries.toList c.P c.claims c.start c.inputs.length conf σ.walk then
           σ.walk.outcome reach
         else SinglePass.Outcome.refused "local confinement"), c.effectSpec with
     | .accepted, some g' =>

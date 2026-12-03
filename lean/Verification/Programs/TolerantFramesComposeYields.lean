@@ -63,18 +63,18 @@ transition from `h` to `h'` at `ρ`, each index atom of the entry's
 knowledge whose produced support lies in one of them holds after it, past
 the result (`IndexFact.support?_supports`, `supported_sub`). -/
 theorem framedKept_holds {Ss : List Confinement.FrameSpec} {k : HeapKnowledge.Knowledge} {ρ : Env} {h h' : Heap}
-    {v : Tm} (hk : HeapKnowledge.Holds k ε ρ h) (hS : ∀ S ∈ Ss, S.Supported ρ h h') :
+    {v : Tm} (hk : HeapKnowledge.Holds k ε ρ h) (hS : ∀ S ∈ Ss, S.SupportedIn k ρ h h') :
     ∀ a ∈ framedKept Ss k, AtomHolds ε a (push v ρ) h' := by
-  have hcov : ∀ {T : Footprints.Footprint}, SinglePass.footprintSupportedIn Ss T = true →
+  have hcov : ∀ {T : Footprints.Footprint}, SinglePass.footprintSupportedIn Ss k T = true →
       Footprints.Supported T ρ h h' := by
     intro T hT
     obtain ⟨S, hSm, hall⟩ := List.any_eq_true.mp hT
-    exact Confinement.FrameSpec.covers_supported (hS S hSm) hall
+    exact Confinement.FrameSpec.coversIn_supported (hS S hSm) hall
   intro a ha
   simp only [SinglePass.framedKept, List.mem_append, List.mem_map] at ha
   rcases ha with ((⟨f, hf, rfl⟩ | ⟨g, hg, rfl⟩) | ⟨e, he, rfl⟩) | ⟨idx, hidx, rfl⟩
   · have hcells : HeapFacts.Holds (k.cells.filter fun f =>
-        SinglePass.footprintSupportedIn Ss (Footprints.FactKind.cell f).support) ρ h' := by
+        SinglePass.footprintSupportedIn Ss k (Footprints.FactKind.cell f).support) ρ h' := by
       intro f₀ hf₀
       obtain ⟨hf₀, hsup⟩ := List.mem_filter.mp hf₀
       have := Footprints.FactKind.support_sound (F := .cell f₀)
@@ -84,7 +84,7 @@ theorem framedKept_holds {Ss : List Confinement.FrameSpec} {k : HeapKnowledge.Kn
     rw [List.mem_singleton.mp hx]
     exact HeapFacts.shift_holds hcells f hf
   · have hlinks : HeapLinks.Holds (k.links.filter fun g =>
-        SinglePass.footprintSupportedIn Ss (Footprints.FactKind.link g).support) ρ h' := by
+        SinglePass.footprintSupportedIn Ss k (Footprints.FactKind.link g).support) ρ h' := by
       intro g₀ hg₀
       obtain ⟨hg₀, hsup⟩ := List.mem_filter.mp hg₀
       have := Footprints.FactKind.support_sound (F := .link g₀)
@@ -95,7 +95,7 @@ theorem framedKept_holds {Ss : List Confinement.FrameSpec} {k : HeapKnowledge.Kn
     exact HeapLinks.pull_holds (pre := fun i => [i + 1]) hlinks
       (fun i j hj => by rw [List.mem_singleton.mp hj]; rfl) g hg
   · have helems : HeapKnowledge.ElemsHolds (k.elems.filter fun a =>
-        SinglePass.footprintSupportedIn Ss (Footprints.FactKind.elems a.slot a.pred).support) ρ h' := by
+        SinglePass.footprintSupportedIn Ss k (Footprints.FactKind.elems a.slot a.pred).support) ρ h' := by
       intro e₀ he₀ hcd
       obtain ⟨he₀, hsup⟩ := List.mem_filter.mp he₀
       exact Footprints.FactKind.support_sound (F := .elems e₀.slot e₀.pred)
@@ -104,7 +104,7 @@ theorem framedKept_holds {Ss : List Confinement.FrameSpec} {k : HeapKnowledge.Kn
     rw [List.mem_singleton.mp hx]
     exact HeapKnowledge.shiftElems_holds helems e he
   · have hind : HeapKnowledge.IndexHolds ε (k.indices.filter fun a =>
-        SinglePass.supportedIn Ss a.fact) ρ h' := by
+        SinglePass.supportedIn Ss k a.fact) ρ h' := by
       intro a₀ ha₀ hcd
       obtain ⟨ha₀, hin⟩ := List.mem_filter.mp ha₀
       have hF := hk.2.2.2.2.2 a₀ ha₀ hcd
@@ -261,7 +261,7 @@ theorem stepEdgesSound_of_yieldsR {G : NormalGraph ι} {images : InstanceImageCh
       have hK : framedK (ε := ε) F S l na.st.stepK (push v ρ) s'.h := fun hFl => by
         have hR' : framedRet S l ρ s.h s'.h := by
           simpa only [RetP, enterPend, hFl, Bool.cond_true] using hR
-        exact framedKept_holds hkS hR'
+        exact framedKept_holds hkS (fun S hSm => hR' S hSm _)
       by_cases hk : na.node.continuation = .ret
       · rw [hk]
         exact ⟨hY.ret hk ρ s' v hv hF he' hy, trivial⟩
@@ -556,12 +556,12 @@ theorem run_sound_checked_unframed (hrun : RunTraversedC ι) (hyield : NodesYiel
         returns := fun hne => returnsEnsured_of_walk hp (fun l hl => (hd l hl).1) hη hne
         regions := hreg G I c after admits hp r ⟨dead, hd, hgiven, hmerging, hrecord⟩ η hη
         labelled := assertionsLabelled_of_checked labelsChecked G I c after admits hp r }⟩
-  · exact specd_of_walk hp ⟨dead, hd, hgiven, hmerging, hrecord⟩
-      (pre := fun η ε _ => marked (passPreA (reassign G η) r.w (List.range c.inputs.length) ε r.ctx r.stated))
-      (fun η hη ε _ => hwalk_of η hη ε ε.heap.length)
-      (fun η ε l ρ s s' ha hh ⟨hp1, hm⟩ => ⟨passPreA_adminClosed l ρ s s' ha hh hp1, Nat.le_trans hm ha.length_le⟩)
-      (fun _ _ _ _ _ hu => hu.1.1)
-      (fun η _ ρ s hv hs hi => ⟨r.start.entered η ρ s.h.length s hv hs hi, Nat.le_refl _⟩)
+  · exact specd_of_walk (publicEntry := none) hp ⟨dead, hd, hgiven, hmerging, hrecord⟩
+      (pre := fun η _ _ ε _ => marked (passPreA (reassign G η) r.w (List.range c.inputs.length) ε r.ctx r.stated))
+      (fun η hη _ _ ε _ => hwalk_of η hη ε ε.heap.length)
+      (fun η _ _ ε l ρ s s' ha hh ⟨hp1, hm⟩ => ⟨passPreA_adminClosed l ρ s s' ha hh hp1, Nat.le_trans hm ha.length_le⟩)
+      (fun _ _ _ _ _ _ _ hu => hu.1.1)
+      (fun η _ ρ s hv hs hi _ => ⟨r.start.entered η ρ s.h.length s hv hs hi, Nat.le_refl _⟩)
 
 variable (ι) in
 /-- **(Named hypothesis) The driver checked every node its record visits**:

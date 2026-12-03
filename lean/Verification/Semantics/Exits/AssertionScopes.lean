@@ -699,6 +699,7 @@ def OperationPostF.scoped (sc : Scope) : OperationPost → Bool
   | .freshSpine x | .freshObject x | .freshRegion x | .freshBuffer x => decide (x < sc.after)
   | .elementsWhen x _ y _ => decide (x < sc.after) && decide (y < sc.after)
   | .spineExtends x => decide (x < sc.before)
+  | .spineWithin x => decide (x < sc.before)
   | .viewWrite x i v _ => decide (x < sc.before) && decide (i < sc.before) && decide (v < sc.before)
   | .shallowCopy x x' => decide (x < sc.before) && decide (x' < sc.after)
 

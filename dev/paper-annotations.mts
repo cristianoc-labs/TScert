@@ -1957,17 +1957,17 @@ function statedEffect(decl: ts.FunctionDeclaration): { effect: Effect; checkBody
     const p = result.typeArguments?.[0];
     const eff = p ? effectOf(p) : null;
     if (eff === null) return null;
-    // Monomorphic closed `Effects<P, T>` from `tools/resolvable.d.ts` (without
-    // prototype-only `@state` or local/paper.d.ts alias) is certified directly
-    // by the proved verifier (`SinglePass` / `EffectSpecCheck`), needing no
-    // prototype body check or `denseWrites` side-file entries.
+    // Monomorphic closed `Effects<P, T>` from `tools/resolvable.d.ts` (including
+    // `"@state": "any"`, when not shadowed by a local/paper.d.ts alias) is
+    // certified directly by the proved verifier (`SinglePass` / `EffectSpecCheck`
+    // / `ModuleConfinement`), needing no prototype body check or `denseWrites`
+    // side-file entries.
     const sf = decl.getSourceFile();
     const isLocalOrPaperAlias =
       sf.statements.some((st) => ts.isTypeAliasDeclaration(st) && st.name.text === "Effects") ||
       existsSync(join(dirname(sf.fileName), "paper.d.ts")) ||
       existsSync(join(dirname(sf.fileName), "..", "paper.d.ts"));
-    const checkBody = isLocalOrPaperAlias || eff.entries.some(([k]) => k === "@state");
-    return { effect: eff, checkBody };
+    return { effect: eff, checkBody: isLocalOrPaperAlias };
   }
   if (result.typeName.text === "Modifies") {
     const [ordP, retT] = result.typeArguments ?? [];

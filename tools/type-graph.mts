@@ -227,6 +227,7 @@ export function frameEffect(stated: Frame, options?: EffectOptions): Modifies<{}
     ...(options?.ensures ?? []).map(f => factPost("after", 0, f)),
     ...(options?.receiverGrows ? [{ transition: { effect: [receiverSpineEntry] } }, operation({ spineExtends: { x: 0 } }),
       pushPost(0, 1, { restFrom: { first: 1 } })] : []),
+    ...(options?.receiverSpine ? [operation({ spineWithin: { x: 0 } })] : []),
     ...(options?.shallowCopy ? [operation({ shallowCopy: { x: 0, exit: 0 } })] : []),
     ...(elementWrite === null ? [] : writePosts(elementWrite))];
   return effect({ normal: exitSchema(frame, ensures), exceptional: options?.onThrow ? exitSchema(frame) : exitSchema(topFrame) },
@@ -515,6 +516,7 @@ function operationPostText(p: OperationPost): Modifies<{}, string> {
     return `{"elementsWhen":{"predicate":${stringsText(e.predicate)},"value":${literalText(e.value)},"x":${JSON.stringify(e.x)},"y":${JSON.stringify(e.y)}}}`;
   }
   if (p.spineExtends !== undefined) return `{"spineExtends":{"x":${JSON.stringify(p.spineExtends.x)}}}`;
+  if (p.spineWithin !== undefined) return `{"spineWithin":{"x":${JSON.stringify(p.spineWithin.x)}}}`;
   if (p.shallowCopy !== undefined) return `{"shallowCopy":{"exit":${JSON.stringify(p.shallowCopy.exit)},"x":${JSON.stringify(p.shallowCopy.x)}}}`;
   const v = p.viewWrite;
   return `{"viewWrite":{"format":${v.format === null ? "null" : JSON.stringify(v.format)},"i":${JSON.stringify(v.i)},"v":${JSON.stringify(v.v)},"x":${JSON.stringify(v.x)}}}`;
@@ -544,6 +546,7 @@ function accPathText(p: AccPath): Modifies<{}, string> {
   return `{"array":${JSON.stringify(p.array)},"keys":${stringsText(p.keys)},"path":${stringsText(p.path)}}`;
 }
 function effectRegionText(r: EffectRegion): Modifies<{}, string> {
+  if (r === "modState") return `"modState"`;
   if (typeof r !== "string" && "reach" in r) {
     let acc = "[";
     for (let i = 0; i < r.reach.acc.length; i++) {
@@ -687,6 +690,7 @@ const grammar: { readonly [name: string]: Shape } = {
     freshSpine: record({ x: "nat" }), freshObject: record({ x: "nat" }), freshRegion: record({ x: "nat" }), freshBuffer: record({ x: "nat" }),
     elementsWhen: record({ x: "nat", value: ref("literal"), y: "nat", predicate: ref("kinds") }),
     spineExtends: record({ x: "nat" }),
+    spineWithin: record({ x: "nat" }),
     shallowCopy: record({ x: "nat", exit: "nat" }),
     viewWrite: record({ x: "nat", i: "nat", v: "nat", format: nullable(names(["uint8", "uint16", "int32", "float64"])) }) }),
   formula: union({
@@ -1299,6 +1303,7 @@ function decodeOperationPost(v: JsonRead): Modifies<{}, OperationPost | undefine
     return value !== undefined && predicate !== undefined ? { elementsWhen: { x: v.elementsWhen.x, value, y: v.elementsWhen.y, predicate } } : undefined;
   }
   if (isJsonObject(v.spineExtends) && typeof v.spineExtends.x === "number") return { spineExtends: { x: v.spineExtends.x } };
+  if (isJsonObject(v.spineWithin) && typeof v.spineWithin.x === "number") return { spineWithin: { x: v.spineWithin.x } };
   if (isJsonObject(v.shallowCopy) && typeof v.shallowCopy.x === "number" && typeof v.shallowCopy.exit === "number")
     return { shallowCopy: { x: v.shallowCopy.x, exit: v.shallowCopy.exit } };
   if (isJsonObject(v.viewWrite) && typeof v.viewWrite.x === "number" && typeof v.viewWrite.i === "number" && typeof v.viewWrite.v === "number") {

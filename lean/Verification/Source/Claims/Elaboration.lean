@@ -7,6 +7,7 @@ public import Verification.Source.Claims.Plans
 public import Verification.Source.Lowering
 public import Verification.Source.FlowJson
 public import Verification.Source.FragmentTypes
+public import Verification.Programs.ModuleConfinement
 
 @[expose] public section
 
@@ -204,6 +205,9 @@ structure Front where
   /-- The module cells whose objects the module owns
   (`SourceElaboration.ownedModuleCells`), over every unit's code. -/
   moduleOwned : List String
+  /-- The module-private bindings whose storage lies in `@state`
+  (`ModuleConfinement.classifyModule`), over every unit's code. -/
+  moduleConfined : List ModuleConfinement.ConfinedBinding := []
   /-- Each unit's units reached by name (`Front.edgesOf`), by its index. -/
   edgeTable : Array (List Nat)
   /-- Each unit's group (`Front.groupOf`), by its index. -/
@@ -550,9 +554,12 @@ def fileFrontFrom (ast : Json) (prepared : Thunk (Except String Prepared))
   if all.length != d.functions.length then throw "function claim count mismatch"
   let units := all.map (fun (f, tps) => (f, tps, none)) ++
     initUnit.map (fun (f, tps, c) => (f, tps, some c))
+  let omitted ← Fragment.decodeOmittedMentions ast
+  let exported ← Fragment.decodeExportedBindings ast
   return Front.indexed ⟨ast, d, functionJsons, init, generics, unitBinders, initBinders, classNames, freshConstructors,
     moduleFunctions, moduleConstants, classSelves, units, qualified.map (·.1), initOrder,
-    SourceElaboration.ownedModuleCells init (all.map (·.1.body)) (← Fragment.decodeOmittedMentions ast),
+    SourceElaboration.ownedModuleCells init (all.map (·.1.body)) omitted,
+    ModuleConfinement.classifyModule init (all.map (·.1)) omitted exported,
     #[], #[], imported, values, fun _ => none, [], .initialization⟩
 
 def fileFront (ast claims : Json) (fileKey : String)
@@ -604,7 +611,7 @@ def elaborateMember {ω : Type} (fr : Front) (T : EquationStore.State)
     (schemeEffects : ω → List (Span × CallEffects.Effect) := fun _ => []) :
     Except String (EquationStore.State × FunctionPlan EquationStore.State Tree) := do
   let ⟨ast, d, functionJsons, init, generics, unitBinders, initBinders, classNames, freshConstructors,
-    moduleFunctions, moduleConstants, classSelves, _, _, initOrder, moduleOwned, _, _, _, values, componentAt,
+    moduleFunctions, moduleConstants, classSelves, _, _, initOrder, moduleOwned, _, _, _, _, values, componentAt,
     incomingConstants, _⟩ := fr
   let (f, tps, initClaims) := u
   if let (some _, some reason) := (initClaims, initOrder) then throw reason
@@ -833,7 +840,7 @@ def elaborateMember {ω : Type} (fr : Front) (T : EquationStore.State)
           (row, tps.flatMap fun p => ResolutionWire.ownedNames p.name p.resolution)) cachedWalk
       | none => pure (d.types, c.normalized, ([], []))
     let request ← lowerNormalizedFn types f claims module (SourceElaboration.sourceClasses init) freshConstructors
-      moduleOwned (readValues values) componentAt
+      moduleOwned (readValues values) componentAt fr.moduleConfined
     -- The contracts the walk and the lowering read, each once: their
     -- members, and the declaration document's values among the names they
     -- read.

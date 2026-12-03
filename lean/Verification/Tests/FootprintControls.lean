@@ -351,8 +351,8 @@ theorem element_holds_no_spine :
     ¬ ∃ (n : Nat) (W : WorldT n) (h : Heap), HeapOk n W h ∧
       h[0]? = some (.arr [some 1]) ∧ h[1]? = some (.arr []) := by
   rintro ⟨n, W, h, hok, h0, h1⟩
-  have hrole : roleAt W 1 = some .elem := RefsOk_arr_iff.mp (hok.refs_at h0) 1 (by simp)
-  obtain ⟨u, hu, hcat, -⟩ := hok.2 1 .elem hrole
+  obtain ⟨o, hrole⟩ := RefsOk_arr_iff.mp (hok.refs_at h0) 1 (by simp)
+  obtain ⟨u, hu, hcat, -⟩ := hok.2 1 _ hrole
   rw [h1] at hu
   cases hu
   simp [Cat, isSourceVal] at hcat

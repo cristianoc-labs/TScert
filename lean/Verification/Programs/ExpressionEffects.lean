@@ -913,7 +913,7 @@ theorem call_local_sound [DecidableEq ι] {G : NormalGraph ι}
     {ρ n W h} (he : EnvOk G j.context ρ n W) (hw : WorldAdm W) (hh : HeapOk n W h)
     (hq : e.Requires (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) h)
     (href : RefsOk W (instantiate 0 ρ j.term)) :
-    SafePostExc (excOf G) (meaning G j.type) (e.callPost (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) h)
+    SafePostExc (excOf G) (meaning G j.type) (e.callPost (isConfined W) (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) h)
       (e.callExc (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) h) n W h (instantiate 0 ρ j.term) := by
   obtain ⟨-, hs⟩ := call_local_exits hl ht hv he hw hh hq href
   exact CallEffects.Effect.heldPosts_call (pad := []) (by simp) (.inl rfl) hw hh (by simpa using hs)
@@ -1036,7 +1036,7 @@ theorem construct_local_requires_sound [DecidableEq ι] {G : NormalGraph ι}
     {ρ n W h} (he : EnvOk G j.context ρ n W) (hw : WorldAdm W) (hh : HeapOk n W h)
     (hq : e.Requires (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) h)
     (href : RefsOk W (instantiate 0 ρ j.term)) :
-    SafePostExc (excOf G) (meaning G j.type) (e.callPost (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) h)
+    SafePostExc (excOf G) (meaning G j.type) (e.callPost (isConfined W) (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) h)
       (e.callExc (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) h) n W h (instantiate 0 ρ j.term) := by
   obtain ⟨hrecv, -, pad, hpad, hs⟩ := construct_local_exits hl ht hv he hw hh hq href
   exact CallEffects.Effect.heldPosts_call hpad (.inr (by rw [hrecv]; rfl)) hw hh hs
@@ -1745,7 +1745,7 @@ theorem selected_sound_exc [DecidableEq ι] {G : NormalGraph ι}
     {ρ n W h} (he : EnvOk G (claim e).context ρ n W)
     (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ (claim e).term)) :
     SafePostExc (excOf G) (meaning G (claim e).type)
-      (eff.callPost (receiverOf (instantiate 0 ρ (claim e).term)) (actualsOf (instantiate 0 ρ (claim e).term)) h)
+      (eff.callPost (isConfined W) (receiverOf (instantiate 0 ρ (claim e).term)) (actualsOf (instantiate 0 ρ (claim e).term)) h)
       (eff.callExc (receiverOf (instantiate 0 ρ (claim e).term)) (actualsOf (instantiate 0 ρ (claim e).term)) h)
       n W h (instantiate 0 ρ (claim e).term) := by
   obtain ⟨pad, hpad, hrecv, hs⟩ := selected_exits_sound e ht hp hsel hcodes hsums he hw hh href
@@ -1760,7 +1760,7 @@ theorem selected_sound [DecidableEq ι] {G : NormalGraph ι}
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
     {ρ n W h} (he : EnvOk G (claim e).context ρ n W)
     (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ (claim e).term)) :
-    SafePost (excOf G) (meaning G (claim e).type) (eff.callPost (receiverOf (instantiate 0 ρ (claim e).term)) (actualsOf (instantiate 0 ρ (claim e).term)) h)
+    SafePost (excOf G) (meaning G (claim e).type) (eff.callPost (isConfined W) (receiverOf (instantiate 0 ρ (claim e).term)) (actualsOf (instantiate 0 ρ (claim e).term)) h)
       n W h (instantiate 0 ρ (claim e).term) :=
   (selected_sound_exc e ht hp hsel hcodes hsums he hw hh href).post
 

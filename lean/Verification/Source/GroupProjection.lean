@@ -1033,6 +1033,7 @@ def Slice.fields (s : Slice) : List (String × Json) :=
    ("members", toJson (parts.filterMap (fun (f,m) => if m then some f else none))), ("callees", toJson (parts.filterMap (fun (f,m) => if m then none else some f))),
    ("order", toJson membership), ("init", ast.getObjValD "init"),
    ("declarations", ast.getObjValD "declarations"), ("omittedMentions", ast.getObjValD "omittedMentions"),
+   ("exportedBindings", ast.getObjValD "exportedBindings"),
    ("file", ast.getObjValD "file"), ("sourceSha256", ast.getObjValD "sourceSha256"),
    ("group", toJson members), ("owned", toJson owned), ("initOrder", toJson initOrder),
    ("demand", toJson demand), ("resultConsumers", toJson resultConsumers),
