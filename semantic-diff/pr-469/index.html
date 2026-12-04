@@ -1,0 +1,780 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commit Records</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@400;600&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<style>
+:root { --bg:#fbfcfd; --surface:#ffffff; --ink:#0b1a2e; --muted:#56627a; --rule:#d5dce6; --accent:#8a6410; --code-bg:#eef2f7; --math-bg:#f2f4f8; --ok:#2f6b47; --ok-bg:#e2efe4; --principled:#a0521a; --principled-bg:#f7e6d6; --gap:#6b6f78; --gap-bg:#ecebe6; --neutral:#2c4f7c; --neutral-bg:#e6ebf2; --trust:#7c2f4a; --trust-bg:#f2e1e7; --neg:#9b3524; --neg-bg:#f5e1da; --run:#7a5414; --run-bg:#f3e7cc; --brand-ink:#0b1a2e; --brand-gold:#b8840f;
+  --display:"Bricolage Grotesque","Helvetica Neue",Arial,sans-serif; --body:"Inter","Helvetica Neue",Arial,sans-serif; --mono:"Source Code Pro",Menlo,Consolas,monospace; --math:"STIX Two Text","STIX Two Math","STIXGeneral","Cambria Math","Apple Symbols",Georgia,serif; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#0e1626; --surface:#16213a; --ink:#efe7d4; --muted:#9aa3b5; --rule:#2a3756; --accent:#e0ac4a; --code-bg:#131d33; --math-bg:#1a2540; --ok:#7fd0a2; --ok-bg:#17322a; --principled:#f0a868; --principled-bg:#3a2a1c; --gap:#9aa3b5; --gap-bg:#1c2639; --neutral:#8fb4e8; --neutral-bg:#1b2b49; --trust:#e79bb6; --trust-bg:#3a2131; --neg:#f0907d; --neg-bg:#3a1f22; --run:#e0ac4a; --run-bg:#2e2a24; --brand-ink:#efe7d4; --brand-gold:#e0ac4a; color-scheme:dark } }
+:root[data-theme="dark"] { --bg:#0e1626; --surface:#16213a; --ink:#efe7d4; --muted:#9aa3b5; --rule:#2a3756; --accent:#e0ac4a; --code-bg:#131d33; --math-bg:#1a2540; --ok:#7fd0a2; --ok-bg:#17322a; --principled:#f0a868; --principled-bg:#3a2a1c; --gap:#9aa3b5; --gap-bg:#1c2639; --neutral:#8fb4e8; --neutral-bg:#1b2b49; --trust:#e79bb6; --trust-bg:#3a2131; --neg:#f0907d; --neg-bg:#3a1f22; --run:#e0ac4a; --run-bg:#2e2a24; --brand-ink:#efe7d4; --brand-gold:#e0ac4a; color-scheme:dark }
+* { box-sizing:border-box } body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 var(--body) }
+main { max-width:900px; margin:0 auto; padding-inline:20px; padding-block:32px 64px; display:flex; flex-direction:column; gap:22px }
+h1 { font:600 32px/1.15 var(--display); margin:0 } h2 { font:600 22px/1.2 var(--display); margin:12px 0 8px; padding-top:12px; border-top:2px solid var(--ink) }
+h3 { font:600 19px/1.3 var(--display); margin:2px 0 0; text-wrap:balance }
+h4 { font:600 11px/1 var(--body); letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:12px 0 4px }
+p { margin:2px 0; max-width:72ch } .lede { color:var(--muted) }
+code { font:13px/1.5 var(--mono); background:var(--code-bg); padding:1px 4px; border-radius:3px }
+pre { margin:4px 0; padding:12px 14px; border-radius:6px; overflow-x:auto }
+pre.code { font:13px/1.55 var(--mono); background:var(--code-bg) }
+.rules { display:flex; flex-direction:column; gap:14px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:14px 18px; overflow-x:auto; font:16px/1.6 var(--math) }
+.rules sub, .rules sup { font-size:.72em; line-height:0 }
+.formulas { display:flex; flex-direction:column; gap:4px }
+.formulas .row { display:flex; flex-wrap:wrap; gap:4px 28px } .formulas .row.cont { padding-left:2em }
+.infer { display:flex; align-items:center; gap:12px }
+.frac { display:inline-flex; flex-direction:column; align-items:center; min-width:0 }
+.premises { display:flex; flex-wrap:wrap; justify-content:center; gap:4px 26px; padding:0 6px 3px }
+.bar { align-self:stretch; border-top:1.5px solid var(--ink) }
+.conclusion { padding:3px 6px 0; text-align:center }
+.rule-name { font:15px/1 var(--math); font-variant:small-caps; letter-spacing:.02em; color:var(--accent); white-space:nowrap }
+.card { background:var(--surface); border:1px solid var(--rule); border-radius:8px; padding:20px 22px; display:flex; flex-direction:column; gap:6px; min-width:0 }
+.card > header { display:flex; justify-content:space-between; gap:12px; align-items:flex-start }
+.sha { font:12px/1.4 var(--mono); color:var(--muted) }
+.pill { font:600 11px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; padding:6px 9px; border-radius:99px; white-space:nowrap }
+.pill.ok { color:var(--ok); background:var(--ok-bg) } .pill.principled { color:var(--principled); background:var(--principled-bg) }
+.pill.gap { color:var(--gap); background:var(--gap-bg) } .pill.neutral { color:var(--neutral); background:var(--neutral-bg) }
+.units { display:flex; flex-wrap:wrap; gap:6px } .units span { font:12px/1 var(--mono); border:1px solid var(--rule); border-radius:4px; padding:5px 7px }
+dl.facts { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:6px 16px; margin:12px 0 0; padding-top:12px; border-top:1px solid var(--rule); font-size:13.5px }
+dt { font:600 11px/1.9 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted) }
+dd { margin:0; min-width:0; display:flex; flex-wrap:wrap; gap:5px; align-items:baseline }
+.chip { font:500 12px/1 var(--body); border:1px solid var(--rule); border-radius:4px; padding:4px 7px } .chip.strong { color:var(--accent); border-color:var(--accent) }
+.trust { color:var(--trust); background:var(--trust-bg); padding:2px 6px; border-radius:4px } .none { color:var(--muted) }
+.test { font:12px/1 var(--mono); padding:4px 7px; border-radius:4px }
+.test.pos { color:var(--ok); background:var(--ok-bg) } .test.pos::before { content:"✓ " }
+.test.neg { color:var(--neg); background:var(--neg-bg) } .test.neg::before { content:"✗ " }
+.test.forged { color:var(--principled); background:var(--principled-bg) } .test.forged::before { content:"forged " }
+.test.forced { color:var(--principled); background:var(--principled-bg) } .test.forced::before { content:"forced " }
+details { margin-top:8px; font-size:13px; color:var(--muted) } summary { cursor:pointer }
+.table-wrap { overflow-x:auto; border:1px solid var(--rule); border-radius:8px; background:var(--surface) }
+table { border-collapse:collapse; width:100%; font-size:13px } th, td { text-align:left; vertical-align:top; padding:8px 10px; border-bottom:1px solid var(--rule) }
+th { font:600 11px/1.2 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); white-space:nowrap } td.num { font-variant-numeric:tabular-nums }
+h4.change { display:flex; align-items:center; gap:8px; text-transform:none; letter-spacing:0; font:600 14px/1.3 var(--body); color:var(--ink); margin:16px 0 6px }
+h4.change .target { font-weight:400; color:var(--muted) }
+.act { font:600 10.5px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; padding:4px 7px; border-radius:4px }
+.act.added { color:var(--ok); background:var(--ok-bg) } .act.removed { color:var(--neg); background:var(--neg-bg) }
+.act.modified, .act.replaced { color:var(--principled); background:var(--principled-bg) }
+.versions { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px }
+.versions figure { margin:0; min-width:0 } .versions figcaption { font:600 11px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 0 4px }
+.versions .rules { height:calc(100% - 18px); box-sizing:border-box }
+pre.code .ln { display:block; white-space:pre } pre.code .ln.add { background:var(--ok-bg) } pre.code .ln.del { background:var(--neg-bg) }
+.tk-k { color:#7a3b8c } .tk-s { color:#2f6b47 } .tk-n { color:#a35a12 } .tk-c { color:var(--muted); font-style:italic } .tk-t { color:#2c4f7c }
+.prose p { margin:4px 0 }
+ul.effect, ul.summary { margin:4px 0; padding-left:20px } ul.effect li, ul.summary li { margin:3px 0 } ul.summary ul { padding-left:18px; color:var(--muted) }
+ul.effect .arrow { color:var(--accent); font-weight:600 }
+ul.effect details { margin:0; color:inherit; font-size:inherit } ul.effect summary { list-style-position:outside }
+ul.effect .kind { font-size:11px; text-transform:uppercase; letter-spacing:.04em; padding:1px 6px; border-radius:4px; background:var(--chip, #eee) }
+ul.effect .kind.negative { color:#8a3b12 } ul.effect .kind.positive { color:#22663a } ul.effect .kind.gap { color:#7a5b00 }
+ul.effect .was.unsound { color:#b3261e; font-weight:600 } ul.effect .now { font-weight:500 } ul.effect .why { color:var(--muted) }
+ul.effect mark { background:#ffe08a; color:inherit; border-radius:2px }
+@media (max-width:720px) { .versions { grid-template-columns:minmax(0,1fr) } }
+.lowering { display:flex; flex-direction:column; gap:6px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:12px 16px; overflow-x:auto }
+.lowering .map, .lowering .cond, .lowering .result { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 10px }
+.lowering .map:not(:has(.sem)) { flex-direction:column; align-items:stretch; gap:4px }
+.lowering .result { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:baseline; gap:2px 10px; padding-left:1em } .lowering .result .note { grid-column:2 }
+.m-intr { font:14px/1.5 var(--mono); color:#2c4f7c } .m-lit { font:13px/1.5 var(--mono); color:#7a3b8c }
+.lowering code.src { font:13px/1.5 var(--mono); background:var(--surface); border:1px solid var(--rule); padding:2px 6px; border-radius:4px }
+.lowering .to { color:var(--accent); font-weight:600; font-size:17px }
+.lowering .tgt { font:16px/1.5 var(--math) } .rules .lowering { background:none; border:0; padding:0 } .lowering .sem code.src { margin:0 2px }
+var { font-style:italic } .m-op { color:#2c4f7c; font-style:normal } .m-con { color:#8f6416; font-style:normal; font-variant:small-caps }
+.m-kw { color:#7a3b8c; font-weight:600; font-style:normal } .m-bind { color:#7a3b8c } .m-rel { color:var(--accent); padding:0 .12em }
+.m-text { font:14px/1.5 var(--body); color:var(--muted) } code.m-code { font:13px/1.5 var(--mono); background:var(--surface); border:1px solid var(--rule); padding:1px 5px; border-radius:4px }
+.refused { color:var(--neg); font-weight:600 }
+.lowering .refused { color:var(--neg); font-weight:600 }
+.lowering .label { font:600 11px/1 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted); min-width:7em }
+.lowering .cond { padding-left:1.5em } .lowering .note { color:var(--muted); font:italic 13px/1.4 var(--body) }
+.obligations { display:flex; flex-direction:column; gap:6px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:12px 16px; overflow-x:auto }
+.obligation { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px } .obligation .tgt { font:16px/1.5 var(--math) } .obligation .m-text { color:var(--ink) }
+.obligation .where { font:500 13px/1.5 var(--body); color:var(--muted) } .obligation .where::after { content:":" } .obligation .at { color:var(--accent); font-weight:600 }
+.control { border:1px solid var(--rule); border-left:3px solid var(--principled); border-radius:6px; padding:10px 14px; display:flex; flex-direction:column; gap:6px; background:var(--surface) }
+.control-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.control .outcomes { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px } .control .label { font:600 11px/1 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted) }
+.control .arrow { color:var(--accent); font-weight:600 } .control .why { color:var(--muted) }
+.unit { font:12px/1 var(--mono); border:1px solid var(--rule); border-radius:4px; padding:3px 6px }
+.verdict { font-weight:600 } .verdict.ok { color:var(--ok) } .verdict.principled { color:var(--principled) } .verdict.gap { color:var(--gap) }
+ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261e; font-weight:600 }
+a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">5 commits, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-469"><code>da9caf8b7f1254e4aa602e56812afe6052d41631..pr-469</code></a><ul><li>5 commits</li><li>changes: 1 Definition, 4 Rule, 4 Wire, 1 Docs, 1 Tooling, 2 Semantics, 2 Example</li><li>parts: <span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip">lean-lowering</span> <span class="chip">parser</span> <span class="chip strong">wire</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span> <span class="chip">EffectSpec.lean,</span> <span class="chip">EffectSignatures.lean,</span> <span class="chip">EffectSpecCheck.lean,</span> <span class="chip">TolerantFramesSpec.lean,</span> <span class="chip">EffectCodec.lean,</span> <span class="chip">SinglePass.lean,</span> <span class="chip">PromiseCalls.lean,</span> <span class="chip">PassUnit*.lean,</span> <span class="chip">UnitCheck.lean,</span> <span class="chip">tools/bound-annotations.mts,</span> <span class="chip">tools/declaration-types.mts,</span> <span class="chip">tools/type-graph.mts,</span> <span class="chip">pipeline/cases.mts</span> <span class="chip">Worlds.lean,</span> <span class="chip">ModuleOwnership.lean,</span> <span class="chip">ModuleConfinement.lean,</span> <span class="chip">LocalConfinement.lean,</span> <span class="chip">TolerantFrames*.lean,</span> <span class="chip">pipeline/unit-scheduler.mts,</span> <span class="chip">PolyCalls.lean,</span> <span class="chip">TolerantFramesPoly.lean,</span> <span class="chip">CallEffects.lean,</span> <span class="chip">Lowering/*.lean,</span> <span class="chip">Claims/*.lean,</span> <span class="chip">tools/*,</span> <span class="chip">ScopedCallbacks.lean,</span> <span class="chip">Lowering/Atoms.lean,</span> <span class="chip">AxiomCheck.lean,</span> <span class="chip">docs/ANNOTATIONS.md,</span> <span class="chip">pipeline/cases.mts,</span> <span class="chip">pipeline/examples/callback-*.ts,</span> <span class="chip">pipeline/imports-project/callback-pre-lib.ts</span></li><li>wire: added <code>&quot;allFields&quot;</code> region in effect JSON codec and TS parser/decoder</li></ul></li></ul></section>
+<h2 id="g-pr-469"><code>da9caf8b7f1254e4aa602e56812afe6052d41631..pr-469</code></h2><article class="card" id="c-56523cd47"><header><div><div class="sha">56523cd47 · Cristiano Calcagno · Dec 02, 04:42</div><h3>Prove Fields-Disj, Plain-Cells-Disj, and Elem-Len-Extend in Verification</h3></div><span class="pill ok">verified</span></header>
+<h4 class="change">Why</h4><div class="prose"><p>Three local framing and region rules lived only in the unproved paper-rules prototype (<code>lean/PaperRulesPrototype.lean</code>): - Object-field and module-cell writes (<code>Modifies&lt;{ fields: c }, T&gt;</code>) could not be stated or kept disjoint from array spines, element cells, element spines, and typed-array views without widening to all values. - Plain-array element cells with overlapping element types — such as <code>Dense&lt;(number | null)[]&gt;</code> beside <code>readonly number[]</code> or <code>Dense&lt;(number | string)[]&gt;</code> beside <code>number[]</code> — could not be separated because element-type separation checked only complete type disjointness instead of invariant writable cell contracts. - Monotone lower bounds on element array lengths (<code>1 &lt;= rows[i].length</code>) inside quantified index facts did not survive element-spine extension (<code>Modifies&lt;{ spines: &quot;extend&quot; }, void&gt;</code>), even though growing a spine can only increase element lengths. Separately, pure <code>Modifies&lt;{ views: &quot;grow&quot; }, void&gt;</code> (already in the proved region model) had no dedicated pipeline cases.</p></div>
+<h4 class="change"><span class="act added">added</span>Definition <span class="target">footprints: non-spine field region</span></h4><div class="rules"><div class="formulas"><div class="row"><span><span class="m-op">allFields</span>(<var>h</var>) <span class="m-rel">=</span> { <var>l</var> <span class="m-rel">∈</span> <span class="m-con">dom</span>(<var>h</var>) | <var>l</var> <span class="m-text">is not an array-spine element cell</span> <span class="m-text">in</span> <var>h</var> }</span></div></div><div class="formulas"><div class="row"><span><span class="m-text">In the heap role invariant, every spine element cell has role</span> <code class="m-code">elem</code>,</span></div><div class="row"><span><span class="m-text">so <code class="m-code">allFields</code> is disjoint from array spines, element cells, element</span></span></div><div class="row"><span><span class="m-text">spines, and typed-array views</span>. <span class="m-text">Rebase sends unlinked non-spine field</span></span></div><div class="row"><span><span class="m-text">writes to <code class="m-code">allFields</code>, and sends <code class="m-code">allFields</code> to <code class="m-code">allFields</code> when the</span></span></div><div class="row"><span><span class="m-text">preceding footprint only extends spines (otherwise to all values)</span>.</span></div></div></div>
+<h4 class="change"><span class="act modified">modified</span>Rule <span class="target">heap separation: plain-array element cells</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">Two array-element cell regions are separated only when their element</span></span></div><div class="row"><span><span class="m-text">types have empty intersection</span> (<code class="m-code">typesDisjoint</code>).</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">Each homogeneous plain-array or tuple clause (excluding typed-array</span></span></div><div class="row"><span><span class="m-text">views) records its element specifications</span> <code class="m-code">(<span class="tk-k">readonly</span>, <span class="tk-t">T</span>)</code>. <span class="m-con">Two</span></span></div><div class="row"><span><span class="m-text">plain-array cell regions are separated when every pair of element</span></span></div><div class="row"><span><span class="m-text">specifications has either empty intersection, or a writable side</span></span></div><div class="row"><span><span class="m-text">whose type has an inhabitant excluded by the other side's type</span></span></div><div class="row"><span><span class="m-text">(impossible for a shared cell under invariant writable cell contracts)</span>.</span></div></div></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Rule <span class="target">index-fact survival: monotone element-length bounds</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">Every occurrence of an element-length term <code class="m-code">a[i].length</code> inside a</span></span></div><div class="row"><span><span class="m-text">quantified or indexed fact required element-spine invariance</span> (<code class="m-code">keep</code>).</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">When every element-length term on <code class="m-code">(s, p)</code> in a quantified or indexed</span></span></div><div class="row"><span><span class="m-text">fact occurs only with monotone lower-bound polarity, its support</span></span></div><div class="row"><span><span class="m-text">requires only element-spine growth (<code class="m-code">grow</code>), so extending element</span></span></div><div class="row"><span><span class="m-text">spines preserves the fact while upper bounds still require invariance</span>.</span></div></div></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Wire <span class="target">effect region codec and annotation parser</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p>Stated effect frames accepted <code>spines</code>, <code>views</code>, and path targets, and the region wire format had no <code>&quot;allFields&quot;</code> region.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p><code>Modifies&lt;{ fields: &quot;any&quot; | &quot;grow&quot; | &quot;keep&quot; }, T&gt;</code> parses and lowers to the <code>&quot;allFields&quot;</code> region in the effect codec and diagnostics, and <code>Fresh&lt;T&gt;</code> beside <code>fields</code> is refused at the source boundary.</p></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Docs <span class="target">docs/ANNOTATIONS.md</span></h4><div class="prose"><p>Documented the <code>fields</code> entry in <code>Modifies&lt;P, T&gt;</code>.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Tooling <span class="target">lean/PaperRulesPrototype.lean</span></h4><pre class="code"><span class="ln">Replaced duplicated field-region overlap helpers, `typeRegionQuery`,</span><span class="ln">and element-length monotonicity checks with the proved `Verification`</span><span class="ln">definitions (`Region.allFields`, `typeSpineQuery`, and `Survival`).</span></pre>
+<h4 class="change">Effect</h4><ul class="effect"><li><details><summary><code>modifies-fields-disjoint</code> <span class="kind positive">positive</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">fields frame preserves array spines, elements, and views</span></summary><pre class="code"><span class="tk-c">// `Modifies&lt;{ fields: &quot;any&quot; }, void&gt;` writes object fields (including dynamic</span>
+<span class="tk-c">// fields on array elements) and module cells while keeping array spines,</span>
+<span class="tk-c">// element cells, element spines, and typed-array views unchanged.</span>
+<span class="tk-k">let</span> counter: number = <span class="tk-n">0</span>;
+
+<span class="tk-k">function</span> setAll(boxes: { count: number }[]): <span class="tk-t">Modifies</span>&lt;{ fields: <span class="tk-s">&quot;any&quot;</span> }, <span class="tk-k">void</span>&gt; {
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i = <span class="tk-n">0</span>; i &lt; boxes.length; i++) {
+    boxes[i]!.count = i;
+  }
+}
+
+<span class="tk-k">function</span> bumpAndSet(
+  boxes: { count: number }[],
+): <span class="tk-t">Modifies</span>&lt;{ fields: <span class="tk-s">&quot;any&quot;</span> }, <span class="tk-k">void</span>&gt; {
+  counter += <span class="tk-n">1</span>;
+  setAll(boxes);
+}
+
+<span class="tk-c">/**
+ * @requires xs.length === ys.length &amp;&amp; safeInteger(i) &amp;&amp; 0 &lt;= i &amp;&amp; i &lt; xs.length &amp;&amp; (forall k in xs: safeInteger(xs[k]) &amp;&amp; 0 &lt;= xs[k] &amp;&amp; xs[k] &lt; ys.length) &amp;&amp; v.length &gt; 0
+ */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> caller(
+  boxes: { count: number }[],
+  xs: number[],
+  ys: number[],
+  v: <span class="tk-t">Uint8Array</span>,
+  i: number,
+): number {
+  bumpAndSet(boxes);
+  <span class="tk-k">return</span> ys[xs[i]!]! + v[<span class="tk-n">0</span>]! + counter;
+}</pre></details></li><li><details><summary><code>invalid-modifies-fields-writes-elem</code> <span class="kind negative">negative</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">writing an array element violates fields frame</span></summary><pre class="code"><span class="tk-c">// Writing an array element cell violates `Modifies&lt;{ fields: &quot;any&quot; }, void&gt;`</span>
+<span class="tk-c">// because element cells are disjoint from object fields (`Fields-Disj`).</span>
+<span class="tk-k">function</span> badWrite(xs: number[]): <span class="tk-t">Modifies</span>&lt;{ fields: <span class="tk-s">&quot;any&quot;</span> }, <span class="tk-k">void</span>&gt; {
+  <span class="tk-k">if</span> (xs.length &gt; <span class="tk-n">0</span>) xs[<span class="tk-n">0</span>] = -<span class="tk-n">1</span>;
+}
+
+<span class="tk-c">/**
+ * @requires xs.length &gt; 0 &amp;&amp; (forall k in xs: safeInteger(xs[k]) &amp;&amp; 0 &lt;= xs[k] &amp;&amp; xs[k] &lt; ys.length)
+ */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> caller(xs: number[], ys: number[]): number {
+  badWrite(xs);
+  <span class="tk-k">return</span> ys[xs[<span class="tk-n">0</span>]!]!;
+}</pre></details></li><li><details><summary><code>invalid-modifies-fields-clobbers-field</code> <span class="kind negative">negative</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">fields frame invalidates object field invariants</span></summary><pre class="code"><span class="tk-c">// A field invariant (`0 &lt;= b.idx &lt; xs.length`) does NOT survive</span>
+<span class="tk-c">// `Modifies&lt;{ fields: &quot;any&quot; }, void&gt;`: `resetBox` overwrites `b.idx` with `-1`.</span>
+<span class="tk-k">function</span> resetBox(b: { idx: number }): <span class="tk-t">Modifies</span>&lt;{ fields: <span class="tk-s">&quot;any&quot;</span> }, <span class="tk-k">void</span>&gt; {
+  b.idx = -<span class="tk-n">1</span>;
+}
+
+<span class="tk-c">/**
+ * @requires safeInteger(b.idx) &amp;&amp; 0 &lt;= b.idx &amp;&amp; b.idx &lt; xs.length
+ */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> caller(b: { idx: number }, xs: number[]): number {
+  resetBox(b);
+  <span class="tk-k">return</span> xs[b.idx]!;
+}</pre></details></li><li><details><summary><code>modifies-views-preserves-fields-and-arrays</code> <span class="kind positive">positive</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">views frame preserves fields and plain arrays</span></summary><pre class="code"><span class="tk-c">// Pure `Modifies&lt;{ views: &quot;grow&quot; }, void&gt;` mutates typed-array view contents</span>
+<span class="tk-c">// while preserving both object fields and plain-array element invariants.</span>
+<span class="tk-k">function</span> writeByte(v: <span class="tk-t">Uint8Array</span>): <span class="tk-t">Modifies</span>&lt;{ views: <span class="tk-s">&quot;grow&quot;</span> }, <span class="tk-k">void</span>&gt; {
+  <span class="tk-k">if</span> (v.length &gt; <span class="tk-n">0</span>) v[<span class="tk-n">0</span>] = <span class="tk-n">42</span>;
+}
+
+<span class="tk-c">/**
+ * @requires safeInteger(box.idx) &amp;&amp; 0 &lt;= box.idx &amp;&amp; box.idx &lt; xs.length &amp;&amp; safeInteger(i) &amp;&amp; 0 &lt;= i &amp;&amp; i &lt; xs.length &amp;&amp; (forall k in xs: safeInteger(xs[k]) &amp;&amp; 0 &lt;= xs[k] &amp;&amp; xs[k] &lt; ys.length)
+ */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> caller(
+  v: <span class="tk-t">Uint8Array</span>,
+  box: { idx: number },
+  xs: number[],
+  ys: number[],
+  i: number,
+): number {
+  writeByte(v);
+  <span class="tk-k">return</span> xs[box.idx]! + ys[xs[i]!]!;
+}</pre></details></li><li><details><summary><code>invalid-modifies-views-clobbers-view-elem</code> <span class="kind negative">negative</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">views frame invalidates typed-array view invariants</span></summary><pre class="code"><span class="tk-c">// A quantified invariant on a typed-array view `w` does NOT survive</span>
+<span class="tk-c">// `Modifies&lt;{ views: &quot;grow&quot; }, void&gt;`: `v` and `w` may alias (e.g. `subarray`).</span>
+<span class="tk-k">function</span> overwriteView(v: <span class="tk-t">Uint8Array</span>): <span class="tk-t">Modifies</span>&lt;{ views: <span class="tk-s">&quot;grow&quot;</span> }, <span class="tk-k">void</span>&gt; {
+  <span class="tk-k">if</span> (v.length &gt; <span class="tk-n">0</span>) v[<span class="tk-n">0</span>] = <span class="tk-n">99</span>;
+}
+
+<span class="tk-c">/**
+ * @requires v.length &gt; 0 &amp;&amp; w.length &gt; 0 &amp;&amp; (forall k in w: safeInteger(w[k]) &amp;&amp; 0 &lt;= w[k] &amp;&amp; w[k] &lt; xs.length)
+ */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> caller(v: <span class="tk-t">Uint8Array</span>, w: <span class="tk-t">Uint8Array</span>, xs: number[]): number {
+  overwriteView(v);
+  <span class="tk-k">return</span> xs[w[<span class="tk-n">0</span>]!]!;
+}</pre></details></li><li><details><summary><code>plain-cells-disjoint-overlap</code> <span class="kind positive">positive</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">invariant writable cell contracts separate overlapping element types</span></summary><pre class="code"><span class="tk-c">// `Plain-Cells-Disj` with overlapping but unaliasable element contracts:</span>
+<span class="tk-c">// a writable `Dense&lt;(number | null)[]&gt;` cell contract admits `null`, whereas</span>
+<span class="tk-c">// `readonly number[]` excludes `null`, so they cannot share an element cell.</span>
+<span class="tk-c">/**
+ * @requires safeInteger(i) &amp;&amp; 0 &lt;= i &amp;&amp; i &lt; a.length &amp;&amp; i &lt; b.length &amp;&amp; (forall k in b: safeInteger(b[k]) &amp;&amp; 0 &lt;= b[k] &amp;&amp; b[k] &lt; out.length)
+ */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> writeNullablePreservesReadonlyNumbers(
+  a: <span class="tk-t">Dense</span>&lt;(number | <span class="tk-k">null</span>)[]&gt;,
+  b: <span class="tk-k">readonly</span> number[],
+  out: number[],
+  i: number,
+): number {
+  a[i] = <span class="tk-k">null</span>;
+  <span class="tk-k">return</span> out[b[i]!]!;
+}
+
+<span class="tk-c">/**
+ * @requires safeInteger(i) &amp;&amp; 0 &lt;= i &amp;&amp; i &lt; a.length &amp;&amp; i &lt; b.length &amp;&amp; (forall k in b: safeInteger(b[k]) &amp;&amp; 0 &lt;= b[k] &amp;&amp; b[k] &lt; out.length)
+ */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> writeUnionPreservesNumbers(
+  a: <span class="tk-t">Dense</span>&lt;(number | string)[]&gt;,
+  b: number[],
+  out: number[],
+  i: number,
+): number {
+  a[i] = <span class="tk-s">&quot;tag&quot;</span>;
+  <span class="tk-k">return</span> out[b[i]!]!;
+}
+
+<span class="tk-c">/**
+ * @requires safeInteger(i) &amp;&amp; 0 &lt;= i &amp;&amp; i &lt; a.length &amp;&amp; i &lt; b.length &amp;&amp; (forall k in b: b[k] === false || (safeInteger(b[k]) &amp;&amp; 0 &lt;= b[k] &amp;&amp; b[k] &lt; out.length))
+ */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> writeOverlappingUnionsDisjointCells(
+  a: <span class="tk-t">Dense</span>&lt;(boolean | string)[]&gt;,
+  b: <span class="tk-k">readonly</span> (number | boolean)[],
+  out: number[],
+  i: number,
+): number {
+  a[i] = <span class="tk-s">&quot;x&quot;</span>;
+  <span class="tk-k">const</span> v = b[i]!;
+  <span class="tk-k">return</span> <span class="tk-k">typeof</span> v === <span class="tk-s">&quot;number&quot;</span> ? out[v]! : <span class="tk-n">0</span>;
+}</pre></details></li><li><details><summary><code>invalid-plain-cells-readonly-alias</code> <span class="kind negative">negative</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">writable Dense&lt;number[]&gt; may alias readonly number[]</span></summary><pre class="code"><span class="tk-c">// A writable `Dense&lt;number[]&gt;` CAN alias `readonly number[]`: writing `-1`</span>
+<span class="tk-c">// clobbers `forall k in b: 0 &lt;= b[k] &amp;&amp; b[k] &lt; out.length`.</span>
+<span class="tk-c">/**
+ * @requires safeInteger(i) &amp;&amp; 0 &lt;= i &amp;&amp; i &lt; a.length &amp;&amp; i &lt; b.length &amp;&amp; (forall k in b: safeInteger(b[k]) &amp;&amp; 0 &lt;= b[k] &amp;&amp; b[k] &lt; out.length)
+ */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> clobberReadonly(
+  a: <span class="tk-t">Dense</span>&lt;number[]&gt;,
+  b: <span class="tk-k">readonly</span> number[],
+  out: number[],
+  i: number,
+): number {
+  a[i] = -<span class="tk-n">1</span>;
+  <span class="tk-k">return</span> out[b[i]!]!;
+}</pre></details></li><li><details><summary><code>elem-len-extend</code> <span class="kind positive">positive</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">monotone lower bound 1 &lt;= rows[i].length survives spine extension</span></summary><pre class="code"><span class="tk-c">// `Elem-Len-Extend`: monotone lower bounds on element lengths (`1 &lt;= rows[i].length`)</span>
+<span class="tk-c">// inside a quantified invariant survive `Modifies&lt;{ spines: &quot;extend&quot; }, void&gt;`.</span>
+<span class="tk-k">function</span> extendAll(rows: number[][]): <span class="tk-t">Modifies</span>&lt;{ spines: <span class="tk-s">&quot;extend&quot;</span> }, <span class="tk-k">void</span>&gt; {
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i = <span class="tk-n">0</span>; i &lt; rows.length; i++) {
+    rows[i]!.push(<span class="tk-n">0</span>);
+  }
+}
+
+<span class="tk-c">/**
+ * @requires safeInteger(n) &amp;&amp; 0 &lt;= n &amp;&amp; n &lt;= rows.length &amp;&amp; safeInteger(j) &amp;&amp; 0 &lt;= j &amp;&amp; j &lt; n &amp;&amp; (forall i &lt; n of rows: 1 &lt;= rows[i].length)
+ */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> readFirstAfterExtend(
+  rows: number[][],
+  n: number,
+  j: number,
+): number {
+  extendAll(rows);
+  <span class="tk-k">return</span> rows[j]![<span class="tk-n">0</span>]!;
+}</pre></details></li><li><details><summary><code>invalid-elem-len-upper-extend</code> <span class="kind negative">negative</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">upper bound rows[i].length &lt; out.length fails under spine extension</span></summary><pre class="code"><span class="tk-c">// Upper bounds on element lengths (`rows[i].length &lt; out.length`) are NOT</span>
+<span class="tk-c">// monotone under `Modifies&lt;{ spines: &quot;extend&quot; }, void&gt;` because `push` increases</span>
+<span class="tk-c">// `rows[i].length`.</span>
+<span class="tk-k">function</span> extendAll(rows: number[][]): <span class="tk-t">Modifies</span>&lt;{ spines: <span class="tk-s">&quot;extend&quot;</span> }, <span class="tk-k">void</span>&gt; {
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i = <span class="tk-n">0</span>; i &lt; rows.length; i++) {
+    rows[i]!.push(<span class="tk-n">0</span>);
+  }
+}
+
+<span class="tk-c">/**
+ * @requires safeInteger(n) &amp;&amp; 0 &lt;= n &amp;&amp; n &lt;= rows.length &amp;&amp; safeInteger(j) &amp;&amp; 0 &lt;= j &amp;&amp; j &lt; n &amp;&amp; (forall i &lt; n of rows: rows[i].length &lt; out.length)
+ */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> badUpperAfterExtend(
+  rows: number[][],
+  out: number[],
+  n: number,
+  j: number,
+): number {
+  extendAll(rows);
+  <span class="tk-k">return</span> out[rows[j]!.length]!;
+}</pre></details></li></ul>
+<h4 class="change">Soundness</h4><div class="prose"><p>Each rule is proved inside <code>lean/Verification/</code> with zero <code>sorry</code> and zero project axioms; <code>mode8Accepted_sound</code> and its premise are unchanged. Non-spine field separation follows from <code>HeapOk</code>'s role invariant on spine cells; overlapping plain-array separation follows from invariant writable <code>SlotContract false</code> at the truncated world; monotone element-length survival follows from order preservation of monotone linear inequalities under spine growth. All five negative cases were executed under Node and return <code>undefined</code> at a <code>number</code> return type.</p></div>
+<h4 class="change">Validation</h4><div class="prose"><p>- <code>(cd lean &amp;&amp; lake build Verification verifier paper-rules-prototype Verification.Tests.AxiomCheck Verification.Paper.TolerantFrames.Tests.AxiomCheck)</code>: 1194 jobs, 0 warnings, 0 errors. - <code>./test-all.sh</code>: 27/27 suites passed (including <code>tsc</code>, <code>json-field-names.mts</code>, <code>unchecked.mts</code>, <code>docs.mts</code>, <code>prototype-isolation.mts</code>, <code>axiom-check-imports.mts</code>, and 183/183 controls). - <code>node pipeline/run-cases.mts modifies-fields modifies-views plain-cells elem-len dense-write stated-</code>: 98/98 cases as expected (105 functions verified, 49 negative controls, 2 named gaps).</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip">lean-lowering</span> <span class="chip">parser</span> <span class="chip strong">wire</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span></dd><dt>Lean</dt><dd>Footprints.Region.allFields · Footprints.isSpineCell · Footprints.HeapOk.isSpineCell_role · Footprints.Footprint.spinesExtendOnly_preserves_spineCells · Footprints.Region.apart_of_allFields · Footprints.RebaseOk.rebase_sound · SeparationEvidence.SepEvidence.query_sound · HeapExpressionRules.arrayElemSpecs · HeapExpressionRules.elemSpecsApart · HeapExpressionRules.typesPathCellsApart_sound · Footprints.IndexFact.every_frame_mono · Footprints.IndexFact.atIndex_frame_mono · Framing.Survival.FactSupport.check_sound</dd><dt>Wire</dt><dd>added <code>&quot;allFields&quot;</code> region in effect JSON codec and TS parser/decoder</dd><dt>Trust</dt><dd><span class="none">none</span></dd><dt>Tests</dt><dd><span class="test pos">modifies-fields-disjoint</span> <span class="test neg">invalid-modifies-fields-writes-elem</span> <span class="test neg">invalid-modifies-fields-clobbers-field</span> <span class="test pos">modifies-views-preserves-fields-and-arrays</span> <span class="test neg">invalid-modifies-views-clobbers-view-elem</span> <span class="test pos">plain-cells-disjoint-overlap</span> <span class="test neg">invalid-plain-cells-readonly-alias</span> <span class="test pos">elem-len-extend</span> <span class="test neg">invalid-elem-len-upper-extend</span></dd></dl>
+<details><summary>45 files changed, 1292 insertions(+), 361 deletions(-)</summary><pre class="code"> docs/ANNOTATIONS.md                                |  10 +-
+ lean/PaperRulesPrototype.lean                      | 117 +++------
+ lean/Verification/Paper/EffectLanguage/Model.lean  |   8 +-
+ .../Paper/TolerantFrames/ParityAssertions.lean     |   3 +-
+ .../Programs/ArgumentPathTracking.lean             |  24 +-
+ .../Verification/Programs/ArgumentRegionGraph.lean |  86 +++++--
+ .../Verification/Programs/HeapExpressionRules.lean | 200 +++++++++++-----
+ lean/Verification/Programs/SinglePass.lean         |   2 +-
+ .../Programs/TolerantFramesConfined.lean           |   2 +-
+ .../Programs/TolerantFramesGuaranteeWalk.lean      |   4 +-
+ .../Programs/TolerantFramesInvocation.lean         |   3 +
+ .../Programs/TolerantFramesRegionalRecorded.lean   |   2 +-
+ .../Semantics/Exits/AssertionScopes.lean           |   3 +-
+ .../Semantics/Exits/ExitComposition.lean           |   2 +-
+ .../Semantics/Footprints/FootprintRebase.lean      | 263 +++++++++++++++++----
+ .../Semantics/Footprints/Footprints.lean           |  76 +++++-
+ .../Semantics/Footprints/IndexFacts.lean           | 200 ++++++++++++++++
+ .../Semantics/Footprints/RegionBounds.lean         |  66 +++++-
+ .../Semantics/Footprints/SpineRegions.lean         |  51 ++--
+ .../Semantics/Framing/SeparationEvidence.lean      |  48 ++--
+ lean/Verification/Semantics/Framing/Survival.lean  | 173 +++++++++++++-
+ .../Semantics/Framing/SurvivalSeparation.lean      |   3 +-
+ lean/Verification/Semantics/Reach/Confinement.lean |   8 +-
+ lean/Verification/Source/Claims/PassProposals.lean |   2 +-
+ .../Source/Claims/PassUnitRealize.lean             |  39 +--
+ lean/Verification/Source/EffectCodec.lean          |   2 +
+ lean/Verification/Source/EffectJson.lean           |   5 +-
+ lean/Verification/Source/Lowering.lean             |   6 +-
+ lean/Verification/Source/SourceRequests.lean       |   4 +-
+ lean/Verification/Tests/FootprintControls.lean     |   3 +
+ pipeline/cases.mts                                 |  14 ++
+ pipeline/examples/elem-len-extend.ts               |  19 ++
+ pipeline/examples/invalid-elem-len-upper-extend.ts |  21 ++
+ .../invalid-modifies-fields-clobbers-field.ts      |  13 +
+ .../invalid-modifies-fields-writes-elem.ts         |  13 +
+ .../invalid-modifies-views-clobbers-view-elem.ts   |  13 +
+ .../examples/invalid-plain-cells-readonly-alias.ts |  14 ++
+ pipeline/examples/modifies-fields-disjoint.ts      |  31 +++
+ .../modifies-views-preserves-fields-and-arrays.ts  |  19 ++
+ pipeline/examples/plain-cells-disjoint-overlap.ts  |  42 ++++
+ pipeline/verify-source.mts                         |   1 +
+ tools/declaration-graph.mts                        |   2 +-
+ tools/declaration-types.mts                        |   1 +
+ tools/type-graph.mts                               |  10 +-
+ tools/type-term.mts                                |  25 +-</pre></details>
+</article>
+<article class="card" id="c-26eec064b"><header><div><div class="sha">26eec064b · Cristiano Calcagno · Dec 03, 14:46</div><h3>Certify closed Effects&lt;P, T&gt; with declared reach x.** and Fresh&lt;T&gt; regions</h3></div><span class="pill ok">verified</span></header>
+<h4 class="change">Why</h4><p>Monomorphic <code>Effects&lt;P, T&gt;</code> contracts with declared reach (<code>x.**</code>), non-<code>keep</code> defaults (<code>else</code>), dense writes, and fresh array regions (<code>Fresh&lt;T&gt;</code>) were only handled in the unproved paper-rules prototype (<code>lean/PaperRulesPrototype.lean</code>), leaving callers unable to certify closed reach effects in the proved <code>verifier</code>.</p>
+<h4 class="change"><span class="act added">added</span>Semantics <span class="target">EffectSpec, AccPath, FreshRegionAt</span></h4><p>Add <code>lean/Verification/Semantics/Exits/EffectSpec.lean</code> and <code>lean/Verification/Semantics/Exits/EffectSignatures.lean</code> defining <code>AccPath</code>, <code>reachMem</code>, <code>EffectRegion</code>, <code>EffectSpec</code>, <code>EffectSpec.Holds</code>, and <code>FreshRegionAt</code>, plus <code>EffectSpecCheck.lean</code> and <code>TolerantFramesSpec.lean</code> proving CFG effect-specification checking, caller framing via <code>FrameSpec.modSpec</code>, and <code>FreshRegionAt</code> soundness through <code>SinglePass</code>, <code>PassUnit*</code>, <code>UnitCheck</code>, and <code>mode8Accepted_sound</code>.</p>
+<h4 class="change"><span class="act added">added</span>Wire <span class="target">Effects&lt;P, T&gt;, EffectCodec</span></h4><p>Parse <code>Effects&lt;P, T&gt;</code> and declared reach <code>Acc(T)</code> mechanically in <code>tools/bound-annotations.mts</code>, <code>tools/declaration-types.mts</code>, <code>tools/declaration-graph.mts</code>, and <code>tools/type-graph.mts</code>; encode/decode <code>EffectSpec</code> in <code>EffectCodec.lean</code>; route monomorphic ambient <code>Effects&lt;P, T&gt;</code> to proved <code>SinglePass</code> and add positive/negative <code>effects-*</code> pipeline cases and forged <code>AccPath</code> control.</p>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">EffectSpec.lean,</span> <span class="chip">EffectSignatures.lean,</span> <span class="chip">EffectSpecCheck.lean,</span> <span class="chip">TolerantFramesSpec.lean,</span> <span class="chip">EffectCodec.lean,</span> <span class="chip">SinglePass.lean,</span> <span class="chip">PromiseCalls.lean,</span> <span class="chip">PassUnit*.lean,</span> <span class="chip">UnitCheck.lean,</span> <span class="chip">tools/bound-annotations.mts,</span> <span class="chip">tools/declaration-types.mts,</span> <span class="chip">tools/type-graph.mts,</span> <span class="chip">pipeline/cases.mts</span></dd><dt>Lean</dt><dd>lake build Verification verifier paper-rules-prototype Verification.Tests.AxiomCheck</dd><dt>Trust</dt><dd><span class="none">none</span></dd><dt>Tests</dt><dd>./test-all.sh, node pipeline/run-cases.mts effects-</dd></dl>
+<details><summary>89 files changed, 8042 insertions(+), 799 deletions(-)</summary><pre class="code"> dev/paper-annotations.mts                          |   13 +-
+ dev/paper-rules/dense-writes.ts                    |   14 +-
+ dev/paper-rules/pretext/paper.d.ts                 |   16 +
+ dev/paper-rules/pretext/tsconfig.json              |    2 +-
+ docs/ANNOTATIONS.md                                |   44 +-
+ lean/PaperRulesPrototype.lean                      |   32 +-
+ .../Paper/TolerantFrames/CommandComposition.lean   |    9 +-
+ .../Paper/TolerantFrames/ModelRules.lean           |   12 +-
+ .../Programs/ArgumentPathTracking.lean             |    2 +-
+ .../Programs/ArgumentRegionCertificates.lean       |   28 +-
+ .../Verification/Programs/ArgumentRegionGraph.lean |  179 +-
+ lean/Verification/Programs/CodeConditions.lean     |  149 +-
+ lean/Verification/Programs/EffectSpecCheck.lean    | 2942 ++++++++++++++++++++
+ lean/Verification/Programs/ExpressionEffects.lean  |  112 +-
+ lean/Verification/Programs/PromiseCalls.lean       |  439 ++-
+ lean/Verification/Programs/SinglePass.lean         |   58 +-
+ .../Programs/TolerantFramesComposeRunSound.lean    |    2 +-
+ .../Programs/TolerantFramesComposeYields.lean      |   52 +-
+ .../Programs/TolerantFramesConfined.lean           |   12 +-
+ .../Programs/TolerantFramesDriverWalk.lean         |   89 +-
+ .../Programs/TolerantFramesGuaranteeTarget.lean    |   21 +-
+ .../Programs/TolerantFramesGuaranteeWalk.lean      |    8 +-
+ .../Programs/TolerantFramesInvocation.lean         |    5 +
+ .../Programs/TolerantFramesRegionalRuns.lean       |    4 +-
+ .../Programs/TolerantFramesRunSound.lean           |   14 +-
+ lean/Verification/Programs/TolerantFramesSpec.lean |  244 ++
+ lean/Verification/Programs/TypingBasics.lean       |    8 +-
+ lean/Verification/Programs/VariadicTyping.lean     |   13 +-
+ lean/Verification/Semantics/Exits/CallEffects.lean |  120 +-
+ .../Semantics/Exits/ContractExits.lean             |  283 +-
+ .../Semantics/Exits/EffectSignatures.lean          |   45 +-
+ lean/Verification/Semantics/Exits/EffectSpec.lean  | 1340 +++++++++
+ .../Semantics/Exits/ExitSummaries.lean             |   11 +-
+ .../Semantics/Exits/ForgetActuals.lean             |   28 +-
+ .../Semantics/Footprints/ClosedFootprints.lean     |   43 +
+ .../Semantics/Footprints/FootprintRebase.lean      |  233 +-
+ .../Semantics/Footprints/Footprints.lean           |   47 +
+ .../Semantics/Footprints/SpineRegions.lean         |   35 +-
+ .../Semantics/Framing/KindsEffects.lean            |    4 +-
+ lean/Verification/Source/Claims/Elaboration.lean   |   34 +-
+ lean/Verification/Source/Claims/FragmentFront.lean |   59 +-
+ lean/Verification/Source/Claims/Json.lean          |  103 +-
+ .../Source/Claims/ModuleInterfaces.lean            |   16 +-
+ lean/Verification/Source/Claims/PassProposals.lean |   47 +-
+ lean/Verification/Source/Claims/PassUnit.lean      |   30 +-
+ lean/Verification/Source/Claims/PassUnitCodes.lean |   16 +-
+ .../Source/Claims/PassUnitHeadline.lean            |  111 +-
+ .../Verification/Source/Claims/PassUnitMember.lean |   21 +-
+ .../Source/Claims/PassUnitMemberRun.lean           |  123 +-
+ .../Source/Claims/PassUnitObligations.lean         |    2 +-
+ .../Source/Claims/PassUnitRealize.lean             |  292 +-
+ lean/Verification/Source/Claims/PassUnitSafe.lean  |   14 +-
+ lean/Verification/Source/Claims/Wire.lean          |   15 +-
+ lean/Verification/Source/EffectCodec.lean          |  156 +-
+ lean/Verification/Source/EffectJson.lean           |  138 +-
+ lean/Verification/Source/Equations/Source.lean     |   18 +-
+ lean/Verification/Source/Fragment.lean             |   28 +-
+ lean/Verification/Source/GroupProjection.lean      |    4 +-
+ lean/Verification/Source/Lowering.lean             |    9 +-
+ lean/Verification/Source/Lowering/Types.lean       |   15 +-
+ lean/Verification/Source/ReplayEffectCodec.lean    |    7 +-
+ lean/Verification/Source/RequestJson.lean          |    5 +-
+ lean/Verification/Source/SourceClaims.lean         |    4 +
+ lean/Verification/Source/SourceRequests.lean       |   10 +-
+ lean/Verification/Source/UnitCheck.lean            |   32 +-
+ lean/Verification/Tests/AxiomCheck.lean            |    3 +
+ lean/Verification/Tests/EffectCodecControls.lean   |   14 +
+ lean/Verification/Types/PositiveRules.lean         |    4 +-
+ pipeline/cases.mts                                 |   22 +-
+ pipeline/examples/effects-dense-write-nullable.ts  |   30 +
+ pipeline/examples/effects-dense-write.ts           |   30 +
+ pipeline/examples/effects-reach-keep.ts            |   41 +
+ pipeline/examples/effects-spine-extend.ts          |   18 +
+ .../examples/invalid-effects-dense-write-append.ts |    8 +
+ .../invalid-effects-dense-write-at-length.ts       |   13 +
+ .../examples/invalid-effects-non-dense-write.ts    |   13 +
+ pipeline/examples/invalid-effects-reach-mutated.ts |   15 +
+ .../examples/invalid-effects-reach-recursive.ts    |   13 +
+ .../examples/invalid-effects-spine-grow-pops.ts    |    6 +
+ .../examples/invalid-modifies-region-change.ts     |    6 +-
+ tools/declaration-graph.mts                        |   32 +-
+ tools/declaration-types.mts                        |   31 +-
+ tools/fragment-expressions.mts                     |    2 +
+ tools/fragment-parse.mts                           |   28 +-
+ tools/fragment-statements.mts                      |    2 +
+ tools/fragment.mts                                 |   12 +-
+ tools/resolvable.d.ts                              |   28 +
+ tools/type-graph.mts                               |  113 +-
+ tools/type-term.mts                                |  336 ++-</pre></details>
+</article>
+<article class="card" id="c-4203d53a5"><header><div><div class="sha">4203d53a5 · Cristiano Calcagno · Dec 03, 14:46</div><h3>Prove world-tagged module-confined @state framing in verifier</h3></div><span class="pill ok">verified</span></header>
+<h4 class="change">Why</h4><p>Functions mutating module-private state (<code>Effects&lt;{ &quot;@state&quot;: &quot;any&quot; }, T&gt;</code>) could not preserve caller invariants across calls in the proved verifier because module ownership was not tracked in the semantic world and caller-side non-aliasing with confined module cells was unproved.</p>
+<h4 class="change"><span class="act added">added</span>Semantics <span class="target">ModuleOwnership, ModuleConfinement</span></h4><p>Extend <code>Role</code> with an <code>owner</code> tag in <code>Worlds.lean</code> and add <code>ModuleOwnership.lean</code> and <code>ModuleConfinement.lean</code> proving whole-module confinement classification (<code>classifyModule</code>), world-indexed <code>isConfined W</code> in <code>EffectSpec</code>, <code>EffectRegion.modState</code>, caller-side <code>@state</code> framing in <code>PromiseCalls</code> and <code>LocalConfinement</code> (<code>OldPublicAt</code>, <code>EntryPublic</code>), <code>freshObject</code> on built-in container/typed-array constructors, <code>spineWithin</code> postconditions, and per-SCC <code>UnitCheck</code> wiring with <code>exportedBindings</code> on the module wire.</p>
+<h4 class="change"><span class="act added">added</span>Example</h4><p>Add positive and negative <code>confined-*</code> pipeline cases and kernel controls, and route ambient <code>@state</code> functions to proved <code>verifier</code>.</p>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">Worlds.lean,</span> <span class="chip">ModuleOwnership.lean,</span> <span class="chip">ModuleConfinement.lean,</span> <span class="chip">EffectSpec.lean,</span> <span class="chip">EffectSpecCheck.lean,</span> <span class="chip">LocalConfinement.lean,</span> <span class="chip">PromiseCalls.lean,</span> <span class="chip">SinglePass.lean,</span> <span class="chip">TolerantFrames*.lean,</span> <span class="chip">UnitCheck.lean,</span> <span class="chip">pipeline/unit-scheduler.mts,</span> <span class="chip">tools/declaration-types.mts,</span> <span class="chip">pipeline/cases.mts</span></dd><dt>Lean</dt><dd>lake build Verification verifier paper-rules-prototype Verification.Tests.AxiomCheck</dd><dt>Trust</dt><dd><span class="none">none</span></dd><dt>Tests</dt><dd>./test-all.sh, node pipeline/run-cases.mts confined-</dd></dl>
+<details><summary>109 files changed, 9447 insertions(+), 2005 deletions(-)</summary><pre class="code"> dev/paper-annotations.mts                          |   12 +-
+ docs/ANNOTATIONS.md                                |    9 +-
+ docs/SOURCE-CONTRACTS.md                           |    8 +-
+ .../Paper/TolerantFrames/Instances.lean            |    4 +-
+ .../Paper/TolerantFrames/KindsModelRules.lean      |   16 +-
+ .../Paper/TolerantFrames/ModelLoop.lean            |   30 +-
+ .../Paper/TolerantFrames/ModelRules.lean           |    8 +-
+ .../Paper/TolerantFrames/NamedCounterexample.lean  |    4 +-
+ .../Paper/TolerantFrames/ParityDerivations.lean    |    4 +-
+ .../Programs/ArgumentPathTracking.lean             |    4 +-
+ .../Programs/ArgumentRegionCertificates.lean       |    4 +-
+ .../Verification/Programs/ArgumentRegionGraph.lean |   29 +-
+ lean/Verification/Programs/CodeConditions.lean     |    4 +-
+ lean/Verification/Programs/EffectSpecCheck.lean    | 2358 +++++++++++++++++---
+ lean/Verification/Programs/ExpressionEffects.lean  |    8 +-
+ lean/Verification/Programs/GraphCode.lean          |    4 +-
+ .../Verification/Programs/HeapExpressionRules.lean |   49 +-
+ lean/Verification/Programs/IndexWrites.lean        |  302 +--
+ lean/Verification/Programs/LocalConfinement.lean   | 1163 ++++++++--
+ lean/Verification/Programs/ModuleConfinement.lean  | 1857 +++++++++++++++
+ lean/Verification/Programs/PromiseCalls.lean       |  636 ++----
+ lean/Verification/Programs/SinglePass.lean         |   41 +-
+ .../Programs/TolerantFramesComposeYields.lean      |   28 +-
+ .../Programs/TolerantFramesConfined.lean           |  311 ++-
+ .../Programs/TolerantFramesDriverWalk.lean         |    8 +-
+ .../Programs/TolerantFramesFootprint.lean          |    4 +-
+ .../Programs/TolerantFramesGuaranteeTarget.lean    |   42 +-
+ .../Programs/TolerantFramesNodeCallFresh.lean      |    2 +-
+ .../Programs/TolerantFramesRunSound.lean           |   25 +-
+ lean/Verification/Programs/TolerantFramesSpec.lean |   50 +-
+ lean/Verification/Programs/VariadicTyping.lean     |    2 +-
+ .../Semantics/Exits/AssertionScopes.lean           |    1 +
+ lean/Verification/Semantics/Exits/CallEffects.lean |   12 +-
+ .../Semantics/Exits/ContractExits.lean             |  108 +-
+ .../Semantics/Exits/EffectSignatures.lean          |   10 +-
+ lean/Verification/Semantics/Exits/EffectSpec.lean  |  358 ++-
+ .../Verification/Semantics/Exits/ExitRenaming.lean |    5 +
+ lean/Verification/Semantics/Exits/ExitSchemas.lean |    1 +
+ .../Semantics/Exits/FormulaScopes.lean             |    3 +
+ .../Semantics/Exits/TwoStateFormulas.lean          |    5 +
+ .../Semantics/Footprints/ElementWrites.lean        |   76 +-
+ .../Semantics/Footprints/FootprintRebase.lean      |   32 +-
+ .../Semantics/Footprints/Footprints.lean           |    2 +-
+ .../Semantics/Footprints/RegionBounds.lean         |   47 +-
+ .../Semantics/Framing/AdmissibleCells.lean         |    6 +-
+ .../Verification/Semantics/Framing/KindsCalls.lean |   19 +-
+ .../Semantics/Framing/KindsNatives.lean            |    2 +-
+ .../Semantics/Framing/SeparationEvidence.lean      |   22 +-
+ lean/Verification/Semantics/Reach/Confinement.lean |  536 ++++-
+ .../Semantics/Reach/ModuleOwnership.lean           | 1307 +++++++++++
+ lean/Verification/Semantics/Reach/Steps.lean       |   14 +-
+ lean/Verification/Semantics/Reach/Values.lean      |   10 +-
+ lean/Verification/Semantics/Worlds/Heaps.lean      |   42 +-
+ lean/Verification/Semantics/Worlds/Kinds.lean      |    6 +-
+ .../Semantics/Worlds/KindsAllocation.lean          |   13 +-
+ .../Semantics/Worlds/KindsCapabilities.lean        |   40 +-
+ .../Verification/Semantics/Worlds/KindsWrites.lean |   71 +-
+ .../Semantics/Worlds/StorageRoles.lean             |   10 +-
+ lean/Verification/Semantics/Worlds/ViewSpines.lean |   44 +-
+ lean/Verification/Semantics/Worlds/Worlds.lean     |  175 +-
+ lean/Verification/Source/Claims/Elaboration.lean   |   13 +-
+ lean/Verification/Source/Claims/HeadDiagnosis.lean |    4 +-
+ lean/Verification/Source/Claims/Json.lean          |   50 +-
+ .../Source/Claims/ModuleInterfaces.lean            |    4 +-
+ lean/Verification/Source/Claims/PassProposals.lean |    2 +-
+ lean/Verification/Source/Claims/PassUnit.lean      |   28 +-
+ lean/Verification/Source/Claims/PassUnitCodes.lean |   21 +-
+ lean/Verification/Source/Claims/PassUnitCross.lean |   15 +-
+ lean/Verification/Source/Claims/PassUnitFile.lean  |   36 +-
+ .../Source/Claims/PassUnitHeadline.lean            |   88 +-
+ lean/Verification/Source/Claims/PassUnitInit.lean  |    3 +-
+ .../Source/Claims/PassUnitInterfaces.lean          |   10 +-
+ .../Verification/Source/Claims/PassUnitMember.lean |    6 +-
+ .../Source/Claims/PassUnitMemberRun.lean           |   22 +-
+ .../Source/Claims/PassUnitRealize.lean             |  166 +-
+ lean/Verification/Source/Claims/PassUnitRun.lean   |    2 +-
+ lean/Verification/Source/Claims/PassUnitSafe.lean  |   30 +-
+ lean/Verification/Source/EffectCodec.lean          |   40 +-
+ lean/Verification/Source/EffectJson.lean           |   31 +-
+ lean/Verification/Source/Fragment.lean             |   12 +-
+ lean/Verification/Source/GroupProjection.lean      |    1 +
+ lean/Verification/Source/Lowering.lean             |   19 +-
+ lean/Verification/Source/SourceRequests.lean       |   30 +-
+ lean/Verification/Source/UnitCheck.lean            |   43 +-
+ lean/Verification/Tests/AxiomCheck.lean            |    2 +
+ lean/Verification/Tests/ConfinementControls.lean   |  266 ++-
+ lean/Verification/Tests/FootprintControls.lean     |    4 +-
+ pipeline/cases.mts                                 |   18 +
+ pipeline/examples/confined-module-state.ts         |  133 ++
+ pipeline/examples/confined-pretext-script-runs.ts  |   68 +
+ pipeline/examples/invalid-confined-absorbed-let.ts |   19 +
+ .../examples/invalid-confined-absorbed-weakmap.ts  |   21 +
+ .../invalid-confined-caller-mutates-param.ts       |   19 +
+ .../examples/invalid-confined-exported-binding.ts  |    7 +
+ .../examples/invalid-confined-leaked-container.ts  |   11 +
+ .../examples/invalid-confined-leaked-nested.ts     |   17 +
+ .../examples/invalid-confined-param-mutation.ts    |   15 +
+ .../examples/invalid-confined-subarray-view.ts     |   14 +
+ pipeline/unit-scheduler.mts                        |   12 +
+ tests/single-pass-control-inputs.mts               |    1 +
+ tests/single-pass-controls.mts                     |    2 +-
+ tools/array-prototype.mts                          |   13 +-
+ tools/declaration-types.mts                        |   36 +-
+ tools/fragment-parse.mts                           |   26 +-
+ tools/fragment.mts                                 |    6 +
+ tools/library-globals.mts                          |   20 +-
+ tools/regexp.mts                                   |   30 +-
+ tools/type-graph.mts                               |    5 +
+ tools/type-term.mts                                |    8 +-</pre></details>
+</article>
+<article class="card" id="c-581e009bb"><header><div><div class="sha">581e009bb · Cristiano Calcagno · Dec 03, 14:46</div><h3>Prove bounded effect variables (Bound, Anch, Meet, Inst, Join) in verifier</h3></div><span class="pill ok">verified</span></header>
+<h4 class="change">Why</h4><p>Higher-order functions parameterized by bounded effect variables (<code>E extends AtMost&lt;P&gt;</code>, <code>Modifies&lt;E, T&gt;</code>, <code>Join&lt;E, Q&gt;</code>) could only be checked under the unproved prototype; certifying them in the proved verifier requires <code>PolyEffect</code> semantics, <code>Bound</code>/<code>Anch</code>/<code>Meet</code>/<code>Inst</code>/<code>Join</code> rules, and per-SCC polymorphic contracts.</p>
+<h4 class="change"><span class="act added">added</span>Rule <span class="target">PolyCalls, TolerantFramesPoly</span></h4><p>Add <code>PolyEffect</code>, <code>CallbackParamSpec</code>, <code>PolyPromiseWith</code>, <code>cbSigOf</code>, and <code>FrameSpec.coversUnion</code> (rule <code>Meet</code>); add <code>PolyCalls.lean</code> and <code>TolerantFramesPoly.lean</code> proving <code>Bound</code>, <code>Anch</code>, <code>Meet</code>, <code>Inst</code>, <code>Join</code>, fresh-at-call confinement, and forwarding adapters through <code>SinglePass</code>, <code>PassUnit*</code>, <code>UnitCheck</code>, and <code>mode8Accepted_sound</code>.</p>
+<h4 class="change"><span class="act added">added</span>Wire <span class="target">AtMost, Join, polyCallArgs</span></h4><p>Parse <code>AtMost&lt;P&gt;</code> / <code>Join&lt;E, Q&gt;</code> mechanically in <code>tools/</code>, decode into <code>PolyEffect</code> via <code>EffectCodec.lean</code> and <code>Fragment.lean</code>, track <code>polyCallArgs</code> through lowering, add positive/negative <code>poly-*</code> pipeline cases and located polymorphic diagnostics, and shrink <code>PaperRulesPrototype.lean</code>.</p>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">PolyCalls.lean,</span> <span class="chip">TolerantFramesPoly.lean,</span> <span class="chip">EffectSignatures.lean,</span> <span class="chip">CallEffects.lean,</span> <span class="chip">EffectCodec.lean,</span> <span class="chip">LocalConfinement.lean,</span> <span class="chip">SinglePass.lean,</span> <span class="chip">Lowering/*.lean,</span> <span class="chip">Claims/*.lean,</span> <span class="chip">UnitCheck.lean,</span> <span class="chip">tools/*,</span> <span class="chip">pipeline/cases.mts</span></dd><dt>Lean</dt><dd>lake build Verification verifier paper-rules-prototype Verification.Tests.AxiomCheck</dd><dt>Trust</dt><dd><span class="none">none</span></dd><dt>Tests</dt><dd>./test-all.sh, node pipeline/run-cases.mts poly</dd></dl>
+<details><summary>145 files changed, 19389 insertions(+), 1774 deletions(-)</summary><pre class="code"> dev/paper-annotations.mts                          |   37 +-
+ docs/ANNOTATIONS.md                                |   26 +
+ lean/Verification/Programs/BranchRefinement.lean   |   62 +-
+ lean/Verification/Programs/CodeConditions.lean     |   13 +-
+ lean/Verification/Programs/ComputedKey.lean        |   15 +-
+ lean/Verification/Programs/EffectSpecCheck.lean    |  335 +-
+ lean/Verification/Programs/ExpressionEffects.lean  |   16 +-
+ .../Verification/Programs/HeapExpressionRules.lean |   36 +-
+ lean/Verification/Programs/IndexWrites.lean        |   18 +-
+ lean/Verification/Programs/LocalConfinement.lean   |  558 +-
+ lean/Verification/Programs/ModuleConfinement.lean  |   58 +-
+ lean/Verification/Programs/ObjectMerge.lean        |   13 +-
+ lean/Verification/Programs/OperatorTyping.lean     |   40 +-
+ lean/Verification/Programs/Parametricity.lean      |    6 +-
+ lean/Verification/Programs/PolyCalls.lean          | 4342 ++++++++++++
+ .../Verification/Programs/ProgramCertificates.lean |   12 +-
+ lean/Verification/Programs/ProgramTyping.lean      |   52 +-
+ lean/Verification/Programs/PromiseCalls.lean       |   21 +-
+ lean/Verification/Programs/SinglePass.lean         |  186 +-
+ lean/Verification/Programs/SinglePassClose.lean    |    2 +
+ .../Programs/TolerantFramesComposeRunSound.lean    |    6 +-
+ .../Programs/TolerantFramesComposeShape.lean       |    2 +-
+ .../Programs/TolerantFramesComposeYields.lean      |  153 +-
+ .../Programs/TolerantFramesConfined.lean           |  104 +-
+ .../Programs/TolerantFramesDriverChecks.lean       |   10 +-
+ .../Programs/TolerantFramesDriverEntry.lean        |   46 +-
+ .../Programs/TolerantFramesDriverRecords.lean      |    8 +-
+ .../Programs/TolerantFramesDriverSettle.lean       |   17 +-
+ .../Programs/TolerantFramesDriverSetup.lean        |    5 +-
+ .../Programs/TolerantFramesDriverSummaries.lean    |    6 +-
+ .../Programs/TolerantFramesDriverVisitRest.lean    |   14 +-
+ .../Programs/TolerantFramesDriverWalk.lean         |  119 +-
+ .../Programs/TolerantFramesExitAux.lean            |    7 +-
+ .../Programs/TolerantFramesGuaranteeTarget.lean    |   91 +-
+ .../Programs/TolerantFramesNodeCallFresh.lean      |    8 +-
+ .../Programs/TolerantFramesNodeExitTrace.lean      |    2 +-
+ .../Programs/TolerantFramesNodeLabels.lean         |    6 +-
+ .../Programs/TolerantFramesNodePromise.lean        |    7 +-
+ .../Programs/TolerantFramesNodeReturns.lean        |   18 +-
+ .../Programs/TolerantFramesNodeYieldChecks.lean    |   11 +-
+ lean/Verification/Programs/TolerantFramesPoly.lean | 7240 ++++++++++++++++++++
+ .../Programs/TolerantFramesRegionalHeld.lean       |   11 +-
+ .../Programs/TolerantFramesRegionalRecorded.lean   |    5 +-
+ .../Programs/TolerantFramesRegionalTyping.lean     |   24 +-
+ .../Programs/TolerantFramesRunSound.lean           |    2 +-
+ .../Programs/TolerantFramesSinglePassSound.lean    |   13 +-
+ lean/Verification/Programs/TolerantFramesSpec.lean |   10 +-
+ .../Programs/TolerantFramesStepLink.lean           |  117 +-
+ .../Programs/TolerantFramesStepLinkSound.lean      |   20 +-
+ .../Programs/TolerantFramesStepSummaries.lean      |   10 +-
+ .../Programs/TolerantFramesVisitSummaries.lean     |    4 +-
+ .../Programs/TolerantFramesWalkReassignStep.lean   |   50 +-
+ .../Programs/TolerantFramesWalkReassignWalk.lean   |   18 +-
+ lean/Verification/Programs/TypingBasics.lean       |   58 +-
+ lean/Verification/Programs/VariadicTyping.lean     |   57 +-
+ lean/Verification/Semantics/Exits/CallEffects.lean |  603 +-
+ .../Semantics/Exits/ContractExits.lean             |   15 +-
+ .../Semantics/Exits/EffectSignatures.lean          |  100 +-
+ lean/Verification/Semantics/Exits/EffectSpec.lean  |   25 +-
+ .../Semantics/Exits/ExitSummaries.lean             |    6 +-
+ .../Semantics/Facts/HeapKnowledge.lean             |   24 +-
+ lean/Verification/Semantics/Reach/Confinement.lean |  134 +-
+ lean/Verification/Source/Claims/Elaboration.lean   |   41 +-
+ lean/Verification/Source/Claims/FragmentFront.lean |   63 +-
+ lean/Verification/Source/Claims/HeadDiagnosis.lean |   23 +-
+ lean/Verification/Source/Claims/HeadInference.lean |   20 +-
+ lean/Verification/Source/Claims/Json.lean          |  248 +-
+ .../Source/Claims/ModuleInterfaces.lean            |   12 +-
+ lean/Verification/Source/Claims/PassProposals.lean |   41 +-
+ lean/Verification/Source/Claims/PassUnit.lean      |   37 +-
+ lean/Verification/Source/Claims/PassUnitCodes.lean |  263 +-
+ .../Source/Claims/PassUnitHeadline.lean            |  481 +-
+ lean/Verification/Source/Claims/PassUnitInit.lean  |    5 +-
+ .../Verification/Source/Claims/PassUnitMember.lean |   33 +-
+ .../Source/Claims/PassUnitMemberRun.lean           |  338 +-
+ .../Source/Claims/PassUnitObligations.lean         |    4 +-
+ .../Source/Claims/PassUnitRealize.lean             | 1178 +++-
+ lean/Verification/Source/Claims/Sites.lean         |    2 +-
+ lean/Verification/Source/Claims/Wire.lean          |   12 +-
+ lean/Verification/Source/EffectCodec.lean          |  197 +-
+ lean/Verification/Source/EffectJson.lean           |   10 +-
+ .../Verification/Source/Equations/Annotations.lean |    3 +-
+ lean/Verification/Source/ExecutionRoots.lean       |    2 +-
+ lean/Verification/Source/ExpressionPlan.lean       |    4 +-
+ lean/Verification/Source/Fragment.lean             |  146 +-
+ lean/Verification/Source/GroupProjection.lean      |   10 +-
+ lean/Verification/Source/Lowering.lean             |   15 +-
+ lean/Verification/Source/Lowering/Atoms.lean       |   41 +-
+ lean/Verification/Source/Lowering/Bindings.lean    |    2 +-
+ lean/Verification/Source/Lowering/Compact.lean     |   12 +-
+ lean/Verification/Source/Lowering/Control.lean     |    2 +-
+ lean/Verification/Source/Lowering/Expression.lean  |    2 +-
+ lean/Verification/Source/Lowering/Flow.lean        |    2 +-
+ lean/Verification/Source/Lowering/Operands.lean    |    2 +-
+ lean/Verification/Source/Lowering/State.lean       |   17 +-
+ lean/Verification/Source/Lowering/Types.lean       |   12 +-
+ lean/Verification/Source/ReplayEffectCodec.lean    |    8 +-
+ lean/Verification/Source/SourceClaims.lean         |    3 +
+ lean/Verification/Source/SourceFacts.lean          |   10 +-
+ lean/Verification/Source/SourceRequests.lean       |   58 +-
+ lean/Verification/Source/Synthesis.lean            |   18 +-
+ lean/Verification/Source/UnitCheck.lean            |   33 +-
+ lean/Verification/Tests/AxiomCheck.lean            |    2 +
+ lean/Verification/Types/CallableConjunctions.lean  |   38 +
+ lean/Verification/Types/ClauseSelection.lean       |   31 +-
+ lean/Verification/Types/EquationCongruence.lean    |   34 +-
+ lean/Verification/Types/EquationGraphs.lean        |    2 +-
+ lean/Verification/Types/EquationMeets.lean         |    2 +-
+ lean/Verification/Types/EquationSupport.lean       |    3 +-
+ .../Types/NativePromiseSeparation.lean             |    4 +-
+ lean/Verification/Types/PositiveCertificates.lean  |   18 +-
+ lean/Verification/Types/PositiveGraphs.lean        |   46 +-
+ lean/Verification/Types/PositiveNormalization.lean |  437 +-
+ lean/Verification/Types/PositiveRules.lean         |  302 +-
+ .../Types/QualifiedTemplateEmbedding.lean          |   25 +-
+ lean/Verification/Types/SchemeInstances.lean       |   83 +-
+ lean/Verification/Types/StoreMaps.lean             |  168 +-
+ pipeline/cases.mts                                 |   23 +
+ pipeline/examples/effects-nullish-coalesce.ts      |   40 +
+ pipeline/examples/invalid-poly-cursor-unbounded.ts |   38 +
+ .../examples/invalid-poly-escape-quantified.ts     |   29 +
+ .../examples/invalid-poly-forward-join-mutates.ts  |   64 +
+ pipeline/examples/invalid-poly-forward-param.ts    |   56 +
+ .../examples/invalid-poly-fresh-stored-before.ts   |   30 +
+ .../examples/invalid-poly-fresh-stored-hoisted.ts  |   33 +
+ .../examples/invalid-poly-fresh-stored-loop.ts     |   34 +
+ pipeline/examples/invalid-poly-inst-bad.ts         |   32 +
+ pipeline/examples/invalid-poly-inst-touched.ts     |   38 +
+ pipeline/examples/invalid-poly-walk-alias.ts       |   23 +
+ pipeline/examples/invalid-poly-wider-adapter.ts    |   33 +
+ pipeline/examples/poly-cursor-and-confined.ts      |   88 +
+ pipeline/examples/poly-fresh-at-call.ts            |   40 +
+ pipeline/examples/poly-inst-effect.ts              |   58 +
+ pipeline/examples/poly-inst-forms.ts               |   51 +
+ pipeline/examples/poly-walk.ts                     |   23 +
+ tools/declaration-graph.mts                        |  227 +-
+ tools/declaration-types.mts                        |   26 +-
+ tools/fragment-expressions.mts                     |    2 +
+ tools/fragment-parse.mts                           |  164 +-
+ tools/fragment-statements.mts                      |   23 +-
+ tools/fragment.mts                                 |   51 +-
+ tools/resolvable.d.ts                              |   26 +
+ tools/type-graph.mts                               |   47 +-
+ tools/type-term.mts                                |  217 +-
+ tools/written-applications.mts                     |    8 +-</pre></details>
+</article>
+<article class="card" id="c-14c273b6d"><header><div><div class="sha">14c273b6d · Cristiano Calcagno · Dec 03, 14:46</div><h3>Prove scoped callbacks (Callback-Inv, Callback-Pre / @callbackRequires) in verifier</h3></div><span class="pill ok">verified</span></header>
+<h4 class="change">Why</h4><p>Inline callbacks passed to non-escaping effect-polymorphic HOFs rely on call-site invariants (<code>Callback-Inv</code>) and HOF-established callback preconditions (<code>Callback-Pre</code> / <code>@callbackRequires</code>) that cannot hold at an arbitrary escaped call.</p>
+<h4 class="change"><span class="act added">added</span>Wire <span class="target">callbackRequires on FunctionAst and Fragment.Fn</span></h4><p>Parse <code>@callbackRequires cb: (a1, ..., aK) =&gt; C</code> mechanically in <code>tools/bound-annotations.mts</code>, <code>tools/named-record.mts</code>, <code>tools/fragment*.mts</code>, and <code>docs/ANNOTATIONS.md</code>, and decode into <code>PolyEffect.callbacks</code> in <code>Fragment.lean</code> and <code>UnitCheck.lean</code> (zero TS-side inference or escape analysis).</p>
+<h4 class="change"><span class="act added">added</span>Rule <span class="target">ScopedCallbacks, PolyCalls, TolerantFramesPoly</span></h4><p>Extend <code>PolyPromiseWith</code> with <code>ScopedArg</code>, <code>PolyArgsShort</code>, <code>CallbackParamSpec.PreHolds</code>, and callback result families; add <code>ScopedCallbacks.lean</code> proving <code>checkNonEscaping</code> (direct calls, forwarding to non-escaping callees, scoped wrapper closures), <code>callbackPreCheckOk</code>, and <code>checkScopedFactsAtCall_sound</code> (<code>Callback-Inv</code> with alias and kept field-chain rerooting + <code>Callback-Pre</code>), plus <code>PolyEffect.ownConfined</code>, optional defaulted params, sub-reach forwarding, and <code>.lambda</code> lowering via <code>graphClosure</code>, preserving <code>mode8Accepted_sound</code>, <code>replayedUnit_sound</code>, and <code>AxiomCheck</code>.</p>
+<h4 class="change"><span class="act added">added</span>Example</h4><p>Add positive and negative scoped-callback pipeline cases (including cross-module <code>@callbackRequires</code> import fixtures) and located <code>diagnoseScopedNode</code> prefixes.</p>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">ScopedCallbacks.lean,</span> <span class="chip">PolyCalls.lean,</span> <span class="chip">TolerantFramesPoly.lean,</span> <span class="chip">EffectSignatures.lean,</span> <span class="chip">CallEffects.lean,</span> <span class="chip">LocalConfinement.lean,</span> <span class="chip">SinglePass.lean,</span> <span class="chip">Lowering/Atoms.lean,</span> <span class="chip">Claims/*.lean,</span> <span class="chip">UnitCheck.lean,</span> <span class="chip">AxiomCheck.lean,</span> <span class="chip">tools/*,</span> <span class="chip">docs/ANNOTATIONS.md,</span> <span class="chip">pipeline/cases.mts,</span> <span class="chip">pipeline/examples/callback-*.ts,</span> <span class="chip">pipeline/imports-project/callback-pre-lib.ts</span></dd><dt>Lean</dt><dd>lake build Verification verifier paper-rules-prototype Verification.Tests.AxiomCheck Verification.Paper.TolerantFrames.Tests.AxiomCheck</dd><dt>Trust</dt><dd><span class="none">none</span></dd><dt>Tests</dt><dd><span class="test plain">./test-all.sh (27 suites, 183 controls), node pipeline/run-cases.mts callback (113/113), node pipeline/run-cases.mts poly (17/17), dev/paper-rules.mts</span> <span class="test neg">-check</span></dd></dl>
+<details><summary>81 files changed, 13227 insertions(+), 2189 deletions(-)</summary><pre class="code"> docs/ANNOTATIONS.md                                |   24 +
+ lean/Verification/Programs/ComputedKey.lean        |    2 +-
+ lean/Verification/Programs/EffectSpecCheck.lean    |  296 +-
+ lean/Verification/Programs/ExpressionEffects.lean  |    1 +
+ lean/Verification/Programs/LocalConfinement.lean   |  595 +-
+ lean/Verification/Programs/ObjectMerge.lean        |    2 +-
+ lean/Verification/Programs/PolyCalls.lean          | 2050 +++++--
+ lean/Verification/Programs/ProgramTyping.lean      |   18 +-
+ lean/Verification/Programs/PromiseCalls.lean       |    4 +-
+ lean/Verification/Programs/ScopedCallbacks.lean    | 2868 +++++++++
+ lean/Verification/Programs/SinglePass.lean         |   43 +-
+ .../Programs/TolerantFramesComposeYields.lean      |  205 +-
+ .../Programs/TolerantFramesConfined.lean           |    3 +-
+ .../Programs/TolerantFramesDriverEntry.lean        |    5 +-
+ .../Programs/TolerantFramesDriverSettle.lean       |    2 +-
+ .../Programs/TolerantFramesDriverVisitRest.lean    |    2 +-
+ .../Programs/TolerantFramesDriverWalk.lean         |    5 +-
+ .../Programs/TolerantFramesExitAux.lean            |    2 +-
+ .../Programs/TolerantFramesExitExecution.lean      |   36 +-
+ .../Programs/TolerantFramesGuaranteeTarget.lean    |   26 +-
+ .../Programs/TolerantFramesNodePromise.lean        |    2 +-
+ .../Programs/TolerantFramesNodeYieldChecks.lean    |    6 +-
+ .../Programs/TolerantFramesNodeYields.lean         |   19 +-
+ lean/Verification/Programs/TolerantFramesPoly.lean | 6148 ++++++++++++++++----
+ .../Programs/TolerantFramesRegionalTyping.lean     |    4 +-
+ .../Programs/TolerantFramesStepLink.lean           |   65 +-
+ .../Programs/TolerantFramesWalkReassignStep.lean   |    8 +-
+ lean/Verification/Programs/TypingBasics.lean       |    1 +
+ lean/Verification/Programs/VariadicTyping.lean     |    1 +
+ lean/Verification/Semantics/Exits/CallEffects.lean |  350 +-
+ .../Semantics/Exits/EffectSignatures.lean          |   45 +-
+ lean/Verification/Source/Claims/Elaboration.lean   |   18 +-
+ lean/Verification/Source/Claims/Json.lean          |  220 +-
+ lean/Verification/Source/Claims/PassProposals.lean |  118 +-
+ lean/Verification/Source/Claims/PassUnitCodes.lean |  176 +-
+ .../Source/Claims/PassUnitHeadline.lean            |   41 +-
+ .../Verification/Source/Claims/PassUnitMember.lean |   20 +-
+ .../Source/Claims/PassUnitMemberRun.lean           |  215 +-
+ .../Source/Claims/PassUnitObligations.lean         |   12 +-
+ .../Source/Claims/PassUnitRealize.lean             |  391 +-
+ lean/Verification/Source/EffectCodec.lean          |    8 +-
+ .../Verification/Source/Equations/Annotations.lean |    2 +-
+ lean/Verification/Source/Fragment.lean             |   37 +-
+ lean/Verification/Source/Lowering.lean             |   10 +-
+ lean/Verification/Source/Lowering/Atoms.lean       |    5 +-
+ lean/Verification/Source/SourceRequests.lean       |    4 +
+ lean/Verification/Source/UnitCheck.lean            |   14 +-
+ lean/Verification/Tests/AxiomCheck.lean            |    1 +
+ lean/Verification/Types/CallableConjunctions.lean  |   18 +-
+ lean/Verification/Types/ClauseSelection.lean       |    8 +-
+ .../Types/NativePromiseSeparation.lean             |    2 +-
+ lean/Verification/Types/PositiveGraphs.lean        |   34 +-
+ lean/Verification/Types/PositiveNormalization.lean |  106 +-
+ lean/Verification/Types/PositiveRules.lean         |  221 +-
+ lean/Verification/Types/SchemeInstances.lean       |   14 +-
+ lean/Verification/Types/StoreMaps.lean             |   36 +-
+ pipeline/cases.mts                                 |   27 +
+ pipeline/examples/callback-inv.ts                  |  114 +
+ pipeline/examples/callback-pre-value-import.ts     |   18 +
+ pipeline/examples/callback-pre.ts                  |  155 +
+ pipeline/examples/invalid-callback-inv-alias.ts    |   35 +
+ .../examples/invalid-callback-inv-bad-walker.ts    |   28 +
+ .../examples/invalid-callback-inv-mutate-before.ts |   34 +
+ .../examples/invalid-callback-inv-self-mutating.ts |   34 +
+ .../examples/invalid-callback-inv-stash-walker.ts  |   29 +
+ .../examples/invalid-callback-pre-escaping-hof.ts  |   11 +
+ .../examples/invalid-callback-pre-mutates-path.ts  |   25 +
+ pipeline/examples/invalid-callback-pre-no-pre.ts   |   15 +
+ .../invalid-callback-pre-stronger-bound.ts         |   20 +
+ .../invalid-callback-pre-value-import-bad.ts       |    9 +
+ .../invalid-callback-pre-value-import-forward.ts   |   10 +
+ .../examples/invalid-callback-pre-violates-pre.ts  |    8 +
+ .../examples/invalid-callback-pre-wrong-outer.ts   |   19 +
+ pipeline/imports-project/callback-pre-lib.ts       |   20 +
+ pipeline/imports-project/tsconfig.json             |    4 +-
+ tools/bound-annotations.mts                        |   41 +-
+ tools/declaration-types.mts                        |    1 +
+ tools/fragment-statements.mts                      |   48 +-
+ tools/fragment.mts                                 |   13 +
+ tools/named-record.mts                             |  125 +-
+ tools/type-graph.mts                               |    4 +-</pre></details>
+</article>
+</main></body></html>
