@@ -78,10 +78,14 @@ theorem roleAt_some {n} {W : WorldT n} {l : Nat} (h : l < (entries W).length) :
 
 theorem Cat_spine_iff {r : Role} {u : Val} {ls : List (Option Nat)} (hu : spineEntries u = some ls)
     (h : Cat r u) : r.kind.isSpine = true := by
-  cases r with
-  | field | cell | elem => cases u <;> simp_all [Cat, isSourceVal, spineEntries]
-  | identity => subst h; simp [spineEntries] at hu
-  | spine f => cases f <;> rfl
+  cases hb : r.base with
+  | field | cell | elem =>
+    simp only [Cat, hb] at h
+    cases u <;> simp_all [isSourceVal, spineEntries]
+  | identity =>
+    simp only [Cat, hb] at h; subst h; simp [spineEntries] at hu
+  | spine f =>
+    cases f <;> simp [Role.kind, BaseRole.kind, Kind.isSpine, hb]
 
 theorem RefsOk_spine {n} {W : WorldT n} {u : Val} {ls : List (Option Nat)} (hu : spineEntries u = some ls)
     (h : RefsOk W u) : ∀ l, some l ∈ ls → K W .elem l := by
@@ -91,8 +95,8 @@ theorem RefsOk_spine {n} {W : WorldT n} {u : Val} {ls : List (Option Nat)} (hu :
     · simp only [refs, spineRefs]; exact List.mem_filterMap.mpr ⟨some l, hl, rfl⟩
     · simp only [List.mem_map, Option.some.injEq, exists_eq_right] at hl
       simp only [refs, List.mem_cons, List.mem_map]; exact .inr ⟨l, hl, rfl⟩
-  have := h _ hr
-  simp [RefOk] at this; simp [K, kindAt, this, Role.kind]
+  obtain ⟨o, ho⟩ := h _ hr
+  simp [K, kindAt, ho, Role.kind, BaseRole.kind]
 
 theorem RefsOk_arr {n} {W : WorldT n} {ls : List (Option Nat)} (h : RefsOk W (.arr ls)) :
     ∀ l, some l ∈ ls → K W .elem l := RefsOk_spine rfl h
@@ -124,12 +128,13 @@ theorem HeapOk.kinds {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W h) :
   · simp only [K, kindAt, Option.map_eq_some_iff] at hk
     obtain ⟨r, hr, rfl⟩ := hk
     obtain ⟨u, hu, hc, -⟩ := hok.2 l r hr
-    cases r with
+    cases hb : r.base with
     | spine f =>
+      simp only [Cat, hb] at hc
       cases f with
       | array => obtain ⟨ls, rfl⟩ := hc; exact ⟨ls, by simp [hu, spineEntries]⟩
       | view fm N => obtain ⟨cs, rfl, -⟩ := hc; exact ⟨cs.map some, by simp [hu, spineEntries]⟩
-    | _ => simp [Role.kind, Kind.isSpine] at hsp
+    | _ => simp [Role.kind, BaseRole.kind, Kind.isSpine, hb] at hsp
   · obtain ⟨r, u, hr, -, hu, hsh⟩ := spine_of l ls hs
     exact ⟨r.kind, Cat_spine_iff hu hsh.1, by simp [K, kindAt, hr]⟩
   · obtain ⟨r, u, hr, -, hu, hsh⟩ := spine_of s ls hs
@@ -142,31 +147,31 @@ theorem HeapOk.kinds {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W h) :
 /-! ## What kinded satisfaction excludes -/
 
 /-- **Allocated cells**: every cell a spine of a well-formed heap lists, an
-array's or a view spine's, is an element cell of the world and a location
-of the heap. The budget is any, zero included. -/
+array's or a view spine's, is an element cell of the world and a location of
+the heap. The budget is any, zero included. -/
 theorem HeapOk.entries_cells {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W h) {s : Nat}
     {ls : List (Option Nat)} (hs : h[s]?.bind spineEntries = some ls) {l : Nat} (hl : some l ∈ ls) :
-    roleAt W l = some .elem ∧ l < h.length := by
+    (∃ o, roleAt W l = some ⟨.elem, o⟩) ∧ l < h.length := by
   have hk := (HeapOk.kinds hok).2.2 s ls hs l hl
   refine ⟨?_, hk.2⟩
   have hk1 := hk.1
   simp only [K, kindAt, Option.map_eq_some_iff] at hk1
   obtain ⟨r, hr, hk'⟩ := hk1
-  cases r with
-  | elem => exact hr
-  | spine f => cases f <;> simp [Role.kind] at hk'
-  | _ => simp [Role.kind] at hk'
+  cases hb : r.base with
+  | elem => exact ⟨r.owner, by rwa [show r = ⟨.elem, r.owner⟩ by cases r; simp_all] at hr⟩
+  | spine f => cases f <;> simp [Role.kind, BaseRole.kind, hb] at hk'
+  | _ => simp [Role.kind, BaseRole.kind, hb] at hk'
 
 /-- An array's spine's cells (`HeapOk.entries_cells`). -/
 theorem HeapOk.spine_cells {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W h) {s : Nat}
     {ls : List (Option Nat)} (hs : h[s]? = some (Tm.arr ls)) {l : Nat} (hl : some l ∈ ls) :
-    roleAt W l = some .elem ∧ l < h.length :=
+    (∃ o, roleAt W l = some ⟨.elem, o⟩) ∧ l < h.length :=
   hok.entries_cells (by rw [hs]; rfl) hl
 
 /-- A view spine's cells (`HeapOk.entries_cells`). -/
 theorem HeapOk.view_cells {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W h) {s : Nat}
     {f : ViewFormat} {buf : Nat} {cs : List Nat} (hs : h[s]? = some (Tm.viewSpine f buf cs)) {l : Nat} (hl : l ∈ cs) :
-    roleAt W l = some .elem ∧ l < h.length :=
+    (∃ o, roleAt W l = some ⟨.elem, o⟩) ∧ l < h.length :=
   hok.entries_cells (ls := cs.map some) (by rw [hs]; rfl) (by simpa using hl)
 
 /-- Every view spine's backing-buffer identifier lies below the heap's length. -/
@@ -184,7 +189,7 @@ theorem HeapOk.view_buf_lt {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W
   simpa [RefOk, h1] using hlt
 
 theorem RefsOk_arr_iff {k : Nat} {W : WorldT k} {ls : List (Option Nat)} :
-    RefsOk W (.arr ls) ↔ ∀ l, some l ∈ ls → roleAt W l = some .elem := by
+    RefsOk W (.arr ls) ↔ ∀ l, some l ∈ ls → ∃ o, roleAt W l = some ⟨.elem, o⟩ := by
   constructor
   · intro h l hl
     have := h (.elem l) (by simp only [refs, spineRefs]; exact List.mem_filterMap.mpr ⟨some l, hl, rfl⟩)
@@ -342,6 +347,7 @@ theorem HeapOk.error {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W h) (h
     simp only [refs, thrownError, objRefs, List.map_nil, List.mem_cons, List.not_mem_nil,
       or_false] at hr
     subst hr
+    refine ⟨none, ?_⟩
     show roleAt _ _ = _
     rw [hA, hlen, show (entries W).length = (entries W).length + 0 from rfl, roleAt_appendWs']; rfl
 

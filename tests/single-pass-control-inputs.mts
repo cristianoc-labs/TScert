@@ -209,6 +209,7 @@ export function checkCalleeWithRowTable(
     functions: mod.functions,
     modules: [],
     omittedMentions: [],
+    exportedBindings: mod.exportedBindings ?? [],
   };
   const budget = { rounds: 4096, select: true, rerun: true };
   const [projCallee] = runUnitWorker([{

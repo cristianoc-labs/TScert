@@ -253,7 +253,7 @@ control("unit replay: site-invariant keys, physical refusals and early cutoff", 
     name, namePos: [n, n + 1], retType, typeParams: [], params: [], guard: null, stated: null,
     requires: [], ensures: [], completion: "sync", strict: true, body: [{ k: "return", pos: [n + 2, n + 10], e }],
   });
-  const ast: Ast = { file: key, sourceSha256: "0".repeat(64), modules: [], omittedMentions: [],
+  const ast: Ast = { file: key, sourceSha256: "0".repeat(64), modules: [], omittedMentions: [], exportedBindings: [],
     declarations: { roots: [], definitions: [], values: [], symbols: [], applications: [] },
     functions: [fn("factory", 10, callable, { k: "lambda", pos: [13, 19], params: [], typeParams: [],
       receiver: null, guard: null, stated: null, requires: [], result: number, completion: "sync",

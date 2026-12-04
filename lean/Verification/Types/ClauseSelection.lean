@@ -46,8 +46,9 @@ def admitsVal (c : Clause α) (v : Val) : Bool :=
   | .nul, .nul | .undef, .undef => true
   | _, _ => false
 
-theorem litVal_sem {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {c : Clause α} {v : Val}
-    (h : litVal c = some v) (n W) : semWithArgs Ξ X P c n W v := by
+theorem litVal_sem {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop}
+    {c : Clause α} {v : Val}
+    (h : litVal c = some v) (n W) : semWithArgsWith Ξ X P C c n W v := by
   cases c <;> simp only [litVal, Option.some.injEq, reduceCtorEq] at h <;> subst h <;> rfl
 
 theorem litVal_plain {c : Clause α} {v : Val} (h : litVal c = some v) :
@@ -55,9 +56,10 @@ theorem litVal_plain {c : Clause α} {v : Val} (h : litVal c = some v) :
   cases c <;> simp_all [litVal, Clause.carriesInvariant]
 
 /-- A clause that does not admit a singleton's value does not hold it. -/
-theorem not_admits {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {a : Clause β} {b : Clause α}
+theorem not_admits {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop}
+    {a : Clause β} {b : Clause α}
     {v : Val} (hl : litVal a = some v) (hb : admitsVal b v = false) {n W}
-    (h : semWithArgs Ξ X P b n W v) : False := by
+    (h : semWithArgsWith Ξ X P C b n W v) : False := by
   by_cases ht : b = .top
   · subst ht; cases a <;> simp_all [admitsVal]
   by_cases hj : b = .source
@@ -67,10 +69,10 @@ theorem not_admits {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {a : Clause �
   case boolLit bv =>
     cases bv <;> simp only [litVal, Option.some.injEq, Bool.false_eq_true,
       ↓reduceIte] at hl <;> subst hl <;>
-      cases b <;> simp_all [admitsVal, valueShape, shape, semWithArgs, nulT, undefT, numT,
+      cases b <;> simp_all [admitsVal, valueShape, shape, semWithArgsWith, nulT, undefT, numT,
         strT, bigintT, symbolT]
   all_goals (simp only [litVal, Option.some.injEq, reduceCtorEq] at hl <;> subst hl <;>
-    cases b <;> simp_all [admitsVal, valueShape, shape, semWithArgs, nulT, undefT, boolT, numT,
+    cases b <;> simp_all [admitsVal, valueShape, shape, semWithArgsWith, nulT, undefT, boolT, numT,
       strT, bigintT, symbolT, intT])
 
 /-! ### R1, R2: shapes and primitive cells -/
@@ -90,16 +92,18 @@ def isUniverse : Clause α → Bool
   | _ => false
 
 /-- A singleton's member is its one value. -/
-theorem litVal_unique {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {c : Clause α} {v w : Val}
-    (h : litVal c = some v) {n W} (hw : semWithArgs Ξ X P c n W w) : w = v := by
+theorem litVal_unique {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop}
+    {c : Clause α} {v w : Val}
+    (h : litVal c = some v) {n W} (hw : semWithArgsWith Ξ X P C c n W w) : w = v := by
   cases c <;> simp only [litVal, Option.some.injEq, reduceCtorEq] at h <;> subst h <;>
-    simp only [semWithArgs, nulT, undefT] at hw <;> exact hw
+    simp only [semWithArgsWith, nulT, undefT] at hw <;> exact hw
 
 /-- **A clause that is no universe and admits a primitive holds it**, and
 is not a record's: the converse of `not_admits`. -/
-theorem admitsVal_sem {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {d : Clause α} {v : Val}
+theorem admitsVal_sem {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop}
+    {d : Clause α} {v : Val}
     (h : admitsVal d v = true) (hu : isUniverse d = false) {n W} :
-    semWithArgs Ξ X P d n W v ∧ d.carriesInvariant = false := by
+    semWithArgsWith Ξ X P C d n W v ∧ d.carriesInvariant = false := by
   cases d <;> simp only [isUniverse, Bool.true_eq_false] at hu <;> cases v <;>
     simp [admitsVal] at h
   all_goals first
@@ -110,7 +114,7 @@ theorem admitsVal_sem {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {d : Claus
     | exact ⟨.inl rfl, rfl⟩
     | exact ⟨.inr rfl, rfl⟩
     | exact ⟨rfl, rfl⟩
-    | (rename_i b; cases b <;> simp_all [semWithArgs, Clause.carriesInvariant])
+    | (rename_i b; cases b <;> simp_all [semWithArgsWith, Clause.carriesInvariant])
 
 /-- **R2.** A primitive target that cannot cover a primitive source: one not
 admitting the source's literal, a literal or a tag set under a family source,
@@ -257,7 +261,8 @@ omit [DecidableEq ι] in
 theorem element_member {η : MixedAssignment ι} {A : List ι} {c e : Clause (List ι)} {v : Val}
     (hc : c ∈ clausesOf G A) (he : e ∈ c.elements) (hv : litVal e = some v) {n W} :
     mixedValues G η A n W v := by
-  have hev : semWithArgs (excOf G) (mixedValues G η) (mixedArgs G η) e n W v := litVal_sem hv n W
+  have hev : semWithArgsWith (excOf G) (mixedValues G η) (mixedArgs G η) (cbSigOf G (mixedValues G η)) e n W v :=
+    litVal_sem hv n W
   have hcv := (elements_sem _ _ _ c n W v).mp ⟨e, he, hev⟩
   have hplain : c.carriesInvariant = false := by
     cases c <;> simp [Clause.elements] at he <;> (try subst he) <;>

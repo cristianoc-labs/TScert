@@ -32,6 +32,7 @@ public import Verification.Source.Lowering.Flow
 public import Verification.Source.SourceFacts
 -- SourceRequests.lean defines the requests and validates their evidence.
 public import Verification.Source.SourceRequests
+public import Verification.Programs.ModuleConfinement
 public import Verification.Source.Fragment
 -- FlowGraph.lean owns the execution identities and control destinations that typed lowering consumes.
 public import Verification.Source.FlowGraph
@@ -113,7 +114,8 @@ gives of the names it read. -/
     (module : List (ModuleValue Tree) := []) (classes : List String := [])
     (freshConstructors : List (String × Span) := []) (moduleOwned : List String := [])
     (values : List String → List ContractRead := fun _ => [])
-    (componentAt : Span → ComponentTag) :
+    (componentAt : Span → ComponentTag)
+    (moduleConfined : List ModuleConfinement.ConfinedBinding := []) :
     Except String (SourceRequest EquationStore.State Tree) := do
   if f.name != fc.name || f.namePos != fc.namePos then throw "function claim identity mismatch"
   let scope : List (ScopeBinding Tree) := f.params.map (fun p => held ⟨p.name,none⟩)
@@ -129,7 +131,8 @@ gives of the names it read. -/
       !distinct (row.envs.map Prod.fst) || !distinct (row.exprs.map Prod.fst)) then
     throw "duplicate execution point, statement or expression claim"
   let ((inputs, R, entry, promise, entrySeparation, entryIndices), built) ← runCompiler T (growSites classes f.body (module := f.name == "")) (freshConstructors := freshConstructors)
-      (moduleOwned := moduleOwned) (componentAt := componentAt) do
+      (moduleOwned := moduleOwned) (componentAt := componentAt)
+      (effectParamNames := f.effectParams.map (·.name)) do
     -- One binding per source parameter, and one request input per position a
     -- caller writes: a rest parameter is one binding, and its tuple's required
     -- elements are the positions. The array itself is allocated at entry.
@@ -326,15 +329,38 @@ gives of the names it read. -/
   -- that holds it on entry.
   let regionSlot : Nat → Option Nat := fun p => if receiverInput then some p else if p = 0 then none else some (p - 1)
   let some regional := (f.stated.bind fun (s : EffectJson.StatedEffect) =>
-      if s.regions.isEmpty then none else some (s.closed, s.regions)).mapM
+      if s.regions.isEmpty || s.spec.isSome then none else some (s.closed, s.regions)).mapM
         fun ((c, rs) : Footprints.Closed × List Footprints.ArgumentSpineRegion) =>
-          (rs.mapM fun (r : Footprints.ArgumentSpineRegion) => (regionSlot r.position).map fun q =>
-            ({ r with position := q } : Footprints.ArgumentSpineRegion)).map (c, ·)
+          (rs.mapM fun (r : Footprints.ArgumentSpineRegion) =>
+            if r.allFields then some r
+            else (regionSlot r.position).map fun q =>
+              ({ r with position := q } : Footprints.ArgumentSpineRegion)).map (c, ·)
     | throw "a stated spine region names the receiver, which the function does not declare"
+  let some effectSpec := (f.stated.bind fun (s : EffectJson.StatedEffect) =>
+      s.spec.map fun sp => (sp, s.onThrow)).mapM
+        fun ((sp, ot) : CallEffects.EffectSpec × Bool) =>
+          (if receiverInput then some sp else EffectJson.effectSpecPastReceiver sp).map (·, ot)
+    | throw "a stated effect specification names the receiver, which the function does not declare"
   let (program, claims, source, start, mainPlans) := compactLowered built.program built.claims built.source entry.label built.graphPlans
   let hasRestParam := match f.params.getLast? with
     | some p => p.rest && (Fragment.arrayElement p.ty (readonly := true)).isNone
     | none => false
+  let paramSlots := inputs.length - siblings.length
+  let confinedEntry : EffectSpecCheck.ConfinedEntry :=
+    siblings.zipIdx.foldl (fun (acc : EffectSpecCheck.ConfinedEntry) (mv, idx) =>
+      let slot := paramSlots + idx
+      match moduleConfined.find? (·.name == mv.1) with
+      | some cb =>
+        match cb.kind with
+        | .cell => { acc with modOwned := acc.modOwned ++ [slot] }
+        | .container => { acc with modOwned := acc.modOwned ++ [slot], modOwnedArr := acc.modOwnedArr ++ [slot] }
+        | .nestedContainer => { acc with modOwned := acc.modOwned ++ [slot], modNested := acc.modNested ++ [slot] }
+        | .lazyContainer => { acc with modOwned := acc.modOwned ++ [slot], modLazy := acc.modLazy ++ [slot] }
+        | .regex => { acc with modOwned := acc.modOwned ++ [slot] }
+        | .closure => acc
+      | none => acc) {}
+  let poly : Option CallEffects.PolyEffect :=
+    fc.poly <|> f.basePolyEffect
   return {
     toRequest := ⟨built.types, program, claims, R, start, inputs, built.codes, promise,
       entrySeparation, entryIndices⟩
@@ -350,6 +376,11 @@ gives of the names it read. -/
     onThrow := fc.onThrow
     fresh := f.stated.any (·.fresh) || fc.fresh
     regional := regional
+    effectSpec := effectSpec
+    freshRegion := fc.freshRegion
+    confinedEntry := confinedEntry
+    poly := poly
+    polyCallArgs := source.polyCallArgs
     ensures := ensures
     async := f.async
     stated := f.stated

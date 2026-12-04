@@ -579,7 +579,7 @@ private def actionPaths (a : SourceFlow.Action) : List (String × List PropKey) 
   -- narrows the actual's read, the path's witness, from its return on
   -- (`promiseNarrowing`), which the next statement's entry carries.
   let actuals : Fragment.Expr → List (String × List PropKey)
-    | .call _ _ args _ _ | .invoke _ _ args _ _ => args.filterMap fun arg =>
+    | .call _ _ args _ _ _ | .invoke _ _ args _ _ => args.filterMap fun arg =>
         (memberPath arg).bind fun p => if p.2.isEmpty then none else some p
     | _ => []
   expressions.flatMap fun e => match a with

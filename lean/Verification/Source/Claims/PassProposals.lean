@@ -34,6 +34,8 @@ structure StandIn where
   resultFootprint : Footprints.Closed := .top
   returnAlias : Option Nat := none
   fresh : Bool := false
+  freshRegion : Bool := false
+  poly : Option CallEffects.PolyEffect := none
   deriving DecidableEq
 
 /-- **A stand-in in today's effect format**: its summary's projection
@@ -52,8 +54,9 @@ def StandIn.onThrow (s : StandIn) : Bool := s.summary.format.2
 /-- The stand-in of today's format: the summary of a closed footprint and a
 throw bound (`ClassSummary.ofFormat`). -/
 def StandIn.ofFormat (name : String) (c : Footprints.Closed) (t : Bool) (r : Footprints.Closed := .top)
-    (retAlias : Option Nat := none) (fresh : Bool := false) : StandIn :=
-  ⟨name, SourceElaboration.ClassSummary.ofFormat c t, r, retAlias, fresh⟩
+    (retAlias : Option Nat := none) (fresh : Bool := false) (freshRegion : Bool := false)
+    (poly : Option CallEffects.PolyEffect := none) : StandIn :=
+  ⟨name, SourceElaboration.ClassSummary.ofFormat c t, r, retAlias, fresh, freshRegion, poly⟩
 
 /-- The stand-ins of a file: for the file's functions and for its imports. -/
 structure StandIns where
@@ -158,7 +161,7 @@ def regional (G : NormalGraph ι) (images : InstanceImageCheck G) (sums : List (
   -- (the parts no bound enters checked once, `closedParts_at`)
   let closed := leastAccepted fun Φ => parts.at G Φ cEv t thr
   let rebased := fun (se : GraphCode.ArgumentRegionGraph.StepEffect) =>
-    let ev := GraphCode.ArgumentRegionGraph.nodeRebase [] rs.facts rs.values rs.fields se
+    let ev := GraphCode.ArgumentRegionGraph.nodeRebase .empty [] rs.facts rs.values rs.fields se
     let n := ofFrame (Footprints.rebaseAll ev se.normal)
     if thr then joinOpt n (ofFrame (Footprints.rebaseAll ev se.raised)) else n
   let call := (GraphCode.ArgumentRegionGraph.callStep G images sums cEv t).bind rebased
@@ -189,6 +192,7 @@ structure Established where
   result : Closed
   returnAlias : Option Nat := none
   fresh : Bool := false
+  freshRegion : Bool := false
   visits : Nat
 
 /-- The labels of a file's plans. -/
@@ -336,7 +340,7 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
   let answers : CertificateProducer.Answered G := {}
   let some (.ok plan) := f.plans[i]? | return none
   let .ok (.graph _ _ r) := plan.certify | return none
-  if r.qualification.isSome || r.async then return some ⟨⟨some .top, some .top⟩, .top, none, false, 0⟩
+  if r.qualification.isSome || r.async then return some ⟨⟨some .top, some .top⟩, .top, none, false, false, 0⟩
   let (paramCount, receiverless, aliasEligible) := match f.fr.units[i]? with
     | some (fn, tps, none) =>
       (fn.params.length, !r.receiver,
@@ -395,7 +399,7 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
         let (codeRuns, table, sumsAnswers) := codesInOrder (·.1.entry) codeStep [] next r.codes.zipIdx
         if codeRuns.any fun c => !(c.outcome matches .accepted) then none
         else pure (e ++ rendered, pool, table, sumsAnswers,
-          (((proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start []).map (·.framed)).getD []))
+          (((proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry).map (·.framed)).getD []))
     let codes := GraphCode.admits table
     pure (fun (rg : Option SinglePass.Regional) =>
       SinglePass.work "propose: member run" (f.fr.workItem i) fun _ =>
@@ -471,8 +475,24 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
     | some a, none => (a, false)
     | none, some b => (b, true)
     | none, none => (topS, false)
-  let fresh := read.fresh && !usedRegional && r.stated.all (·.regions.isEmpty)
-  return some ⟨S, if read.returns then read.result else .top, read.returnAlias, fresh, visits + visitsB⟩
+  let fresh := read.fresh && !usedRegional && r.stated.all (fun s => s.regions.isEmpty && s.spec.isNone)
+  let freshRegion : Bool :=
+    if (fresh || r.fresh) && r.regional.isNone && r.effectSpec.isNone &&
+        r.stated.all (fun s => s.regions.isEmpty && s.spec.isNone) then
+      match prepared.get with
+      | none => false
+      | some (walk, codes) =>
+        match walk none with
+        | .ok (σ, reach) =>
+          if σ.walk.visited < reach then false
+          else
+            let sp : CallEffects.EffectSpec := { entries := [], dflt := .any }
+            let tbl := EffectSpecCheck.proposeTable G r.program r.claims r.start sp
+            let goal : EffectSpecCheck.Goal := { spec := sp, onThrow := false, freshRegion := true, table := tbl }
+            SinglePass.checkWalkEffectSpec G I codes σ.answers.summaries.toList r.program r.claims r.start goal σ.walk
+        | .error _ => false
+    else false
+  return some ⟨S, if read.returns then read.result else .top, read.returnAlias, fresh, freshRegion, visits + visitsB⟩
 
 /-- A plan's request at `top` with no throw bound: its walk unbounded. -/
 def openAt (f : FilePlans) (i : Nat) : FilePlans :=
@@ -483,7 +503,7 @@ def openAt (f : FilePlans) (i : Nat) : FilePlans :=
 (`passMember`'s `bounded`): no fresh result stated. -/
 def openUnbounded (f : FilePlans) (i : Nat) : Bool :=
   match f.plans[i]? with
-  | some (.ok (.graph _ _ r)) => !r.fresh && r.regional.isNone
+  | some (.ok (.graph _ _ r)) => !r.fresh && !r.freshRegion && r.regional.isNone && r.effectSpec.isNone && r.poly.isNone
   | _ => false
 
 /-- The implications listed in `given` for unit `u`, as `(label, test, target)`. -/
@@ -609,7 +629,7 @@ gives the function (`fragmentClaims`, a footprint and a throw flag, which
 `RequestJson.statedWithin` compares with the statement), and changes with
 that document's format. -/
 def written (f : Fragment.Fn) : Option SourceElaboration.ClassSummary :=
-  f.stated.map fun s => if s.regions.isEmpty then .ofFormat s.closed s.onThrow else .ofFormat .top false
+  f.stated.map fun s => if s.regions.isEmpty && s.spec.isNone then .ofFormat s.closed s.onThrow else .ofFormat .top false
 
 /-- Inference at one fixed front and member planner, shared across groups
 and proposal rounds. The index selects a member and list equality checks every
@@ -621,6 +641,84 @@ structure RoundState (σ : Type) where
   planning : σ
   /-- The ordered final stand-ins used to plan the checked members. -/
   result : List StandIn := []
+
+/-- Untrusted pre-check for `PassProposals`: whether callback parameter at
+entry slot `entrySlot` satisfies the non-escape discipline (`checkScopedStart`
+and `checkScopedNode`) under the current planned graph and confinement table.
+Exact soundness is always re-verified by `ScopedCallbacks.checkGoalScopedNode`. -/
+@[nospecialize] private def proposeNonEscapingChecked {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (G : PositiveGraphs.NormalGraph ι) (r : SourceElaboration.SourceRequest σ ι)
+    (conf : LocalConfinement.Table) (entrySlot : Nat) : Bool := Id.run do
+  let startCtx := (r.claims[r.start]?.map (·.context)).getD []
+  if !(entrySlot < startCtx.length && PolyCalls.hasArrsClause G (startCtx.getD entrySlot [])) then
+    return false
+  let entryOk :=
+    r.entryIndices.all (fun a => !a.fact.slots.contains entrySlot &&
+      !a.fact.entrySlots.contains entrySlot && a.cond.all (· != entrySlot)) &&
+    r.ensures.all (fun F => F.slots.all (fun s => s == 0 || s - 1 != entrySlot) &&
+      !F.entrySlots.contains entrySlot) &&
+    r.goal.slot.all (· != entrySlot)
+  if !entryOk then return false
+  let mut mkNodes : List Nat := []
+  let mut st := ScopedCallbacks.proposeScopedTable r.program r.claims r.start [entrySlot] mkNodes
+  for _ in List.range 4 do
+    let nextMk := (List.range r.program.length).filter fun l =>
+      match r.program[l]?, r.claims[l]? with
+      | some nd, some c =>
+        let S := st.at l
+        !S.isEmpty && ScopedCallbacks.tmMentionsAny S 0 nd.expression && PolyCalls.isScopedMake G c nd
+      | _, _ => false
+    if nextMk == mkNodes then break
+    mkNodes := nextMk
+    st := ScopedCallbacks.proposeScopedTable r.program r.claims r.start [entrySlot] mkNodes
+  if !r.assertions.all (fun (l, k) =>
+      ScopedCallbacks.knowledgeDisjointFrom ((r.claims[l]?).map (·.context.length) |>.getD 0) (st.at l) k) then
+    return false
+  return (List.range r.program.length).all fun l =>
+    match r.program[l]?, r.claims[l]? with
+    | some node, some c =>
+      let S := st.at l
+      if S.isEmpty then true
+      else
+        let nc := conf.at l
+        let boundsOk := S.all (· < c.context.length) &&
+          nc.owned.all (!S.contains ·) && nc.ownedArr.all (!S.contains ·) &&
+          nc.ownedSpines.all (!S.contains ·) && nc.freshFields.all (!S.contains ·)
+        let exprOk :=
+          if !ScopedCallbacks.tmMentionsAny S 0 node.expression then true
+          else match node.expression with
+            | .var s => S.contains s
+            | .test tag (.var s) => S.contains s && ScopedCallbacks.tagSafeForMask tag
+            | .makeAt (.graph _ _ _ _ _ .call false _) _ _ =>
+                mkNodes.contains l && PolyCalls.isScopedMake G c node
+            | .invoke (.var fnSlot) recv argTms =>
+                if S.contains fnSlot then
+                  !ScopedCallbacks.tmMentionsAny S 0 recv &&
+                  !ScopedCallbacks.tmMentionsAnyList S 0 argTms &&
+                  ScopedCallbacks.cbArrowIsOrdinary G (c.context.getD fnSlot [])
+                else
+                  !ScopedCallbacks.tmMentionsAny S 0 recv &&
+                  match PolyCalls.polyCallSignatureAt G c node.expression with
+                  | some (arrow, calleePe) =>
+                    argTms.zipIdx.all (fun (a, idx) =>
+                      !ScopedCallbacks.tmMentionsAny S 0 a ||
+                      match a with
+                      | .var _ => calleePe.callbacks.any fun cb => cb.param == idx && cb.nonEscaping
+                      | _ => false) &&
+                    arrow.effect.pre.all fun F =>
+                      (F.slots ++ F.entrySlots).all fun pos =>
+                        pos == 0 || match argTms[pos - 1]? with
+                          | some t => !ScopedCallbacks.tmMentionsAny S 0 t
+                          | none => true
+                  | none => false
+            | _ => false
+        let resScoped :=
+          mkNodes.contains l ||
+          match node.expression with
+          | .var s => S.contains s
+          | _ => false
+        boundsOk && exprOk && ScopedCallbacks.checkScopedCont r.claims st l node resScoped
+    | _, _ => true
 
 /-- **One function's proposal by the pass** (function `i`, of name and
 position `f`): its member planned by `planOf` with each function `found`
@@ -685,7 +783,8 @@ function's footprint keep/keep. -/
   -- functions with a conservative written bound (e.g. `values: "any"`) keep
   -- facts across recursive calls when their bodies actually preserve them.
   let canReturnFn := (resultWithFootprint fr.d.types f.ret keepAll).isOk
-  let hasRegions := f.stated.any (!·.regions.isEmpty)
+  let hasRegions := f.stated.any fun s => !s.regions.isEmpty || s.spec.isSome
+  let wantsFresh := f.stated.any (·.fresh)
   let inferRecursive (limit : Option SourceElaboration.ClassSummary) :
       StateM (RoundState σ) (Option Established × SettledDrops) := do
     -- A recursion assumption, per exit, found by a bounded search: first
@@ -714,9 +813,50 @@ function's footprint keep/keep. -/
     let (gfp, gon) := got.format
     let (sfp, son) := S.format
     got.within S && gfp.le sfp && (!son || gon)
+  if let some basePe := f.basePolyEffect then do
+    let proposePolyOnce (curPe : CallEffects.PolyEffect) : StateM (RoundState σ) CallEffects.PolyEffect := do
+      let inputs := reads (some { name := f.name, poly := some curPe })
+      let state ← get
+      let (planned, planning) := (planOf inputs f.name).run state.planning
+      set (σ := RoundState σ) { state with planning }
+      return match planned.toOption with
+        | none => curPe
+        | some fp =>
+          match (List.range fp.fr.units.length).find? fun j => match fp.fr.units[j]? with
+            | some (g, _, none) => g.name == f.name && g.namePos == f.namePos
+            | _ => false with
+          | none => curPe
+          | some j =>
+            match fp.plans[j]? with
+            | some (.ok (.graph _ _ r)) =>
+              let G := StoreView.graph fp.F.store
+              let conf := LocalConfinement.propose G r.program r.claims r.start r.publicEntry (forcePublic := true)
+              let extraSpecs := r.polyCallArgs.map fun (l, args) =>
+                (l, args.filterMap fun | .closed sp | .join _ sp => some sp | .var _ => none)
+              let prop := PolyCalls.proposeOwnSpec G r.program r.claims r.start curPe (!r.receiver) r.confinedEntry conf extraSpecs
+              let nextOwn := PolyCalls.combineSpecs curPe.own prop
+              let recv := !r.receiver
+              let nextCbs := curPe.callbacks.map fun cb =>
+                if cb.callbackPre.isSome then { cb with nonEscaping := true }
+                else if !cb.nonEscaping then cb
+                else
+                  let entrySlot := if recv then cb.param else cb.param + 1
+                  { cb with nonEscaping := proposeNonEscapingChecked G r conf entrySlot }
+              let candPe : CallEffects.PolyEffect := { curPe with own := nextOwn, callbacks := nextCbs }
+              let nParams := if recv then f.params.length else 1 + f.params.length
+              let nextConfined := PolyCalls.proposeOwnConfined G r.program r.claims r.start candPe recv nParams r.inputs.length r.confinedEntry conf extraSpecs
+              { candPe with ownConfined := nextConfined }
+            | _ => curPe
+    let initPe : CallEffects.PolyEffect :=
+      { basePe with callbacks := basePe.callbacks.map fun cb => { cb with nonEscaping := true } }
+    let pe1 ← proposePolyOnce initPe
+    let pe ← if (fr.mentions i).contains f.name && pe1 != initPe then proposePolyOnce pe1 else pure pe1
+    return (some { name := f.name, poly := some pe }, ([], []))
+  if (reads none).any fun s => s.poly.isSome && (fr.mentions i).contains s.name then
+    return (none, ([], []))
   let infer : StateM (RoundState σ) (Option Established × SettledDrops) := do
     if let some S := written f then
-      if (S.normal == some keepAll || hasRegions) && !canReturnFn then
+      if (S.normal == some keepAll || hasRegions) && !canReturnFn && !wantsFresh then
         pure (some { summary := S, result := .top, visits := 0 }, ([], []))
       else if S.normal == some keepAll || hasRegions then do
         let (got, drops) ← establish (some { name := f.name, summary := S })
@@ -726,12 +866,12 @@ function's footprint keep/keep. -/
         match got with
         | some got =>
           if tighterWithin got.summary S then return (some got, drops)
-          else if !canReturnFn then return (some { summary := S, result := .top, visits := 0 }, ([], []))
+          else if !canReturnFn && !wantsFresh then return (some { summary := S, result := .top, visits := 0 }, ([], []))
           else
             let (gotS, dropsS) ← establish (some { name := f.name, summary := S })
             return (gotS.map fun g => { g with summary := S }, dropsS)
         | none =>
-          if !canReturnFn then return (some { summary := S, result := .top, visits := 0 }, ([], []))
+          if !canReturnFn && !wantsFresh then return (some { summary := S, result := .top, visits := 0 }, ([], []))
           else
             let (gotS, dropsS) ← establish (some { name := f.name, summary := S })
             return (gotS.map fun g => { g with summary := S }, dropsS)
@@ -741,7 +881,8 @@ function's footprint keep/keep. -/
   return (r.map fun got =>
     let R := if force.contains "results" then keepAll else got.result
     let R := if (resultWithFootprint fr.d.types f.ret R).isOk then R else .top
-    { name := f.name, summary := got.summary, resultFootprint := R, returnAlias := got.returnAlias, fresh := got.fresh },
+    { name := f.name, summary := got.summary, resultFootprint := R, returnAlias := got.returnAlias,
+      fresh := got.fresh, freshRegion := got.freshRegion },
     drops)
 
 /-- Postorder over a finite graph with at most `size` vertices and
@@ -829,7 +970,8 @@ established summary is within its assumption (`ClassSummary.within`). -/
   let toStandIn (g : Fragment.Fn) (summary : SourceElaboration.ClassSummary) (got : Established) : StandIn :=
     let R := if force.contains "results" then keepAll else got.result
     let R := if (resultWithFootprint fr.d.types g.ret R).isOk then R else .top
-    { name := g.name, summary, resultFootprint := R, returnAlias := got.returnAlias, fresh := got.fresh }
+    { name := g.name, summary, resultFootprint := R, returnAlias := got.returnAlias,
+      fresh := got.fresh, freshRegion := got.freshRegion }
   let fixed : List (Nat × Fragment.Fn × SourceElaboration.ClassSummary) := members.filterMap fun (j, g) =>
     (written g).map (j, g, ·)
   let unwritten : List (Nat × Fragment.Fn) := members.filter fun (_, g) => (written g).isNone

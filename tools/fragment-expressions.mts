@@ -799,6 +799,7 @@ export function expr(this: Gate, node: Expression): Expr {
     // Explicit type arguments state the callee's instance; Lean checks the
     // claimed instance against them, as for a method call.
     const typeArgs = gate.typeArgumentsOf(node, node);
+    const effectArgs = gate.effectArgsOf(node);
     return {
       k: "apply",
       pos: gate.span(node),
@@ -806,6 +807,7 @@ export function expr(this: Gate, node: Expression): Expr {
       args,
       ...(spreads.length ? { spreads } : {}),
       ...(typeArgs?.length ? { typeArgs } : {}),
+      ...(effectArgs?.length ? { effectArgs } : {}),
     };
   }
 
@@ -2430,6 +2432,7 @@ export function lambda(this: Gate,
         result: declaredResult,
         guard,
         stated: written.stated === null ? null : statedExits(written.stated),
+        ...(written.stated?.spec !== undefined ? { statedSpec: written.stated.spec } : {}),
         requires,
         completion: isAsync ? "async" : "sync",
         body: { k: "blockBody", pos: gate.span(body), body: [...bindings, ...statements] },
@@ -2472,6 +2475,7 @@ export function lambda(this: Gate,
       result: declaredResult,
       guard,
       stated: written.stated === null ? null : statedExits(written.stated),
+      ...(written.stated?.spec !== undefined ? { statedSpec: written.stated.spec } : {}),
         requires,
       completion: isAsync ? "async" : "sync",
       body: inner,

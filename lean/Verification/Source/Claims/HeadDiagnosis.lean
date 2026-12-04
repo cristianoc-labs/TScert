@@ -106,7 +106,7 @@ def FilePlans.lackingAt (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Opti
     let (codeRuns, table, sumsAnswers) := codesInOrder (·.1.entry) codeStep [] next r.codes.zipIdx
     if anyCodeFailed codeRuns then [] else
     lackingMain f fuel i given droppable layer name r pool (e ++ rendered) table sumsAnswers
-      (((proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start []).map (·.framed)).getD [])
+      (((proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry).map (·.framed)).getD [])
   | _ => []
 
 /-- `lackingAt` at `layer := none` reusing a precomputed `MemberPrep`. -/
@@ -187,11 +187,24 @@ theorem lackingAtPrepared_eq {f g : FilePlans} {fuel i : Nat}
   dsimp only at hprep
   rw [hf] at hprep
   dsimp only [SinglePass.timedKind] at hprep
-  split at hprep; · cases hprep
-  split at hprep; · cases hprep
-  split at hprep; · cases hprep
-  split at hprep; · cases hprep
-  rename_i h1 h2 h3 h4
+  by_cases h1 : (!(RequestJson.asyncEffects r₁.async r₁.footprint && (!r₁.async || !r₁.fresh) &&
+      RequestJson.statedWithin r₁.async r₁.footprint r₁.onThrow r₁.fresh r₁.stated)) = true
+  · rw [ite_eq_left h1] at hprep; cases hprep
+  rw [ite_eq_right h1] at hprep
+  by_cases h2 : ((!(r₁.footprint == .top && !r₁.onThrow && !r₁.fresh) &&
+      !(!r₁.fresh && r₁.program.all fun n => Purity.pureTerm n.expression)) &&
+      !(r₁.footprint != .top || r₁.fresh)) = true
+  · rw [ite_eq_left h2] at hprep; cases hprep
+  rw [ite_eq_right h2] at hprep
+  by_cases h3 : (!r₁.ensures.isEmpty && r₁.qualification.isSome) = true
+  · rw [ite_eq_left h3] at hprep; cases hprep
+  rw [ite_eq_right h3] at hprep
+  by_cases h4 : r₁.qualification.isSome = true
+  · rw [ite_eq_left h4] at hprep; cases hprep
+  rw [ite_eq_right h4] at hprep
+  by_cases h5 : isPolyUnit (StoreView.graph Fg.store) r₁ = true
+  · rw [ite_eq_left h5] at hprep; cases hprep
+  rw [ite_eq_right h5] at hprep
   cases he : ExpressionClaims.produceUsing (StoreView.graph Fg.store) (StoreView.images Fg.store)
       r₁.searchLabels (StoreView.valid r₁.types) (StoreView.projection r₁.types) fuel r₁.obligations
       { summaries := #[], summaryAnswers := {} } with
@@ -224,7 +237,7 @@ theorem lackingAtPrepared_eq {f g : FilePlans} {fuel i : Nat}
           (en.1 ++ (ExpressionClaims.renderKnownUsing (StoreView.graph Fg.store) (StoreView.images Fg.store)
             r₁.searchLabels (StoreView.valid r₁.types) r₁.nodePlans en.2).1)
           table sumsAnswers
-          (((proposeConfinement (frg.isInitialization i) (StoreView.graph Fg.store) r₁.program r₁.claims r₁.start []).map (·.framed)).getD []))
+          (((proposeConfinement (frg.isInitialization i) (StoreView.graph Fg.store) r₁.program r₁.claims r₁.start [] r₁.publicEntry).map (·.framed)).getD []))
     dsimp only
     rw [← hpcr, ← hpt, ← hps]
     apply codesInOrder_outcome_eq

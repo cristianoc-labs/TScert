@@ -3114,7 +3114,7 @@ partial def useIn (env : Env) (n : String) (e : Expr) (P : Option (Ty Tree)) : W
     return match ds.eraseDups with | [D] => some D | _ => none
   match e with
   | .var _ m => return if n == m then [P] else []
-  | .call _ (.var _ g) args [] [] =>
+  | .call _ (.var _ g) args [] [] _ =>
     if g == n then return []
     let gs := (← get).generics
     let params ← StateT.lift (tryCatch (do
@@ -3199,7 +3199,7 @@ partial def useIn (env : Env) (n : String) (e : Expr) (P : Option (Ty Tree)) : W
       | .assign _ _ _ e | .nullishAssign _ _ _ e => [e]
       | .ctor _ e fs => e :: fs.map (·.2)
       | .lambda _ _ _ _ ds _ _ _ _ _ _ body => ds.map (·.2) ++ [body]
-      | .construct _ f args _ _ | .call _ f args _ _ | .invoke _ f args _ _ => f :: args
+      | .construct _ f args _ _ | .call _ f args _ _ _ | .invoke _ f args _ _ => f :: args
       | .logical _ _ a b | .coalesce _ a b | .equality _ _ a b | .singletonTest _ _ _ _ a b
       | .write _ _ a b | .index _ _ a b | .elemAt _ a b | .arith _ _ a b | .logicalAssign _ _ a b
       | .comma _ a b | .inKeys _ a b | .withValue _ a b _ _ | .optional _ _ a b | .withObject _ _ a b => [a, b]
@@ -3349,7 +3349,7 @@ partial def writtenPathsExpr (roots : List String) (e : Expr) : List (List PropK
     | .ctor _ e fs => writtenPathsExpr roots e ++ fs.flatMap (fun (_, x) => writtenPathsExpr roots x)
     | .lambda _ _ _ _ ds _ _ _ _ _ _ body =>
       ds.flatMap (fun (_, x) => writtenPathsExpr roots x) ++ writtenPathsExpr roots body
-    | .construct _ f args _ _ | .call _ f args _ _ | .invoke _ f args _ _ =>
+    | .construct _ f args _ _ | .call _ f args _ _ _ | .invoke _ f args _ _ =>
       writtenPathsExpr roots f ++ args.flatMap (writtenPathsExpr roots)
     | .logical _ _ a b | .coalesce _ a b | .equality _ _ a b | .singletonTest _ _ _ _ a b
     | .write _ _ a b | .index _ _ a b | .elemAt _ a b | .arith _ _ a b | .logicalAssign _ _ a b
@@ -3689,7 +3689,7 @@ partial def refine (env : Env) (c : Expr) (q : Bool) : W Env := do
   -- actual `p` at the guarded type (`PromiseCalls`' implication); a method
   -- guard (`c.isWord(v)`, `ts.isIdentifier(n)`) at its member's recorded
   -- type, as the lowering reads it (`Control.promiseNarrowing`'s `.invoke`).
-  | .call _ callee args _ _ | .callWithReceiver _ callee _ args | .invoke _ callee args _ _ =>
+  | .call _ callee args _ _ _ | .callWithReceiver _ callee _ args | .invoke _ callee args _ _ =>
     if !q && !(← get).force.contains "guards" then return env
     promised env callee args false (some c.span)
   | .tagMember _ _ none tags _ e =>
@@ -3907,7 +3907,7 @@ partial def readsOnlyExpr (name : String) : Expr → Bool
   | .lit .. => true
   | .index _ none (.var _ _) k | .elemAt _ (.var _ _) k => readsOnlyExpr name k
   | .read _ (.str "length") (.var _ _) => true
-  | .call _ (.var _ f) args [] _ =>
+  | .call _ (.var _ f) args [] _ _ =>
     if f == "%ElementAt%" then
       match args with
       | .var _ n :: rest =>
@@ -3947,7 +3947,7 @@ partial def readsOnlyExpr (name : String) : Expr → Bool
     readsOnlyExpr name f && readsOnlyExpr name r && args.all (readsOnlyExpr name)
   | .applyWithReceiver _ f r list _ =>
     readsOnlyExpr name f && readsOnlyExpr name r && list.all (readsOnlyExpr name)
-  | .call _ f args _ _ | .invoke _ f args _ _ =>
+  | .call _ f args _ _ _ | .invoke _ f args _ _ =>
     readsOnlyExpr name f && args.all (readsOnlyExpr name)
   | .objectAssign _ t ss => readsOnlyExpr name t && ss.all (readsOnlyExpr name)
   | .optional _ _ r b => readsOnlyExpr name r && (name == chainName || readsOnlyExpr name b)
@@ -5030,7 +5030,7 @@ partial def exprCall (env : Env) (e : Expr) (exp : Option (Ty Tree)) : W (Option
   -- its parameters.)
   let w1 ← get
   let (args, spread) := match e with
-    | .construct _ _ args spreads _ | .call _ _ args spreads _ | .invoke _ _ args spreads _ => (args, !spreads.isEmpty)
+    | .construct _ _ args spreads _ | .call _ _ args spreads _ _ | .invoke _ _ args spreads _ => (args, !spreads.isEmpty)
     | .callWithReceiver _ _ _ args => (args, false)
     | _ => ([], true)
   if w1.misfits.isEmpty || spread then return r
@@ -5122,7 +5122,7 @@ partial def exprCallAt (env : Env) (e : Expr) (exp : Option (Ty Tree)) (exps : L
     if let some θ := (← get).lastInstance then
       modify fun w => { w with instances := (e.span, θ) :: w.instances, resolutions := (e.span, w.lastResolution) :: w.resolutions, lastInstance := none, lastResolution := [] }
     return (← record e ((·.2) <$> r), ← afterCall e2 r)
-  | .call _ callee args spreads typeArgs =>
+  | .call _ callee args spreads typeArgs _ =>
     let gs := (← get).generics
     let generic := match callee with
       | .var _ n => gs.lookup n
@@ -6742,7 +6742,7 @@ partial def stmt (env : Env) (s : Stmt) : W (Option Env) := do
     if A == some [] || forced then return some { e1 with ghost := true, vars := e1.vars.map fun (n, _) => (n, []) }
     -- An assertion function's normal return: its promise holds.
     match x with
-    | .call _ callee args _ _ | .callWithReceiver _ callee _ args | .invoke _ callee args _ _ =>
+    | .call _ callee args _ _ _ | .callWithReceiver _ callee _ args | .invoke _ callee args _ _ =>
       return some (← promised e1 callee args true)
     | _ => return some e1
   | .constants p bs =>

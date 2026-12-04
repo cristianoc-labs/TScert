@@ -155,7 +155,7 @@ def slotOf (u : Unit) (d p : Nat) : Nat := d - u.inputs + p
 /-- The slot a region is rooted at, where it is rooted at one. -/
 def rootSlot : Footprints.Region → Option Nat
   | .field x _ | .fields x | .cells x | .path x _ _ | .pathFields x _ | .pathCells x _ | .spine x _ | .elemSpines x _ | .viewBuffer x _ => some x
-  | .cls _ | .all => none
+  | .cls _ | .allFields | .all => none
 
 /-- The slots holding an object the function's body allocated and never
 reassigned: the subjects of the separation facts an allocation records,
@@ -177,7 +177,8 @@ def keyRegion (s : Nat) : Key → Option Footprints.Region
   | .fields [] => some (Footprints.Region.fields s)
   | .fields p => some (Footprints.Region.pathFields s p)
   | .views => some (Footprints.Region.cls .views)
-  | .allFields | .reach _ | .moduleState => none
+  | .allFields => some Footprints.Region.allFields
+  | .reach _ | .moduleState => none
 
 /-- The bound's entries as regions at the call's slots. -/
 def boundAt (u : Unit) (d : Nat) (b : Bound) : Footprints.Footprint :=
@@ -232,7 +233,7 @@ def inReach (pairs : List (Nat × List AccPath × List String)) : Footprints.Reg
   | .cells x => pairs.any fun (s, acc, a) => s == x && acc.any fun e => e.path == a && e.array
   | .pathCells x p => pairs.any fun (s, acc, a) => s == x && acc.any fun e => e.path == a ++ p && e.array
   | .elemSpines x p => pairs.any fun (s, acc, a) => s == x && acc.any fun e => e.path == a ++ p ++ ["[*]"] && e.array
-  | .fields _ | .pathFields _ _ | .cls _ | .all | .viewBuffer _ _ => false
+  | .fields _ | .pathFields _ _ | .cls _ | .allFields | .all | .viewBuffer _ _ => false
 
 /-- The slot whose object's own location a region names: a field, the
 fields or the spine at a slot itself. A path through a field, and an
@@ -256,18 +257,9 @@ local-rooted region (a named field under any other key, a spine, or element
 cells) is disjoint from confined module state by
 `EffectLanguage.Model.closedOut_region_disjoint`. -/
 def mayOverlapModState : Footprints.Region → Bool
-  | .cls _ | .all | .fields _ | .pathFields _ _ => true
+  | .cls _ | .allFields | .all | .fields _ | .pathFields _ _ => true
   | .field _ (.str "value") | .path _ [] (.str "value") => true
   | _ => false
-
-/-- Whether a support region may overlap named object fields (`"fields"`,
-`Role.field`): array spines, array element cells, and element spines are
-disjoint from `Role.field`. -/
-def mayOverlapFields : Footprints.Region → Bool
-  | .spine _ _ | .cells _ | .pathCells _ _ | .elemSpines _ _ | .viewBuffer _ _ => false
-  | .field _ k | .path _ _ k => k != arraySpineKey
-  | .cls s => s.value
-  | _ => true
 
 /-- Whether a support region `r` is covered by a bound entry's region `b`,
 modulo alias links (`sameSlot x y` when `x` and `y` denote the same object). -/
@@ -280,6 +272,8 @@ def coveredByBound (sameSlot : Nat → Nat → Bool) (r b : Footprints.Region) :
   | .field x k, .fields y | .path x [] k, .fields y => sameSlot x y && k != arraySpineKey
   | .fields x, .fields y | .pathFields x [], .fields y => sameSlot x y
   | .cells x, .cells y | .pathCells x [], .cells y => sameSlot x y
+  | .field _ k, .allFields | .path _ _ k, .allFields => k != arraySpineKey
+  | .fields _, .allFields | .pathFields _ _, .allFields => true
   | _, _ => false
 
 /-- **The pair rule**: the callback's effect `ε` is within `δ` on `r`
@@ -290,72 +284,31 @@ def coveredByBound (sameSlot : Nat → Nat → Bool) (r b : Footprints.Region) :
   location of an object the body allocated, so no `old` or confined module
   location; its `else` is `keep`;
 - Bound: every bound entry not disjoint from `r` is within `δ` (the
-  existing `respects`, with its separation query), any confined module-state
-  entry `modChange` that may overlap `r` is within `δ`, any `"fields"` entry
-  `fieldsChange` that may overlap `r` is within `δ`, and the bound's `else`
+  existing `respects`, with its separation query, including `Region.allFields`
+  and `typeSpineQuery` plain-array cell separation), any confined module-state
+  entry `modChange` that may overlap `r` is within `δ`, and the bound's `else`
   is within `δ` unless `r` lies in an entry: covered by a bound entry's region
   (up to alias links), or in a reach entry's declared reach. -/
 def keepsPair (q : Footprints.SepQuery) (sameSlot : Nat → Nat → Bool) (fresh : List Nat)
     (bound : Footprints.Footprint) (otherwise : Footprints.Change)
     (reach : Footprints.Region → Bool) (modChange : Footprints.Change)
-    (fieldsChange : Footprints.Change)
     (e : Footprints.Region × Footprints.Change) : Bool :=
   (ownSlot e.1).any (fun s => fresh.any (sameSlot s)) ||
     (Footprints.respects q [e] bound &&
       (!mayOverlapModState e.1 || (atCategory e.1 modChange).le e.2) &&
-      (!mayOverlapFields e.1 || (atCategory e.1 fieldsChange).le e.2) &&
       ((atCategory e.1 otherwise).le e.2 || reach e.1 || bound.any (fun b => coveredByBound sameSlot e.1 b.1)))
 
 /-- An effect the layer reads at a call: its entries at the call's slots,
 its `else`, the roots of its reach entries with their access paths, the
-maximum change on confined module state `"@state"`, the maximum change on
-named object fields `"fields"`, and the slots of storage it leaves alone by
-Anch (none at a call whose effect is not an anchored variable). -/
+maximum change on confined module state `"@state"`, and the slots of storage
+it leaves alone by Anch (none at a call whose effect is not an anchored
+variable). -/
 structure CallEff where
   fresh : List Nat
   bound : Footprints.Footprint
   otherwise : Footprints.Change
   roots : List (Nat × List AccPath)
   modChange : Footprints.Change := .keep
-  fieldsChange : Footprints.Change := .keep
-
-/-- Separation query combining `typeSpineQuery` with element-cell disjointness
-for type-disjoint plain arrays (`Plain-Cells-Disj` in `Rules.lean` /
-`Model.lean`: two plain arrays whose element types cannot overlap cannot share
-an element cell; typed-array views are excluded by `tyArrayOrNonObj` because
-`.subarray()` views may share cells). -/
-def typeRegionQuery {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι)) :
-    Footprints.SepQuery :=
-  let spineQ := HeapExpressionRules.typeSpineQuery G Γ
-  let cellSite : Footprints.Region → Option (Nat × List String)
-    | .cells x => some (x, [])
-    | .pathCells x p => some (x, p)
-    | _ => none
-  let isPlain := fun (x : Nat) (p : List String) =>
-    match HeapExpressionRules.pathTys G Γ x p with
-    | some Us => Us.all (HeapExpressionRules.tyArrayOrNonObj G)
-    | none => false
-  ⟨fun r s => spineQ.disjoint r s || match cellSite r, cellSite s with
-    | some (x, px), some (y, py) =>
-      decide (px.length ≤ 2) && decide (py.length ≤ 2) &&
-      isPlain x px && isPlain y py &&
-      HeapExpressionRules.typesPathSpinesApart G Γ x px y py
-    | _, _ => false⟩
-
-/-- Whether every occurrence of `.project .length []` in a linear clause has a
-negative coefficient (a lower bound such as `1 <= elem.length`), which is
-monotone under `.extend` of element spines. -/
-def onlyLowerElemLengthLinear : LinearClause HeapKnowledge.Bound → Bool
-  | .atom (.le form _) => form.all fun (b, c) => b != .project .length [] || c < 0
-  | .atom (.ne form _) => form.all fun (b, _) => b != .project .length []
-  | .either A B => onlyLowerElemLengthLinear A && onlyLowerElemLengthLinear B
-
-/-- Whether every occurrence of `.project .length []` in a quantified body
-clause is a monotone lower bound (preserved when element spines extend). -/
-def onlyLowerElemLengthBody : BodyClause → Bool
-  | .clause c => onlyLowerElemLengthLinear c
-  | .guarded _ _ b => onlyLowerElemLengthBody b
-  | .either A B => onlyLowerElemLengthBody A && onlyLowerElemLengthBody B
 
 def stripGuards (gs : List (Nat × GuardTag)) : IndexFact → List (Nat × GuardTag) × IndexFact
   | .guarded s [] t B => stripGuards ((s, t) :: gs) B
@@ -371,7 +324,7 @@ def keptBy {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
     { (Footprints.ReadContext.ofFirst stable) with arrayPath := HeapExpressionRules.arrayPathOf G Γ }
   let anyBound := effs.any fun ce => !ce.bound.isEmpty
   let emptyQ : Footprints.SepQuery := ⟨fun _ _ => false⟩
-  let typeQ : Footprints.SepQuery := if anyBound then typeRegionQuery G Γ else emptyQ
+  let typeQ : Footprints.SepQuery := if anyBound then HeapExpressionRules.typeSpineQuery G Γ else emptyQ
   let combine := fun (q : Footprints.SepQuery) => (⟨fun r s => q.disjoint r s || typeQ.disjoint r s⟩ : Footprints.SepQuery)
   let ctx? : Option Footprints.KeepsUnderCtx := if anyBound then some (Footprints.KeepsUnderCtx.ofKnowledge k) else none
   let baseQ : Footprints.SepQuery := match ctx? with
@@ -389,7 +342,7 @@ def keptBy {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
     let reach := if ce.roots.isEmpty then (fun _ => false) else inReach (reachPairs k ce.roots)
     (ce, reach)
   let keeps := fun (q : Footprints.SepQuery) (S : Footprints.Footprint) => !prepared.isEmpty && prepared.all fun (ce, reach) =>
-    S.all (keepsPair q sameSlot ce.fresh ce.bound ce.otherwise reach ce.modChange ce.fieldsChange)
+    S.all (keepsPair q sameSlot ce.fresh ce.bound ce.otherwise reach ce.modChange)
   let mut idxRev : List IndexAtom := []
   for a in k.indices do
     if !a.fact.envOnly then
@@ -397,12 +350,6 @@ def keptBy {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
       match F.support? c with
       | none => pure ()
       | some S =>
-        let S := match F with
-          | .every s p _ _ body =>
-            if body.all onlyLowerElemLengthBody then
-              S.map fun (r, ch) => if r == .elemSpines s p && ch == .keep then (r, .extend) else (r, ch)
-            else S
-          | _ => S
         if keeps baseQ S then idxRev := a :: idxRev
         else if !gs.isEmpty then
           match ctx?.bind (·.queryByGs[gs]?) with
@@ -428,11 +375,6 @@ of entries (`keep` when none). -/
 def modChangeOf (es : List (Nat × Key × Footprints.Change)) : Footprints.Change :=
   es.foldl (fun acc (_, key, ch) => match key with | .moduleState => acc.max ch | _ => acc) .keep
 
-/-- The largest change stated for named object fields `"fields"` in a list
-of entries (`keep` when none). -/
-def fieldsChangeOf (es : List (Nat × Key × Footprints.Change)) : Footprints.Change :=
-  es.foldl (fun acc (_, key, ch) => match key with | .allFields => acc.max ch | _ => acc) .keep
-
 /-- At a call of a bounded callback parameter: the callback's effect is
 the variable, within the bound (Bound) and within `{old: any}` (Anch). -/
 def kept {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
@@ -440,7 +382,7 @@ def kept {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
   let roots := reachRoots (b.entries.map fun (p, key, c) => (slotOf u d p, key, c))
   let eff : CallEff := {
     fresh := freshSlots k, bound := boundAt u d b, otherwise := b.otherwise, roots := roots,
-    modChange := modChangeOf b.entries, fieldsChange := fieldsChangeOf b.entries
+    modChange := modChangeOf b.entries
   }
   keptBy G Γ [eff] stable k
 
@@ -449,32 +391,35 @@ conclusion): the call's effect is the callee's effect with each variable
 replaced by its instance, and each instance is within its bound, so the
 call's effect is within the union of the bounds and the callee's own
 effect, read at the actual arguments' slots: one component each. No Anch:
-the instance may change the caller's own storage. Confined module-state
-entries (`"@state"`) require no argument slot. Where a parameter-rooted
-entry's parameter receives no slot, nothing is kept. -/
+the instance may change the caller's own storage. Global entries (`views`,
+`fields`) and confined module-state entries (`"@state"`) require no argument
+slot. Where a parameter-rooted entry's parameter receives no slot, nothing is
+kept. -/
 def atCall (u : Unit) (d : Nat) (c : QCall) (args : List Tm) : Option (List CallEff) := do
   let entrySlot := fun (p : Nat) => match args[p]? with
     | some (.var a) => some (some a)
     | none | some .undef | some .nul | some .tru | some .fls
     | some (.num _) | some (.str _) | some (.bigint _) | some (.sym _) => some none
     | some _ => none
+  let globalRegion : Key → Option Footprints.Region
+    | .views => some (.cls .views)
+    | .allFields => some .allFields
+    | _ => none
   let calleeEffs ← c.components.mapM fun pe => do
     let paramEntries := pe.entries.filter fun (_, key, _) => key != .moduleState && key != .views && key != .allFields
-    let viewEntries := pe.entries.filterMap fun (_, key, ch) =>
-      if key == .views then some (Footprints.Region.cls .views, ch) else none
+    let globalEntries := pe.entries.filterMap fun (_, key, ch) => (globalRegion key).map (·, ch)
     let esOpt ← paramEntries.mapM fun (p, key, ch) => (entrySlot p).map fun oa => oa.map fun a => (a, key, ch)
     let es := esOpt.filterMap id
-    let bound := viewEntries ++ es.filterMap fun (a, key, ch) => (keyRegion a key).map (·, ch)
+    let bound := globalEntries ++ es.filterMap fun (a, key, ch) => (keyRegion a key).map (·, ch)
     pure { fresh := [], bound, otherwise := pe.otherwise, roots := reachRoots es,
-           modChange := modChangeOf pe.entries, fieldsChange := fieldsChangeOf pe.entries }
+           modChange := modChangeOf pe.entries }
   let callerEffs := c.callerComponents.map fun pe =>
     let paramEntries := pe.entries.filter fun (_, key, _) => key != .moduleState && key != .views && key != .allFields
-    let viewEntries := pe.entries.filterMap fun (_, key, ch) =>
-      if key == .views then some (Footprints.Region.cls .views, ch) else none
+    let globalEntries := pe.entries.filterMap fun (_, key, ch) => (globalRegion key).map (·, ch)
     let es := paramEntries.map fun (p, key, ch) => (slotOf u d p, key, ch)
-    let bound := viewEntries ++ es.filterMap fun (a, key, ch) => (keyRegion a key).map (·, ch)
+    let bound := globalEntries ++ es.filterMap fun (a, key, ch) => (keyRegion a key).map (·, ch)
     { fresh := [], bound, otherwise := pe.otherwise, roots := reachRoots es,
-      modChange := modChangeOf pe.entries, fieldsChange := fieldsChangeOf pe.entries : CallEff }
+      modChange := modChangeOf pe.entries : CallEff }
   pure (calleeEffs ++ callerEffs)
 
 /-- Whether a callee slot holds an intrinsic exact-write operation (such as
@@ -1057,7 +1002,7 @@ def closureFacts (units : Std.HashMap String Unit) {ι : Type} [DecidableEq ι] 
       let sameSlot := fun (x y : Nat) => x == y || (HeapLinks.aliases k.links x).contains y
       let stable := stableFirst G site.callContext
       let keeps := fun (S : Footprints.Footprint) => effs.all fun ce =>
-        S.all (keepsPair q sameSlot ce.fresh ce.bound ce.otherwise (inReach (reachPairs k ce.roots)) ce.modChange ce.fieldsChange)
+        S.all (keepsPair q sameSlot ce.fresh ce.bound ce.otherwise (inReach (reachPairs k ce.roots)) ce.modChange)
       let remap := fun (x : Nat) =>
         site.captureSlots.zipIdx.findSome? fun (capOpt, idx) =>
           capOpt.bind fun s => if sameSlot x s then some (site.captureOffset + idx) else none
@@ -1249,10 +1194,11 @@ def checkFile (units : Std.HashMap String HeapExpressionRules.PaperRules.Unit) (
           for dl in diagLines do IO.eprintln s!"diag {unit}: {dl}"
         let msg := if fullTrace then reason else (reason.take 400).toString
         IO.println (Json.compress (Json.mkObj [("unit", unit), ("refusal", msg)]))
+    let mut results : Array (String × List HeapExpressionRules.PaperRules.Assume × List String × Except String (List String)) := #[]
     if prof then
       for (unit, i, planned, assumes, knownMs, planMs) in plannedItems do
         match planned with
-        | .error reason => IO.println (Json.compress (Json.mkObj [("unit", unit), ("refusal", reason)]))
+        | .error reason => results := results.push (unit, assumes, [], .error reason)
         | .ok f =>
           let t0 ← IO.monoNanosNow
           let (diagLines, verdict, _, _) := runCheck unit i f
@@ -1260,7 +1206,7 @@ def checkFile (units : Std.HashMap String HeapExpressionRules.PaperRules.Unit) (
           let passMs := (t1 - t0) / 1000000
           totalPassMs := totalPassMs + passMs
           IO.eprintln s!"profile unit {unit}: known={knownMs}ms plan={planMs}ms pass={passMs}ms"
-          emitVerdict unit assumes diagLines verdict
+          results := results.push (unit, assumes, diagLines, verdict)
       IO.eprintln s!"profile totals: known={totalKnownMs}ms plan={totalPlanMs}ms pass={totalPassMs}ms"
     else
       let tasks := plannedItems.map fun (unit, i, planned, assumes, _, _) =>
@@ -1271,10 +1217,33 @@ def checkFile (units : Std.HashMap String HeapExpressionRules.PaperRules.Unit) (
           (unit, assumes, Sum.inr t)
       for (unit, assumes, work) in tasks do
         match work with
-        | .inl reason => IO.println (Json.compress (Json.mkObj [("unit", unit), ("refusal", reason)]))
+        | .inl reason => results := results.push (unit, assumes, [], .error reason)
         | .inr t =>
           let (diagLines, verdict, _, _) := t.get
-          emitVerdict unit assumes diagLines verdict
+          results := results.push (unit, assumes, diagLines, verdict)
+    -- Close acceptance under same-file dependencies: a unit accepted under an
+    -- assumed callee whose own unit in this file was refused is refused too.
+    let localUnits : Std.HashSet String := results.foldl (init := {}) fun s (u, _, _, _) => s.insert u
+    let mut okUnits : Std.HashSet String := {}
+    for _ in List.range (results.size + 1) do
+      let mut changed := false
+      for (unit, _, _, verdict) in results do
+        if !okUnits.contains unit then
+          match verdict with
+          | .ok deps =>
+            if deps.all fun d => !localUnits.contains d || okUnits.contains d then
+              okUnits := okUnits.insert unit
+              changed := true
+          | .error _ => pure ()
+      if !changed then break
+    for (unit, assumes, diagLines, verdict) in results do
+      let finalVerdict := match verdict with
+        | .ok deps =>
+          match deps.find? fun d => localUnits.contains d && !okUnits.contains d with
+          | some bad => .error s!"depends on refused unit {bad}"
+          | none => .ok deps
+        | .error reason => .error reason
+      emitVerdict unit assumes diagLines finalVerdict
     return 0
 
 /-- Prototype module-interface step mirroring `SourceClaimJson.establishStep`,

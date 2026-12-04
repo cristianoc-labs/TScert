@@ -100,6 +100,30 @@ function pair(a: number, b: number): number[] {
 }
 ```
 
+### `@callbackRequires cb: (a1, ..., aK) => C`
+
+On a top-level synchronous function declaration with a bounded, non-escaping
+callback parameter `cb` (`AtMost<P>`). States a precondition `C` (in the
+`@requires` clause language) over `cb`'s `K` positional arguments `a1, ..., aK`
+and the enclosing function's unassigned outer parameters. Every direct call of
+`cb` inside the body establishes `C`, every forwarding call of `cb` targets a
+callee whose `@callbackRequires` covers `C` under the forwarded outer
+arguments, and an inline scoped callback passed by a caller assumes each clause
+of `C` whose callback parameters it binds and whose outer arguments resolve to
+captures of the closure directly or through field paths kept by the call's
+effect. Multiple `@callbackRequires` tags on the same declaration conjoin per
+callback.
+
+```ts
+/** @callbackRequires onItem: (i) => safeInteger(i) && 0 <= i && i < xs.length */
+export function forEachIndex<E extends AtMost<{ "xs[*]": "keep"; else: "any" }>>(
+  xs: number[],
+  onItem: (i: number) => Modifies<E, void>,
+): void {
+  for (let i = 0; i < xs.length; i++) onItem(i);
+}
+```
+
 ### `@invariant C` on a type
 
 On a type alias or an interface. A type invariant over `this`: it holds of
@@ -198,27 +222,72 @@ by the declaration TypeScript binds the name to.
 
 As a written signature's result type, or a type guard's promised type. The
 call returns a `T`; on a normal return every previously allocated location
-keeps its contents but those `P` names, each changed at most as `P` says.
+keeps its contents unless `P` names it or sets a wider `else` default, each
+changed at most as `P` says.
 `P` is a type literal: `values` (`"keep"`, `"init"`, `"scalar"`,
 `"extend"`, `"grow"` or `"any"`) bounds changes to locations holding a
-value, `spines` bounds array spines (and view spines when `views` is omitted),
-`"extend"` appending fresh cells at a spine's end, as `push` does, `views`
-bounds typed-array view spines independently of array spines, and `onThrow: true`
+value, `fields` (or `"fields"`) bounds non-spine object fields and module cells
+(disjoint from array spines, view spines, and array element cells), `spines`
+bounds array spines (and view spines when `views` is omitted), `"extend"`
+appending fresh cells at a spine's end, as `push` does, `views` (or `"views"`)
+bounds typed-array view spines independently of array spines, `else` (default
+`"keep"`) bounds every location outside all listed regions, and `onThrow: true`
 makes the bound hold on a throw too;
 `{}` states that nothing previously allocated changes. `P` may instead be
 a type parameter in scope, `Modifies<E, T>`, which the verifier reads as
 letting every location change, at every instance of `E`; an application
 of an alias stating its parameter's frame admits there a type parameter
 only ([arguments without type meaning](SOURCE-CONTRACTS.md#arguments-without-type-meaning)). On a function
-declaration, `"x[*]": "any"` excepts the spine parameter `x` holds at the
-call, and `"x.f[*]": "any"` the spine its `@stable` field `f` holds, which
-may change arbitrarily; the declared type at the region's path is an
-array type, each member an array, `null` or `undefined`. A field region
-`"x.g": c` (or `"x.f.g": c`) lets the field `g` of the object `x` (or its
-`@stable` field `f`) holds at the call change within the change `c`, and
-`"x.*": c` (or `"x.f.*": c`) every field of it. TypeScript reads it as `T`; the
+declaration, `"x[*]": c` excepts the spine parameter `x` holds at the
+call at change `c`, `"x[#]": c` its element cells (keeping the spine fixed,
+certified for in-bounds writes on `Dense<T[]>`), and `"x.f[*]"` / `"x.f[#]"`
+the spine or element cells its `@stable` field `f` holds; the declared type at
+the region's path is an array type, each member an array, `null` or
+`undefined`. A field region `"x.g": c` (or `"x.f.g": c`) lets the field `g`
+of the object `x` (or its `@stable` field `f`) holds at the call change
+within the change `c`, and `"x.*": c` (or `"x.f.*": c`) every field of it.
+A declared-reach region `"x.**": c` (or `"x.f.**": c`) selects every
+location reachable from `x` (or `x.f`) along the finite prefix-closed access
+tree `Acc(T)` determined purely by `x`'s declared type (refused for open,
+index-signature, or recursive types). TypeScript reads it as `T`; the
 verifier certifies it from the function's code.
 [Stated effects](SOURCE-ELABORATION.md#stated-effects).
+
+### `Effects<P, T>`
+
+Synonym for `Modifies<P, T>` in `tools/resolvable.d.ts`, stating a closed
+effect over class keys (`values`, `fields`, `spines`, `views`), parameter
+regions (`"x[*]"`, `"x[#]"`, `"x.f"`, `"x.*"`), declared reach (`"x.**"`),
+module-private confined state (`"@state"`), and optional default `else`
+(omitted means `"keep"`). TypeScript reads it as `T`; the verifier certifies
+it from the function's code and the defining module's confinement classification.
+[Stated effects](SOURCE-ELABORATION.md#stated-effects).
+
+### `Footprint`
+
+Declared in `tools/resolvable.d.ts`. Type-level constraint for effect
+parameters of callback type aliases
+(`type Visitor<E extends Footprint> = (i: number) => Modifies<E, void>`).
+An effect parameter may not appear in value type positions.
+
+### `AtMost<P>`
+
+Declared in `tools/resolvable.d.ts`. Constraint on an effect type parameter of
+a function declaration
+(`function walk<E extends AtMost<P>>(xs: number[], visit: Visitor<E>)`),
+bounding every callback parameter whose return type states `Modifies<E, T>`
+(or `Effects<E, T>`) by the closed effect specification `P`. Kept separate
+from value type parameters; an effect parameter may not appear in value type
+positions.
+
+### `Join<E, P>`
+
+Declared in `tools/resolvable.d.ts`. Call-site effect argument
+(`f<Join<E, P>>(…)`), forwarding an enclosing effect variable `E` joined with
+a closed local effect literal `P` whose roots name immutable caller bindings
+(resolved to CFG slots during lowering). A call site may also pass a closed
+local effect literal (`f<{ "visited[*]": "extend" }>(…)`) or an enclosing
+effect variable (`f<E>(…)`).
 
 ```ts
 function count(xs: readonly number[]): Modifies<{}, number> {

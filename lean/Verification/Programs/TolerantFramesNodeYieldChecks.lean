@@ -76,14 +76,15 @@ promised argument's name the start name of the goal's slot. -/
 structure NodeYieldChecks (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
     (sums : List (ReadSummary ι)) (w : Walk ι) (startNames : List Nat) (goal : Goal ι)
     («ensures» : List HeapKnowledge.IndexFact) (l : Nat) (node : Node) (c : PointClaim ι) (entry : SinglePass.State)
-    (st : Stepped ι) (ys : List (PromiseCalls.Yield ι)) : Prop where
+    (st : Stepped ι) (ys : List (PromiseCalls.Yield ι))
+    (keptSpecs : Option (List Confinement.FrameSpec) := none) : Prop where
   kept : ys = [] ∨ ∃ (xs : List (PromiseCalls.Implication ι)) (deriv : ProgramCertificates.Evidence ι)
     (ys0 : List (PromiseCalls.Yield ι)) (sums' : List (ReadSummary ι)), (∀ x ∈ xs, x ∈ w.implies l) ∧
-    (∀ s ∈ sums', s ∈ sums) ∧
+    (∀ s ∈ sums', s ∈ sums) ∧ deriv = SinglePass.derivOf c node st ∧
     ys = checkedYields G images c.context c.type (slotImplOf entry.names xs) st.stepK st.stepOut deriv
       node.expression (fun _ => SinglePass.promiseDerivChecked G images codes sums' c node st.stepK deriv) ys0
   ret : node.continuation = .ret → ∃ start argName debugNode answers,
-    (returnCheck G images goal «ensures» c l entry st.store st.result start startNames argName ys debugNode
+    (returnCheck G images goal «ensures» c l entry (keptStep keptSpecs entry st).store st.result start startNames argName ys debugNode
       answers).1 = none ∧ argName = goal.slot.bind (startNames[·]?)
 
 /-- **The yield checks at a reassignment**: the same yields kept and the
@@ -91,13 +92,13 @@ return check refusing nothing there, its answers reassigned. -/
 theorem NodeYieldChecks.reassign {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
     {sums : List (ReadSummary ι)} {w : Walk ι} {startNames : List Nat} {goal : Goal ι}
     {ensures : List HeapKnowledge.IndexFact} {l : Nat} {node : Node} {c : PointClaim ι} {entry : SinglePass.State}
-    {st : Stepped ι} {ys : List (PromiseCalls.Yield ι)}
-    (h : NodeYieldChecks G images codes sums w startNames goal ensures l node c entry st ys) (η : MixedAssignment ι) :
-    NodeYieldChecks (reassign G η) (images.reassign η) codes sums w startNames goal ensures l node c entry st ys where
+    {st : Stepped ι} {ys : List (PromiseCalls.Yield ι)} {kept : Option (List Confinement.FrameSpec)}
+    (h : NodeYieldChecks G images codes sums w startNames goal ensures l node c entry st ys kept) (η : MixedAssignment ι) :
+    NodeYieldChecks (reassign G η) (images.reassign η) codes sums w startNames goal ensures l node c entry st ys kept where
   kept := by
-    rcases h.kept with h0 | ⟨xs, deriv, ys0, sums', hx, hs, rfl⟩
+    rcases h.kept with h0 | ⟨xs, deriv, ys0, sums', hx, hs, hdrv, rfl⟩
     · exact .inl h0
-    · refine .inr ⟨xs, deriv, ys0, sums', hx, hs, ?_⟩
+    · refine .inr ⟨xs, deriv, ys0, sums', hx, hs, hdrv, ?_⟩
       simp only [promiseDerivChecked_reassign, checkedYields_reassign]
   ret hk := by
     obtain ⟨start, argName, debugNode, answers, hr, harg⟩ := h.ret hk

@@ -96,7 +96,7 @@ theorem factAt_tag (s : TwoState) (p : Phase) (F : Linear.Fact Term) :
 
 /-- Whether a post reads the entry state. -/
 def OperationPostF.readsBefore : OperationPost → Bool
-  | .lengthsKept .. | .boundedWrite .. | .push .. | .fact .. | .spineExtends .. | .viewWrite .. | .shallowCopy .. => true
+  | .lengthsKept .. | .boundedWrite .. | .push .. | .fact .. | .spineExtends .. | .spineWithin .. | .viewWrite .. | .shallowCopy .. => true
   | _ => false
 
 /-- The conjunction of a list of formulas. -/
@@ -313,6 +313,7 @@ def OperationPostF.shift : OperationPost → OperationPost
   | .freshBuffer x => .freshBuffer (x + 1)
   | .elementsWhen x v y R => .elementsWhen (x + 1) v (y + 1) R
   | .spineExtends x => .spineExtends x
+  | .spineWithin x => .spineWithin x
   | .viewWrite x i v f => .viewWrite x i v f
   | .shallowCopy x x' => .shallowCopy x (x' + 1)
 
@@ -1480,6 +1481,7 @@ theorem OperationPostF.holds_shift (s : TwoState) (x : Val) (q : OperationPost) 
   | freshBuffer _ => rfl
   | elementsWhen _ _ _ _ => rfl
   | spineExtends _ => rfl
+  | spineWithin _ => rfl
   | viewWrite _ _ _ _ => rfl
   | shallowCopy _ _ => rfl
 

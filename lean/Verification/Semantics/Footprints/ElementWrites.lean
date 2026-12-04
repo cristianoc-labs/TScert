@@ -378,8 +378,9 @@ structure ViewWrite {n n' : Nat} (W : WorldT n) (h : Heap) (W' : WorldT n') (h' 
   le : n' ≤ n
   ext : WExt (trunc n' le W) W'
   ok : HeapOk n' W' h'
-  keep : ∀ (l : Nat) (r : Role), roleAt W l = some r → (∀ f N buf, r ≠ .spine (.view f N buf)) → h'[l]? = h[l]?
-  grow : ∀ (l : Nat) (f : ViewFormat) (N buf : Nat) (cs cs' : List Nat), roleAt W l = some (.spine (.view f N buf)) →
+  keep : ∀ (l : Nat) (r : Role), roleAt W l = some r → (∀ f N buf, r.base ≠ .spine (.view f N buf)) → h'[l]? = h[l]?
+  grow : ∀ (l : Nat) (f : ViewFormat) (N buf : Nat) (o : ComponentTag) (cs cs' : List Nat),
+    roleAt W l = some (.owned o (.spine (.view f N buf))) →
     h[l]? = some (Tm.viewSpine f buf cs) → h'[l]? = some (Tm.viewSpine f buf cs') →
     ∀ c ∈ cs', c ∈ cs ∨ h.length ≤ c
 
@@ -391,16 +392,17 @@ theorem roleAt (hw : ViewWrite W h W' h') {l : Nat} {r : Role} (hl : Verificatio
     Verification.roleAt W' l = some r := WExt_roleAt hw.ext (by simpa using hl)
 
 /-- **An array's spine is kept.** -/
-theorem keeps_array (hw : ViewWrite W h W' h') {l : Nat} (hl : Verification.roleAt W l = some (.spine .array)) :
+theorem keeps_array (hw : ViewWrite W h W' h') {l : Nat} {o : ComponentTag}
+    (hl : Verification.roleAt W l = some (.owned o (.spine .array))) :
     h'[l]? = h[l]? := hw.keep l _ hl (fun f N buf hN => by cases hN)
 
 /-- **An old view spine holds a replacement view spine of its fixed format,
 buffer and length, whose cells are element cells of the exit world and locations
 of the exit heap.** -/
-theorem view_spine (hw : ViewWrite W h W' h') {l : Nat} {f : ViewFormat} {N buf : Nat}
-    (hl : Verification.roleAt W l = some (.spine (.view f N buf))) :
+theorem view_spine (hw : ViewWrite W h W' h') {l : Nat} {f : ViewFormat} {N buf : Nat} {o : ComponentTag}
+    (hl : Verification.roleAt W l = some (.owned o (.spine (.view f N buf)))) :
     ∃ cs', h'[l]? = some (Tm.viewSpine f buf cs') ∧ cs'.length = N ∧
-      ∀ c ∈ cs', Verification.roleAt W' c = some .elem ∧ c < h'.length := by
+      ∀ c ∈ cs', (∃ oc, Verification.roleAt W' c = some (.owned oc .elem)) ∧ c < h'.length := by
   obtain ⟨u, hu, ⟨cs', rfl, hlen⟩, -⟩ := hw.ok.2 l _ (hw.roleAt hl)
   exact ⟨cs', hu, hlen, fun c hc => hw.ok.view_cells hu hc⟩
 
@@ -426,19 +428,21 @@ theorem changes (hw : ViewWrite W h W' h') (hok : HeapOk n W h) (w : CallEffects
   refine ⟨fun l v hv halt => ?_, fun _ l ls hl => ?_, fun hg => by cases w <;> cases hg⟩
   · obtain ⟨r, hr, hc, -⟩ := role_of hv
     rw [hw.keep l r hr (fun f N buf hN => ?_), hv]
-    subst hN
+    simp only [Cat, hN] at hc
     obtain ⟨cs, rfl, -⟩ := hc
     cases w <;> simp [CallEffects.ElementWrite.changes, HeapKnowledge.Changes.alters] at halt
   · obtain ⟨r, hr, hc, -⟩ := role_of hl
     cases r with
-    | spine f =>
-      cases f with
-      | array => exact ⟨ls, by rw [hw.keeps_array hr, hl], rfl⟩
-      | view fm N buf =>
-        obtain ⟨cs, he, -⟩ := hc
-        cases he
-    | field | cell | elem => simp [Cat, isSourceVal] at hc
-    | identity => simp [Cat] at hc
+    | mk b o =>
+      cases b with
+      | spine f =>
+        cases f with
+        | array => exact ⟨ls, by rw [hw.keeps_array hr, hl], rfl⟩
+        | view fm N buf =>
+          obtain ⟨cs, he, -⟩ := hc
+          cases he
+      | field _ | cell _ | elem => simp [Cat, isSourceVal] at hc
+      | identity => simp [Cat] at hc
 
 end ViewWrite
 
@@ -493,18 +497,20 @@ theorem ViewWrite.frame_iff {n n' : Nat} {W : WorldT n} {h : Heap} {W' : WorldT 
       omega
     · obtain ⟨r, hr, hc⟩ := role_of hv
       cases r with
-      | spine sf =>
-        cases sf with
-        | array => exact ⟨v, by rw [hw.keeps_array hr, hv], .inl rfl⟩
-        | view f N buf =>
-          obtain ⟨cs, rfl, hcs⟩ := hc
-          obtain ⟨cs', hcs', hlen', -⟩ := hw.view_spine hr
-          refine ⟨_, hcs', .inr ⟨_, List.mem_singleton.mpr rfl, ?_, ?_⟩⟩
-          · simp [Footprints.Region.mem, hv, Footprints.Selector.selects, contentsCategory,
-              Footprints.Selector.has]
-          · exact .inr (.inr (.inr ⟨f, buf, cs, cs', rfl, rfl, by omega, hw.grow l f N buf cs cs' hr hv hcs'⟩))
-      | field | cell | elem | identity =>
-        exact ⟨v, by rw [hw.keep l _ hr (fun f N buf hN => by cases hN), hv], .inl rfl⟩
+      | mk b o =>
+        cases b with
+        | spine sf =>
+          cases sf with
+          | array => exact ⟨v, by rw [hw.keeps_array hr, hv], .inl rfl⟩
+          | view f N buf =>
+            obtain ⟨cs, rfl, hcs⟩ := hc
+            obtain ⟨cs', hcs', hlen', -⟩ := hw.view_spine hr
+            refine ⟨_, hcs', .inr ⟨_, List.mem_singleton.mpr rfl, ?_, ?_⟩⟩
+            · simp [Footprints.Region.mem, hv, Footprints.Selector.selects, contentsCategory,
+                Footprints.Selector.has]
+            · exact .inr (.inr (.inr ⟨f, buf, cs, cs', rfl, rfl, by omega, hw.grow l f N buf o cs cs' hr hv hcs'⟩))
+        | field _ | cell _ | elem | identity =>
+          exact ⟨v, by rw [hw.keep l _ hr (fun f N buf hN => by cases hN), hv], .inl rfl⟩
   · rintro ⟨⟨hle, hx⟩, hok', hlen', hall⟩
     have step : ∀ {l : Nat} {v : Val}, h[l]? = some v → ∃ v', h'[l]? = some v' ∧
         (v' = v ∨ (contentsCategory v = .view ∧ Footprints.Change.grow.Holds h.length v v')) := by
@@ -518,7 +524,7 @@ theorem ViewWrite.frame_iff {n n' : Nat} {W : WorldT n} {h : Heap} {W' : WorldT 
         simp only [Footprints.Region.mem, hv, Footprints.Selector.selects] at hm
         refine .inr ⟨?_, hc⟩
         revert hm; cases contentsCategory v <;> simp [Footprints.Selector.has]
-    refine ⟨hle, hx, hok', fun l r hr hne => ?_, fun l f N buf cs cs' hr hl hl' c hc => ?_⟩
+    refine ⟨hle, hx, hok', fun l r hr hne => ?_, fun l f N buf o cs cs' hr hl hl' c hc => ?_⟩
     · have hlt : l < h.length := by have := roleAt_lt hr; omega
       obtain ⟨v, hv⟩ : ∃ v, h[l]? = some v := ⟨h[l], List.getElem?_eq_getElem hlt⟩
       obtain ⟨r', hr', hcat⟩ := role_of hv
@@ -528,10 +534,12 @@ theorem ViewWrite.frame_iff {n n' : Nat} {W : WorldT n} {h : Heap} {W' : WorldT 
       · rw [hv', hv]
       · rw [hcat.category] at hcv
         cases r with
-        | spine sf => cases sf with
-          | array => cases hcv
-          | view f N buf => exact absurd rfl (hne f N buf)
-        | field | cell | elem | identity => cases hcv
+        | mk b o =>
+          cases b with
+          | spine sf => cases sf with
+            | array => cases hcv
+            | view f N buf => exact absurd rfl (hne f N buf)
+          | field _ | cell _ | elem | identity => cases hcv
     · obtain ⟨v', hv', hor⟩ := step hl
       rw [hl'] at hv'; cases hv'
       rcases hor with he | ⟨-, hg⟩
@@ -556,12 +564,12 @@ theorem ViewWrite.prefix_left {n m n' : Nat} {W : WorldT n} {M : WorldT m} {h hm
     intro l r hr
     obtain ⟨t, rfl⟩ := hp
     exact List.getElem?_append_left (by have := roleAt_lt hr; omega)
-  refine ⟨Nat.le_trans hw.le hle, ?_, hw.ok, fun l r hr hne => ?_, fun l f N buf cs cs' hr hl hl' c hc => ?_⟩
+  refine ⟨Nat.le_trans hw.le hle, ?_, hw.ok, fun l r hr hne => ?_, fun l f N buf o cs cs' hr hl hl' c hc => ?_⟩
   · have := WExt_trunc hw.le hx
     rw [trunc_trunc] at this
     exact WExt_trans this hw.ext
   · rw [hw.keep l r (hrole hr) hne, hget hr]
-  · rcases hw.grow l f N buf cs cs' (hrole hr) (by rw [hget hr]; exact hl) hl' c hc with h1 | h1
+  · rcases hw.grow l f N buf o cs cs' (hrole hr) (by rw [hget hr]; exact hl) hl' c hc with h1 | h1
     · exact .inl h1
     · exact .inr (Nat.le_trans hp.length_le h1)
 

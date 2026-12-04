@@ -95,11 +95,13 @@ node whose continuation is a return, `returnCheck` at the step's values
 refuses nothing. -/
 def ReturnChecked {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
     {pc : PassChecker G images} {P : ControlFlow.Program} {w : Walk ι} {startNames : List Nat}
-    {ctx : Nat → List (Ty ι)} {l : Nat} (r : NodeChecked G images codes pc P w startNames ctx l)
-    (goal : Goal ι) («ensures» : List HeapKnowledge.IndexFact) : Prop :=
+    {ctx : Nat → List (Ty ι)} {l : Nat} {allowPoly : Bool}
+    (r : NodeChecked G images codes pc P w startNames ctx l allowPoly)
+    (goal : Goal ι) («ensures» : List HeapKnowledge.IndexFact)
+    (kept : Option (List Confinement.FrameSpec) := none) : Prop :=
   r.node.continuation = .ret → ∃ (start : Nat) (argName : Option Nat) (yields : List (PromiseCalls.Yield ι))
     (debugNode : Nat) (answers : Answered G),
-    (returnCheck G images goal ensures r.c l r.entry r.st.store r.st.result start startNames argName yields
+    (returnCheck G images goal ensures r.c l r.entry (keptStep kept r.entry r.st).store r.st.result start startNames argName yields
       debugNode answers).1 = none
 
 /-- **The return check at a reassigned graph** (`returnCheck_reassign`, the
@@ -107,13 +109,15 @@ answers reassigned). -/
 theorem ReturnChecked.reassign {G : NormalGraph ι} {η : MixedAssignment ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {pc : PassChecker G images}
     {pc' : PassChecker (PositiveRules.reassign G η) (images.reassign η)} {P : ControlFlow.Program} {w : Walk ι}
-    {startNames : List Nat} {ctx : Nat → List (Ty ι)} {l : Nat} (hpc : PassCheckerReassign G η images pc pc')
-    {r : NodeChecked G images codes pc P w startNames ctx l} {goal : Goal ι} {ens : List HeapKnowledge.IndexFact}
-    (h : ReturnChecked r goal ens) : ReturnChecked (nodeChecked_reassign hpc r) goal ens := by
+    {startNames : List Nat} {ctx : Nat → List (Ty ι)} {l : Nat} {allowPoly : Bool}
+    (hpc : PassCheckerReassign G η images pc pc')
+    {r : NodeChecked G images codes pc P w startNames ctx l allowPoly} {goal : Goal ι} {ens : List HeapKnowledge.IndexFact}
+    {kept : Option (List Confinement.FrameSpec)}
+    (h : ReturnChecked r goal ens kept) : ReturnChecked (nodeChecked_reassign hpc r) goal ens kept := by
   intro hret
   obtain ⟨start, argName, yields, debugNode, answers, hr⟩ := h hret
   refine ⟨start, argName, yields, debugNode, Answered.reassign answers η, ?_⟩
-  show (returnCheck (PositiveRules.reassign G η) (images.reassign η) goal ens r.c l r.entry r.st.store
+  show (returnCheck (PositiveRules.reassign G η) (images.reassign η) goal ens r.c l r.entry (keptStep kept r.entry r.st).store
     r.st.result start startNames argName yields debugNode (Answered.reassign answers η)).1 = none
   rw [returnCheck_reassign]
   exact hr

@@ -234,6 +234,22 @@ theorem yieldsJudged_of_follows {G : NormalGraph ι} {images : InstanceImageChec
     YieldsJudged G A Γ t entry I startNames ε m stepK ys :=
   fun ρ s _ _ hS he hk hj => stepYields_judgment hc he (hx ρ s hS) hk.2.2.1 hj
 
+/-- A step whose checked freshness flag `passOutFreshChecked` is guaranteed false
+(so `NodeExitsY` does not need a `Steps` execution witness on the masked env). -/
+def StepNonFresh (node : Node) (entry : SinglePass.State) (st : SinglePass.Stepped ι) : Prop :=
+  (match node.expression with | .var i => (entry.names[i]?).any entry.fresh.contains | _ => false) = false ∧
+  GraphCode.ArgumentRegionGraph.allocSpine node.expression = false ∧
+  (st.stepDeriv.bind ExpressionEffects.selectedEffect).all
+    (fun eff => !eff.schema.normal.freshResult ||
+      (eff.poly.isSome && match node.expression with | .invoke .. => true | _ => false)) = true
+
+/-- A step whose kept yields `ys` are guaranteed empty (e.g. scoped closure
+allocations, polymorphic calls, or ordinary callback calls). -/
+def StepYieldsEmpty (G : NormalGraph ι) (node : Node) (st : SinglePass.Stepped ι) : Prop :=
+  (match node.expression with | .makeAt (.graph ..) .. => true | .invoke .. => true | _ => false) = true ∧
+  ((st.stepDeriv.bind (PromiseCalls.promiseOf G)).isNone = true ∨
+   (st.stepDeriv.bind ExpressionEffects.selectedEffect).any (·.poly.isSome) = true)
+
 /-- **What a node's step means with its kept yields** `ys`: the step's
 judgment carrying them (`YieldsJudged`), a return's goal from the state after the step,
 the claim's type and the yields (`ret`, the premises of
@@ -248,6 +264,7 @@ structure NodeYielded (G : NormalGraph ι) (w : Walk ι) (startNames : List Nat)
     (Tres : Fam) (m : Nat) (l : Nat) (node : Node) (c : PointClaim ι) (entry : SinglePass.State) (st : Stepped ι)
     (ys : List (PromiseCalls.Yield ι)) : Prop where
   judged : YieldsJudged G c.type c.context node.expression entry (w.implies l) startNames ε m st.stepK ys
+  yieldsEmpty : StepYieldsEmpty G node st → ys = []
   ret : node.continuation = .ret → ∀ ρ (s' : IndexedHeap) v, isVal v = true →
     StateHolds G ⟨st.result :: entry.names, st.store, entry.fresh⟩ (w.implies l) startNames ε (push v ρ) m s' →
     EnvOk G (c.type :: c.context) (push v ρ) s'.n s'.W → PromiseCalls.YieldsOk G ys ρ s'.n s'.W v →
@@ -259,7 +276,7 @@ structure NodeYielded (G : NormalGraph ι) (w : Walk ι) (startNames : List Nat)
     ExitDelivers (edgePreAJ G w startNames ε ctx stated «given» edgesIn) G c.type c.context
       (fun ρ' m' s' => StateHolds G ⟨st.result :: entry.names, st.store, entry.fresh⟩ (w.implies l) startNames ε
         ρ' m' s' ∧ PromiseCalls.YieldsOk G ys ρ s'.n s'.W (ρ' 0) ∧ HeapKnowledge.Holds st.stepOut ε ρ' s'.h ∧
-          ∃ k, k < s.n ∧ Steps k s.h (instantiate 0 ρ node.expression) s'.h (ρ' 0))
+          ((∃ k, k < s.n ∧ Steps k s.h (instantiate 0 ρ node.expression) s'.h (ρ' 0)) ∨ StepNonFresh node entry st))
       ρ m t pushed observed promote
   handler : ∀ t, node.handler = some t → ∀ ρ (s' : IndexedHeap) e,
     StateHolds G ⟨entry.names, entry.store.dropHeap (fun _ => false), entry.fresh⟩ (w.implies l) startNames ε

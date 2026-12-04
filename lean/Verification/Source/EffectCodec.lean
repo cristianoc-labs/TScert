@@ -626,6 +626,7 @@ def regionJ : Region → Json
   | .fields x => tagged "fields" (obj ["x"] [natJ x])
   | .cells x => tagged "cells" (obj ["x"] [natJ x])
   | .cls c => tagged "cls" (selectorJ c)
+  | .allFields => "allFields"
   | .all => "all"
   | .path x p k => tagged "path" (obj ["x", "fields", "key"] [natJ x, strsJ p, keyJ k])
   | .pathFields x p => tagged "pathFields" (obj ["x", "fields"] [natJ x, strsJ p])
@@ -647,6 +648,7 @@ def regionOf (j : Json) : Except String Region := do
     let [x] ← fields v ["x"] | throw "cells"
     pure (.cells (← under "x" (natOf x)))
   | "cls" => .cls <$> selectorOf v
+  | "allFields" => pure .allFields
   | "all" => pure .all
   | "path" => do
     let [x, p, key] ← fields v ["x", "fields", "key"] | throw "path"
@@ -685,6 +687,74 @@ theorem frameOf_frameJ (Φ : Footprint) : frameOf (frameJ Φ) = .ok Φ := by
   apply listOf_listJ
   intro e _
   simp [entryJ, entryOf, fields_obj, regionOf_regionJ]
+
+/-! ## Closed effect specifications (`EffectSpec`) -/
+
+def accPathJ (p : AccPath) : Json :=
+  obj ["path", "keys", "array"] [strsJ p.path, strsJ p.keys, Json.bool p.array]
+
+def accPathOf (j : Json) : Except String AccPath := do
+  let [p, k, a] ← fields j ["path", "keys", "array"] | throw "an access path"
+  pure ⟨← under "path" (listOf strOf p), ← under "keys" (listOf strOf k), ← under "array" (boolOf a)⟩
+
+@[simp] theorem accPathOf_accPathJ (p : AccPath) : accPathOf (accPathJ p) = .ok p := by
+  simp [accPathJ, accPathOf, fields_obj]
+
+def effectRegionJ : EffectRegion → Json
+  | .base r => regionJ r
+  | .reach x acc => tagged "reach" (obj ["x", "acc"] [natJ x, listJ accPathJ acc])
+  | .modState => Json.str "modState"
+
+def effectRegionOf (j : Json) : Except String EffectRegion :=
+  match j with
+  | .str "modState" => pure .modState
+  | _ => do
+    let (k, v) ← tagOf j
+    if k == "reach" then
+      under "reach" do
+        let [x, acc] ← fields v ["x", "acc"] | throw "a reach region"
+        pure (.reach (← under "x" (natOf x)) (← under "acc" (listOf accPathOf acc)))
+    else
+      .base <$> regionOf j
+
+private theorem effectRegionOf_tagged (k : String) (v : Json) :
+    effectRegionOf (tagged k v) = (do
+      let (k', v') ← tagOf (tagged k v)
+      if k' == "reach" then
+        under "reach" do
+          let [x, acc] ← fields v' ["x", "acc"] | throw "a reach region"
+          pure (.reach (← under "x" (natOf x)) (← under "acc" (listOf accPathOf acc)))
+      else
+        .base <$> regionOf (tagged k v)) := rfl
+
+@[simp] theorem effectRegionOf_effectRegionJ (r : EffectRegion) : effectRegionOf (effectRegionJ r) = .ok r := by
+  cases r with
+  | base r =>
+    cases r <;> simp [effectRegionJ, regionJ, effectRegionOf_tagged, regionOf, fields_obj] <;> try rfl
+  | reach x acc =>
+    have ha := listOf_listJ accPathOf accPathJ acc fun a _ => accPathOf_accPathJ a
+    simp [effectRegionJ, effectRegionOf_tagged, fields_obj, ha]
+  | modState =>
+    rfl
+
+def specEntryJ (e : EffectRegion × Change) : Json :=
+  obj ["region", "change"] [effectRegionJ e.1, changeJ e.2]
+
+def specEntryOf (j : Json) : Except String (EffectRegion × Change) := do
+  let [r, c] ← fields j ["region", "change"] | throw "an effect spec entry"
+  pure (← under "region" (effectRegionOf r), ← under "change" (changeOf c))
+
+def effectSpecJ (sp : EffectSpec) : Json :=
+  obj ["entries", "else"] [listJ specEntryJ sp.entries, changeJ sp.dflt]
+
+def effectSpecOf (j : Json) : Except String EffectSpec := do
+  let [es, d] ← fields j ["entries", "else"] | throw "an effect spec"
+  pure ⟨← under "entries" (listOf specEntryOf es), ← under "else" (changeOf d)⟩
+
+@[simp] theorem effectSpecOf_effectSpecJ (sp : EffectSpec) : effectSpecOf (effectSpecJ sp) = .ok sp := by
+  have he := listOf_listJ specEntryOf specEntryJ sp.entries fun e _ => by
+    simp [specEntryJ, specEntryOf, fields_obj]
+  simp [effectSpecJ, effectSpecOf, fields_obj, he]
 
 /-! ## Paths, witnesses and literals -/
 
@@ -1176,6 +1246,7 @@ def postJ : OperationPostF WitnessSeq → Json
   | .elementsWhen x v y R => tagged "elementsWhen"
       (obj ["x", "value", "y", "predicate"] [natJ x, litJ v, natJ y, predJ R])
   | .spineExtends x => tagged "spineExtends" (obj ["x"] [natJ x])
+  | .spineWithin x => tagged "spineWithin" (obj ["x"] [natJ x])
   | .shallowCopy x x' => tagged "shallowCopy" (obj ["x", "exit"] [natJ x, natJ x'])
   | .viewWrite x i v g => tagged "viewWrite" (obj ["x", "i", "v", "format"] [natJ x, natJ i, natJ v, optJ formatJ g])
 
@@ -1223,6 +1294,9 @@ def postOf (n : Nat) (j : Json) : Except String (OperationPostF WitnessSeq) := d
   | "spineExtends" => do
     let [x] ← fields v ["x"] | throw "spineExtends"
     pure (.spineExtends (← under "x" (natOf x)))
+  | "spineWithin" => do
+    let [x] ← fields v ["x"] | throw "spineWithin"
+    pure (.spineWithin (← under "x" (natOf x)))
   | "shallowCopy" => do
     let [x, x'] ← fields v ["x", "exit"] | throw "shallowCopy"
     pure (.shallowCopy (← under "x" (natOf x)) (← under "exit" (natOf x')))
@@ -1375,10 +1449,69 @@ theorem promiseJ_ne_null (p : TypePromise) : promiseJ p ≠ Json.null := by
 
 /-- **Whether an effect serializes** (the serialization predicate): its
 formulas reference no assertion-arena node and state primitive literals,
+any closed `EffectSpec` it carries has prefix-closed reach trees (`specWf`),
 and its nesting is at most `nestingLimit`. -/
+def callbackPreDepth : Option (Nat × List IndexFact) → Nat
+  | none => 0
+  | some (_, fs) => maxOf factDepth fs
+
+def polyDepth : Option PolyEffect → Nat
+  | none => 0
+  | some pe => maxOf (fun c => callbackPreDepth c.callbackPre) pe.callbacks
+
+def callbackPreJ (p : Nat × List IndexFact) : Json :=
+  obj ["arity", "facts"] [natJ p.1, listJ factJ p.2]
+
+def callbackPreOf (d : Nat) (j : Json) : Except String (Nat × List IndexFact) := do
+  let [a, fs] ← fields j ["arity", "facts"] | throw "callbackPre"
+  pure (← under "arity" (natOf a), ← under "facts" (listOf (factOf d) fs))
+
+def callbackParamJ (c : CallbackParamSpec) : Json :=
+  obj ["param", "effectVar", "nonEscaping", "callbackPre"]
+    [natJ c.param, natJ c.effectVar, Json.bool c.nonEscaping, optJ callbackPreJ c.callbackPre]
+
+def callbackParamOf (d : Nat) (j : Json) : Except String CallbackParamSpec := do
+  let [p, ev, ne, pre] ← fields j ["param", "effectVar", "nonEscaping", "callbackPre"] | throw "callbackParam"
+  pure ⟨← under "param" (natOf p), ← under "effectVar" (natOf ev),
+    ← under "nonEscaping" (boolOf ne), ← under "callbackPre" (optOf (callbackPreOf d) pre)⟩
+
+def polyEffectJ (pe : PolyEffect) : Json :=
+  obj ["bounds", "own", "callbacks", "ownConfined"]
+    [listJ effectSpecJ pe.bounds, effectSpecJ pe.own, listJ callbackParamJ pe.callbacks, Json.bool pe.ownConfined]
+
+def polyEffectOf (d : Nat) (j : Json) : Except String PolyEffect := do
+  let [bs, own, cbs, oc] ← fields j ["bounds", "own", "callbacks", "ownConfined"] | throw "polyEffect"
+  pure ⟨← under "bounds" (listOf effectSpecOf bs), ← under "own" (effectSpecOf own),
+    ← under "callbacks" (listOf (callbackParamOf d) cbs), ← under "ownConfined" (boolOf oc)⟩
+
+private theorem callbackPreOf_callbackPreJ (p : Nat × List IndexFact) (d : Nat)
+    (h : maxOf factDepth p.2 ≤ d) : callbackPreOf d (callbackPreJ p) = .ok p := by
+  have h1 := listOf_listJ (factOf d) factJ p.2 fun F hF =>
+    factOf_factJ F d (Nat.le_trans (le_maxOf factDepth hF) h)
+  simp [callbackPreOf, callbackPreJ, fields_obj, h1]
+
+private theorem callbackParamOf_callbackParamJ (c : CallbackParamSpec) (d : Nat)
+    (h : callbackPreDepth c.callbackPre ≤ d) : callbackParamOf d (callbackParamJ c) = .ok c := by
+  have hpre : optOf (callbackPreOf d) (optJ callbackPreJ c.callbackPre) = .ok c.callbackPre := by
+    apply optOf_optJ (callbackPreOf d) callbackPreJ c.callbackPre (fun _ => by simp [callbackPreJ, obj, Json.mkObj])
+    intro a ha
+    rw [ha] at h
+    exact callbackPreOf_callbackPreJ a d h
+  simp [callbackParamOf, callbackParamJ, fields_obj, hpre]
+
+private theorem polyEffectOf_polyEffectJ (pe : PolyEffect) (d : Nat)
+    (h : maxOf (fun c => callbackPreDepth c.callbackPre) pe.callbacks ≤ d) :
+    polyEffectOf d (polyEffectJ pe) = .ok pe := by
+  have hbs := listOf_listJ effectSpecOf effectSpecJ pe.bounds (fun s _ => effectSpecOf_effectSpecJ s)
+  have hcbs := listOf_listJ (callbackParamOf d) callbackParamJ pe.callbacks fun c hc =>
+    callbackParamOf_callbackParamJ c d (Nat.le_trans (le_maxOf (fun x => callbackPreDepth x.callbackPre) hc) h)
+  simp [polyEffectOf, polyEffectJ, fields_obj, hbs, hcbs]
+
 def serializable (e : Effect) : Bool :=
   e.exits.normal.ensures.all formulaOk && e.exits.exceptional.ensures.all formulaOk &&
-    decide (max (max (exitDepth e.exits.normal) (exitDepth e.exits.exceptional)) (maxOf factDepth e.pre) ≤ nestingLimit)
+    e.specWf && e.polyWf &&
+    decide (max (max (max (exitDepth e.exits.normal) (exitDepth e.exits.exceptional)) (maxOf factDepth e.pre))
+      (polyDepth e.poly) ≤ nestingLimit)
 
 def Serializable (e : Effect) : Prop := serializable e = true
 
@@ -1389,29 +1522,121 @@ def exitsOf (j : Json) : Except String (Exits ExitSchema) := do
   let [nm, ex] ← fields j ["normal", "exceptional"] | throw "exits"
   pure ⟨← under "normal" (exitOf nestingLimit nm), ← under "exceptional" (exitOf nestingLimit ex)⟩
 
-/-- **The encoder**: an effect's exits, promise, elements precondition and
-preconditions. -/
+/-- **The encoder**: an effect's exits, promise, elements precondition,
+preconditions, optional closed effect specification (`spec`, omitted when
+`none`), and optional polymorphic effect (`poly`, omitted when `none`). -/
 def encode (e : Effect) : Json :=
-  obj ["exits", "promise", "requires", "pre"]
-    [exitsJ e.exits, optJ promiseJ e.promise, optJ predJ e.requires, listJ factJ e.pre]
+  match e.spec, e.poly with
+  | none, none =>
+    obj ["exits", "promise", "requires", "pre"]
+      [exitsJ e.exits, optJ promiseJ e.promise, optJ predJ e.requires, listJ factJ e.pre]
+  | some sp, none =>
+    obj ["exits", "promise", "requires", "pre", "spec"]
+      [exitsJ e.exits, optJ promiseJ e.promise, optJ predJ e.requires, listJ factJ e.pre, effectSpecJ sp]
+  | none, some pe =>
+    obj ["exits", "promise", "requires", "pre", "poly"]
+      [exitsJ e.exits, optJ promiseJ e.promise, optJ predJ e.requires, listJ factJ e.pre, polyEffectJ pe]
+  | some sp, some pe =>
+    obj ["exits", "promise", "requires", "pre", "spec", "poly"]
+      [exitsJ e.exits, optJ promiseJ e.promise, optJ predJ e.requires, listJ factJ e.pre,
+       effectSpecJ sp, polyEffectJ pe]
 
 /-- The effect a document states, read within the nesting limit. -/
 def parse (j : Json) : Except String Effect := do
-  let [x, p, r, pre] ← fields j ["exits", "promise", "requires", "pre"] | throw "an effect"
-  pure ⟨← under "exits" (exitsOf x), ← under "promise" (optOf promiseOf p), ← under "requires" (optOf predOf r),
-    ← under "pre" (listOf (factOf nestingLimit) pre)⟩
+  match j.getObjVal? "spec", j.getObjVal? "poly" with
+  | .ok _, .ok _ =>
+    let [x, p, r, pre, sp, pe] ← fields j ["exits", "promise", "requires", "pre", "spec", "poly"] | throw "an effect"
+    pure ⟨← under "exits" (exitsOf x), ← under "promise" (optOf promiseOf p), ← under "requires" (optOf predOf r),
+      ← under "pre" (listOf (factOf nestingLimit) pre),
+      some (← under "spec" (effectSpecOf sp)), some (← under "poly" (polyEffectOf nestingLimit pe))⟩
+  | .ok _, .error _ =>
+    let [x, p, r, pre, sp] ← fields j ["exits", "promise", "requires", "pre", "spec"] | throw "an effect"
+    pure ⟨← under "exits" (exitsOf x), ← under "promise" (optOf promiseOf p), ← under "requires" (optOf predOf r),
+      ← under "pre" (listOf (factOf nestingLimit) pre),
+      some (← under "spec" (effectSpecOf sp)), none⟩
+  | .error _, .ok _ =>
+    let [x, p, r, pre, pe] ← fields j ["exits", "promise", "requires", "pre", "poly"] | throw "an effect"
+    pure ⟨← under "exits" (exitsOf x), ← under "promise" (optOf promiseOf p), ← under "requires" (optOf predOf r),
+      ← under "pre" (listOf (factOf nestingLimit) pre),
+      none, some (← under "poly" (polyEffectOf nestingLimit pe))⟩
+  | .error _, .error _ =>
+    let [x, p, r, pre] ← fields j ["exits", "promise", "requires", "pre"] | throw "an effect"
+    pure ⟨← under "exits" (exitsOf x), ← under "promise" (optOf promiseOf p), ← under "requires" (optOf predOf r),
+      ← under "pre" (listOf (factOf nestingLimit) pre), none, none⟩
+
+private theorem getObjVal_obj_none {ks : List String} {vs : List Json} {k : String}
+    (hlen : ks.length = vs.length) (hnot : k ∉ ks) :
+    (obj ks vs).getObjVal? k = .error s!"property not found: {k}" := by
+  have hany : ∀ (v : Json), (k, v) ∉ ks.zip vs := by
+    intro v hm
+    have := List.mem_map_of_mem (f := Prod.fst) hm
+    rw [List.map_fst_zip (by omega)] at this
+    exact hnot this
+  have hget : (Std.TreeMap.Raw.ofList (ks.zip vs) compare)[k]? = none :=
+    Std.TreeMap.Raw.getElem?_ofList_of_contains_eq_false (by
+      simpa [List.contains_iff_mem, Std.LawfulEqCmp.compare_eq_iff_eq] using hany)
+  simp only [obj, Json.mkObj, Json.getObjVal?, Std.TreeMap.Raw.get?_eq_getElem?, hget]
+  rfl
+
+private theorem getObjVal_obj_some {ks : List String} {vs : List Json} {k : String} {v : Json}
+    (hnd : ks.Nodup) (hm : (k, v) ∈ ks.zip vs) :
+    (obj ks vs).getObjVal? k = .ok v := by
+  have hmap : ((ks.zip vs).map Prod.fst).Nodup := by
+    have hsub : (ks.zip vs).map Prod.fst = ks.take vs.length := by
+      clear hm hnd
+      induction ks generalizing vs with
+      | nil => simp
+      | cons a ks ih =>
+        cases vs with
+        | nil => simp
+        | cons b vs => simp [ih]
+    rw [hsub]
+    exact hnd.sublist (List.take_sublist _ _)
+  have hdist : (ks.zip vs).Pairwise (fun x y => ¬ compare x.1 y.1 = .eq) :=
+    (List.pairwise_map.mp hmap).imp fun h h' => h (Std.LawfulEqCmp.eq_of_compare h')
+  have hg := Std.TreeMap.Raw.getElem?_ofList_of_mem (k := k) (k' := k) (v := v)
+    Std.ReflCmp.compare_self hdist hm
+  simp only [obj, Json.mkObj, Json.getObjVal?, Std.TreeMap.Raw.get?_eq_getElem?, hg]
+  rfl
 
 theorem parse_encode {e : Effect} (h : Serializable e) : parse (encode e) = .ok e := by
-  obtain ⟨⟨qn, qe⟩, p, r, pre⟩ := e
+  obtain ⟨⟨qn, qe⟩, p, r, pre, sp, po⟩ := e
   simp only [Serializable, serializable, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨hn, he⟩, hd⟩ := h
+  obtain ⟨⟨⟨⟨hn, he⟩, _hsp⟩, _hpo⟩, hd⟩ := h
   have h1 := exitOf_exitJ qn hn nestingLimit (by simp at hd; omega)
   have h2 := exitOf_exitJ qe he nestingLimit (by simp at hd; omega)
   have h3 := optOf_optJ promiseOf promiseJ p promiseJ_ne_null (fun a _ => promiseOf_promiseJ a)
   have h4 := optOf_optJ predOf predJ r predJ_ne_null (fun a _ => predOf_predJ a)
   have h5 := listOf_listJ (factOf nestingLimit) factJ pre fun F hF =>
     factOf_factJ F nestingLimit (Nat.le_trans (le_maxOf factDepth hF) (by simp at hd; omega))
-  simp [encode, parse, exitsJ, exitsOf, fields_obj, h1, h2, h3, h4, h5]
+  cases sp with
+  | none =>
+    cases po with
+    | none =>
+      unfold encode parse
+      dsimp only
+      rw [getObjVal_obj_none (by simp) (by simp), getObjVal_obj_none (by simp) (by simp)]
+      simp [exitsJ, exitsOf, fields_obj, h1, h2, h3, h4, h5]
+    | some pe =>
+      have h6 := polyEffectOf_polyEffectJ pe nestingLimit (by simp [polyDepth] at hd; omega)
+      unfold encode parse
+      dsimp only
+      rw [getObjVal_obj_none (by simp) (by simp), getObjVal_obj_some (v := polyEffectJ pe) (by simp) (by simp)]
+      simp [exitsJ, exitsOf, fields_obj, h1, h2, h3, h4, h5, h6]
+  | some s =>
+    cases po with
+    | none =>
+      unfold encode parse
+      dsimp only
+      rw [getObjVal_obj_some (v := effectSpecJ s) (by simp) (by simp), getObjVal_obj_none (by simp) (by simp)]
+      simp [exitsJ, exitsOf, fields_obj, h1, h2, h3, h4, h5]
+    | some pe =>
+      have h6 := polyEffectOf_polyEffectJ pe nestingLimit (by simp [polyDepth] at hd; omega)
+      unfold encode parse
+      dsimp only
+      rw [getObjVal_obj_some (v := effectSpecJ s) (by simp) (by simp),
+          getObjVal_obj_some (v := polyEffectJ pe) (by simp) (by simp)]
+      simp [exitsJ, exitsOf, fields_obj, h1, h2, h3, h4, h5, h6]
 
 /-- The first place two JSON values differ, by its path. -/
 partial def firstDifference (path : String) (a b : Json) : String :=
@@ -1491,7 +1716,7 @@ def exactly {α : Type} (enc : α → Json) (parse : Json → Except String α) 
   else throw s!"a value differs from its writing at {firstDifference "" (enc a) j}"
 
 /-- Whether a callable's exits serialize (`serializable`). -/
-def exitsSerializable (x : Exits ExitSchema) : Bool := serializable ⟨x, none, none, []⟩
+def exitsSerializable (x : Exits ExitSchema) : Bool := serializable ⟨x, none, none, [], none, none⟩
 
 /-- **A callable's exits, read exactly** (a statement's, a claim's): the
 exits of the serialized effect. -/
@@ -1500,20 +1725,39 @@ def decodeExits (j : Json) : Except String (Exits ExitSchema) := do
   if !exitsSerializable x then throw "exits beyond the nesting limit"
   pure x
 
+/-- **A closed effect specification, read exactly**: the specification of a
+stated effect (`EffectSpec`), refused unless every declared reach tree is
+prefix-closed (`EffectSpec.wf`). -/
+def decodeSpec (j : Json) : Except String EffectSpec := do
+  let sp ← exactly effectSpecJ effectSpecOf j
+  if !sp.wf then throw "an effect spec has a reach tree that is not prefix-closed"
+  pure sp
+
+/-- **A polymorphic effect specification, read exactly**: bounds, own spec,
+and callback parameter specs, refused unless well-formed and within nesting limit. -/
+def decodePoly (j : Json) : Except String PolyEffect := do
+  let pe ← exactly polyEffectJ (polyEffectOf nestingLimit) j
+  if !pe.wf then throw "a polymorphic effect specification is not well-formed"
+  if !(decide (polyDepth (some pe) ≤ nestingLimit)) then
+    throw "a polymorphic effect specification exceeds the nesting limit"
+  pure pe
+
 /-- The fields of a serialized effect (`encode`). -/
 def effectFields : List String := ["exits", "promise", "requires", "pre"]
 
 /-- **Every effect a document holds reads back as an effect**: each object
-of exactly the effect's fields (`effectFields`, the shape `encode` writes
-at every effect) decodes (`decode`), or the document is refused whole,
-naming the first effect's place by its path and the decoder's reason. The
-encoder writes `null` at an assertion reference and at a term literal, and
-the decoder reads the nesting limit, so an effect outside the serialization
-predicate does not read back. -/
+of exactly the effect's fields (`effectFields`, optionally plus `"spec"`,
+the shape `encode` writes at every effect) decodes (`decode`), or the
+document is refused whole, naming the first effect's place by its path and
+the decoder's reason. The encoder writes `null` at an assertion reference
+and at a term literal, and the decoder reads the nesting limit and
+`specWf`, so an effect outside the serialization predicate does not read
+back. -/
 partial def effectsRead (path : String) : Json → Except String Unit
   | .obj kvs =>
     let ks := kvs.toArray.toList.map (·.1)
-    if ks.length == effectFields.length && effectFields.all ks.contains then
+    let extras := ks.filter fun k => !effectFields.contains k
+    if effectFields.all ks.contains && extras.all (fun k => k == "spec" || k == "poly") then
       match decode (.obj kvs) with
       | .ok _ => .ok ()
       | .error m => .error s!"{if path.isEmpty then "/" else path}: an effect the document cannot write: {m}"
@@ -1599,7 +1843,7 @@ private def sample : Effect :=
       .guarded (.self []) .null (.guarded (.parallel 2 ["y"] ⟨[(.value 3, 1)], -1⟩ []) .null
         (.clause (.atom (.le [(.project .length [], 1), (.parallel 2 ["y"] ⟨[(.value 3, 1)], -1⟩ .length [], -1)] 0))))],
      .fieldRead 1 2 "f",
-      .apart 1 [] 2 [], .same 0 2]⟩
+      .apart 1 [] 2 [], .same 0 2], none, none⟩
 
 -- An assertion-arena reference does not serialize, at any depth.
 #guard !serializable { sample with exits := ⟨⟨[], [.and .truth (.at .after ⟨0⟩)]⟩, ⟨[], []⟩⟩ }
@@ -1610,5 +1854,20 @@ private def sample : Effect :=
 #guard (document (Json.mkObj [("rows", Json.arr #[Json.null,
     encode { sample with exits := ⟨⟨[], [.and .truth (.at .after ⟨0⟩)]⟩, ⟨[], []⟩⟩ }])])) matches .error _
 #guard (document (Json.mkObj [("rows", Json.arr #[encode sample, encode Effect.ordinary])])) matches .ok _
+-- A closed `EffectSpec` with prefix-closed reach trees serializes and decodes;
+-- a forged reach tree that is not prefix-closed is refused.
+private def sampleSpec : EffectSpec :=
+  ⟨[(.reach 1 [⟨[], ["widths"], false⟩, ⟨["widths"], [], true⟩], .keep),
+    (.base (.pathCells 2 []), .any)], .any⟩
+private def badSpec : EffectSpec :=
+  ⟨[(.reach 1 [⟨["widths"], [], true⟩], .keep)], .any⟩
+#guard serializable { sample with spec := some sampleSpec }
+#guard (match decode (encode { sample with spec := some sampleSpec }) with
+  | .ok e => e == { sample with spec := some sampleSpec }
+  | .error _ => false)
+#guard !serializable { sample with spec := some badSpec }
+#guard (decode (encode { sample with spec := some badSpec })) matches .error _
+#guard (match decodeSpec (effectSpecJ sampleSpec) with | .ok sp => sp == sampleSpec | .error _ => false)
+#guard (decodeSpec (effectSpecJ badSpec)) matches .error _
 
 end Verification.EffectCodec

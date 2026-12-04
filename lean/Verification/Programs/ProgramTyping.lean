@@ -834,7 +834,14 @@ theorem HasTyUsing.sound {G : NormalGraph ι} {images : PositiveCertificates.Ins
       obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hv
       exact (meaning_value (hcapv c hc)).1)
       simp only [instanceTWithArgs, sigsT, hcon, Bool.false_eq_true, ite_false]
-      exact ⟨ho.1, ho.2⟩
+      have hnone : ∀ p ∈ s.signatures, p.effect.poly = none := by
+        intro p hp
+        cases rest with
+        | false => exact (hspec G.env As hlen hal p (List.mem_append_left _ hp)).2.2.1
+        | true => rw [(hspec G.env As hlen hal).1] at hp; cases hp
+      have hcalls := ho.1
+      rw [CallEffects.callsTWith_eq_callsT_of_none hnone] at hcalls
+      exact ⟨hcalls, ho.2⟩
     refine ⟨i, List.mem_singleton_self i, ?_⟩
     change qDenoteWithArgs G (mixedParameters G) (G.env, i) j U _
     rw [qDenoteWithArgs_unfold]
@@ -1216,9 +1223,10 @@ theorem HasTyUsing.sound {G : NormalGraph ι} {images : PositiveCertificates.Ins
     apply (by simpa only [List.map_map,Function.comp_def] using hs)
     · apply Safe_mono n _ W h _ (ihf n W h ρ he hw hh (by sub_refs href))
       intro k hk U v hv
-      simpa [Arrow.map, Contract.map, Arrow.plain, List.map_map, List.map_append, Function.comp_def] using
-        CallEffects.callsT_erase (by simpa [Arrow.map, Contract.map] using hplain)
-          (CallEffects.callsT_select (((represents_raw hr k U v) hv).1.1.2) (List.mem_map_of_mem hp))
+      have hcalls := ((represents_raw hr k U v) hv).1.1.2
+      refine ⟨hcalls.1, fun p hp' => ?_⟩
+      cases List.mem_singleton.mp hp'
+      simpa [List.map_append, List.map_map, Function.comp_def, CallEffects.PolyArgsShort.eq_none (Effect.plain_poly hplain)] using (hcalls.2 _ hp).erase hplain
     · intro j hj U hx hu' heap hok
       exact ihrt j U heap ρ (he.transfer j hj U hx) hu' hok (RefsOk_mono hx (RefsOk_trunc _ (by sub_refs href)))
     · intro p hp'
@@ -1278,9 +1286,10 @@ theorem HasTyUsing.sound {G : NormalGraph ι} {images : PositiveCertificates.Ins
     apply (by simpa only [List.map_map,Function.comp_def] using hs)
     · apply Safe_mono n _ W h _ (ihf n W h ρ he hw hh (by sub_refs href))
       intro k hk U v hv
-      simpa [Arrow.map, Contract.map, Arrow.plain, List.map_map, List.map_append, Function.comp_def] using
-        CallEffects.callsT_erase (by simpa [Arrow.map, Contract.map] using hplain)
-          (CallEffects.callsT_select ((represents_raw hr k U v) hv).1 (List.mem_map_of_mem hp))
+      have hcalls := ((represents_raw hr k U v) hv).1
+      refine ⟨hcalls.1, fun p hp' => ?_⟩
+      cases List.mem_singleton.mp hp'
+      simpa [List.map_append, List.map_map, Function.comp_def, CallEffects.PolyArgsShort.eq_none (Effect.plain_poly hplain)] using (hcalls.2 _ hp).erase hplain
     · intro j hj U hx hu' heap hok
       exact ihrt j U heap ρ (he.transfer j hj U hx) hu' hok (RefsOk_mono hx (RefsOk_trunc _ (by sub_refs href)))
     · intro p hp'
@@ -2108,7 +2117,7 @@ theorem HasTyUsing.sound {G : NormalGraph ι} {images : PositiveCertificates.Ins
     intro j hj U hx hu heap v hok hv ha hvr
     have hCU := hC.ok (t := v) hvr (RefsOk_mono hx (RefsOk_trunc _ (hC.frame href)))
     have hvalue := (represents_raw hq j U v) ha
-    cases q <;> simp only [semWithArgs] at hvalue <;> subst v
+    cases q <;> simp only [semWithArgsWith] at hvalue <;> subst v
     · cases j with
       | zero => exact hCU
       | succ k =>
@@ -2133,12 +2142,12 @@ theorem HasTyUsing.sound {G : NormalGraph ι} {images : PositiveCertificates.Ins
     | zero => exact href
     | succ k =>
       rcases shape with hv | hv
-      · have refined := henv.refine hi (represents_back hT (k+1) W (ρ i) rfl (by simp [hv, semWithArgs]))
+      · have refined := henv.refine hi (represents_back hT (k+1) W (ρ i) rfl (by simp [hv, semWithArgsWith]))
         rw [hv] at href ⊢
         refine pure_step hw hh href .iteT ?_
         exact iht k _ h ρ (refined.transfer k (Nat.le_succ k) _ (WExt_refl _))
           (WorldAdm_trunc _ hw) (HeapOk_trunc k W h hh) (RefsOk_trunc _ (fun r hr => href r (by simp [refs, hr])))
-      · have refined := henv.refine hi (represents_back hF (k+1) W (ρ i) rfl (by simp [hv, semWithArgs]))
+      · have refined := henv.refine hi (represents_back hF (k+1) W (ρ i) rfl (by simp [hv, semWithArgsWith]))
         rw [hv] at href ⊢
         refine pure_step hw hh href .iteF ?_
         exact ihe k _ h ρ (refined.transfer k (Nat.le_succ k) _ (WExt_refl _))
@@ -2386,7 +2395,7 @@ theorem HasTyUsing.sound {G : NormalGraph ι} {images : PositiveCertificates.Ins
         rcases a with ⟨Rc, Ds, Ra, ea⟩
         simp only at h1 h2 h3 hk hd
         subst h1 h2 h3 hd
-        have hcall := callsT_of_callSigs hsig (he.2 t T ht)
+        have hcall := callsT_of_callSigs hsig (CallEffects.Effect.keeps_poly hk) (he.2 t T ht)
         simp only [Arrow.map, Contract.map, List.map_append] at hcall
         have hbound := CallEffects.callsT_bound (Rc := meaning G Rc) (fs := []) (oid := oid)
           (meaning_adm G Rt') (by intro A hA; obtain ⟨q, _, rfl⟩ := List.mem_map.mp hA; exact meaning_adm G q)
@@ -2397,11 +2406,16 @@ theorem HasTyUsing.sound {G : NormalGraph ι} {images : PositiveCertificates.Ins
         simpa [Arrow.map, Contract.map, List.length_map] using hbound
       obtain ⟨a₀, ha₀⟩ := List.exists_mem_of_ne_nil L hne
       have hinv := (hone a₀ ha₀).1
-      exact (represents_back hF (m + 1) _ _)
-        ⟨CallEffects.callsT_of_signatures hinv (by
-          intro p hp
-          obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hp
-          exact hone a ha), hinv, by simp⟩
+      have hnone : ∀ a ∈ L, a.effect.poly = none := by
+        intro a ha
+        obtain ⟨⟨_, _, _, eff⟩, _, _, _, _, _, hd⟩ := hL a ha
+        rw [← hd]; rfl
+      refine (represents_back hF (m + 1) _ _) ⟨?_, hinv, by simp⟩
+      rw [CallEffects.callsTWith_eq_callsT_of_none hnone]
+      exact CallEffects.callsT_of_signatures hinv (by
+        intro p hp
+        obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hp
+        exact hone a ha)
   | @bindRestE effect Γ F T Rt E El R Rc t r saved Ps Qs ht hsig hel hr hpre hQs hkeeps hF =>
     intro n W h ρ he hw hh href
     simp only [instantiate, instantiateArgs_eq_map, List.map_map, Function.comp_def,
@@ -2498,12 +2512,19 @@ theorem HasTyUsing.sound {G : NormalGraph ι} {images : PositiveCertificates.Ins
           obtain ⟨c, hc, hlen, hps, ⟨pr, hpr⟩, heff⟩ := hL y hy
           have hc' := CallEffects.callsT_select hon.1 (List.mem_map_of_mem (List.mem_map_of_mem hc))
           have hle := CoveredCallUsing.params hlen hps
+          have hcpoly : c.effect.poly = none := by
+            have hk := Effect.bindCovers_keeps heff
+            simp only [Effect.keeps, Bool.and_eq_true, Option.isNone_iff_eq_none] at hk
+            exact hk.1.2
+          have hypoly : y.effect.poly = none := ((Effect.covers_sound (Effect.bindCovers_covers heff)).2.2.2).symm
           have ht : CallEffects.callsT (excOf G) [⟨MethodMembers.hostIn (ρ i) (m.receivers.map (meaning G)), y.arguments.map (meaning G), meaning G y.result, c.effect⟩]
               (q + 2) U u :=
             ⟨hc'.1, fun p hp => by
               cases List.mem_singleton.mp hp
               exact (hc'.2 _ (List.mem_singleton_self _)).weaken (Effect.Covers.refl _) (fun _ _ _ r h => h)
-                (fun _ _ _ args ha => ArgsShort_mono hle ha)
+                (fun _ _ _ args ha => by
+                  simpa [Contract.withReceiver, MethodArrow.map, Contract.map, CallEffects.PolyArgsShort.eq_none hcpoly] using
+                    ArgsShort_mono hle (by simpa [CallEffects.PolyArgsShort.eq_none hcpoly] using ha))
                 (fun m _ V w hw => PositiveCertificates.acceptedUsing hpr m V w hw)⟩
           have hb := CallEffects.callsT_bound (Ps := []) (pre := []) (oid := oid) (fs := [])
             (Rc := meaning G y.receiver) hRadm (by simp)
@@ -2512,7 +2533,10 @@ theorem HasTyUsing.sound {G : NormalGraph ι} {images : PositiveCertificates.Ins
           refine ⟨hb.1, fun p hp => ?_⟩
           cases List.mem_singleton.mp hp
           exact (hb.2 _ (List.mem_singleton_self _)).weaken (Effect.covers_sound (Effect.bindCovers_covers heff)) (fun _ _ _ r h => h)
-            (fun _ _ _ args ha => by simpa [Arrow.map, Contract.map] using ha) (fun _ _ _ w hw => hw)
+            (fun _ _ _ args ha => by
+              have hdrop : (c.effect.drop 0).poly = none := rfl
+              simpa [Arrow.map, Contract.map, CallEffects.PolyArgsShort.eq_none hdrop, CallEffects.PolyArgsShort.eq_none hypoly] using ha)
+            (fun _ _ _ w hw => hw)
         have hrests : CallEffects.restsT (excOf G) (S.map (RestArrow.mapWith (meaning G) (argMeaning G))) (q + 2) U (.objAt [] (.bound u (ρ i) []) oid) := by
           refine CallEffects.restsT_of_signatures hinv fun x hx => ?_
           obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
@@ -2541,7 +2565,11 @@ theorem HasTyUsing.sound {G : NormalGraph ι} {images : PositiveCertificates.Ins
             PromiseWith (excOf G) (c.effect.drop 0) (ArgsRest (y.arguments.1.map (meaning G)) (argMeaning G y.arguments.2))
               (meaning G y.receiver) (meaning G y.result) (q + 2) U _).weaken
             (Effect.covers_sound (Effect.bindCovers_covers heff)) (fun _ _ _ r h => h) (fun _ _ _ args ha => ha) (fun _ _ _ w hw => hw)
-        exact represents_back hF (q + 2) U _ rfl ⟨hcalls, hrests⟩
+        have hnone : ∀ y ∈ L, y.effect.poly = none := by
+          intro y hy
+          obtain ⟨c, _, _, _, _, heff⟩ := hL y hy
+          exact ((Effect.covers_sound (Effect.bindCovers_covers heff)).2.2.2).symm
+        exact represents_back hF (q + 2) U _ rfl ⟨by rw [CallEffects.callsTWith_eq_callsT_of_none hnone]; exact hcalls, hrests⟩
   | @bindScheme Γ F O i k m hi hmo hF _ =>
     intro n W h ρ he hw hh href
     obtain ⟨hkey, hmem⟩ := memberOf_at hmo (he.2 i O hi)

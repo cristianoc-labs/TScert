@@ -311,10 +311,10 @@ views other than `length` (`clauseField`). -/
 (`clauseField`): the object, its location at `fld`, and that location's
 stored contract, which admits only members of a type the alternatives `cs`
 state for the field. -/
-theorem clauseField_typed [DecidableEq ι] {G : NormalGraph ι} {cs : List (PositiveNormalization.Clause (Ty ι))}
+theorem clauseField_typed [DecidableEq ι] {G : NormalGraph ι} {C} {cs : List (PositiveNormalization.Clause (Ty ι))}
     {c : PositiveNormalization.Clause (Ty ι)} {fld n W v}
     (hm : c ∈ cs) (hb : clauseField c fld = true)
-    (hc : semWithArgs (builtinExc G (builtinValues G)) (meaning G) (argMeaning G) c n W v) :
+    (hc : semWithArgsWith (builtinExc G (builtinValues G)) (meaning G) (argMeaning G) C c n W v) :
     ∃ (El : Ty ι) (flds : List (PropKey × Nat)) (code : CallCode) (oid l : Nat) (c : Ctr n), v = .objAt flds code oid ∧ flds.lookup fld = some l ∧
       lookup W l = some c ∧ (∀ (j : Nat) (hj : j < n) (W' : WorldT j) (u : Val), c j hj W' u → meaning G El j W' u) ∧
       El ∈ fieldTys cs fld := by
@@ -1156,13 +1156,15 @@ private theorem heap_val_isVal {n : Nat} {W : WorldT n} {h : Heap} (hh : HeapOk 
   obtain ⟨u, hu, hsh⟩ := hh.2 l r hr
   rw [hv] at hu; cases hu
   cases r with
-  | field _ | cell _ | elem =>
-    have hc := hsh.1
-    cases v <;> simp_all [Cat, isSourceVal, isVal]
-  | spine f => cases f with
-    | array => obtain ⟨ls, rfl⟩ := hsh.1; rfl
-    | view f N => obtain ⟨cs, rfl, _⟩ := hsh.1; rfl
-  | identity => rw [hsh.1]; rfl
+  | mk b o =>
+    cases b with
+    | field _ | cell _ | elem =>
+      have hc := hsh.1
+      cases v <;> simp_all [Cat, isSourceVal, isVal]
+    | spine f => cases f with
+      | array => obtain ⟨ls, rfl⟩ := hsh.1; rfl
+      | view f N => obtain ⟨cs, rfl, _⟩ := hsh.1; rfl
+    | identity => rw [hsh.1]; rfl
 
 private theorem merge_readPath_eq [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι)} {k : Knowledge}
     {d : List PropKey} {a b : Nat} {ρ : Env} {n : Nat} {W : WorldT n} {h : Heap} {ps : List (PropKey × Tm)}
@@ -1792,8 +1794,8 @@ theorem valueShape_objAt (fs : List (PropKey × Nat)) (cd : CallCode) (o : Nat) 
   split <;> simp_all
 
 /-- A member of a clause is altered by the clause's change. -/
-theorem clauseChanges_alters {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {c : PositiveNormalization.Clause α} {n W v}
-    (h : semWithArgs Ξ X P c n W v) : (clauseChanges c).alters v = true := by
+theorem clauseChanges_alters {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C} {c : PositiveNormalization.Clause α} {n W v}
+    (h : semWithArgsWith Ξ X P C c n W v) : (clauseChanges c).alters v = true := by
   by_cases ht : c = .top
   · subst ht; cases v <;> simp [clauseChanges, clauseObj, clauseNum, clauseArr, shape, Changes.alters]
   by_cases hs : c = .source
@@ -1969,9 +1971,9 @@ def clauseArrayOrNonObj {α : Type} : PositiveNormalization.Clause α → Bool
   | .list _ _ | .pack _ _ => true
   | c => clauseField c arraySpineKey
 
-theorem clauseArrayOrNonObj_sound [DecidableEq ι] {G : NormalGraph ι} {c : PositiveNormalization.Clause (Ty ι)}
+theorem clauseArrayOrNonObj_sound [DecidableEq ι] {G : NormalGraph ι} {C} {c : PositiveNormalization.Clause (Ty ι)}
     {n W w st} (hc : clauseArrayOrNonObj c = true)
-    (hsem : PositiveNormalization.semWithArgs (builtinExc G (builtinValues G)) (meaning G) (argMeaning G) c n W w)
+    (hsem : PositiveNormalization.semWithArgsWith (builtinExc G (builtinValues G)) (meaning G) (argMeaning G) C c n W w)
     (he : HeapKnowledge.elementsOf w = some st) : Footprints.spineOf w = some st := by
   cases c with
   | nul => rw [hsem] at he; simp [HeapKnowledge.elementsOf] at he
@@ -2023,11 +2025,11 @@ def clauseViewOrNonObj {α : Type} : PositiveNormalization.Clause α → Bool
   | .list _ _ | .pack _ _ | .view _ _ => true
   | _ => false
 
-theorem clauseViewOrNonObj_sound [DecidableEq ι] {G : NormalGraph ι} {c : PositiveNormalization.Clause (Ty ι)}
+theorem clauseViewOrNonObj_sound [DecidableEq ι] {G : NormalGraph ι} {C} {c : PositiveNormalization.Clause (Ty ι)}
     {n W w st} (hc : clauseViewOrNonObj c = true)
-    (hsem : PositiveNormalization.semWithArgs (builtinExc G (builtinValues G)) (meaning G) (argMeaning G) c n W w)
+    (hsem : PositiveNormalization.semWithArgsWith (builtinExc G (builtinValues G)) (meaning G) (argMeaning G) C c n W w)
     (hr : RefsOk W w) (he : HeapKnowledge.elementsOf w = some st) :
-    ∃ f N buf, roleAt W st = some (.spine (.view f N buf)) := by
+    ∃ f N buf o, roleAt W st = some (.owned o (.spine (.view f N buf))) := by
   cases c with
   | nul => rw [hsem] at he; simp [HeapKnowledge.elementsOf] at he
   | undef => rw [hsem] at he; simp [HeapKnowledge.elementsOf] at he
@@ -2053,8 +2055,8 @@ theorem clauseViewOrNonObj_sound [DecidableEq ι] {G : NormalGraph ι} {c : Posi
     have hnone : fs.lookup arraySpineKey = none := Option.isNone_iff_eq_none.mp hv.1
     simp only [HeapKnowledge.elementsOf, hnone, Option.some.injEq] at he
     subst he
-    obtain ⟨buf, hrole⟩ := hv.2
-    exact ⟨f, m, buf, hrole⟩
+    obtain ⟨buf, o, ho⟩ := hv.2
+    exact ⟨f, m, buf, o, ho⟩
   | _ => simp [clauseViewOrNonObj] at hc
 
 /-- Whether a type's every well-formed member with `elementsOf w = some st` holds
@@ -2065,7 +2067,7 @@ a typed-array view spine. -/
 theorem tyViewOrNonObj_sound [DecidableEq ι] {G : NormalGraph ι} {A : Ty ι} {n W w st}
     (ht : tyViewOrNonObj G A = true) (hm : meaning G A n W w)
     (hr : RefsOk W w) (he : HeapKnowledge.elementsOf w = some st) :
-    ∃ f N buf, roleAt W st = some (.spine (.view f N buf)) := by
+    ∃ f N buf o, roleAt W st = some (.owned o (.spine (.view f N buf))) := by
   simp only [tyViewOrNonObj, Bool.and_eq_true, List.all_eq_true] at ht
   obtain ⟨c, hc, hsem, -⟩ := (expand_sem G A ht.1 n W w).mp hm
   exact clauseViewOrNonObj_sound (ht.2 c hc) hsem hr he
@@ -2639,14 +2641,17 @@ theorem arrayPathOf_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty �
     refine ⟨hsp, fun ls hls => ?_⟩
     have hsr := Footprints.slotRole_of_refs (Footprints.readPath_refs hh p (hρ x) hr)
       (k := arraySpineKey) (l := st) (by simpa [Footprints.spineOf] using hsp)
-    have hrole : roleAt W st = some (.spine .array) := by
+    have hrole : ∃ o, roleAt W st = some (.owned o (.spine .array)) := by
       cases hrt : roleAt W st with
       | none => rw [hrt] at hsr; cases hsr
       | some r =>
         rw [hrt] at hsr
         cases r with
-        | spine f => cases f with | array => rfl | view => simp [SlotRole] at hsr
-        | _ => simp [SlotRole] at hsr
+        | mk b o =>
+          cases b with
+          | spine f => cases f with | array => exact ⟨o, rfl⟩ | view => simp [SlotRole] at hsr
+          | _ => simp [SlotRole] at hsr
+    obtain ⟨o, hrole⟩ := hrole
     obtain ⟨u, hu, hsh⟩ := hh.2 st _ hrole
     obtain ⟨ls', rfl⟩ := hsh.1
     rw [hu] at hls
@@ -2663,16 +2668,16 @@ private theorem clauseSem_nonPrimitive_of_obj {G : NormalGraph ι} {c : Positive
     {m : Nat} {W : WorldT m} {fs : List (PropKey × Nat)} {cd : CallCode} {oid : Nat}
     (h : clauseSem G c m W (.objAt fs cd oid)) : nonPrimitiveClause c = true := by
   cases c with
-  | nul => exact absurd h.1 (by simp [semWithArgs, nulT])
-  | undef => exact absurd h.1 (by simp [semWithArgs, undefT])
-  | bool => exact absurd h.1 (by simp [semWithArgs, boolT])
-  | boolLit b => cases b <;> exact absurd h.1 (by simp [semWithArgs])
-  | num => exact absurd h.1 (by simp [semWithArgs, numT])
-  | numLit _ => exact absurd h.1 (by simp [semWithArgs])
-  | str => exact absurd h.1 (by simp [semWithArgs, strT])
-  | strLit _ => exact absurd h.1 (by simp [semWithArgs])
-  | bigint => exact absurd h.1 (by simp [semWithArgs, bigintT])
-  | symbol => exact absurd h.1 (by simp [semWithArgs, symbolT])
+  | nul => exact absurd h.1 (by simp [semWithArgsWith, nulT])
+  | undef => exact absurd h.1 (by simp [semWithArgsWith, undefT])
+  | bool => exact absurd h.1 (by simp [semWithArgsWith, boolT])
+  | boolLit b => cases b <;> exact absurd h.1 (by simp [semWithArgsWith])
+  | num => exact absurd h.1 (by simp [semWithArgsWith, numT])
+  | numLit _ => exact absurd h.1 (by simp [semWithArgsWith])
+  | str => exact absurd h.1 (by simp [semWithArgsWith, strT])
+  | strLit _ => exact absurd h.1 (by simp [semWithArgsWith])
+  | bigint => exact absurd h.1 (by simp [semWithArgsWith, bigintT])
+  | symbol => exact absurd h.1 (by simp [semWithArgsWith, symbolT])
   | _ => rfl
 
 /-- The homogeneous element type of a writable or readonly array type (including
@@ -2845,7 +2850,7 @@ theorem viewPathOf_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι
     (he : EnvOk G Γ ρ (n + 1) W) (hh : HeapOk (n + 1) W h) :
     ∀ x p w st, viewPathOf G Γ x p = true → HeapKnowledge.readPath h (ρ x) p = some w →
       RefsOk W w → HeapKnowledge.elementsOf w = some st →
-      ∃ f N buf, roleAt W st = some (.spine (.view f N buf)) := by
+      ∃ f N buf o, roleAt W st = some (.owned o (.spine (.view f N buf))) := by
   intro x p w st ha hr hwr hel
   simp only [viewPathOf, Bool.and_eq_true, decide_eq_true_eq] at ha
   obtain ⟨hp, ha⟩ := ha
@@ -2856,8 +2861,8 @@ theorem viewPathOf_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι
     obtain ⟨B, hB, hwB⟩ := pathTys_sound he hh (by omega) hT hr
     have hwr' : RefsOk (trunc (n + 1 - p.length) (Nat.sub_le (n + 1) p.length) W) w :=
       RefsOk_trunc (Nat.sub_le (n + 1) p.length) hwr
-    obtain ⟨f, N, buf, hrole⟩ := tyViewOrNonObj_sound (ha B hB) hwB hwr' hel
-    exact ⟨f, N, buf, by simpa using hrole⟩
+    obtain ⟨f, N, buf, o, hrole⟩ := tyViewOrNonObj_sound (ha B hB) hwB hwr' hel
+    exact ⟨f, N, buf, o, by simpa using hrole⟩
 
 /-- Whether a clause excludes every number value. -/
 def clauseNonNumber {α : Type} : PositiveNormalization.Clause α → Bool
@@ -2949,36 +2954,48 @@ theorem typesPathSpinesApart_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : L
         (hdis A hA B hB) huA hwB (Footprints.readPath_refs hh p (hρ x) hu)
         (Footprints.readPath_refs hh q (hρ y) hw) hsu hsw
 
-/-- All homogeneous element types of a single array reference clause (across all
-list clauses of its spine). Returns `none` if the clause is not a homogeneous
-array or its spine expands to non-homogeneous/empty clauses. -/
-@[nospecialize] def clauseArrayElemTypes (G : NormalGraph ι) :
-    PositiveNormalization.Clause (Ty ι) → Option (List (Ty ι))
+/-- All element-cell contract specs `(readonly, E)` of a single plain-array or
+tuple reference clause (across all list clauses of its spine). Returns `none` if
+the clause is not a plain array/tuple (e.g. a typed-array view) or its spine
+expands to non-list/empty clauses. -/
+@[nospecialize] def clauseArrayElemSpecs (G : NormalGraph ι) :
+    PositiveNormalization.Clause (Ty ι) → Option (List (Bool × Ty ι))
   | .refs fs [] vs _ _ _ _ =>
     match ((Stored.views fs).lookup arraySpineKey).orElse fun _ => vs.lookup arraySpineKey with
     | some S =>
       let cs := expand G S
       if cs.isEmpty then none
-      else cs.mapM fun
-        | .list ⟨[], [], some E, _, _⟩ [] => some E
-        | _ => none
+      else (cs.mapM fun (c : PositiveNormalization.Clause (Ty ι)) => match c with
+        | .list ⟨req, opt, rest, ro, _⟩ _ =>
+          some ((req ++ opt ++ rest.toList).map (ro, ·))
+        | _ => none).map List.flatten
     | none => none
   | _ => none
 
-/-- All homogeneous element types across every non-primitive clause of a plain
-type `R` (including unions of multiple array clauses and primitive types such as
-`Dense<T[]> | T[] | null`). Returns `some []` when `R` admits no object value. -/
-@[nospecialize] def arrayElemTypes (G : NormalGraph ι) (R : Ty ι) : Option (List (Ty ι)) :=
+/-- All element-cell contract specs `(readonly, E)` across every non-primitive
+clause of a plain type `R` (including unions of multiple array/tuple clauses and
+primitive types such as `Dense<T[]> | T[] | null`). Returns `some []` when `R`
+admits no object value. -/
+@[nospecialize] def arrayElemSpecs (G : NormalGraph ι) (R : Ty ι) : Option (List (Bool × Ty ι)) :=
   if !G.plainTy R then none
-  else (((expand G R).filter nonPrimitiveClause).mapM (clauseArrayElemTypes G)).map List.flatten
+  else (((expand G R).filter nonPrimitiveClause).mapM (clauseArrayElemSpecs G)).map List.flatten
+
+/-- Whether two plain-array/tuple element-cell specs `(ro₁, E₁)` and `(ro₂, E₂)`
+cannot share any element cell: either `E₁` and `E₂` are disjoint at depth 0, or
+one side is writable (`ro = false`, invariant cell contract) and admits a depth-0
+primitive witness that the other side excludes. -/
+@[nospecialize] def elemSpecsApart [DecidableEq ι] (G : NormalGraph ι) (a b : Bool × Ty ι) : Bool :=
+  BranchRefinement.typesDisjoint G a.2 b.2 ||
+    (!a.1 && elemWitnessExcluded G a.2 b.2) ||
+    (!b.1 && elemWitnessExcluded G b.2 a.2)
 
 /-- Whether two types cannot share any plain-array element cell: every
-non-primitive clause of `A` and every non-primitive clause of `B` is a
-homogeneous plain array (or empty for non-object types), and every pair of
-element types from `A` and `B` is disjoint (`BranchRefinement.typesDisjoint`). -/
+non-primitive clause of `A` and every non-primitive clause of `B` is a plain
+array or tuple (excluding typed-array views), and every pair of element-cell
+specs from `A` and `B` is incompatible (`elemSpecsApart`). -/
 @[nospecialize] def tyArrayElemDisjoint [DecidableEq ι] (G : NormalGraph ι) (A B : Ty ι) : Bool :=
-  match arrayElemTypes G A, arrayElemTypes G B with
-  | some Es₁, some Es₂ => Es₁.all fun E₁ => Es₂.all fun E₂ => BranchRefinement.typesDisjoint G E₁ E₂
+  match arrayElemSpecs G A, arrayElemSpecs G B with
+  | some Es₁, some Es₂ => Es₁.all fun s₁ => Es₂.all fun s₂ => elemSpecsApart G s₁ s₂
   | _, _ => false
 
 /-- Whether the types along paths `(x, p)` and `(y, q)` guarantee their
@@ -3016,27 +3033,85 @@ private theorem spineCells_mem_obj {h : Heap} {u : Val} {l : Nat}
   | _ =>
     simp [Footprints.spineCells, Footprints.entriesAt, Footprints.fieldsOf, descriptorSpine] at hm
 
-private theorem clauseArrayElemTypes_cell_val {G : NormalGraph ι} {c0 : PositiveNormalization.Clause (Ty ι)}
-    {es : List (Ty ι)} {k nw l : Nat} {W : WorldT (nw + 4)} {h : Heap}
+private theorem listT_cell_spec {G : NormalGraph ι} {t : PositiveNormalization.Tuple (Ty ι)}
+    {k nw l : Nat} {W : WorldT (nw + 4)} {h : Heap} {ls : List (Option Nat)}
+    (hk : 1 ≤ k) (hkn : k ≤ nw + 4)
+    (hlist : listT (tupleFams (meaning G) t) k (trunc k hkn W) (.arr ls))
+    (hh : HeapOk (nw + 4) W h)
+    (hm : some l ∈ ls) :
+    ∃ E ∈ t.required ++ t.optional ++ t.rest.toList, ∃ (c0 : Ctr (nw + 4)) (w : Val),
+      lookup W l = some c0 ∧ h[l]? = some w ∧
+      meaning G E 0 (trunc 0 (by omega) W) w ∧
+      ∀ (u : Val), SlotContract t.readonly (c0 0 (by omega) (trunc 0 (by omega) W) u)
+        (meaning G E 0 (trunc 0 (by omega) W) u) := by
+  obtain ⟨ls', heq, -, -, -, -, hreq, hopt, hrest, -⟩ := hlist
+  cases heq
+  obtain ⟨j, hj, hlj⟩ := List.getElem_of_mem hm
+  have hlj' : ls[j]? = some (some l) := by rw [List.getElem?_eq_getElem hj, hlj]
+  have finish : ∀ (E : Ty ι) (c' : Ctr k), lookup (trunc k hkn W) l = some c' →
+      (∀ (i : Nat) (hi : i < k) (W' : WorldT i) (u : Val),
+        SlotContract t.readonly (c' i hi W' u) (meaning G E i W' u)) →
+      E ∈ t.required ++ t.optional ++ t.rest.toList →
+      ∃ E' ∈ t.required ++ t.optional ++ t.rest.toList, ∃ (c0 : Ctr (nw + 4)) (w : Val),
+        lookup W l = some c0 ∧ h[l]? = some w ∧
+        meaning G E' 0 (trunc 0 (by omega) W) w ∧
+        ∀ (u : Val), SlotContract t.readonly (c0 0 (by omega) (trunc 0 (by omega) W) u)
+          (meaning G E' 0 (trunc 0 (by omega) W) u) := by
+    intro E c' hlk' hag' hEmem
+    obtain ⟨c0, hc0, rfl⟩ := lookup_trunc_inv hkn W l c' hlk'
+    obtain ⟨w, hw, hwc⟩ := hh.1.2 l c0 hc0
+    have hag0 : ∀ u, SlotContract t.readonly (c0 0 (by omega) (trunc 0 (by omega) W) u)
+        (meaning G E 0 (trunc 0 (by omega) W) u) := fun u => by
+      simpa using hag' 0 (by omega) (trunc 0 (by omega) W) u
+    exact ⟨E, hEmem, c0, w, hc0, hw, (hag0 w).1 (hwc 0 (by omega)), hag0⟩
+  by_cases h1 : j < t.required.length
+  · have hA : t.required[j]? = some t.required[j] := List.getElem?_eq_getElem h1
+    obtain ⟨l', c', hl', hlk', hag'⟩ := hreq j (meaning G t.required[j]) (by simp [tupleFams, hA])
+    rw [hlj'] at hl'; cases hl'
+    exact finish t.required[j] c' hlk' hag' (List.mem_append_left _ (List.mem_append_left _ (List.getElem_mem h1)))
+  · by_cases h2 : j < t.required.length + t.optional.length
+    · have ho : j - t.required.length < t.optional.length := by omega
+      have hA : t.optional[j - t.required.length]? = some t.optional[j - t.required.length] :=
+        List.getElem?_eq_getElem ho
+      have hadd : t.required.length + (j - t.required.length) = j := by omega
+      obtain ⟨c', hlk', hag'⟩ := hopt (j - t.required.length) (meaning G t.optional[j - t.required.length]) l
+        (by simp [tupleFams, hA]) (by simpa [tupleFams, hadd] using hlj')
+      exact finish t.optional[j - t.required.length] c' hlk' hag'
+        (List.mem_append_left _ (List.mem_append_right _ (List.getElem_mem ho)))
+    · obtain ⟨E', c', hE', hlk', hag'⟩ := hrest j l (by simp [tupleFams]; omega) hlj'
+      cases htr : t.rest with
+      | none => simp [tupleFams, htr] at hE'
+      | some E =>
+        simp only [tupleFams, htr, Option.map_some, Option.some.injEq] at hE'; subst hE'
+        simpa [htr] using finish E c' hlk' hag' (List.mem_append_right _ (by simp [htr]))
+
+private theorem clauseArrayElemSpecs_cell_spec {G : NormalGraph ι} {c0 : PositiveNormalization.Clause (Ty ι)}
+    {es : List (Bool × Ty ι)} {k nw l : Nat} {W : WorldT (nw + 4)} {h : Heap}
     {fs0 : List (PropKey × Nat)} {cd : CallCode} {oid : Nat}
     (hk : 2 ≤ k) (hkn : k ≤ nw + 4)
-    (hc : clauseArrayElemTypes G c0 = some es)
+    (hc : clauseArrayElemSpecs G c0 = some es)
     (hsem0 : clauseSem G c0 k (trunc k hkn W) (.objAt fs0 cd oid))
     (hh : HeapOk (nw + 4) W h)
     (hm : (Footprints.spineCells h (.objAt fs0 cd oid)).contains (some l) = true) :
-    ∃ E ∈ es, ∃ w, h[l]? = some w ∧ meaning G E 0 (trunc 0 (by omega) W) w := by
+    ∃ s ∈ es, ∃ (c : Ctr (nw + 4)) (w : Val),
+      lookup W l = some c ∧ h[l]? = some w ∧
+      meaning G s.2 0 (trunc 0 (by omega) W) w ∧
+      ∀ (u : Val), SlotContract s.1 (c 0 (by omega) (trunc 0 (by omega) W) u)
+        (meaning G s.2 0 (trunc 0 (by omega) W) u) := by
   cases c0 with
   | refs fs rest vs os ms ks st_keys =>
     cases rest with
-    | cons _ _ => simp [clauseArrayElemTypes] at hc
+    | cons _ _ => simp [clauseArrayElemSpecs] at hc
     | nil =>
-      simp only [clauseArrayElemTypes] at hc
+      simp only [clauseArrayElemSpecs] at hc
       split at hc
       case h_2 => cases hc
       rename_i S hS
       split at hc
       · cases hc
       · rename_i hne
+        simp only [Option.map_eq_some_iff] at hc
+        obtain ⟨Ess, hmap, rfl⟩ := hc
         have hplainS : G.plainTy S = true := by
           obtain ⟨cS, hcS⟩ := List.exists_mem_of_ne_nil _ (List.isEmpty_eq_false_iff.mp (Bool.eq_false_iff.mpr hne))
           exact plain_of_mem_expand hcS
@@ -3065,46 +3140,36 @@ private theorem clauseArrayElemTypes_cell_val {G : NormalGraph ι} {c0 : Positiv
         have hsp : meaning G S (k - 1) (trunc (k - 1) (by omega) W) v0 :=
           hag (k - 1) (by omega) (trunc (k - 1) (by omega) W) v0 (hvc (k - 1) (by omega))
         obtain ⟨cS, hcS_mem, hcS_sem⟩ := (expand_sem G S hplainS (k - 1) (trunc (k - 1) (by omega) W) v0).mp hsp
-        obtain ⟨E, hE_mem, hE_eq⟩ := mapM_option_mem hc cS hcS_mem
+        obtain ⟨sp, hsp_mem, hsp_eq⟩ := mapM_option_mem hmap cS hcS_mem
         cases cS with
-        | list arr restS =>
-          cases restS with
-          | cons _ _ => simp at hE_eq
-          | nil =>
-            rcases arr with ⟨req, opt, restE, ro, pr⟩
-            cases req with
-            | cons _ _ => simp at hE_eq
-            | nil =>
-              cases opt with
-              | cons _ _ => simp at hE_eq
-              | nil =>
-                cases restE with
-                | none => simp at hE_eq
-                | some E' =>
-                  simp only [Option.some.injEq] at hE_eq
-                  subst hE_eq
-                  obtain ⟨ls, rfl, -, -, -, -, -, -, hrest, -⟩ := hcS_sem.1.1
-                  have hsc : Footprints.spineCells h (.objAt fs0 .absent oid) = ls := by
-                    simp [Footprints.spineCells, Footprints.entriesAt, Footprints.fieldsOf, descriptorSpine, hf, hv0, spineEntries]
-                  rw [hsc, List.contains_iff_mem] at hm
-                  obtain ⟨j, hj, hlj⟩ := List.getElem_of_mem hm
-                  obtain ⟨E'', c', hE'', hlk', hag'⟩ := hrest j l (by simp [tupleFams]) (by rw [List.getElem?_eq_getElem hj, hlj])
-                  simp only [tupleFams, Option.map_some, Option.some.injEq] at hE''; subst hE''
-                  obtain ⟨c0', hc0', rfl⟩ := lookup_trunc_inv (by omega) W l c' hlk'
-                  obtain ⟨w, hw, hwc⟩ := hh.1.2 l c0' hc0'
-                  exact ⟨E', hE_mem, w, hw, (hag' 0 (by omega) (trunc 0 (by omega) W) w).1 (hwc 0 (by omega))⟩
-        | _ => simp at hE_eq
-  | _ => simp [clauseArrayElemTypes] at hc
+        | list t restS =>
+          rcases t with ⟨req, opt, restE, ro, pr⟩
+          simp only [Option.some.injEq] at hsp_eq
+          subst hsp_eq
+          have hlist := hcS_sem.1.1
+          obtain ⟨ls, hls_eq, -⟩ := hlist
+          subst hls_eq
+          have hsc : Footprints.spineCells h (.objAt fs0 .absent oid) = ls := by
+            simp [Footprints.spineCells, Footprints.entriesAt, Footprints.fieldsOf, descriptorSpine, hf, hv0, spineEntries]
+          rw [hsc, List.contains_iff_mem] at hm
+          obtain ⟨E, hE_mem, ctr, w, hlk, hw, hmE, hsc_u⟩ := listT_cell_spec (by omega) (by omega) hcS_sem.1.1 hh hm
+          exact ⟨(ro, E), List.mem_flatten.mpr ⟨_, hsp_mem, List.mem_map.mpr ⟨E, hE_mem, rfl⟩⟩, ctr, w, hlk, hw, hmE, hsc_u⟩
+        | _ => simp at hsp_eq
+  | _ => simp [clauseArrayElemSpecs] at hc
 
-private theorem arrayElemTypes_cell_val {G : NormalGraph ι} {R : Ty ι} {Es : List (Ty ι)}
+private theorem arrayElemSpecs_cell_spec {G : NormalGraph ι} {R : Ty ι} {Es : List (Bool × Ty ι)}
     {k nw l : Nat} {W : WorldT (nw + 4)} {h : Heap} {u : Val}
     (hk : 2 ≤ k) (hkn : k ≤ nw + 4)
-    (hc : arrayElemTypes G R = some Es) (hu : meaning G R k (trunc k hkn W) u)
+    (hc : arrayElemSpecs G R = some Es) (hu : meaning G R k (trunc k hkn W) u)
     (hh : HeapOk (nw + 4) W h)
     (hm : (Footprints.spineCells h u).contains (some l) = true) :
-    ∃ E ∈ Es, ∃ w, h[l]? = some w ∧ meaning G E 0 (trunc 0 (by omega) W) w := by
+    ∃ s ∈ Es, ∃ (c : Ctr (nw + 4)) (w : Val),
+      lookup W l = some c ∧ h[l]? = some w ∧
+      meaning G s.2 0 (trunc 0 (by omega) W) w ∧
+      ∀ (u : Val), SlotContract s.1 (c 0 (by omega) (trunc 0 (by omega) W) u)
+        (meaning G s.2 0 (trunc 0 (by omega) W) u) := by
   obtain ⟨fs0, cd, oid, rfl⟩ := spineCells_mem_obj hm
-  unfold arrayElemTypes at hc
+  unfold arrayElemSpecs at hc
   split at hc
   · cases hc
   · rename_i hp
@@ -3115,8 +3180,8 @@ private theorem arrayElemTypes_cell_val {G : NormalGraph ι} {R : Ty ι} {Es : L
     have hc0_filt : c0 ∈ (expand G R).filter nonPrimitiveClause :=
       List.mem_filter.mpr ⟨hc0_mem, clauseSem_nonPrimitive_of_obj hc0_sem⟩
     obtain ⟨es, hes_mem, hce⟩ := mapM_option_mem hmap c0 hc0_filt
-    obtain ⟨E, hE_mem, w, hw, hmE⟩ := clauseArrayElemTypes_cell_val hk hkn hce hc0_sem hh hm
-    exact ⟨E, List.mem_flatten.mpr ⟨es, hes_mem, hE_mem⟩, w, hw, hmE⟩
+    obtain ⟨s, hs_mem, ctr, w, hlk, hw, hmE, hsc_u⟩ := clauseArrayElemSpecs_cell_spec hk hkn hce hc0_sem hh hm
+    exact ⟨s, List.mem_flatten.mpr ⟨es, hes_mem, hs_mem⟩, ctr, w, hlk, hw, hmE, hsc_u⟩
 
 theorem typesPathCellsApart_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι)}
     {ρ : Env} {nw : Nat} {W : WorldT (nw + 4)} {h : Heap}
@@ -3145,10 +3210,24 @@ theorem typesPathCellsApart_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : Li
       split at hab
       · rename_i Es₁ Es₂ hE₁ hE₂
         simp only [List.all_eq_true] at hab
-        obtain ⟨E₁, hE₁_mem, v₁, hv₁, hm₁⟩ := arrayElemTypes_cell_val (by omega) (Nat.sub_le _ _) hE₁ huA hh hmu
-        obtain ⟨E₂, hE₂_mem, v₂, hv₂, hm₂⟩ := arrayElemTypes_cell_val (by omega) (Nat.sub_le _ _) hE₂ hwB hh hmw
+        obtain ⟨s₁, hs₁_mem, c₁, v₁, hlk₁, hv₁, hm₁, hsc₁⟩ :=
+          arrayElemSpecs_cell_spec (by omega) (Nat.sub_le _ _) hE₁ huA hh hmu
+        obtain ⟨s₂, hs₂_mem, c₂, v₂, hlk₂, hv₂, hm₂, hsc₂⟩ :=
+          arrayElemSpecs_cell_spec (by omega) (Nat.sub_le _ _) hE₂ hwB hh hmw
         rw [hv₁] at hv₂; cases hv₂
-        exact BranchRefinement.typesDisjoint_sound (hab E₁ hE₁_mem E₂ hE₂_mem) hm₁ hm₂
+        rw [hlk₁] at hlk₂; cases hlk₂
+        have hap := hab s₁ hs₁_mem s₂ hs₂_mem
+        simp only [elemSpecsApart, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at hap
+        rcases hap with (hdisj | ⟨hro₁, hex₁⟩) | ⟨hro₂, hex₂⟩
+        · exact BranchRefinement.typesDisjoint_sound hdisj hm₁ hm₂
+        · obtain ⟨u₀, hu₁, hu₂⟩ := elemWitnessExcluded_sound hex₁ (trunc 0 (by omega) W)
+          have hc : c₁ 0 (by omega) (trunc 0 (by omega) W) u₀ := by
+            have := hsc₁ u₀; rw [hro₁] at this; exact this.2 rfl hu₁
+          exact hu₂ ((hsc₂ u₀).1 hc)
+        · obtain ⟨u₀, hu₂, hu₁⟩ := elemWitnessExcluded_sound hex₂ (trunc 0 (by omega) W)
+          have hc : c₁ 0 (by omega) (trunc 0 (by omega) W) u₀ := by
+            have := hsc₂ u₀; rw [hro₂] at this; exact this.2 rfl hu₂
+          exact hu₁ ((hsc₁ u₀).1 hc)
       · cases hab
 
 /-- The path `(x, p)` of an element-cell region (`cells` or `pathCells`). -/
@@ -3527,10 +3606,12 @@ theorem writeKeeps_ne {k : Knowledge} {i : Nat} {fld g : PropKey}
     · rw [hr] at h1; cases h1
     · rw [hr] at h1 h2
       cases role with
-      | field key => simp only [SlotRole] at h1 h2; exact hgf' (h2.1.trans h1.1.symm)
-      | cell key => simp only [SlotRole] at h1 h2; exact hgf' (h2.1.trans h1.1.symm)
-      | spine f => cases f <;> simp only [SlotRole] at h1 h2 <;> first | exact hgf' (h2.trans h1.symm) | exact h1.elim
-      | _ => simp [SlotRole] at h1
+      | mk b o =>
+        cases b with
+        | field key => simp only [SlotRole] at h1 h2; exact hgf' (h2.1.trans h1.1.symm)
+        | cell key => simp only [SlotRole] at h1 h2; exact hgf' (h2.1.trans h1.1.symm)
+        | spine f => cases f <;> simp only [SlotRole] at h1 h2 <;> first | exact hgf' (h2.trans h1.symm) | exact h1.elim
+        | _ => simp [SlotRole] at h1
 
 theorem write_inv {f h a b h' t} (ha : isVal a = true) (hb : isVal b = true)
     (hs : Step h (.writeAt f a b) h' t) :

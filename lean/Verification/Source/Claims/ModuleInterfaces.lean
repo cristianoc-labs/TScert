@@ -12,7 +12,9 @@ open Lean ProgramTyping SourceElaboration
 def interfaceModuleJson (m : Fragment.ModuleAst) : Json :=
   Json.mkObj [("location", toJson m.location), ("sourceSha256", toJson m.sourceSha256),
     ("declarations", m.document.getObjValD "declarations"), ("init", m.document.getObjValD "init"),
-    ("functions", m.document.getObjValD "functions"), ("absent", toJson (m.absent.map fun (n, p, r) =>
+    ("functions", m.document.getObjValD "functions"),
+    ("exportedBindings", m.document.getObjValD "exportedBindings"),
+    ("absent", toJson (m.absent.map fun (n, p, r) =>
       Json.mkObj [("name", toJson n), ("namePos", toJson p), ("reason", toJson r)]))]
 
 /-- One projection per module, including an ordinary row for every function
@@ -28,9 +30,11 @@ def encodeInterfaces (modules : List Fragment.ModuleAst) (est : Established) (ta
       let p ← jField f "namePos"
       let value := match est.lookup (m.location, n) with
         | none => Json.null
-        | some ((s, ret), u) => Json.mkObj [("exits", toJson s.exits),
+        | some ((s, ret), u) => Json.mkObj ([("exits", toJson s.exits),
             ("resultExits", toJson (EffectJson.classExits ret false)), ("unit", toJson u),
-            ("interface", toJson ((table.bind (·.interfaces.lookup n)).getD []))]
+            ("interface", toJson ((table.bind (·.interfaces.lookup n)).getD []))] ++
+            (match s.spec with | some sp => [("spec", EffectCodec.effectSpecJ sp)] | none => []) ++
+            (match s.poly with | some pe => [("poly", EffectCodec.polyEffectJ pe)] | none => []))
       return Json.mkObj [("name", toJson n), ("namePos", p), ("established", value)]
     return Json.mkObj [("module", interfaceModuleJson m), ("entries", toJson entries),
       ("rows", (table.map RowTable.rowsWire).getD Json.null)]
@@ -63,11 +67,21 @@ def decodeInterfaces (sc : ImportScope) (j : Json) : Except String (Established 
         throw "interface function identity mismatch"
       let e ← jField entry "established"
       if e == Json.null then continue
-      fieldsExactly e ["exits", "resultExits", "unit", "interface"]
+      let hasSpec := (e.getObjVal? "spec").isOk
+      let hasPoly := (e.getObjVal? "poly").isOk
+      fieldsExactly e (["exits", "resultExits", "unit", "interface"] ++
+        (if hasSpec then ["spec"] else []) ++ (if hasPoly then ["poly"] else []))
       let at_ := fun (field : String) (msg : String) => s!"the interface entry {n} of {m.location}: {field}: {msg}"
       let s ← (do EffectJson.StatedEffect.ofExits (← fromJson? (← jField e "exits"))).mapError (at_ "exits")
-      let (ret, rt, ra, rf) ← (do EffectJson.classOfExits (← fromJson? (← jField e "resultExits"))).mapError (at_ "resultExits")
-      if rt || ra.isSome || rf then throw (at_ "resultExits" "a returned function's established exits bound no throw")
+      let spec ← if hasSpec then
+          some <$> (EffectCodec.decodeSpec (← jField e "spec")).mapError (at_ "spec")
+        else pure none
+      let poly ← if hasPoly then
+          some <$> (EffectCodec.decodePoly (← jField e "poly")).mapError (at_ "poly")
+        else pure none
+      let s := { s with spec, poly }
+      let (ret, rt, ra, rf, rfr) ← (do EffectJson.classOfExits (← fromJson? (← jField e "resultExits"))).mapError (at_ "resultExits")
+      if rt || ra.isSome || rf || rfr then throw (at_ "resultExits" "a returned function's established exits bound no throw")
       let u ← e.getObjValAs? String "unit"
       if !u.startsWith s!"module:{m.location}#" then throw "interface group identity mismatch"
       ifaces := ifaces ++ [(n, ← fromJson? (← jField e "interface"))]

@@ -435,6 +435,7 @@ theorem run_rebound (G : NormalGraph ι) (images : InstanceImageCheck G) (pool :
         codes aliases passChecker answers reference debugNode none givenImplies givenArgs ensures givenInputs
         entrySeparation observe tracing observeEntry regional grading := by
   unfold run
+  simp only [Option.isSome_none]
   rw [runWalk_rebound _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ grading B hadm]
 
 /-- **The direct run at a bound its records admit** (proved): where the
@@ -748,6 +749,7 @@ theorem run_ungraded (G : NormalGraph ι) (images : InstanceImageCheck G) (pool 
     suggestions known codes aliases passChecker answers reference debugNode bound givenImplies givenArgs ensures
     givenInputs entrySeparation observe tracing observeEntry regional
   unfold run
+  simp only [Option.isSome_none]
   rw [← hw]
   cases runWalk G images pool fuel P claims start inputs goal assertions cuts candidates entryIndices suggestions known
         codes aliases passChecker answers reference debugNode bound givenImplies givenArgs ensures givenInputs

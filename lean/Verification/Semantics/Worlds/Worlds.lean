@@ -71,19 +71,35 @@ inductive SpineForm where
   | view (format : ViewFormat) (length : Nat) (buf : Nat)
   deriving DecidableEq, Repr
 
-/-- A location's role, fixed when the world is extended at its allocation. A
-field or a cell location's role holds its **key**, the name of the property
-it stores (the note *Tolerant frames*, §3 and (W3): the field location of
-`o.n` has the key `n`, a cell location the key `value`). -/
-inductive Role where
+/-- The structural role of a location, independent of module ownership:
+a field or a cell holding its property key, an element cell, an array or
+view spine, or an object identity. -/
+inductive BaseRole where
   | field (key : PropKey) | cell (key : PropKey) | elem
   | spine (form : SpineForm)
   | identity
   deriving DecidableEq, Repr
 
-/-- A role's kind: property keys and a view spine's format and length are
-dropped. -/
-def Role.kind : Role → Kind
+/-- A location's role, fixed when the world is extended at its allocation:
+its structural `base` role (the note *Tolerant frames*, §3 and (W3)) and
+its confined module `owner` (`none` for public locations, `some m` for
+locations confined to module `m`). -/
+structure Role where
+  base : BaseRole
+  owner : ComponentTag := none
+  deriving DecidableEq, Repr
+
+@[match_pattern] abbrev Role.field (key : PropKey) : Role := ⟨.field key, none⟩
+@[match_pattern] abbrev Role.cell (key : PropKey) : Role := ⟨.cell key, none⟩
+@[match_pattern] abbrev Role.elem : Role := ⟨.elem, none⟩
+@[match_pattern] abbrev Role.spine (form : SpineForm) : Role := ⟨.spine form, none⟩
+@[match_pattern] abbrev Role.identity : Role := ⟨.identity, none⟩
+
+/-- Tag a role with confined module owner `o`. -/
+def Role.owned (o : ComponentTag) (r : Role) : Role := { r with owner := o }
+
+/-- A structural role's kind. -/
+def BaseRole.kind : BaseRole → Kind
   | .field _ => .field
   | .cell _ => .cell
   | .elem => .elem
@@ -91,9 +107,14 @@ def Role.kind : Role → Kind
   | .spine (.view ..) => .viewSpine
   | .identity => .identity
 
+/-- A role's kind: property keys, view spine parameters, and module
+ownership are dropped. -/
+def Role.kind (r : Role) : Kind := r.base.kind
+
 /-- A role's key: a field's or a cell's, none for an element cell, a spine or
 an identity. -/
-def Role.key? : Role → Option PropKey
+def Role.key? (r : Role) : Option PropKey :=
+  match r.base with
   | .field k | .cell k => some k
   | _ => none
 
@@ -259,6 +280,28 @@ def roleAt {k : Nat} (W : WorldT k) (l : Nat) : Option Role := (roles W)[l]?
 
 def kindAt {k : Nat} (W : WorldT k) (l : Nat) : Option Kind := (roleAt W l).map Role.kind
 
+/-- Whether location `l` is confined to any module (`owner.isSome`). -/
+def isConfined {k : Nat} (W : WorldT k) (l : Nat) : Bool :=
+  (roleAt W l).any (fun r => r.owner.isSome)
+
+/-- Whether location `l` belongs to confined module tag `tag` (`none` means
+any confined module, `some m` means module `m`). -/
+def ownedBy {k : Nat} (tag : ComponentTag) (W : WorldT k) (l : Nat) : Bool :=
+  match tag with
+  | none => isConfined W l
+  | some m => (roleAt W l).any (fun r => r.owner == some m)
+
+theorem ownedBy_sub_isConfined {k : Nat} {tag : ComponentTag} {W : WorldT k} {l : Nat}
+    (h : ownedBy tag W l = true) : isConfined W l = true := by
+  cases tag with
+  | none => exact h
+  | some m =>
+    simp only [ownedBy, isConfined, Option.any_eq_true] at h ⊢
+    obtain ⟨r, hr, ho⟩ := h
+    refine ⟨r, hr, ?_⟩
+    simp only [beq_iff_eq] at ho
+    simp [ho]
+
 /-- Restricting an entry's contract to level `j ≤ k`; its role is kept. -/
 def restrictE {k : Nat} (j : Nat) (h : j ≤ k) (e : Role × Ctr k) : Role × Ctr j :=
   (e.1, fun i hi w => e.2 i (Nat.lt_of_lt_of_le hi h) w)
@@ -316,6 +359,15 @@ theorem lookup_trunc_inv {k j : Nat} (h : j ≤ k) (W : WorldT k) (l : Nat) (c' 
     kindAt (trunc j h W) l = kindAt W l := by
   simp [kindAt]
 
+/-- **Truncation keeps confinement ownership**. -/
+@[simp] theorem isConfined_trunc {k j} (h : j ≤ k) (W : WorldT k) (l : Nat) :
+    isConfined (trunc j h W) l = isConfined W l := by
+  simp [isConfined]
+
+@[simp] theorem ownedBy_trunc {k j} (h : j ≤ k) (tag : ComponentTag) (W : WorldT k) (l : Nat) :
+    ownedBy tag (trunc j h W) l = ownedBy tag W l := by
+  cases tag <;> simp [ownedBy]
+
 theorem WExt_lookup {k : Nat} {W W' : WorldT k} (hx : WExt W W') {l : Nat} {c : Ctr k}
     (hl : lookup W l = some c) : lookup W' l = some c := by
   obtain ⟨tail, ht⟩ := hx
@@ -338,6 +390,18 @@ theorem WExt_kindAt {k : Nat} {W W' : WorldT k} (hx : WExt W W') {l : Nat}
     (hl : l < (entries W).length) : kindAt W' l = kindAt W l := by
   have : roleAt W l = some ((roles W)[l]'(by simpa using hl)) := List.getElem?_eq_getElem _
   simp only [kindAt, this, WExt_roleAt hx this]
+
+/-- **Fresh-only growth (`Model.freshGrowth`)**: world extension never alters
+confinement ownership of any pre-existing location. -/
+theorem WExt_isConfined {k : Nat} {W W' : WorldT k} (hx : WExt W W') {l : Nat}
+    (hl : l < (entries W).length) : isConfined W' l = isConfined W l := by
+  have hr : roleAt W l = some ((roles W)[l]'(by simpa using hl)) := List.getElem?_eq_getElem _
+  simp only [isConfined, hr, WExt_roleAt hx hr]
+
+theorem WExt_ownedBy {k : Nat} {W W' : WorldT k} (hx : WExt W W') (tag : ComponentTag) {l : Nat}
+    (hl : l < (entries W).length) : ownedBy tag W' l = ownedBy tag W l := by
+  have hr : roleAt W l = some ((roles W)[l]'(by simpa using hl)) := List.getElem?_eq_getElem _
+  cases tag <;> simp only [ownedBy, isConfined, hr, WExt_roleAt hx hr]
 
 theorem WExt_length {k : Nat} {W W' : WorldT k} (hx : WExt W W') :
     (entries W).length ≤ (entries W').length := by
@@ -454,18 +518,18 @@ theorem ViewFormat.Stored.isVal {f : ViewFormat} {v : Val} (h : f.Stored v) : is
 /-- A cell of a view spine of format `f` in `U`: an element cell whose
 contract admits exactly the values `f` stores, at every level it inspects. -/
 def ViewCell {j : Nat} (U : WorldT j) (f : ViewFormat) (c : Nat) : Prop :=
-  roleAt U c = some .elem ∧
+  (∃ o, roleAt U c = some ⟨.elem, o⟩) ∧
     ∃ d, lookup U c = some d ∧ ∀ i (hi : i < j) (U' : WorldT i) u, d i hi U' u ↔ f.Stored u
 
 theorem ViewCell.mono {j : Nat} {U U' : WorldT j} (hx : WExt U U') {f : ViewFormat} {c : Nat}
     (h : ViewCell U f c) : ViewCell U' f c := by
-  obtain ⟨hr, d, hd, hiff⟩ := h
-  exact ⟨WExt_roleAt hx hr, d, WExt_lookup hx hd, hiff⟩
+  obtain ⟨⟨o, hr⟩, d, hd, hiff⟩ := h
+  exact ⟨⟨o, WExt_roleAt hx hr⟩, d, WExt_lookup hx hd, hiff⟩
 
 theorem ViewCell.trunc {k j : Nat} (hj : j ≤ k) {W : WorldT k} {f : ViewFormat} {c : Nat}
     (h : ViewCell W f c) : ViewCell (Verification.trunc j hj W) f c := by
-  obtain ⟨hr, d, hd, hiff⟩ := h
-  exact ⟨by simpa using hr, _, lookup_trunc hj W c d hd, fun i hi U' u => hiff i _ U' u⟩
+  obtain ⟨⟨o, hr⟩, d, hd, hiff⟩ := h
+  exact ⟨⟨o, by simpa using hr⟩, _, lookup_trunc hj W c d hd, fun i hi U' u => hiff i _ U' u⟩
 
 /-- **The canonical contract of a view spine** of format `f`, length `N` and
 backing buffer `buf`: every view spine of that format, buffer and length whose
@@ -481,35 +545,36 @@ def CanonicalView {k : Nat} (c : Ctr k) (f : ViewFormat) (N buf : Nat) : Prop :=
 /-- **A view world**: every view-spine location has the canonical contract
 of its format, length and backing buffer. -/
 def ViewWorld {k : Nat} (W : WorldT k) : Prop :=
-  ∀ l f N buf, roleAt W l = some (.spine (.view f N buf)) → ∃ c, lookup W l = some c ∧ CanonicalView c f N buf
+  ∀ l f N buf o, roleAt W l = some ⟨.spine (.view f N buf), o⟩ → ∃ c, lookup W l = some c ∧ CanonicalView c f N buf
 
 theorem ViewWorld.trunc {k j : Nat} (hj : j ≤ k) {W : WorldT k} (hW : ViewWorld W) :
     ViewWorld (Verification.trunc j hj W) := by
-  intro l f N buf hr
-  obtain ⟨c, hc, hiff⟩ := hW l f N buf (by simpa using hr)
+  intro l f N buf o hr
+  obtain ⟨c, hc, hiff⟩ := hW l f N buf o (by simpa using hr)
   exact ⟨_, lookup_trunc hj W l c hc, fun i hi U v => hiff i _ U v⟩
 
 /-- **Extension keeps a view world** where each appended view-spine entry
 has the canonical contract. -/
 theorem ViewWorld.appendWs {k : Nat} {W : WorldT k} {es : List (Role × Ctr k)} (hW : ViewWorld W)
-    (hes : ∀ e ∈ es, ∀ f N buf, e.1 = .spine (.view f N buf) → CanonicalView e.2 f N buf) :
+    (hes : ∀ e ∈ es, ∀ f N buf, e.1.base = .spine (.view f N buf) → CanonicalView e.2 f N buf) :
     ViewWorld (Verification.appendWs W es) := by
-  intro l f N buf hr
+  intro l f N buf o hr
   by_cases hl : l < (entries W).length
   · rw [roleAt_appendWs_lt W es hl] at hr
-    obtain ⟨c, hc, hiff⟩ := hW l f N buf hr
+    obtain ⟨c, hc, hiff⟩ := hW l f N buf o hr
     exact ⟨c, by rw [lookup_appendWs_lt W es hl]; exact hc, hiff⟩
   · have hge : (entries W).length ≤ l := by omega
     rw [roleAt_appendWs_ge W es hge] at hr
     obtain ⟨i, rfl⟩ : ∃ i, l = (entries W).length + i := ⟨l - (entries W).length, by omega⟩
     simp only [Nat.add_sub_cancel_left, List.getElem?_map, Option.map_eq_some_iff] at hr
     obtain ⟨e, he, hef⟩ := hr
-    refine ⟨e.2, ?_, hes e (List.mem_of_getElem? he) f N buf hef⟩
+    have hbase : e.1.base = .spine (.view f N buf) := by rw [hef]
+    refine ⟨e.2, ?_, hes e (List.mem_of_getElem? he) f N buf hbase⟩
     rw [lookup_appendWs_ge]; simp [he]
 
 /-- Entries none of which is a view spine keep a view world. -/
 theorem ViewWorld.appendWs_plain {k : Nat} {W : WorldT k} {es : List (Role × Ctr k)} (hW : ViewWorld W)
-    (hes : ∀ e ∈ es, ∀ f N buf, e.1 ≠ .spine (.view f N buf)) : ViewWorld (Verification.appendWs W es) :=
+    (hes : ∀ e ∈ es, ∀ f N buf, e.1.base ≠ .spine (.view f N buf)) : ViewWorld (Verification.appendWs W es) :=
   hW.appendWs fun e he f N buf h => absurd h (hes e he f N buf)
 
 /-! ## Which worlds are admissible -/
@@ -537,7 +602,7 @@ theorem WorldAdm_trunc {k j : Nat} (h : j ≤ k) {W : WorldT k} (hA : WorldAdm W
 admissible and each appended view spine's contract is canonical. -/
 theorem WorldAdm_appendWs {k : Nat} {W : WorldT k} {es : List (Role × Ctr k)}
     (hW : WorldAdm W) (hc : ∀ e ∈ es, CtrAdm e.2)
-    (hv : ∀ e ∈ es, ∀ f N buf, e.1 = .spine (.view f N buf) → CanonicalView e.2 f N buf) : WorldAdm (appendWs W es) := by
+    (hv : ∀ e ∈ es, ∀ f N buf, e.1.base = .spine (.view f N buf) → CanonicalView e.2 f N buf) : WorldAdm (appendWs W es) := by
   refine ⟨fun l d hl => ?_, hW.view.appendWs hv⟩
   simp only [lookup, toList, entries_appendWs, List.map_append] at hl
   by_cases hlt : l < (entries W).length
@@ -552,7 +617,7 @@ theorem WorldAdm_appendWs {k : Nat} {W : WorldT k} {es : List (Role × Ctr k)}
 /-- Extension by entries none of which is a view spine keeps an admissible
 world where each appended contract is admissible. -/
 theorem WorldAdm_appendWs_plain {k : Nat} {W : WorldT k} {es : List (Role × Ctr k)}
-    (hW : WorldAdm W) (hc : ∀ e ∈ es, CtrAdm e.2) (hp : ∀ e ∈ es, ∀ f N buf, e.1 ≠ .spine (.view f N buf)) :
+    (hW : WorldAdm W) (hc : ∀ e ∈ es, CtrAdm e.2) (hp : ∀ e ∈ es, ∀ f N buf, e.1.base ≠ .spine (.view f N buf)) :
     WorldAdm (appendWs W es) :=
   WorldAdm_appendWs hW hc fun e he f N buf h => absurd h (hp e he f N buf)
 
@@ -640,9 +705,9 @@ field or a cell of the key `key` under every other key (the note *Tolerant
 frames*, (W3): the field location $`v(f)`$ is of kind $`F_f`$ or $`C_f`$). No slot holds a view spine: a typed
 array names its view spine by its descriptor (`Ref.view`). -/
 def SlotRole (key : PropKey) : Option Role → Prop
-  | some (.spine .array) => key = arraySpineKey
-  | some (.field k) => key = k ∧ key ≠ arraySpineKey
-  | some (.cell k) => key = k ∧ key ≠ arraySpineKey
+  | some ⟨.spine .array, _⟩ => key = arraySpineKey
+  | some ⟨.field k, _⟩ => key = k ∧ key ≠ arraySpineKey
+  | some ⟨.cell k, _⟩ => key = k ∧ key ≠ arraySpineKey
   | _ => False
 
 /-- A reference's validity (the note *Tolerant frames*, (W3)): an identity
@@ -651,10 +716,10 @@ an element cell, and a typed array's view spine a view spine of the
 typed array's format and length, of a typed array owning no array-spine
 slot. -/
 def RefOk {k : Nat} (W : WorldT k) : Ref → Prop
-  | .ident l => roleAt W l = some .identity
+  | .ident l => ∃ o, roleAt W l = some ⟨.identity, o⟩
   | .slot key l => SlotRole key (roleAt W l)
-  | .elem l => roleAt W l = some .elem
-  | .view l f n plain => plain = true ∧ ∃ buf, roleAt W l = some (.spine (.view f n buf))
+  | .elem l => ∃ o, roleAt W l = some ⟨.elem, o⟩
+  | .view l f n plain => plain = true ∧ ∃ buf o, roleAt W l = some ⟨.spine (.view f n buf), o⟩
   | .viewBuf l => l < (entries W).length
 
 /-- **Reference validity**: every location a term refers to has the role its
@@ -670,14 +735,16 @@ def RootsOk {k : Nat} (W : WorldT k) (ρ : Env) : Prop := ∀ x, RefsOk W (ρ x)
 source value in F, C and E; an array's spine in an array spine; in a view
 spine of form `view_N`, a view spine of its format listing a cell at each of
 its `N` indices, so with no hole; `null` in I. -/
-def Cat : Role → Val → Prop
-  | .field _, v | .cell _, v | .elem, v => isSourceVal v = true
-  | .spine .array, v => ∃ ls, v = .arr ls
-  | .spine (.view f N buf), v => ∃ cs, v = .viewSpine f buf cs ∧ cs.length = N
-  | .identity, v => v = .nul
+def Cat (r : Role) (v : Val) : Prop :=
+  match r.base with
+  | .field _ | .cell _ | .elem => isSourceVal v = true
+  | .spine .array => ∃ ls, v = .arr ls
+  | .spine (.view f N buf) => ∃ cs, v = .viewSpine f buf cs ∧ cs.length = N
+  | .identity => v = .nul
 
 /-- **The shape a role demands** of the contents of its location. -/
-def Shape {k : Nat} (W : WorldT k) (r : Role) (u : Val) : Prop := Cat r u ∧ RefsOk W u
+def Shape {k : Nat} (W : WorldT k) (r : Role) (u : Val) : Prop :=
+  Cat r u ∧ RefsOk W u
 
 /-- **Structural satisfaction**: each location the world gives a role holds
 contents of that role's shape. -/
@@ -700,17 +767,27 @@ def spineEntries : Val → Option (List (Option Nat))
   | .arr ls => some ls
   | .viewSpine _ _ cs => some (cs.map some)
   | _ => none
-
 /-- **Contents of a role's category**: what a role's shape admits is of the
 role's category (`Cat`). -/
 theorem Cat.category {r : Role} {u : Val} (h : Cat r u) : contentsCategory u = r.category := by
-  cases r with
-  | field _ | cell _ | elem => cases u <;> simp_all [Cat, isSourceVal, contentsCategory, Role.category, Role.kind, Kind.category]
-  | identity => subst h; rfl
+  cases hb : r.base with
+  | field _ | cell _ | elem =>
+    simp only [Cat, hb] at h
+    cases u <;> simp_all [isSourceVal, contentsCategory, Role.category, Role.kind, BaseRole.kind, Kind.category]
+  | identity =>
+    simp only [Cat, hb] at h
+    subst h
+    simp [contentsCategory, Role.category, Role.kind, BaseRole.kind, Kind.category, hb]
   | spine f =>
     cases f with
-    | array => obtain ⟨ls, rfl⟩ := h; rfl
-    | view => obtain ⟨cs, rfl, -⟩ := h; rfl
+    | array =>
+      simp only [Cat, hb] at h
+      obtain ⟨ls, rfl⟩ := h
+      simp [contentsCategory, Role.category, Role.kind, BaseRole.kind, Kind.category, hb]
+    | view =>
+      simp only [Cat, hb] at h
+      obtain ⟨cs, rfl, -⟩ := h
+      simp [contentsCategory, Role.category, Role.kind, BaseRole.kind, Kind.category, hb]
 
 /-- **The contents category is the role category** of every allocated
 location of a structurally satisfied heap (parity-interfaces I1, the
@@ -731,10 +808,10 @@ theorem SlotRole_mono {k} {W W' : WorldT k} (hx : WExt W W') {key : PropKey} {l 
   · rw [WExt_roleAt hx hr]; rw [hr] at h; exact h
 
 theorem RefOk_mono {k} {W W' : WorldT k} (hx : WExt W W') : ∀ {r : Ref}, RefOk W r → RefOk W' r
-  | .ident _, h => WExt_roleAt hx h
+  | .ident _, ⟨o, h⟩ => ⟨o, WExt_roleAt hx h⟩
   | .slot _ _, h => SlotRole_mono hx h
-  | .elem _, h => WExt_roleAt hx h
-  | .view _ _ _ _, ⟨hp, buf, hr⟩ => ⟨hp, buf, WExt_roleAt hx hr⟩
+  | .elem _, ⟨o, h⟩ => ⟨o, WExt_roleAt hx h⟩
+  | .view _ _ _ _, ⟨hp, buf, o, hr⟩ => ⟨hp, buf, o, WExt_roleAt hx hr⟩
   | .viewBuf _, h => by simp only [RefOk] at h ⊢; obtain ⟨tail, ht⟩ := hx; rw [ht, List.length_append]; omega
 
 theorem RefsOk_mono {k} {W W' : WorldT k} (hx : WExt W W') {t : Tm} (h : RefsOk W t) :
@@ -746,10 +823,10 @@ theorem Shape_mono {k} {W W' : WorldT k} (hx : WExt W W') {r : Role} {u : Val}
     (h : Shape W r u) : Shape W' r u := ⟨h.1, RefsOk_mono hx h.2⟩
 
 theorem RefOk_trunc {k j} (hj : j ≤ k) {W : WorldT k} : ∀ {r : Ref}, RefOk W r → RefOk (trunc j hj W) r
-  | .ident _, h => by simpa [RefOk] using h
+  | .ident _, ⟨o, h⟩ => ⟨o, by simpa using h⟩
   | .slot _ _, h => by simpa [RefOk] using h
-  | .elem _, h => by simpa [RefOk] using h
-  | .view _ _ _ _, ⟨hp, buf, hr⟩ => ⟨hp, buf, by simpa [RefOk] using hr⟩
+  | .elem _, ⟨o, h⟩ => ⟨o, by simpa [RefOk] using h⟩
+  | .view _ _ _ _, ⟨hp, buf, o, hr⟩ => ⟨hp, buf, o, by simpa [RefOk] using hr⟩
   | .viewBuf _, h => by simpa [RefOk] using h
 
 theorem RefsOk_trunc {k j} (hj : j ≤ k) {W : WorldT k} {t : Tm} (h : RefsOk W t) :
@@ -828,7 +905,7 @@ theorem codeUnitAt_refs (s : String) (b : UInt64) : refs (codeUnitAt s b) = [] :
   unfold codeUnitAt; split <;> rfl
 
 theorem WorldAdm_append {k : Nat} {W : WorldT k} {r : Role} {c : Ctr k}
-    (hW : WorldAdm W) (hc : CtrAdm c) (hr : ∀ f N buf, r ≠ .spine (.view f N buf)) : WorldAdm (appendW W r c) := by
+    (hW : WorldAdm W) (hc : CtrAdm c) (hr : ∀ f N buf, r.base ≠ .spine (.view f N buf)) : WorldAdm (appendW W r c) := by
   have : appendW W r c = appendWs W [(r, c)] := rfl
   rw [this]; exact WorldAdm_appendWs_plain hW (by simpa using hc) (by simpa using hr)
 

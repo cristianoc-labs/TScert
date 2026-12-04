@@ -3,6 +3,7 @@ module
 public import Verification.Programs.ExpressionEffects
 public import Verification.Programs.IndexWrites
 public import Verification.Semantics.Framing.SurvivalSeparation
+public import Verification.Semantics.Reach.ModuleOwnership
 public import Verification.Programs.FrameChecks
 
 @[expose] public section
@@ -202,7 +203,7 @@ theorem intLabel_meaning {G : NormalGraph ι} {L : ι} (hL : intLabel G = some L
     · cases hrow
   refine expand_sem_mpr ⟨.int, by simp [clausesOf, hG], ?_,
     builtinInvariant_of_withoutInvariant (by simp [PositiveNormalization.Clause.carriesInvariant]) _ _ _⟩
-  simpa [PositiveNormalization.semWithArgs, PositiveNormalization.intT] using hb
+  simpa [PositiveNormalization.semWithArgsWith, PositiveNormalization.intT] using hb
 
 theorem intSlot_meaning {G : NormalGraph ι} {L : ι} (hL : intLabel G = some L)
     {as : List HeapKnowledge.IndexAtom} {ρ : Env} {h : Heap} (hk : HeapKnowledge.IndexHolds ε as ρ h)
@@ -578,8 +579,8 @@ private theorem objAt_tags (fs : List (PropKey × Nat)) (cd : CallCode) (i : Nat
 
 /-- (E1) for one clause: a value strictly equal to a member of a clause
 passes one of the clause's tags. -/
-theorem equalityTagsOf_sound {α : Type} {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {c : Clause α}
-    {S : List Tag} {n W} {u v : Tm} (hS : equalityTagsOf c = some S) (hv : semWithArgs Ξ X P c n W v)
+theorem equalityTagsOf_sound {α : Type} {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C} {c : Clause α}
+    {S : List Tag} {n W} {u v : Tm} (hS : equalityTagsOf c = some S) (hv : semWithArgsWith Ξ X P C c n W v)
     (heq : strictEquals u v = some true) : ∃ t ∈ S, tagHolds t u = true := by
   by_cases htop : c = .top
   · subst htop; cases hS
@@ -1819,7 +1820,7 @@ theorem admitsUndef_sound {G : NormalGraph ι} {A : Ty ι} (h : admitsUndef G A 
     meaning G A n W .undef := by
   obtain ⟨c, hc, ht⟩ := List.any_eq_true.mp h
   refine expand_sem_mpr ⟨c, expand_sub hc, ?_, builtinInvariant_undef G _ c n W⟩
-  cases c <;> simp_all [PositiveNormalization.semWithArgs, PositiveNormalization.topT,
+  cases c <;> simp_all [PositiveNormalization.semWithArgsWith, PositiveNormalization.topT,
     PositiveNormalization.sourceT, undefT, isVal, isSourceVal, Scoped]
 
 /-- The promise a call node's evidence states of its actual: the evidence is a
@@ -1836,7 +1837,7 @@ effect, the slot and the promise's type. -/
         match expand G jf.type with
         | [.arrs L _] => L.findSome? fun s =>
           if s.receiver = jr.type ∧ s.arguments = jas.map Sequent.type ∧ s.effect.requires = none ∧
-              s.effect.pre = [] then
+              s.effect.pre = [] ∧ s.effect.poly = none then
             match s.effect.promise with
             | some (.guards p) | some (.asserts p) => match args[p]? with
               | some (.var a) => some (s.effect, a, s.result)
@@ -1949,7 +1950,7 @@ theorem promiseCall_sound {G : NormalGraph ι} {images : InstanceImageCheck G} {
   split at hsome
   case isFalse => contradiction
   rename_i hsig
-  obtain ⟨hrecv, hargsig, hreq, hpre⟩ := hsig
+  obtain ⟨hrecv, hargsig, hreq, hpre, hpoly⟩ := hsig
   have context : ∀ p ∈ jf::jr::jas, p.context = Γ := by
     intro p hp
     simp only [List.mem_cons] at hp
@@ -1972,8 +1973,7 @@ theorem promiseCall_sound {G : NormalGraph ι} {images : InstanceImageCheck G} {
       intro p hp
       exact safe_value_mem (values p hp) ((typed' p hp).sound _ _ h ρ he hw hh (refsOf p hp))
     have hf := ((represents_raw hF (n+1) W _) (member jf (by simp))).1
-    have hpw := hf.2 _ (List.mem_map_of_mem hs)
-    simp only [CallEffects.Arrow.map, CallEffects.Contract.map] at hpw
+    have hpw := hf.2 s hs
     have hArgs := ExpressionEffects.argument_values (ps := jas)
       (fun p hp => typed' p (by simp [hp])) (fun p hp => values p (by simp [hp])) he hw hh
       (fun p hp => refsOf p (by simp [hp]))
@@ -1997,11 +1997,11 @@ theorem promiseCall_sound {G : NormalGraph ι} {images : InstanceImageCheck G} {
     have hr := member jr (by simp)
     have hrval := values jr (by simp)
     rw [hargsig, hrecv] at hpw
-    have hs' := CallEffects.call_safe
+    have hs' := CallEffects.call_safe hpoly
       (P := ArgsShort (jas.map (fun p => meaning G p.type)))
       (Adm.of_transfer (fun ha j hj U hx => ArgsShort_transfer (fun T hm => by
         obtain ⟨p,hp,rfl⟩ := List.mem_map.mp hm; exact meaning_adm G p.type) ha j hj U hx))
-      (meaning_adm G jr.type) (by simpa [List.map_map, Function.comp_def] using hpw) hr hrval hvs ha hw hh
+      (meaning_adm G jr.type) (by simpa [List.map_map, Function.comp_def, CallEffects.PolyArgsShort.eq_none hpoly] using hpw) hr hrval hvs ha hw hh
       (CallEffects.Effect.requires_none hreq hpre _ _ _)
       (by simpa [htf, htr, instantiate, instantiateArgs_eq_map] using href)
     have hterm : instantiate 0 ρ (.invoke f rv args) = .invoke (instantiate 0 ρ jf.term)
@@ -2074,7 +2074,7 @@ theorem onlyUndef_sound {G : NormalGraph ι} {A : Ty ι} {n W v}
   rw [expand_sem G A h.1] at hv
   obtain ⟨c, hc, hv, -⟩ := hv
   have h := List.all_eq_true.mp h.2 c hc
-  cases c <;> simp_all [PositiveNormalization.semWithArgs, undefT]
+  cases c <;> simp_all [PositiveNormalization.semWithArgsWith, undefT]
 
 /-! ### A call that keeps the heap (STATE-AND-REFINEMENT.md, "A call that keeps the heap")
 
@@ -2356,7 +2356,7 @@ theorem onlyBool_sound {G : NormalGraph ι} {A : Ty ι} {n W v}
   rw [expand_sem G A h.1] at hv
   obtain ⟨c, hc, hv, -⟩ := hv
   have h := List.all_eq_true.mp h.2 c hc
-  cases c <;> simp_all [PositiveNormalization.semWithArgs]
+  cases c <;> simp_all [PositiveNormalization.semWithArgsWith]
 
 /-- A safe run whose postcondition holds of each value it returns where the
 value meets the result's type. -/
@@ -2704,7 +2704,7 @@ theorem requiresApp_sound {G : NormalGraph ι} {images : InstanceImageCheck G}
     (hsel : ExpressionEffects.selectedEffect p = some eff) {ρ n W h} (he : EnvOk G (claim p).context ρ n W)
     (hk : HeapKnowledge.Holds k ε ρ h) (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ (claim p).term)) :
     SafePost (excOf G) (meaning G (claim p).type)
-      (eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
+      (eff.callPost (isConfined W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
         (ExpressionEffects.actualsOf (instantiate 0 ρ (claim p).term)) h) n W h
       (instantiate 0 ρ (claim p).term) := by
   obtain ⟨j, r, ps⟩ := p
@@ -2754,7 +2754,7 @@ theorem requiresApp_sound_exc {G : NormalGraph ι} {images : InstanceImageCheck 
     (hsel : ExpressionEffects.selectedEffect p = some eff) {ρ n W h} (he : EnvOk G (claim p).context ρ n W)
     (hk : HeapKnowledge.Holds k ε ρ h) (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ (claim p).term)) :
     SafePostExc (excOf G) (meaning G (claim p).type)
-      (eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
+      (eff.callPost (isConfined W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
         (ExpressionEffects.actualsOf (instantiate 0 ρ (claim p).term)) h)
       (eff.callExc (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term)) (ExpressionEffects.actualsOf (instantiate 0 ρ (claim p).term)) h) n W h
       (instantiate 0 ρ (claim p).term) := by
@@ -2813,7 +2813,7 @@ theorem requiresTree_sound {G : NormalGraph ι} {images : InstanceImageCheck G}
     ∃ eff, ExpressionEffects.selectedEffect p = some eff ∧ ∀ {ρ n W h}, EnvOk G (claim p).context ρ n W →
     HeapKnowledge.Holds k ε ρ h → WorldAdm W → HeapOk n W h → RefsOk W (instantiate 0 ρ (claim p).term) →
     SafePost (excOf G) (meaning G (claim p).type)
-      (eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
+      (eff.callPost (isConfined W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
         (ExpressionEffects.actualsOf (instantiate 0 ρ (claim p).term)) h) n W h
       (instantiate 0 ρ (claim p).term) := by
   by_cases hs : ∃ j c q, p = .node j (.sub c) [q]
@@ -2844,7 +2844,7 @@ theorem requiresTree_sound_exc {G : NormalGraph ι} {images : InstanceImageCheck
     ∃ eff, ExpressionEffects.selectedEffect p = some eff ∧ ∀ {ρ n W h}, EnvOk G (claim p).context ρ n W →
     HeapKnowledge.Holds k ε ρ h → WorldAdm W → HeapOk n W h → RefsOk W (instantiate 0 ρ (claim p).term) →
     SafePostExc (excOf G) (meaning G (claim p).type)
-      (eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
+      (eff.callPost (isConfined W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
         (ExpressionEffects.actualsOf (instantiate 0 ρ (claim p).term)) h)
       (eff.callExc (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term)) (ExpressionEffects.actualsOf (instantiate 0 ρ (claim p).term)) h) n W h
       (instantiate 0 ρ (claim p).term) := by
@@ -2938,14 +2938,17 @@ private theorem safePost_withVal {Ξ T U : Fam} {Q R : Post}
         .inr ⟨W', h', t', hx, ha, st, hh, safePost_withVal hsub hpost hs⟩⟩
 
 /-- The knowledge after a call at a precondition: every fact where its
-signature keeps the heap, else those no call changes, together with any nullish
+signature keeps the heap (plus fresh-object separation when the signature also
+states `freshObject`), else those no call changes, together with any nullish
 exclusions the selected signature's own result type guarantees on slot `0`. -/
 def requiresOutput (G : NormalGraph ι) (e : HeapExpressionRules.StepEvidence ι) (k : HeapKnowledge.Knowledge) :
     HeapKnowledge.Knowledge :=
   match e with
   | .ordinary p =>
     let base := match ExpressionEffects.selectedEffect p with
-      | some eff => promiseOutput eff k
+      | some eff =>
+        if keepsHeap eff && eff.schema.normal.freshObjectResult then freshOutput G (claim p).context k
+        else promiseOutput eff k
       | none => HeapExpressionRules.ordinaryOutput k
     { base with indices := base.indices ++ callResultGuardAtoms G p }
   | _ => HeapExpressionRules.ordinaryOutput k
@@ -2967,7 +2970,7 @@ theorem requiresCall_sound {G : NormalGraph ι} {images : InstanceImageCheck G} 
     have hfin : ∀ {eff : Effect} {R : Ty ι} (hsel : ExpressionEffects.selectedEffect p = some eff)
         (hR : innerCallType p = R) (hsub : ∀ k' W' v', meaning G R k' W' v' → meaning G (claim p).type k' W' v'),
         SafePost (excOf G) (meaning G R)
-          (eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
+          (eff.callPost (isConfined W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
             (ExpressionEffects.actualsOf (instantiate 0 ρ (claim p).term)) h) n W h
           (instantiate 0 ρ (claim p).term) →
         SafePost (excOf G) (meaning G (claim p).type)
@@ -2976,11 +2979,25 @@ theorem requiresCall_sound {G : NormalGraph ι} {images : InstanceImageCheck G} 
       intro eff R hsel hR hsub hs
       refine safePost_withVal hsub (fun k' W' h' v hv hp => ?_) hs
       simp only [requiresOutput, hsel]
-      have hpo := promiseOutput_holds (v := v) hk
-        (Footprints.intrinsicClasses_ok hh (ExpressionEffects.callEnv_rootsOk_of_refs href))
-        (Effect.callPost_within hp)
-      exact ⟨hpo.1, hpo.2.1, hpo.2.2.1, hpo.2.2.2.1, hpo.2.2.2.2.1,
-        fun a ha hc => (List.mem_append.mp ha).elim (hpo.2.2.2.2.2 a · hc)
+      have hbase : HeapKnowledge.Holds
+          (if keepsHeap eff && eff.schema.normal.freshObjectResult then freshOutput G (claim p).context k
+           else promiseOutput eff k) ε (push v ρ) h' := by
+        split
+        · rename_i hfr
+          simp only [Bool.and_eq_true] at hfr
+          have hfresh := Effect.callPost_freshObject hfr.2 hp
+          have hshift := HeapKnowledge.shift_holds (v := v)
+            (HeapExpressionRules.knowledge_extend hk (keepsHeap_prefix hfr.1
+              (Footprints.intrinsicClasses_ok hh (ExpressionEffects.callEnv_rootsOk_of_refs href))
+              (Effect.callPost_within hp)))
+          refine ⟨?_, hshift.2.1, hshift.2.2.1,
+            HeapSeparation.allocate_holds hk.2.2.2.1 (freshObject_apart he hh hfresh), hshift.2.2.2.2⟩
+          simpa [freshOutput, HeapExpressionRules.allocOutput, HeapKnowledge.shift] using hshift.1
+        · exact promiseOutput_holds (v := v) hk
+            (Footprints.intrinsicClasses_ok hh (ExpressionEffects.callEnv_rootsOk_of_refs href))
+            (Effect.callPost_within hp)
+      exact ⟨hbase.1, hbase.2.1, hbase.2.2.1, hbase.2.2.2.1, hbase.2.2.2.2.1,
+        fun a ha hc => (List.mem_append.mp ha).elim (hbase.2.2.2.2.2 a · hc)
           (callResultGuardAtoms_holds (hR ▸ hv) a · hc)⟩
     by_cases hs : ∃ j0 c q, p = .node j0 (.sub c) [q]
     · obtain ⟨j0, c, q, rfl⟩ := hs
@@ -3317,80 +3334,232 @@ missing the check fails. -/
   let c : Footprints.ReadContext := { (Footprints.ReadContext.ofFirst stable) with arrayPath }
   a.fact.keepsUnder k c (callerFrame eff t) [] || a.fact.keeps (callQuery G Γ k) c (callerFrame eff t)
 
+/-- The call's closed `EffectSpec` renamed to the caller's slots (`actualSlot`),
+gated on prefix-closedness (`EffectSpec.wf`). -/
+def callerSpec (eff : Effect) (t : Tm) : Option CallEffects.EffectSpec :=
+  eff.spec.bind fun sp0 =>
+    let sp := sp0.renameM (actualSlot t)
+    if sp.wf then some sp else none
+
+theorem callerSpec_wf {eff : Effect} {t : Tm} {sp : CallEffects.EffectSpec}
+    (hs : callerSpec eff t = some sp) : sp.wf = true := by
+  unfold callerSpec at hs
+  cases hsp0 : eff.spec with
+  | none => rw [hsp0] at hs; simp at hs
+  | some sp0 =>
+    rw [hsp0] at hs; simp only [Option.bind_some] at hs
+    split at hs
+    · rename_i hwf; cases hs; exact hwf
+    · cases hs
+
+theorem callerSpec_holds {eff : Effect} {modLoc : Nat → Bool} {t : Tm} {sp : CallEffects.EffectSpec} {ρ : Env} {h h' : Heap} {v : Tm}
+    (hs : callerSpec eff t = some sp)
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v) :
+    sp.Holds modLoc ρ h h' := by
+  unfold callerSpec at hs
+  cases hsp0 : eff.spec with
+  | none => rw [hsp0] at hs; simp at hs
+  | some sp0 =>
+    rw [hsp0] at hs; simp only [Option.bind_some] at hs
+    split at hs
+    · cases hs
+      exact CallEffects.EffectSpec.holds_renameM (fun _ _ hij => (actualSlot_sound hij ρ).symm)
+        (CallEffects.Effect.callPost_spec hsp0 hq)
+    · cases hs
+
+/-- Witness that every slot selected by `publicSlot` is `DirectNoConfined` in a
+`ConfinedClosed` heap whose `modLoc` agrees with `isConfined W`. Vacuously true
+when `publicSlot = fun _ => false`. -/
+def PublicModSlots {nw : Nat} (W : WorldT nw) (h : Heap) (ρ : Env)
+    (modLoc : Nat → Bool) (publicSlot : Nat → Bool) : Prop :=
+  ∀ x, publicSlot x = true →
+    ModuleOwnership.ConfinedClosed W h ∧ ModuleOwnership.DirectNoConfined W (ρ x) ∧
+    (∀ l, l < h.length → modLoc l = isConfined W l)
+
+theorem PublicModSlots.none {nw : Nat} {W : WorldT nw} {h : Heap} {ρ : Env} {modLoc : Nat → Bool} :
+    PublicModSlots W h ρ modLoc (fun _ => false) := fun _ h => by cases h
+
+/-- Reach entries `(x, acc)` of `sp` whose change is `keep` and which are
+disjoint from every non-`keep` entry of `sp` (including `.modState` when
+`publicSlot x = true`), delegated to `Confinement.specKeptReaches`. -/
+def specKeptReaches (sp : CallEffects.EffectSpec)
+    (publicSlot : Nat → Bool := fun _ => false) : List (Nat × List CallEffects.AccPath) :=
+  Confinement.specKeptReaches sp publicSlot [] []
+
+def knowledgeReachPairs (roots : List (Nat × List CallEffects.AccPath)) (k : HeapKnowledge.Knowledge) :
+    List (Nat × List CallEffects.AccPath × List String) :=
+  Confinement.knowledgeReachPairs roots k
+
+def specKeepsRegion (sp : CallEffects.EffectSpec)
+    (pairs : List (Nat × List CallEffects.AccPath × List String)) (r : Footprints.Region)
+    (publicSlot : Nat → Bool := fun _ => false) : Bool :=
+  Confinement.specKeepsRegion sp pairs r publicSlot [] []
+
+def specKeepsFootprint (sp : CallEffects.EffectSpec) (k : HeapKnowledge.Knowledge) (S : Footprints.Footprint)
+    (publicSlot : Nat → Bool := fun _ => false) : Bool :=
+  Confinement.specKeepsFootprint sp k S publicSlot [] []
+
+private theorem localRegion_nil (r : Footprints.Region) : Confinement.localRegion [] [] [] r = false := by
+  cases r with
+  | field _ k => simp [Confinement.localRegion]
+  | path _ p k => cases p <;> simp [Confinement.localRegion]
+  | fields _ | cells _ => rfl
+  | pathFields _ p | pathCells _ p | spine _ p => cases p <;> rfl
+  | _ => rfl
+
+private theorem rootOf_eq_regionRootOf (r : Footprints.Region) :
+    ModuleOwnership.rootOf r = Confinement.regionRootOf r := by
+  cases r <;> rfl
+
+theorem specKeepsFootprint_supported_mod {sp : CallEffects.EffectSpec} {modLoc : Nat → Bool}
+    {publicSlot : Nat → Bool} {k : HeapKnowledge.Knowledge}
+    {S : Footprints.Footprint} {ρ : Env} {nw : Nat} {W : WorldT nw} {h h' : Heap}
+    (hwf : sp.wf = true) (hs : specKeepsFootprint sp k S publicSlot = true) (hsp : sp.Holds modLoc ρ h h')
+    (hk : HeapKnowledge.Holds k ε ρ h) (hok : HeapOk nw W h) (hρ : RootsOk W ρ)
+    (hpub : PublicModSlots W h ρ modLoc publicSlot) :
+    Footprints.Supported S ρ h h' :=
+  Confinement.specKeepsFootprint_supported_gen hwf hs hsp hk hok hρ
+    (fun x r l hpx hr hlt hm => by
+      obtain ⟨hcc, hnp, hmod⟩ := hpub x hpx
+      rw [hmod l hlt]
+      exact ModuleOwnership.confined_region_disjoint hcc hnp r (rootOf_eq_regionRootOf r ▸ hr) hm)
+    (fun x acc l hpx hlt hm => by
+      obtain ⟨hcc, hnp, hmod⟩ := hpub x hpx
+      rw [hmod l hlt]
+      exact ModuleOwnership.reachMem_disjoint_confined hcc hnp hm)
+    (fun _ _ r' _ _ _ hl _ _ => by rw [localRegion_nil] at hl; cases hl)
+    (fun _ _ r' _ _ hl _ _ => by rw [localRegion_nil] at hl; cases hl)
+
+theorem specKeepsFootprint_supported {sp : CallEffects.EffectSpec} {modLoc : Nat → Bool} {k : HeapKnowledge.Knowledge}
+    {S : Footprints.Footprint} {ρ : Env} {nw : Nat} {W : WorldT nw} {h h' : Heap}
+    (hwf : sp.wf = true) (hs : specKeepsFootprint sp k S = true) (hsp : sp.Holds modLoc ρ h h')
+    (hk : HeapKnowledge.Holds k ε ρ h) (hok : HeapOk nw W h) (hρ : RootsOk W ρ) :
+    Footprints.Supported S ρ h h' :=
+  specKeepsFootprint_supported_mod hwf hs hsp hk hok hρ PublicModSlots.none
+
 /-- **A call's cell facts kept by its frame** (the note's Frame, at cell
 facts): those of the call's entry whose support in the call's read context
 (`FactKind.supportIn` at `ReadContext.ofFirst stable`: the field location
 they read at `keep`, left out where the call keeps that first field), the
 call's frame at the caller's slots respects under the entry's query
-(`respects`, the note's Definition "Respect"), renamed past the result. -/
-def frameCells (stable : Nat → String → Bool) (eff : Effect) (t : Tm) (k : HeapKnowledge.Knowledge) :
+(`respects`, the note's Definition "Respect") or its closed `EffectSpec`
+keeps, renamed past the result. -/
+def frameCells (stable : Nat → String → Bool) (eff : Effect) (t : Tm) (k : HeapKnowledge.Knowledge)
+    (publicSlot : Nat → Bool := fun _ => false) :
     HeapFacts.Facts :=
   let q := Footprints.knowledgeQuery k
   let c := Footprints.ReadContext.ofFirst stable
   let Φ := callerFrame eff t
-  (k.cells.filter fun f => Footprints.respects q
-    ((Footprints.FactKind.cell f).supportIn c) Φ).map
+  let sp := callerSpec eff t
+  (k.cells.filter fun f =>
+    let supp := (Footprints.FactKind.cell f).supportIn c
+    Footprints.respects q supp Φ || sp.any (specKeepsFootprint · k supp publicSlot)).map
     fun f => { f with slot := f.slot + 1 }
 
 /-- **The frame keeps the cell facts it respects** (the note's Theorem
 "Tolerant frame", `frame_step` at cell facts, under the call's read
 context): each holds on the call's normal return, past the result. -/
-theorem frameCells_holds {stable : Nat → String → Bool} {eff : Effect} {t : Tm} {k : HeapKnowledge.Knowledge}
+theorem frameCells_holds_mod {stable : Nat → String → Bool} {eff : Effect} {modLoc : Nat → Bool}
+    {publicSlot : Nat → Bool} {t : Tm} {k : HeapKnowledge.Knowledge}
     {ρ : Env} {h h' : Heap} {v : Tm} {nw : Nat} {W : WorldT nw} (hk : HeapKnowledge.Holds k ε ρ h)
-    (hok : HeapOk nw W h) (hρ : RootsOk W ρ)
-    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
+    (hok : HeapOk nw W h) (hρ : RootsOk W ρ) (hpub : PublicModSlots W h ρ modLoc publicSlot)
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
     (hstable : HeapKnowledge.FirstKept stable ρ h h') :
-    HeapFacts.Holds (frameCells stable eff t k) (push v ρ) h' := by
+    HeapFacts.Holds (frameCells stable eff t k publicSlot) (push v ρ) h' := by
   intro g hg
   obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hg
   obtain ⟨hfm, hr⟩ := List.mem_filter.mp hf
   have hF : (Footprints.FactKind.cell f).Holds ρ h := fun f' hf' => by
     rw [List.mem_singleton.mp hf']; exact hk.1 f hfm
-  obtain ⟨flds, c, oid, w, hρs, hrd, hm⟩ :=
-    Footprints.frame_step (D := Footprints.heaps) (m := 0)
-      (Footprints.FactKind.supportsIn (.ofFirst stable) (.cell f)) hr
-      (Footprints.knowledgeQuery_sound hk hok hρ)
-      (callerFrame_post (CallEffects.Effect.callPost_within hq)) trivial
-      (Footprints.ReadContext.ofFirst_holds hstable) hF f (List.mem_singleton_self _)
-  exact ⟨flds, c, oid, w, by simpa [push] using hρs, hrd, hm⟩
+  simp only [Bool.or_eq_true] at hr
+  rcases hr with hr | hsp
+  · obtain ⟨flds, c, oid, w, hρs, hrd, hm⟩ :=
+      Footprints.frame_step (D := Footprints.heaps) (m := 0)
+        (Footprints.FactKind.supportsIn (.ofFirst stable) (.cell f)) hr
+        (Footprints.knowledgeQuery_sound hk hok hρ)
+        (callerFrame_post (CallEffects.Effect.callPost_within hq)) trivial
+        (Footprints.ReadContext.ofFirst_holds hstable) hF f (List.mem_singleton_self _)
+    exact ⟨flds, c, oid, w, by simpa [push] using hρs, hrd, hm⟩
+  · cases hcs : callerSpec eff t with
+    | none => rw [hcs] at hsp; simp at hsp
+    | some sp =>
+      rw [hcs] at hsp
+      simp only [Option.any_some] at hsp
+      have hsup := specKeepsFootprint_supported_mod (callerSpec_wf hcs) hsp (callerSpec_holds hcs hq) hk hok hρ hpub
+      obtain ⟨flds, c, oid, w, hρs, hrd, hm⟩ :=
+        Footprints.FactKind.supportsIn (.ofFirst stable) (.cell f) ρ 0 h h' trivial
+          (Footprints.ReadContext.ofFirst_holds hstable) hF hsup f (List.mem_singleton_self _)
+      exact ⟨flds, c, oid, w, by simpa [push] using hρs, hrd, hm⟩
+
+theorem frameCells_holds {stable : Nat → String → Bool} {eff : Effect} {modLoc : Nat → Bool} {t : Tm} {k : HeapKnowledge.Knowledge}
+    {ρ : Env} {h h' : Heap} {v : Tm} {nw : Nat} {W : WorldT nw} (hk : HeapKnowledge.Holds k ε ρ h)
+    (hok : HeapOk nw W h) (hρ : RootsOk W ρ)
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
+    (hstable : HeapKnowledge.FirstKept stable ρ h h') :
+    HeapFacts.Holds (frameCells stable eff t k) (push v ρ) h' :=
+  frameCells_holds_mod hk hok hρ PublicModSlots.none hq hstable
 
 /-- **A call's read links kept by its frame** (the note's Frame, at read
 links): those of the call's entry whose support in the call's read context
 (`FactKind.supportIn` at `ReadContext.ofFirst stable`: the field location
 they read at `keep`, left out where the call keeps that first field), the
 call's frame at the caller's slots respects under the entry's query
-(`respects`, the note's Definition "Respect"), renamed past the result. -/
-def frameLinks (stable : Nat → String → Bool) (eff : Effect) (t : Tm) (k : HeapKnowledge.Knowledge) :
+(`respects`, the note's Definition "Respect") or its closed `EffectSpec`
+keeps, renamed past the result. -/
+def frameLinks (stable : Nat → String → Bool) (eff : Effect) (t : Tm) (k : HeapKnowledge.Knowledge)
+    (publicSlot : Nat → Bool := fun _ => false) :
     HeapLinks.Links :=
   let q := Footprints.knowledgeQuery k
   let c := Footprints.ReadContext.ofFirst stable
   let Φ := callerFrame eff t
-  (k.links.filter fun g => !g.alias && Footprints.respects q
-    ((Footprints.FactKind.link g).supportIn c) Φ).map
+  let sp := callerSpec eff t
+  (k.links.filter fun g => !g.alias &&
+    let supp := (Footprints.FactKind.link g).supportIn c
+    (Footprints.respects q supp Φ || sp.any (specKeepsFootprint · k supp publicSlot))).map
     fun g => { g with cell := g.cell + 1, value := g.value + 1 }
 
 /-- **The frame keeps the read links it respects** (the note's Theorem
 "Tolerant frame", `frame_step` at read links, under the call's read
 context): each holds on the call's normal return, past the result. -/
-theorem frameLinks_holds {stable : Nat → String → Bool} {eff : Effect} {t : Tm} {k : HeapKnowledge.Knowledge}
+theorem frameLinks_holds_mod {stable : Nat → String → Bool} {eff : Effect} {modLoc : Nat → Bool}
+    {publicSlot : Nat → Bool} {t : Tm} {k : HeapKnowledge.Knowledge}
     {ρ : Env} {h h' : Heap} {v : Tm} {nw : Nat} {W : WorldT nw} (hk : HeapKnowledge.Holds k ε ρ h)
-    (hok : HeapOk nw W h) (hρ : RootsOk W ρ)
-    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
+    (hok : HeapOk nw W h) (hρ : RootsOk W ρ) (hpub : PublicModSlots W h ρ modLoc publicSlot)
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
     (hstable : HeapKnowledge.FirstKept stable ρ h h') :
-    HeapLinks.Holds (frameLinks stable eff t k) (push v ρ) h' := by
+    HeapLinks.Holds (frameLinks stable eff t k publicSlot) (push v ρ) h' := by
   intro g hg
   obtain ⟨g0, hg0, rfl⟩ := List.mem_map.mp hg
   obtain ⟨hgm, hr⟩ := List.mem_filter.mp hg0
-  simp only [Bool.and_eq_true, Bool.not_eq_true'] at hr
+  simp only [Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_true] at hr
   have hF : (Footprints.FactKind.link g0).Holds ρ h := fun g' hg' => by
     rw [List.mem_singleton.mp hg']; exact hk.2.2.1 g0 hgm
-  have hres :=
-    Footprints.frame_step (D := Footprints.heaps) (m := 0)
-      (Footprints.FactKind.supportsIn (.ofFirst stable) (.link g0)) hr.2
-      (Footprints.knowledgeQuery_sound hk hok hρ)
-      (callerFrame_post (CallEffects.Effect.callPost_within hq)) trivial
-      (Footprints.ReadContext.ofFirst_holds hstable) hF g0 (List.mem_singleton_self _)
-  simpa [push] using hres
+  rcases hr.2 with hr2 | hsp
+  · have hres :=
+      Footprints.frame_step (D := Footprints.heaps) (m := 0)
+        (Footprints.FactKind.supportsIn (.ofFirst stable) (.link g0)) hr2
+        (Footprints.knowledgeQuery_sound hk hok hρ)
+        (callerFrame_post (CallEffects.Effect.callPost_within hq)) trivial
+        (Footprints.ReadContext.ofFirst_holds hstable) hF g0 (List.mem_singleton_self _)
+    simpa [push] using hres
+  · cases hcs : callerSpec eff t with
+    | none => rw [hcs] at hsp; simp at hsp
+    | some sp =>
+      rw [hcs] at hsp
+      simp only [Option.any_some] at hsp
+      have hsup := specKeepsFootprint_supported_mod (callerSpec_wf hcs) hsp (callerSpec_holds hcs hq) hk hok hρ hpub
+      have hres :=
+        Footprints.FactKind.supportsIn (.ofFirst stable) (.link g0) ρ 0 h h' trivial
+          (Footprints.ReadContext.ofFirst_holds hstable) hF hsup g0 (List.mem_singleton_self _)
+      simpa [push] using hres
+
+theorem frameLinks_holds {stable : Nat → String → Bool} {eff : Effect} {modLoc : Nat → Bool} {t : Tm} {k : HeapKnowledge.Knowledge}
+    {ρ : Env} {h h' : Heap} {v : Tm} {nw : Nat} {W : WorldT nw} (hk : HeapKnowledge.Holds k ε ρ h)
+    (hok : HeapOk nw W h) (hρ : RootsOk W ρ)
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
+    (hstable : HeapKnowledge.FirstKept stable ρ h h') :
+    HeapLinks.Holds (frameLinks stable eff t k) (push v ρ) h' :=
+  frameLinks_holds_mod hk hok hρ PublicModSlots.none hq hstable
 
 /-- The change of a typed array's element write: spines keep their lengths,
 nothing else changes. -/
@@ -3439,24 +3608,24 @@ def exactWriteOf (eff : Effect) : Option CallEffects.ElementKind :=
       then some (CallEffects.ElementKind.ofFormat f) else none
     | _ => none
 
-theorem statesExtension_grows {eff : Effect} (h : statesExtension eff = true) {r : Tm} {args : List Tm}
-    {before after : Heap} {v : Tm} (hp : eff.callPost r args before after v) :
+theorem statesExtension_grows {eff : Effect} {modLoc : Nat → Bool} (h : statesExtension eff = true) {r : Tm} {args : List Tm}
+    {before after : Heap} {v : Tm} (hp : eff.callPost modLoc r args before after v) :
     CallEffects.ReceiverGrows r before after := by
   simp only [statesExtension, Bool.and_eq_true, List.contains_iff_mem] at h
   exact CallEffects.Effect.callPost_spineGrows h.1 h.2 hp
 
-theorem statesAppend_appends {eff : Effect} (h : statesAppend eff = true) {r : Tm} {args : List Tm}
-    {before after : Heap} {v : Tm} (hp : eff.callPost r args before after v) :
+theorem statesAppend_appends {eff : Effect} {modLoc : Nat → Bool} (h : statesAppend eff = true) {r : Tm} {args : List Tm}
+    {before after : Heap} {v : Tm} (hp : eff.callPost modLoc r args before after v) :
     CallEffects.ReceiverAppends r args before after :=
   CallEffects.Effect.callPost_appends (List.contains_iff_mem.mp h) hp
 
-theorem statesViewGrowth_changes {eff : Effect} (h : statesViewGrowth eff = true) {r : Tm} {args : List Tm}
-    {before after : Heap} {v : Tm} (hp : eff.callPost r args before after v) :
+theorem statesViewGrowth_changes {eff : Effect} {modLoc : Nat → Bool} (h : statesViewGrowth eff = true) {r : Tm} {args : List Tm}
+    {before after : Heap} {v : Tm} (hp : eff.callPost modLoc r args before after v) :
     writeChanges.Holds before after :=
   CallEffects.Effect.callPost_viewGrowth (List.contains_iff_mem.mp h) hp
 
-theorem exactWriteOf_exact {eff : Effect} {k : CallEffects.ElementKind} (h : exactWriteOf eff = some k) {r : Tm}
-    {args : List Tm} {before after : Heap} {v : Tm} (hp : eff.callPost r args before after v) :
+theorem exactWriteOf_exact {eff : Effect} {modLoc : Nat → Bool} {k : CallEffects.ElementKind} (h : exactWriteOf eff = some k) {r : Tm}
+    {args : List Tm} {before after : Heap} {v : Tm} (hp : eff.callPost modLoc r args before after v) :
     CallEffects.ExactWrite k args before after ∧ CallEffects.ExactPre k args := by
   obtain ⟨F, hF, hk⟩ := List.exists_of_findSome?_eq_some h
   split at hk
@@ -3493,38 +3662,71 @@ past the result (`Changes.ofClosed`, ARITHMETIC.md, "Linear facts"): each
 atom its frame keeps (`frameKeeps`, the note's Frame); none where its frame
 keeps the heap, whose output keeps every atom (`call-keep`). -/
 @[nospecialize] def effectKept (G : NormalGraph ι) (Γ : List (Ty ι)) (stable : Nat → String → Bool)
-    (arrayPath : Nat → List String → Bool) (eff : Effect) (t : Tm) (k : HeapKnowledge.Knowledge) :
+    (arrayPath : Nat → List String → Bool) (eff : Effect) (t : Tm) (k : HeapKnowledge.Knowledge)
+    (publicSlot : Nat → Bool := fun _ => false) :
     List HeapKnowledge.IndexAtom :=
   if keepsHeap eff then [] else
   let c : Footprints.ReadContext := { (Footprints.ReadContext.ofFirst stable) with arrayPath }
   let Φ := callerFrame eff t
+  let sp := callerSpec eff t
   let ctx := Footprints.KeepsUnderCtx.ofKnowledge k
   let typeQ := HeapExpressionRules.typeSpineQuery G Γ
   HeapKnowledge.shiftIndices (k.indices.filter fun a =>
-    !a.fact.envOnly && a.fact.keepsUnderCtxWith ctx typeQ c Φ [])
+    !a.fact.envOnly &&
+      (a.fact.keepsUnderCtxWith ctx typeQ c Φ [] ||
+        sp.any fun sp' => match a.fact.support? c with
+          | some S => specKeepsFootprint sp' k S publicSlot
+          | none => false))
 
-theorem effectKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {stable : Nat → String → Bool}
-    {arrayPath : Nat → List String → Bool} {eff : Effect} {t : Tm} {k : HeapKnowledge.Knowledge}
+theorem effectKept_holds_mod {G : NormalGraph ι} {Γ : List (Ty ι)} {stable : Nat → String → Bool}
+    {arrayPath : Nat → List String → Bool} {eff : Effect} {modLoc : Nat → Bool}
+    {publicSlot : Nat → Bool} {t : Tm} {k : HeapKnowledge.Knowledge}
     {ρ : Env} {h h' : Heap} {v : Tm} {nw : Nat} {W : WorldT (nw + 4)}
     (he : EnvOk G Γ ρ (nw + 4) W) (hk : HeapKnowledge.Holds k ε ρ h) (hok : HeapOk (nw + 4) W h) (hρ : RootsOk W ρ)
-    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
+    (hpub : PublicModSlots W h ρ modLoc publicSlot)
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
     (hst : HeapKnowledge.FirstKept stable ρ h h')
     (harr : ∀ x p w st, arrayPath x p = true → HeapKnowledge.readPath h (ρ x) p = some w →
       HeapKnowledge.elementsOf w = some st →
       Footprints.spineOf w = some st ∧ ∀ ls, h[st]?.bind spineEntries = some ls → h[st]? = some (.arr ls)) :
-    HeapKnowledge.IndexHolds ε (effectKept G Γ stable arrayPath eff t k) (push v ρ) h' := by
+    HeapKnowledge.IndexHolds ε (effectKept G Γ stable arrayPath eff t k publicSlot) (push v ρ) h' := by
   have hw := CallEffects.Effect.callPost_within hq
   unfold effectKept
   split
   · exact HeapKnowledge.indexHolds_nil _ _
   · refine HeapKnowledge.shiftIndices_holds fun a ha hcd => ?_
     obtain ⟨ha, hkeep⟩ := List.mem_filter.mp ha
-    simp only [Bool.and_eq_true] at hkeep
+    simp only [Bool.and_eq_true, Bool.or_eq_true] at hkeep
     have hF := hk.2.2.2.2.2 a ha hcd
-    exact Footprints.IndexFact.keepsUnderCtxWith_sound
-      (c := { (Footprints.ReadContext.ofFirst stable) with arrayPath }) hk hok hρ
-      (HeapExpressionRules.typeSpineQuery_sound he hok hρ)
-      (callerFrame_post hw) ⟨(Footprints.ReadContext.ofFirst_holds hst).1, harr⟩ a.fact [] (by simp) hkeep.2 hF
+    rcases hkeep.2 with hk1 | hsp
+    · exact Footprints.IndexFact.keepsUnderCtxWith_sound
+        (c := { (Footprints.ReadContext.ofFirst stable) with arrayPath }) hk hok hρ
+        (HeapExpressionRules.typeSpineQuery_sound he hok hρ)
+        (callerFrame_post hw) ⟨(Footprints.ReadContext.ofFirst_holds hst).1, harr⟩ a.fact [] (by simp) hk1 hF
+    · cases hcs : callerSpec eff t with
+      | none => rw [hcs] at hsp; simp at hsp
+      | some sp =>
+        rw [hcs] at hsp
+        simp only [Option.any_some] at hsp
+        cases hsupp : a.fact.support? { (Footprints.ReadContext.ofFirst stable) with arrayPath } with
+        | none => rw [hsupp] at hsp; cases hsp
+        | some S =>
+          rw [hsupp] at hsp
+          have hsup := specKeepsFootprint_supported_mod (callerSpec_wf hcs) hsp (callerSpec_holds hcs hq) hk hok hρ hpub
+          exact Footprints.IndexFact.support?_supports { (Footprints.ReadContext.ofFirst stable) with arrayPath }
+            a.fact hsupp ρ 0 h h' trivial ⟨(Footprints.ReadContext.ofFirst_holds hst).1, harr⟩ hF hsup
+
+theorem effectKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {stable : Nat → String → Bool}
+    {arrayPath : Nat → List String → Bool} {eff : Effect} {modLoc : Nat → Bool} {t : Tm} {k : HeapKnowledge.Knowledge}
+    {ρ : Env} {h h' : Heap} {v : Tm} {nw : Nat} {W : WorldT (nw + 4)}
+    (he : EnvOk G Γ ρ (nw + 4) W) (hk : HeapKnowledge.Holds k ε ρ h) (hok : HeapOk (nw + 4) W h) (hρ : RootsOk W ρ)
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
+    (hst : HeapKnowledge.FirstKept stable ρ h h')
+    (harr : ∀ x p w st, arrayPath x p = true → HeapKnowledge.readPath h (ρ x) p = some w →
+      HeapKnowledge.elementsOf w = some st →
+      Footprints.spineOf w = some st ∧ ∀ ls, h[st]?.bind spineEntries = some ls → h[st]? = some (.arr ls)) :
+    HeapKnowledge.IndexHolds ε (effectKept G Γ stable arrayPath eff t k) (push v ρ) h' :=
+  effectKept_holds_mod he hk hok hρ PublicModSlots.none hq hst harr
 
 /-! ### Quantified facts across a growth (ARITHMETIC.md, "Quantified clauses") -/
 
@@ -3545,8 +3747,10 @@ private theorem elemCell_grown {h h' : Heap} {r : Tm} {nw : Nat} {W : WorldT nw}
     obtain ⟨u, hu, hsh⟩ := hok.2 l role hrole
     rw [hv] at hu; cases hu
     cases role with
-    | spine f => cases f <;> simp [Role.kind] at hkrole
-    | _ => simp_all [Role.kind, Shape, Cat, isSourceVal]
+    | mk b o =>
+      cases b with
+      | spine f => cases f <;> simp [Role.kind, BaseRole.kind] at hkrole
+      | _ => simp_all [Role.kind, BaseRole.kind, Shape, Cat, isSourceVal]
 
 open HeapKnowledge in
 /-- Whether a call growing its receiver's spine keeps a guard target at an old
@@ -4659,11 +4863,11 @@ private theorem growIndexBoundKept_sound {G : NormalGraph ι} {Γ : List (Ty ι)
         exact ⟨w, hw', lengthOf_of_spine hsp hls' hmax⟩
 
 open HeapKnowledge in
-theorem appendKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect} {t : Tm} {k : Knowledge}
+theorem appendKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect} {modLoc : Nat → Bool} {t : Tm} {k : Knowledge}
     {ρ : Env} {h h' : Heap} {v : Tm} {nw : Nat} {W : WorldT (nw + 4)}
     (hv : ∀ i, i < Γ.length → isVal (ρ i) = true)
     (he : EnvOk G Γ ρ (nw + 4) W) (hk : Holds k ε ρ h) (hok : HeapOk (nw + 4) W h) (hρ : RootsOk W ρ)
-    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v) :
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v) :
     IndexHolds ε (appendKept G Γ eff t k) (push v ρ) h' := by
   unfold appendKept
   split
@@ -4786,7 +4990,7 @@ theorem appendKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect}
                       rcases hgrow l u hl with hk' | ⟨hsp2, -⟩
                       · exact hk'
                       · rw [hsp] at hsp2; cases hsp2; exact absurd rfl hne
-                  have htarg : roleAt W target = some (.spine .array) := by
+                  have htarg : ∃ o, roleAt W target = some (.owned o (.spine .array)) := by
                     obtain ⟨flds, cd, oid, hoi⟩ : ∃ flds cd oid, ρ i = .objAt flds cd oid := by
                       cases hρi : ρ i <;> rw [hρi] at hsp <;> simp [Footprints.spineOf, Footprints.fieldsOf] at hsp
                       exact ⟨_, _, _, rfl⟩
@@ -4800,8 +5004,10 @@ theorem appendKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect}
                     · rw [hr] at hsr; cases hsr
                     · rw [hr] at hsr
                       cases role with
-                      | spine f => cases f with | array => rfl | view => simp [SlotRole] at hsr
-                      | _ => simp [SlotRole] at hsr
+                      | mk b o =>
+                        cases b with
+                        | spine f => cases f with | array => exact ⟨o, rfl⟩ | view => simp [SlotRole] at hsr
+                        | _ => simp [SlotRole] at hsr
                   exact IndexWrites.denseAppendAtomsCore_holds hda htarg (hls'_eq ▸ hmax') he hk hok hρ hsp hb hsi a ha hcd
               | cons _ _ => cases ha
             | _ => cases ha
@@ -4932,11 +5138,11 @@ omit [DecidableEq ι] in
 /-- Rule Entry's premises hold at a push (proved): the entry's facts hold
 before the call, and its normal exit's postconditions state the growth and
 the append of value actuals. -/
-theorem appendEntry_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect} {t : Tm} {k : Knowledge}
+theorem appendEntry_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect} {modLoc : Nat → Bool} {t : Tm} {k : Knowledge}
     {E : Entry} {ρ : Env} {h h' : Heap} {v : Tm} {nw : Nat} {W : WorldT (nw + 1)}
     (hE : appendEntry G Γ eff t k = some E) (hv : ∀ i, i < Γ.length → isVal (ρ i) = true)
     (he : EnvOk G Γ ρ (nw + 1) W) (hk : Holds k ε ρ h) (hok : HeapOk (nw + 1) W h) (hρ : RootsOk W ρ)
-    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v) :
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v) :
     E.Holds ε ρ h ρ h' := by
   unfold appendEntry at hE
   split at hE
@@ -4976,11 +5182,11 @@ entry states it defined or `Γ` types it an array. -/
 
 open HeapKnowledge in
 omit [DecidableEq ι] in
-theorem linearAppendKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect} {t : Tm} {k : Knowledge}
+theorem linearAppendKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect} {modLoc : Nat → Bool} {t : Tm} {k : Knowledge}
     {ρ : Env} {h h' : Heap} {v : Tm} {nw : Nat} {W : WorldT (nw + 1)}
     (hv : ∀ i, i < Γ.length → isVal (ρ i) = true) (he : EnvOk G Γ ρ (nw + 1) W) (hk : Holds k ε ρ h)
     (hok : HeapOk (nw + 1) W h) (hρ : RootsOk W ρ)
-    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v) :
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v) :
     IndexHolds ε (linearAppendKept G Γ eff t k) (push v ρ) h' := by
   unfold linearAppendKept
   split
@@ -5626,10 +5832,12 @@ private theorem nonView_readPath {n : Nat} {W : WorldT n} {h h' : Heap}
           have hne : ∀ fmt b cs, u ≠ Tm.viewSpine fmt b cs := by
             intro fmt b cs heq; subst heq
             cases r with
-            | spine sf => cases sf with
-              | array => obtain ⟨_, h⟩ := hsh.1; cases h
-              | view _ _ _ => rw [hrw] at hsr; exact hsr
-            | _ => simp [Shape, Cat, isSourceVal] at hsh
+            | mk b o =>
+              cases b with
+              | spine sf => cases sf with
+                | array => obtain ⟨_, h⟩ := hsh.1; cases h
+                | view _ _ _ => rw [hrw] at hsr; exact hsr
+              | _ => simp [Shape, Cat, isSourceVal] at hsh
           rw [hnv l u hu hne]
           exact nonView_readPath hok hnv hsh.2 hr
     | _ => simp [readPath] at hr
@@ -5670,10 +5878,12 @@ private theorem nonView_readGuard {n : Nat} {W : WorldT n} {h h' : Heap}
           have hne : ∀ fmt b cs, u ≠ Tm.viewSpine fmt b cs := by
             intro fmt b cs heq; subst heq
             cases r with
-            | spine sf => cases sf with
-              | array => obtain ⟨_, h⟩ := hsh.1; cases h
-              | view _ _ _ => rw [hrw] at hsr; exact hsr
-            | _ => simp [Shape, Cat, isSourceVal] at hsh
+            | mk b o =>
+              cases b with
+              | spine sf => cases sf with
+                | array => obtain ⟨_, h⟩ := hsh.1; cases h
+                | view _ _ _ => rw [hrw] at hsr; exact hsr
+              | _ => simp [Shape, Cat, isSourceVal] at hsh
           rw [hnv l u hu hne]
           exact nonView_readGuard hok hnv hsh.2 hr
     | _ => simp [readGuard] at hr
@@ -5747,8 +5957,8 @@ private theorem exactPre_view_spine {ek : CallEffects.ElementKind} {b i x : Nat}
   have hsel := RefsOk.view_selects hrv h
   have hmem : Ref.view sto f Nn (fs.lookup arraySpineKey).isNone ∈ refs (.viewAt fs oid sto f Nn) := by
     simp [refs]
-  obtain ⟨buf, hrole⟩ := (hrv _ hmem).2
-  obtain ⟨u, hu, hsh⟩ := hok.2 sto (.spine (.view f Nn buf)) hrole
+  obtain ⟨buf, ov, hrole⟩ := (hrv _ hmem).2
+  obtain ⟨u, hu, hsh⟩ := hok.2 sto _ hrole
   obtain ⟨cs, rfl, -⟩ := hsh.1
   exact ⟨sto, cs, by rw [hvb]; exact hsel.1, by simp [hu, spineEntries]⟩
 
@@ -5901,14 +6111,16 @@ private theorem arrayPath_spine_kept {G : NormalGraph ι} {Γ : List (Ty ι)}
       | some role =>
         rw [hro] at hsr
         cases role with
-        | spine fl =>
-          cases fl with
-          | array =>
-            obtain ⟨u', hu', hsh⟩ := hok.2 st (.spine .array) hro
-            rw [hu] at hu'; cases hu'
-            obtain ⟨_, h, -⟩ := hsh.1
-          | view _ _ _ => simp [SlotRole] at hsr
-        | _ => simp [SlotRole] at hsr
+        | mk b o =>
+          cases b with
+          | spine fl =>
+            cases fl with
+            | array =>
+              obtain ⟨u', hu', hsh⟩ := hok.2 st _ hro
+              rw [hu] at hu'; cases hu'
+              obtain ⟨_, h, -⟩ := hsh.1
+            | view _ _ _ => simp [SlotRole] at hsr
+          | _ => simp [SlotRole] at hsr
     | _ => simp [Footprints.spineOf, Footprints.fieldsOf] at hsp
   exact ⟨hrp', by rw [hnv st u hu hne_view]; exact hspu⟩
 
@@ -5944,7 +6156,7 @@ private theorem every_parallel_view_written {G : NormalGraph ι} {Γ : List (Ty 
   have hcell_kept : ∀ {st0 l0 : Nat} {ls0 : List (Option Nat)} {u : Val},
       h[st0]?.bind spineEntries = some ls0 → some l0 ∈ ls0 → h[l0]? = some u → h'[l0]? = some u := by
     intro st0 l0 ls0 u hls0 hmem hu
-    obtain ⟨hrole, -⟩ := hok.entries_cells hls0 hmem
+    obtain ⟨⟨ol, hrole⟩, -⟩ := hok.entries_cells hls0 hmem
     obtain ⟨u', hu', hsh⟩ := hok.2 l0 _ hrole
     rw [hu] at hu'; cases hu'
     exact hnv l0 u hu fun _ _ _ heq => by subst heq; simp [Shape, Cat, isSourceVal] at hsh
@@ -6212,10 +6424,10 @@ private theorem every_parallel_view_written {G : NormalGraph ι} {Γ : List (Ty 
                 | length | view | strLength => simp [isValidViewMask] at hkd
 
 open HeapKnowledge in
-theorem writeKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect} {t : Tm} {k : Knowledge}
+theorem writeKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect} {modLoc : Nat → Bool} {t : Tm} {k : Knowledge}
     {ρ : Env} {h h' : Heap} {v : Tm} {nw : Nat} {W : WorldT (nw + 1)}
     (he : EnvOk G Γ ρ (nw + 1) W) (hk : Holds k ε ρ h) (hok : HeapOk (nw + 1) W h) (hρ : RootsOk W ρ)
-    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v) :
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v) :
     IndexHolds ε (writeKept G Γ eff t k) (push v ρ) h' := by
   unfold writeKept
   split
@@ -6595,9 +6807,9 @@ def callGrown (stable : Nat → String → Bool) (eff : Effect) (t : Tm) (k : Kn
   then some (u.mapM' (· + 1)) else none
 
 open HeapKnowledge in
-theorem callKept_sound {stable : Nat → String → Bool} {eff : Effect} {t : Tm} {k : Knowledge} {ρ : Env} {h h' : Heap} {v : Tm}
+theorem callKept_sound {stable : Nat → String → Bool} {eff : Effect} {modLoc : Nat → Bool} {t : Tm} {k : Knowledge} {ρ : Env} {h h' : Heap} {v : Tm}
     {nw : Nat} {W : WorldT nw} (hk : Holds k ε ρ h) (hok : HeapOk nw W h) (hρ : RootsOk W ρ)
-    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
     (hst : FirstKept stable ρ h h') :
     ∀ u u' n, callKept stable eff t k u = some u' → termValue ε ρ h u = some n → termValue ε (push v ρ) h' u' = some n := by
   intro u u' n hu hn
@@ -6613,9 +6825,9 @@ theorem callKept_sound {stable : Nat → String → Bool} {eff : Effect} {t : Tm
   · cases hu
 
 open HeapKnowledge in
-theorem callGrown_sound {stable : Nat → String → Bool} {eff : Effect} {t : Tm} {k : Knowledge} {ρ : Env} {h h' : Heap} {v : Tm}
+theorem callGrown_sound {stable : Nat → String → Bool} {eff : Effect} {modLoc : Nat → Bool} {t : Tm} {k : Knowledge} {ρ : Env} {h h' : Heap} {v : Tm}
     {nw : Nat} {W : WorldT nw} (hk : Holds k ε ρ h) (hok : HeapOk nw W h) (hρ : RootsOk W ρ)
-    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
     (hst : FirstKept stable ρ h h') :
     ∀ u u' n, callGrown stable eff t k u = some u' → termValue ε ρ h u = some n →
       ∃ n', termValue ε (push v ρ) h' u' = some n' ∧ n ≤ n' := by
@@ -6640,9 +6852,9 @@ def callContext (stable : Nat → String → Bool) (eff : Effect) (t : Tm) (k0 :
   (callRelation eff t).join (growth (callGrown stable eff t k0) (IndexWrites.unconditionalLinear k0.indices))
 
 open HeapKnowledge in
-theorem callContext_holds {stable : Nat → String → Bool} {eff : Effect} {t : Tm} {k0 : Knowledge} {ρ : Env}
+theorem callContext_holds {stable : Nat → String → Bool} {eff : Effect} {modLoc : Nat → Bool} {t : Tm} {k0 : Knowledge} {ρ : Env}
     {h h' : Heap} {v : Tm} {nw : Nat} {W : WorldT nw} (hk0 : Holds k0 ε ρ h) (hok : HeapOk nw W h) (hρ : RootsOk W ρ)
-    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
     (hstable : FirstKept stable ρ h h') :
     (callContext stable eff t k0).Holds ε ρ h (push v ρ) h' :=
   StepRelation.join_holds (callRelation_holds fun _ hF => CallEffects.Effect.callPost_ensures hF hq) (growth_holds (callGrown_sound hk0 hok hρ hq hstable))
@@ -6672,9 +6884,9 @@ def callEntry (stable : Nat → String → Bool) (eff : Effect) (t : Tm) (k0 : K
 open HeapKnowledge in
 /-- Rule Entry's premises hold at a call (proved): the entry's facts hold
 before it, its frame bounds it, and its normal exit's postconditions hold. -/
-theorem callEntry_holds {stable : Nat → String → Bool} {eff : Effect} {t : Tm} {k0 : Knowledge} {ρ : Env}
+theorem callEntry_holds {stable : Nat → String → Bool} {eff : Effect} {modLoc : Nat → Bool} {t : Tm} {k0 : Knowledge} {ρ : Env}
     {h h' : Heap} {v : Tm} {nw : Nat} {W : WorldT nw} (hk0 : Holds k0 ε ρ h) (hok : HeapOk nw W h) (hρ : RootsOk W ρ)
-    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
     (hstable : FirstKept stable ρ h h') :
     (callEntry stable eff t k0).Holds ε ρ h (push v ρ) h' :=
   ⟨IndexWrites.unconditionalLinear_holds hk0.2.2.2.2.2, callKept_sound hk0 hok hρ hq hstable,
@@ -6703,9 +6915,9 @@ def ensuresComposed (stable : Nat → String → Bool) (eff : Effect) (t : Tm) (
   | none => []
 
 open HeapKnowledge in
-theorem ensuresComposed_holds {stable : Nat → String → Bool} {eff : Effect} {t : Tm} {k0 : Knowledge} {ρ : Env}
+theorem ensuresComposed_holds {stable : Nat → String → Bool} {eff : Effect} {modLoc : Nat → Bool} {t : Tm} {k0 : Knowledge} {ρ : Env}
     {h h' : Heap} {v : Tm} {nw : Nat} {W : WorldT nw} (hk0 : Holds k0 ε ρ h) (hok : HeapOk nw W h) (hρ : RootsOk W ρ)
-    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
     (hstable : FirstKept stable ρ h h') :
     IndexHolds ε (ensuresComposed stable eff t k0) (push v ρ) h' := by
   have hE := callEntry_holds hk0 hok hρ hq hstable
@@ -6751,8 +6963,8 @@ def sameLinks (eff : Effect) (t : Tm) : HeapLinks.Links :=
         slot?.map fun a => ⟨0, a + 1, true, .str "", false⟩
   | _ => []
 
-private theorem sameLinks_holds {eff : Effect} {t : Tm} {ρ : Env} {h h' : Heap} {v : Tm}
-    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t))
+theorem sameLinks_holds {eff : Effect} {modLoc : Nat → Bool} {t : Tm} {ρ : Env} {h h' : Heap} {v : Tm}
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t))
       (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v) :
     HeapLinks.Holds (sameLinks eff t) (push v ρ) h' := by
   intro g hg
@@ -6840,10 +7052,10 @@ def freshCallSpineApart (stable : Nat → String → Bool) (G : NormalGraph ι) 
 
 omit [DecidableEq ι] in
 private theorem freshCallSpineApart_holds {stable : Nat → String → Bool} {G : NormalGraph ι} {Γ : List (Ty ι)}
-    {eff : Effect} {t : Tm} {k0 : HeapKnowledge.Knowledge} {ρ : Env} {h h' : Heap} {v : Tm}
+    {eff : Effect} {modLoc : Nat → Bool} {t : Tm} {k0 : HeapKnowledge.Knowledge} {ρ : Env} {h h' : Heap} {v : Tm}
     {nw : Nat} {W : WorldT nw} (hk0 : HeapKnowledge.Holds k0 ε ρ h)
     (hok : HeapOk nw W h) (hρ : RootsOk W ρ)
-    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
     (hstable : HeapKnowledge.FirstKept stable ρ h h') :
     HeapKnowledge.IndexHolds ε (freshCallSpineApart stable G Γ eff t k0) (push v ρ) h' := by
   unfold freshCallSpineApart
@@ -6958,10 +7170,10 @@ def freshCallApart (stable : Nat → String → Bool) (G : NormalGraph ι) (Γ :
 
 omit [DecidableEq ι] in
 private theorem freshCallApart_holds {stable : Nat → String → Bool} {G : NormalGraph ι} {Γ : List (Ty ι)}
-    {eff : Effect} {t : Tm} {k0 : HeapKnowledge.Knowledge} {ρ : Env} {h h' : Heap} {v : Tm}
+    {eff : Effect} {modLoc : Nat → Bool} {t : Tm} {k0 : HeapKnowledge.Knowledge} {ρ : Env} {h h' : Heap} {v : Tm}
     {nw : Nat} {W : WorldT (nw + 4)} (he : EnvOk G Γ ρ (nw + 4) W) (hk0 : HeapKnowledge.Holds k0 ε ρ h)
     (hok : HeapOk (nw + 4) W h) (hρ : RootsOk W ρ)
-    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
     (hstable : HeapKnowledge.FirstKept stable ρ h h') :
     HeapKnowledge.IndexHolds ε (freshCallApart stable G Γ eff t k0) (push v ρ) h' := by
   unfold freshCallApart
@@ -7084,10 +7296,10 @@ def freshCallBufferApart (stable : Nat → String → Bool) (G : NormalGraph ι)
 
 omit [DecidableEq ι] in
 private theorem freshCallBufferApart_holds {stable : Nat → String → Bool} {G : NormalGraph ι} {Γ : List (Ty ι)}
-    {eff : Effect} {t : Tm} {k0 : HeapKnowledge.Knowledge} {ρ : Env} {h h' : Heap} {v : Tm}
+    {eff : Effect} {modLoc : Nat → Bool} {t : Tm} {k0 : HeapKnowledge.Knowledge} {ρ : Env} {h h' : Heap} {v : Tm}
     {nw : Nat} {W : WorldT (nw + 4)} (he : EnvOk G Γ ρ (nw + 4) W) (hk0 : HeapKnowledge.Holds k0 ε ρ h)
     (hok : HeapOk (nw + 4) W h) (hρ : RootsOk W ρ)
-    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
     (hstable : HeapKnowledge.FirstKept stable ρ h h') :
     HeapKnowledge.IndexHolds ε (freshCallBufferApart stable G Γ eff t k0) (push v ρ) h' := by
   unfold freshCallBufferApart
@@ -7107,8 +7319,8 @@ private theorem freshCallBufferApart_holds {stable : Nat → String → Bool} {G
       intro s p fs oid st f m hw hw' hrb hsup
       have hmemRef : Ref.view st f m (fs.lookup arraySpineKey).isNone ∈ refs (.viewAt fs oid st f m) := by
         simp [refs]
-      obtain ⟨bw, hrole⟩ := (hrb _ hmemRef).2
-      obtain ⟨u, hu, ⟨cs, rfl, -⟩, -⟩ := hok.2 st (.spine (.view f m bw)) hrole
+      obtain ⟨bw, ov, hrole⟩ := (hrb _ hmemRef).2
+      obtain ⟨u, hu, ⟨cs, rfl, -⟩, -⟩ := hok.2 st ⟨.spine (.view f m bw), ov⟩ hrole
       have hbwLt : bw < h.length := hok.view_buf_lt hu
       have hmemReg : (Footprints.Region.viewBuffer s p).mem ρ h st = true := by
         simp [Footprints.Region.mem, hw, HeapKnowledge.viewBufferOf, HeapKnowledge.descriptorSpine, hu]
@@ -7207,11 +7419,11 @@ private theorem pushElemAt_mem {i total : Nat} :
 
 open HeapKnowledge in
 omit [DecidableEq ι] in
-private theorem pushElemAtoms_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect} {t : Tm}
+private theorem pushElemAtoms_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect} {modLoc : Nat → Bool} {t : Tm}
     {k0 : Knowledge} {ρ : Env} {h h' : Heap} {v : Tm} {nw : Nat} {W : WorldT (nw + 4)}
     (hv : ∀ i, i < Γ.length → isVal (ρ i) = true)
     (he : EnvOk G Γ ρ (nw + 4) W) (hk0 : Holds k0 ε ρ h) (hok : HeapOk (nw + 4) W h)
-    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v) :
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v) :
     IndexHolds ε (pushElemAtoms G Γ eff t k0) (push v ρ) h' := by
   unfold pushElemAtoms
   split
@@ -7510,12 +7722,12 @@ private theorem bodyClause_shallowCopy {ρ : Env} {h h' : Heap} {ls₁ ls₂ : L
     exact hB.imp ihA ihB
 
 open HeapKnowledge in
-private theorem shallowCopyKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect} {t : Tm}
+private theorem shallowCopyKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect} {modLoc : Nat → Bool} {t : Tm}
     {k0 : Knowledge} {ρ : Env} {h h' : Heap} {v : Tm} {nw : Nat} {W : WorldT (nw + 4)}
     (he : EnvOk G Γ ρ (nw + 4) W) (hk0 : Holds k0 ε ρ h) (hok : HeapOk (nw + 4) W h) (hρ : RootsOk W ρ)
     (hcat : Footprints.ClassOk Footprints.intrinsicClasses
       (CallEffects.callEnv (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t))) h)
-    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v) :
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v) :
     IndexHolds ε (shallowCopyKept G Γ eff t k0) (push v ρ) h' := by
   unfold shallowCopyKept
   split
@@ -7642,13 +7854,13 @@ def withEnsures (stable : Nat → String → Bool) (G : NormalGraph ι) (Γ : Li
         freshCallBufferApart stable G Γ eff t k0 ++
         pushElemAtoms G Γ eff t k0 ++ shallowCopyKept G Γ eff t k0 }
 
-theorem withEnsures_holds {stable : Nat → String → Bool} {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect} {t : Tm} {k0 k : HeapKnowledge.Knowledge} {ρ : Env} {h h' : Heap} {v : Tm}
+theorem withEnsures_holds {stable : Nat → String → Bool} {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect} {modLoc : Nat → Bool} {t : Tm} {k0 k : HeapKnowledge.Knowledge} {ρ : Env} {h h' : Heap} {v : Tm}
     (hv : ∀ i, i < Γ.length → isVal (ρ i) = true)
     (hk : HeapKnowledge.Holds k ε (push v ρ) h') {nw : Nat} {W : WorldT (nw + 4)} (he : EnvOk G Γ ρ (nw + 4) W) (hk0 : HeapKnowledge.Holds k0 ε ρ h)
     (hok : HeapOk (nw + 4) W h) (hρ : RootsOk W ρ)
     (hcat : Footprints.ClassOk Footprints.intrinsicClasses
       (CallEffects.callEnv (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t))) h)
-    (hq : eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
+    (hq : eff.callPost modLoc (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h h' v)
     (hstable : HeapKnowledge.FirstKept stable ρ h h') :
     HeapKnowledge.Holds (withEnsures stable G Γ eff t k0 k) ε (push v ρ) h' := HeapKnowledge.dischargeGuards_holds <| HeapKnowledge.withElementsAfter_holds
   ⟨fun f hf => (List.mem_append.mp hf).elim (hk.1 f)
@@ -7776,13 +7988,13 @@ def withGrown (eff : Effect) (out : HeapKnowledge.Knowledge) (kept : List HeapKn
     { out with indices := out.indices ++ HeapKnowledge.shiftIndices kept }
   else out
 
-theorem withGrown_grows {eff : Effect} (hg : (statesExtension eff && statesAppend eff) = true) {r : Tm}
-    {args : List Tm} {before after : Heap} {v : Tm} (hp : eff.callPost r args before after v) :
+theorem withGrown_grows {eff : Effect} {modLoc : Nat → Bool} (hg : (statesExtension eff && statesAppend eff) = true) {r : Tm}
+    {args : List Tm} {before after : Heap} {v : Tm} (hp : eff.callPost modLoc r args before after v) :
     CallEffects.ReceiverGrows r before after :=
   statesExtension_grows (Bool.and_eq_true_iff.mp hg).1 hp
 
-theorem withGrown_appends {eff : Effect} (hg : (statesExtension eff && statesAppend eff) = true) {r : Tm}
-    {args : List Tm} {before after : Heap} {v : Tm} (hp : eff.callPost r args before after v) :
+theorem withGrown_appends {eff : Effect} {modLoc : Nat → Bool} (hg : (statesExtension eff && statesAppend eff) = true) {r : Tm}
+    {args : List Tm} {before after : Heap} {v : Tm} (hp : eff.callPost modLoc r args before after v) :
     CallEffects.ReceiverAppends r args before after :=
   statesAppend_appends (Bool.and_eq_true_iff.mp hg).2 hp
 
@@ -7864,7 +8076,7 @@ theorem ensuresCall_sound {G : NormalGraph ι} {images : InstanceImageCheck G} {
     {ρ n W h} (he : EnvOk G j.context ρ n W) (hk : HeapKnowledge.Holds k ε ρ h)
     (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ j.term)) :
     SafePost (excOf G) (meaning G j.type)
-      (eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ j.term))
+      (eff.callPost (isConfined W) (ExpressionEffects.receiverOf (instantiate 0 ρ j.term))
         (ExpressionEffects.actualsOf (instantiate 0 ρ j.term)) h) n W h (instantiate 0 ρ j.term) := by
   unfold ensuresCall at hc
   split at hc

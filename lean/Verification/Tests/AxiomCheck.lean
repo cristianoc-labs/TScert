@@ -14,6 +14,7 @@ import all Verification.Programs.ControlFlow
 import all Verification.Programs.DebugText
 import all Verification.Programs.DirectObligation
 import all Verification.Programs.DirectProof
+import all Verification.Programs.EffectSpecCheck
 import all Verification.Programs.ExpressionClaims
 import all Verification.Programs.ExpressionEffects
 import all Verification.Programs.FrameChecks
@@ -22,14 +23,17 @@ import all Verification.Programs.HeapExpressionRules
 import all Verification.Programs.IndexWrites
 import all Verification.Programs.JsonTraversal
 import all Verification.Programs.LocalConfinement
+import all Verification.Programs.ModuleConfinement
 import all Verification.Programs.ObjectMerge
 import all Verification.Programs.OperatorTyping
 import all Verification.Programs.Parametricity
 import all Verification.Programs.PointClaims
+import all Verification.Programs.PolyCalls
 import all Verification.Programs.ProgramCertificates
 import all Verification.Programs.ProgramTyping
 import all Verification.Programs.PromiseCalls
 import all Verification.Programs.RestCalls
+import all Verification.Programs.ScopedCallbacks
 import all Verification.Programs.SinglePass
 import all Verification.Programs.SinglePass.GraphSafety
 import all Verification.Programs.SinglePassClose
@@ -96,6 +100,7 @@ import all Verification.Programs.TolerantFramesMergeGuarded
 import all Verification.Programs.TolerantFramesMergeHead
 import all Verification.Programs.TolerantFramesMergeHolds
 import all Verification.Programs.TolerantFramesMergeJoin
+import all Verification.Programs.TolerantFramesPoly
 import all Verification.Programs.TolerantFramesMergeMeet
 import all Verification.Programs.TolerantFramesMergeMirror
 import all Verification.Programs.TolerantFramesMergeNames
@@ -132,6 +137,7 @@ import all Verification.Programs.TolerantFramesRegionalTyping
 import all Verification.Programs.TolerantFramesRunSound
 import all Verification.Programs.TolerantFramesSelect
 import all Verification.Programs.TolerantFramesSinglePassSound
+import all Verification.Programs.TolerantFramesSpec
 import all Verification.Programs.TolerantFramesState
 import all Verification.Programs.TolerantFramesStepLink
 import all Verification.Programs.TolerantFramesStepLinkReturns
@@ -171,6 +177,7 @@ import all Verification.Semantics.Exits.AssertionScopes
 import all Verification.Semantics.Exits.CallEffects
 import all Verification.Semantics.Exits.ContractExits
 import all Verification.Semantics.Exits.EffectSignatures
+import all Verification.Semantics.Exits.EffectSpec
 import all Verification.Semantics.Exits.ExitComposition
 import all Verification.Semantics.Exits.ExitConjunction
 import all Verification.Semantics.Exits.ExitPosts
@@ -221,6 +228,7 @@ import all Verification.Semantics.Framing.SeparationEvidence
 import all Verification.Semantics.Framing.Survival
 import all Verification.Semantics.Framing.SurvivalSeparation
 import all Verification.Semantics.Reach.Confinement
+import all Verification.Semantics.Reach.ModuleOwnership
 import all Verification.Semantics.Reach.Runs
 import all Verification.Semantics.Reach.Scoped
 import all Verification.Semantics.Reach.Steps

@@ -204,7 +204,8 @@ theorem ValueSort.disjoint {v : Val} (h : ValueSort.source.Holds v) : ¬ ValueSo
 theorem ValueSort.Holds.closed {q : ValueSort} {v : Val} (h : q.Holds v) : isVal v = true ∧ Scoped 0 v :=
   (topT_iff_sort (n := 0) (W := ofEntries [])).mpr (.inl (by cases q <;> simp_all))
 
-def semWithArgs (Ξ : Fam) (X : α → Fam) (P : α → ArgFam) : Clause α → Fam
+def semWithArgsWith (Ξ : Fam) (X : α → Fam) (P : α → ArgFam)
+    (C : α → Fam → ArgFam → Fam → Prop) : Clause α → Fam
   | .top => topT
   | .source => sourceT
   | .list a bs => fun n W v => listT (tupleFams X a) n W v ∧ ∀ b ∈ bs, listT (tupleFams X b) n W v
@@ -233,11 +234,10 @@ def semWithArgs (Ξ : Fam) (X : α → Fam) (P : α → ArgFam) : Clause α → 
         ((∀ d ∈ ds, dictViewT d.1 (X d.2) n W v) ∧ ∀ d ∈ cs, dictCellT d.1 d.2.1 (X d.2.2) n W v) ∧
         optT (os.map (·.map X)) n W v ∧ methodT Ξ (ms.map (Member.of X P)) n W v ∧
         (∀ K ∈ ks, ownKeysT K n W v) ∧ stableKeysT st n W v
-  | .arrs L S => interT (CallEffects.callsT Ξ (L.map (Arrow.map X)))
+  | .arrs L S => interT (CallEffects.callsTWith Ξ L X C)
       (CallEffects.restsT Ξ (S.map (RestArrow.mapWith X P)))
   | .callable a bs L S ms =>
-      interT (interT (CallableConjunctions.objectsT Ξ (famsOf X a) (bs.map (famsOf X))
-        (L.map (Arrow.map X)))
+      interT (interT (CallableConjunctions.objectsTWith Ξ (famsOf X a) (bs.map (famsOf X)) L X C)
         (CallEffects.restsT Ξ (S.map (RestArrow.mapWith X P))))
         (methodT Ξ (ms.map (Member.of X P)))
   | .ctors L S a bs vs => interT (interT (ctorsT Ξ (L.map (MethodArrow.map X)))
@@ -257,8 +257,37 @@ def clauseArguments (X : α → Fam) : Clause α → ArgFam
       ArgumentContracts.Fits (tupleFams X t) n W vs
   | _ => fun _ _ _ => False
 
-def semList (Ξ : Fam) (X : α → Fam) (P : α → ArgFam) (L : List (Clause α)) : Fam :=
-  setSem (semWithArgs Ξ X P) L
+abbrev semWithArgs (Ξ : Fam) (X : α → Fam) (P : α → ArgFam) (c : Clause α) : Fam :=
+  semWithArgsWith Ξ X P (fun _ _ _ _ => False) c
+
+/-- A clause whose fixed-arity call signatures carry no polymorphic effect.
+Its meaning is independent of the callback-signature map `C`. -/
+def Clause.noPoly : Clause α → Bool
+  | .arrs L _ | .callable _ _ L _ _ => L.all fun a => a.effect.poly.isNone
+  | _ => true
+
+theorem semWithArgsWith_eq_of_noPoly {Ξ : Fam} {X : α → Fam} {P : α → ArgFam}
+    {C : α → Fam → ArgFam → Fam → Prop} {c : Clause α} (h : c.noPoly = true) :
+    semWithArgsWith Ξ X P C c = semWithArgs Ξ X P c := by
+  cases c with
+  | arrs L S =>
+    have hL : ∀ s ∈ L, s.effect.poly = none := fun s hs =>
+      Option.isNone_iff_eq_none.mp (List.all_eq_true.mp h s hs)
+    simp only [semWithArgs, semWithArgsWith,
+      CallEffects.callsTWith_eq_callsT_of_none hL]
+  | callable a bs L S ms =>
+    have hL : ∀ s ∈ L, s.effect.poly = none := fun s hs =>
+      Option.isNone_iff_eq_none.mp (List.all_eq_true.mp h s hs)
+    simp only [semWithArgs, semWithArgsWith, CallableConjunctions.objectsTWith,
+      CallEffects.callsTWith_eq_callsT_of_none hL]
+  | _ => rfl
+
+def semListWith (Ξ : Fam) (X : α → Fam) (P : α → ArgFam)
+    (C : α → Fam → ArgFam → Fam → Prop) (L : List (Clause α)) : Fam :=
+  setSem (semWithArgsWith Ξ X P C) L
+
+abbrev semList (Ξ : Fam) (X : α → Fam) (P : α → ArgFam) (L : List (Clause α)) : Fam :=
+  semListWith Ξ X P (fun _ _ _ _ => False) L
 
 /-- The clause of a finite set of numbers: none for the empty set, the
 singleton for one pattern, the kind set otherwise. -/
@@ -273,12 +302,13 @@ def strSet : List String → List (Clause α)
   | [s] => [.strLit s]
   | ss => [.strIn ss]
 
-theorem strSet_sem (Ξ : Fam) (X : α → Fam) (P : α → ArgFam) (ss : List String) (n W v) :
-    setSem (semWithArgs Ξ X P) (strSet ss) n W v ↔ ∃ s ∈ ss, v = .str s := by
+theorem strSet_sem (Ξ : Fam) (X : α → Fam) (P : α → ArgFam) {C : α → Fam → ArgFam → Fam → Prop}
+    (ss : List String) (n W v) :
+    setSem (semWithArgsWith Ξ X P C) (strSet ss) n W v ↔ ∃ s ∈ ss, v = .str s := by
   match ss with
   | [] => simp [strSet, setSem]
-  | [s] => simp [strSet, setSem, semWithArgs]
-  | s :: t :: ss => simp [strSet, setSem, semWithArgs]
+  | [s] => simp [strSet, setSem, semWithArgsWith]
+  | s :: t :: ss => simp [strSet, setSem, semWithArgsWith]
 
 theorem mem_strSet {d : Clause α} {L : List String} (h : d ∈ strSet L) :
     (∃ s, d = .strLit s) ∨ ∃ L', d = .strIn L' := by
@@ -292,12 +322,13 @@ theorem mem_numSet {d : Clause α} {L : List UInt64} (h : d ∈ numSet L) :
   | [b], h => exact .inl ⟨b, by simpa [numSet] using h⟩
   | b :: c :: bs, h => exact .inr ⟨_, by simpa [numSet] using h⟩
 
-theorem numSet_sem (Ξ : Fam) (X : α → Fam) (P : α → ArgFam) (bs : List UInt64) (n W v) :
-    setSem (semWithArgs Ξ X P) (numSet bs) n W v ↔ ∃ b ∈ bs, v = .num b := by
+theorem numSet_sem (Ξ : Fam) (X : α → Fam) (P : α → ArgFam) {C : α → Fam → ArgFam → Fam → Prop}
+    (bs : List UInt64) (n W v) :
+    setSem (semWithArgsWith Ξ X P C) (numSet bs) n W v ↔ ∃ b ∈ bs, v = .num b := by
   match bs with
   | [] => simp [numSet, setSem]
-  | [b] => simp [numSet, setSem, semWithArgs]
-  | b :: c :: bs => simp [numSet, setSem, semWithArgs]
+  | [b] => simp [numSet, setSem, semWithArgsWith]
+  | b :: c :: bs => simp [numSet, setSem, semWithArgsWith]
 
 /-- A clause as the clauses of its elements: a tag set as its literals, any
 other clause as itself. A consumer enumerating literals reads a type's
@@ -310,12 +341,13 @@ def Clause.elements : Clause α → List (Clause α)
 /-- A clause list with its tag sets as their literals. -/
 def splitSets (cs : List (Clause α)) : List (Clause α) := cs.flatMap Clause.elements
 
-theorem elements_sem (Ξ : Fam) (X : α → Fam) (P : α → ArgFam) (c : Clause α) (n W v) :
-    setSem (semWithArgs Ξ X P) c.elements n W v ↔ semWithArgs Ξ X P c n W v := by
+theorem elements_sem (Ξ : Fam) (X : α → Fam) (P : α → ArgFam) {C : α → Fam → ArgFam → Fam → Prop}
+    (c : Clause α) (n W v) :
+    setSem (semWithArgsWith Ξ X P C) c.elements n W v ↔ semWithArgsWith Ξ X P C c n W v := by
   cases c <;> simp only [Clause.elements, setSem, List.mem_singleton, exists_eq_left]
   all_goals first
     | rfl
-    | (simp only [List.mem_map, semWithArgs]
+    | (simp only [List.mem_map, semWithArgsWith]
        constructor
        · rintro ⟨_, ⟨b, hb, rfl⟩, hv⟩; exact ⟨b, hb, hv⟩
        · rintro ⟨b, hb, hv⟩; exact ⟨_, ⟨b, hb, rfl⟩, hv⟩)
@@ -429,13 +461,15 @@ theorem setSem_mergeSets {F : Clause α → Fam}
           exact ⟨d, by simp [hd], hdv⟩
         | none => exact ⟨c, by simp [hc, hcn, hcs], hv⟩
 
-theorem numBits_sem {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {c : Clause α} {bs : List UInt64}
-    (h : c.numBits = some bs) (n W v) : semWithArgs Ξ X P c n W v ↔ ∃ b ∈ bs, v = .num b := by
-  cases c <;> simp [Clause.numBits] at h <;> subst h <;> simp [semWithArgs]
+theorem numBits_sem {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop}
+    {c : Clause α} {bs : List UInt64}
+    (h : c.numBits = some bs) (n W v) : semWithArgsWith Ξ X P C c n W v ↔ ∃ b ∈ bs, v = .num b := by
+  cases c <;> simp [Clause.numBits] at h <;> subst h <;> simp [semWithArgsWith]
 
-theorem strVals_sem {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {c : Clause α} {ss : List String}
-    (h : c.strVals = some ss) (n W v) : semWithArgs Ξ X P c n W v ↔ ∃ s ∈ ss, v = .str s := by
-  cases c <;> simp [Clause.strVals] at h <;> subst h <;> simp [semWithArgs]
+theorem strVals_sem {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop}
+    {c : Clause α} {ss : List String}
+    (h : c.strVals = some ss) (n W v) : semWithArgsWith Ξ X P C c n W v ↔ ∃ s ∈ ss, v = .str s := by
+  cases c <;> simp [Clause.strVals] at h <;> subst h <;> simp [semWithArgsWith]
 
 /-- Intersection of clauses: preserve all constraints of the same shape. -/
 def meet : Clause α → Clause α → List (Clause α)
@@ -559,11 +593,13 @@ contradicts. -/
 def meetLists (A B : List (Clause α)) : List (Clause α) :=
   A.flatMap fun a => B.flatMap fun b => (meet a b).filter Clause.consistent
 
-private theorem singleton_sem (X : α → Fam) (P : α → ArgFam) (c : Clause α) (n W v) :
-    semList Ξ X P [c] n W v ↔ semWithArgs Ξ X P c n W v := by simp [semList, setSem]
+private theorem singleton_sem (X : α → Fam) (P : α → ArgFam)
+    {C : α → Fam → ArgFam → Fam → Prop} (c : Clause α) (n W v) :
+    semListWith Ξ X P C [c] n W v ↔ semWithArgsWith Ξ X P C c n W v := by simp [semListWith, setSem]
 
-private theorem nil_sem (X : α → Fam) (P : α → ArgFam) (n W v) : ¬ semList Ξ X P [] n W v := by
-  simp [semList, setSem]
+private theorem nil_sem (X : α → Fam) (P : α → ArgFam)
+    {C : α → Fam → ArgFam → Fam → Prop} (n W v) : ¬ semListWith Ξ X P C [] n W v := by
+  simp [semListWith, setSem]
 
 def shape : Clause α → Nat
   | .nul => 0 | .bool | .boolLit _ => 1 | .refs .. | .dict .. => 2 | .arrs .. | .callable .. => 3
@@ -587,8 +623,8 @@ def valueShape : Val → Nat
   | _ => 7
 
 /-- Every member of a clause is a closed value; top says nothing more. -/
-theorem semWithArgs_value {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n W v}
-    (h : semWithArgs Ξ X P c n W v) : isVal v = true ∧ Scoped 0 v := by
+theorem semWithArgs_value {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop} {c : Clause α} {n W v}
+    (h : semWithArgsWith Ξ X P C c n W v) : isVal v = true ∧ Scoped 0 v := by
   cases c with
   | top => exact h
   | source => exact ⟨sourceVal_isVal h.1, h.2⟩
@@ -618,8 +654,8 @@ theorem semWithArgs_value {X : α → Fam} {P : α → ArgFam} {c : Clause α} {
 
 
 /-- A member's shape is its clause's, except under the two value universes. -/
-theorem semWithArgs_shape {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n W v}
-    (hc : c ≠ .top) (hj : c ≠ .source) (h : semWithArgs Ξ X P c n W v) : valueShape v = shape c := by
+theorem semWithArgs_shape {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop} {c : Clause α} {n W v}
+    (hc : c ≠ .top) (hj : c ≠ .source) (h : semWithArgsWith Ξ X P C c n W v) : valueShape v = shape c := by
   cases c with
   | top => exact absurd rfl hc
   | source => exact absurd rfl hj
@@ -716,8 +752,8 @@ theorem PrimKind.holds_prim {k : PrimKind} {v : Val} (h : k.Holds v) : isPrim v 
     | (obtain ⟨_, rfl⟩ := h; rfl)
     | (subst h; rfl)
 
-theorem primKind_sound {X : α → Fam} {P : α → ArgFam} {c : Clause α} {k : PrimKind} {n W v}
-    (h : c.primKind = some k) (hv : semWithArgs Ξ X P c n W v) : k.Holds v := by
+theorem primKind_sound {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop} {c : Clause α} {k : PrimKind} {n W v}
+    (h : c.primKind = some k) (hv : semWithArgsWith Ξ X P C c n W v) : k.Holds v := by
   have ht : c ≠ .top := by rintro rfl; simp [Clause.primKind, shape, PrimKind.ofShape] at h
   have hj : c ≠ .source := by rintro rfl; simp [Clause.primKind, shape, PrimKind.ofShape] at h
   apply PrimKind.holds_of_valueShape
@@ -726,9 +762,9 @@ theorem primKind_sound {X : α → Fam} {P : α → ArgFam} {c : Clause α} {k :
 
 /-- Every inhabited clause other than calculus top or an element-spine clause
 contains only JavaScript values. Argument-pack clauses have no term members. -/
-theorem semWithArgs_source {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n W v}
+theorem semWithArgs_source {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop} {c : Clause α} {n W v}
     (ht : c ≠ .top) (hl : ∀ a bs, c ≠ .list a bs)
-    (h : semWithArgs Ξ X P c n W v) : sourceT n W v := by
+    (h : semWithArgsWith Ξ X P C c n W v) : sourceT n W v := by
   have hv := semWithArgs_value h
   refine ⟨?_, hv.2⟩
   by_cases hj : c = .source
@@ -754,16 +790,16 @@ def Clause.bagFields (c : Clause α) : List (Stored α) :=
   | some (P, _) => P
   | none => []
 
-theorem bag_sem {X : α → Fam} {P : α → ArgFam} {c : Clause α} {a : List (Stored α)}
+theorem bag_sem {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop} {c : Clause α} {a : List (Stored α)}
     {bs : List (List (Stored α))} (hc : c.bag = some (a, bs)) {n W v}
-    (h : semWithArgs Ξ X P c n W v) :
+    (h : semWithArgsWith Ξ X P C c n W v) :
     CallableConjunctions.propsT (famsOf X a) (bs.map (famsOf X)) n W v := by
   cases c <;> simp only [Clause.bag, Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at hc
   · obtain ⟨rfl, rfl⟩ := hc; exact h.1.1.1
   · obtain ⟨rfl, rfl⟩ := hc; exact h.2.1
 
-theorem bagViews_sem {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n W v}
-    (h : semWithArgs Ξ X P c n W v) (hne : c.bagViews ≠ []) :
+theorem bagViews_sem {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop} {c : Clause α} {n W v}
+    (h : semWithArgsWith Ξ X P C c n W v) (hne : c.bagViews ≠ []) :
     CallableConjunctions.viewsT (viewsOf X c.bagViews) n W v := by
   cases c <;> simp only [Clause.bagViews, ne_eq, not_true_eq_false] at hne
   exact h.2.2
@@ -787,8 +823,8 @@ def sourceClause : Clause α → Bool
   | .top | .list .. => false
   | _ => true
 
-theorem sourceClause_sound {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n W v}
-    (hc : sourceClause c = true) (h : semWithArgs Ξ X P c n W v) : sourceT n W v := by
+theorem sourceClause_sound {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop} {c : Clause α} {n W v}
+    (hc : sourceClause c = true) (h : semWithArgsWith Ξ X P C c n W v) : sourceT n W v := by
   apply semWithArgs_source (by intro e; subst c; cases hc) (by intros a bs e; subst c; cases hc) h
 
 /-- **A clause of primitives**: every member is neither an object nor a
@@ -799,11 +835,11 @@ def scalarClause : Clause α → Bool
   | .bigint | .bigintLit _ | .symbol | .symbolLit _ => true
   | _ => false
 
-theorem scalarClause_sound {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n W v}
-    (hc : scalarClause c = true) (h : semWithArgs Ξ X P c n W v) :
+theorem scalarClause_sound {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop} {c : Clause α} {n W v}
+    (hc : scalarClause c = true) (h : semWithArgsWith Ξ X P C c n W v) :
     (match v with | .objAt .. => false | .arr _ | .viewSpine .. => false | _ => true) = true := by
   cases c <;> simp only [scalarClause, Bool.false_eq_true] at hc <;>
-    simp only [semWithArgs, nulT, undefT, boolT, numT, strT, bigintT, symbolT, intT] at h
+    simp only [semWithArgsWith, nulT, undefT, boolT, numT, strT, bigintT, symbolT, intT] at h
   all_goals first
     | (subst h; rename_i b; cases b <;> rfl)
     | (subst h; rfl)
@@ -820,8 +856,8 @@ def clauseIn : ValueSort → Clause α → Bool
   | .spine, .list .. | .spine, .pack .. => true
   | .spine, _ => false
 
-theorem clauseIn_sound {X : α → Fam} {P : α → ArgFam} {q : ValueSort} {c : Clause α} {n W v}
-    (hc : clauseIn q c = true) (h : semWithArgs Ξ X P c n W v) : q.Holds v := by
+theorem clauseIn_sound {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop} {q : ValueSort} {c : Clause α} {n W v}
+    (hc : clauseIn q c = true) (h : semWithArgsWith Ξ X P C c n W v) : q.Holds v := by
   cases q with
   | source => exact sourceClause_sound hc h
   | spine =>
@@ -830,20 +866,20 @@ theorem clauseIn_sound {X : α → Fam} {P : α → ArgFam} {q : ValueSort} {c :
       exact ⟨⟨ls, rfl⟩, (semWithArgs_value h).2⟩
     · exact h.elim
 
-private theorem meet_source (X : α → Fam) (P : α → ArgFam) (c : Clause α) (n W v) :
-    semList Ξ X P (meet .source c) n W v ↔ sourceT n W v ∧ semWithArgs Ξ X P c n W v := by
+private theorem meet_source (X : α → Fam) (P : α → ArgFam) {C : α → Fam → ArgFam → Fam → Prop} (c : Clause α) (n W v) :
+    semListWith Ξ X P C (meet .source c) n W v ↔ sourceT n W v ∧ semWithArgsWith Ξ X P C c n W v := by
   unfold meet
   cases c with
   | top =>
-    simp only [singleton_sem, semWithArgs]
+    simp only [singleton_sem, semWithArgsWith]
     exact ⟨fun h => ⟨h, sourceVal_isVal h.1, h.2⟩, And.left⟩
-  | source => simp [singleton_sem, semWithArgs]
+  | source => simp [singleton_sem, semWithArgsWith]
   | list a bs =>
-    simp only [semList, setSem, List.not_mem_nil, false_and, exists_false, false_iff]
+    simp only [semListWith, setSem, List.not_mem_nil, false_and, exists_false, false_iff]
     rintro ⟨hj, hv⟩
     obtain ⟨ls, rfl, _⟩ := hv.1
     exact Bool.noConfusion hj.1
-  | pack a bs => simp [semList, setSem, semWithArgs]
+  | pack a bs => simp [semListWith, setSem, semWithArgsWith]
   | _ =>
     simp only [singleton_sem]
     exact ⟨fun h => ⟨semWithArgs_source (by simp) (by intros; simp) h, h⟩, And.right⟩
@@ -856,30 +892,30 @@ theorem meet_ctors (L M : List (MethodArrow α)) (S T : List (MethodRestArrow α
       else [.ctors (L ++ M) (S ++ T) a (bs ++ c :: ds) (vs ++ ws)] := by
   cases a <;> cases bs <;> cases c <;> cases ds <;> simp [meet]
 
-theorem meet_numIn_num (X : α → Fam) (P : α → ArgFam) (S : List UInt64) (n : Nat) (W : WorldT n) (v : Val) :
-    semList Ξ X P (meet (.numIn S) .num) n W v ↔
-      interT (semWithArgs Ξ X P (.numIn S)) (semWithArgs Ξ X P .num) n W v := by
-  simp only [meet, singleton_sem, semWithArgs, interT, numT]
+theorem meet_numIn_num (X : α → Fam) (P : α → ArgFam) {C : α → Fam → ArgFam → Fam → Prop} (S : List UInt64) (n : Nat) (W : WorldT n) (v : Val) :
+    semListWith Ξ X P C (meet (.numIn S) .num) n W v ↔
+      interT (semWithArgsWith Ξ X P C (.numIn S)) (semWithArgsWith Ξ X P C .num) n W v := by
+  simp only [meet, singleton_sem, semWithArgsWith, interT, numT]
   exact ⟨fun h => ⟨h, by obtain ⟨b, -, rfl⟩ := h; exact ⟨b, rfl⟩⟩, And.left⟩
 
-theorem meet_numIn_numLit (X : α → Fam) (P : α → ArgFam) (S : List UInt64) (c : UInt64)
+theorem meet_numIn_numLit (X : α → Fam) (P : α → ArgFam) {C : α → Fam → ArgFam → Fam → Prop} (S : List UInt64) (c : UInt64)
     (n : Nat) (W : WorldT n) (v : Val) :
-    semList Ξ X P (meet (.numIn S) (.numLit c)) n W v ↔
-      interT (semWithArgs Ξ X P (.numIn S)) (semWithArgs Ξ X P (.numLit c)) n W v := by
-  simp only [meet, interT, semWithArgs]
+    semListWith Ξ X P C (meet (.numIn S) (.numLit c)) n W v ↔
+      interT (semWithArgsWith Ξ X P C (.numIn S)) (semWithArgsWith Ξ X P C (.numLit c)) n W v := by
+  simp only [meet, interT, semWithArgsWith]
   by_cases hc : c ∈ S
-  · simp only [List.contains_iff_mem, hc, ite_true, singleton_sem, semWithArgs]
+  · simp only [List.contains_iff_mem, hc, ite_true, singleton_sem, semWithArgsWith]
     exact ⟨fun h => ⟨⟨c, hc, h⟩, h⟩, And.right⟩
-  · simp only [List.contains_iff_mem, hc, ite_false, semList, setSem, List.not_mem_nil, false_and,
+  · simp only [List.contains_iff_mem, hc, ite_false, semListWith, setSem, List.not_mem_nil, false_and,
       exists_false, false_iff, not_and]
     rintro ⟨b, hb, rfl⟩ he
     cases he
     exact hc hb
 
-theorem meet_numIn_numIn (X : α → Fam) (P : α → ArgFam) (S T : List UInt64) (n : Nat) (W : WorldT n) (v : Val) :
-    semList Ξ X P (meet (.numIn S) (.numIn T)) n W v ↔
-      interT (semWithArgs Ξ X P (.numIn S)) (semWithArgs Ξ X P (.numIn T)) n W v := by
-  simp only [meet, semList, numSet_sem, interT, semWithArgs, List.mem_filter, List.contains_iff_mem]
+theorem meet_numIn_numIn (X : α → Fam) (P : α → ArgFam) {C : α → Fam → ArgFam → Fam → Prop} (S T : List UInt64) (n : Nat) (W : WorldT n) (v : Val) :
+    semListWith Ξ X P C (meet (.numIn S) (.numIn T)) n W v ↔
+      interT (semWithArgsWith Ξ X P C (.numIn S)) (semWithArgsWith Ξ X P C (.numIn T)) n W v := by
+  simp only [meet, semListWith, numSet_sem, interT, semWithArgsWith, List.mem_filter, List.contains_iff_mem]
   constructor
   · rintro ⟨b, ⟨hs, ht⟩, rfl⟩
     exact ⟨⟨b, hs, rfl⟩, ⟨b, by simpa using ht, rfl⟩⟩
@@ -887,30 +923,30 @@ theorem meet_numIn_numIn (X : α → Fam) (P : α → ArgFam) (S T : List UInt64
     cases he
     exact ⟨b, ⟨hs, by simpa using ht⟩, rfl⟩
 
-theorem meet_strIn_str (X : α → Fam) (P : α → ArgFam) (S : List String) (n : Nat) (W : WorldT n) (v : Val) :
-    semList Ξ X P (meet (.strIn S) .str) n W v ↔
-      interT (semWithArgs Ξ X P (.strIn S)) (semWithArgs Ξ X P .str) n W v := by
-  simp only [meet, singleton_sem, semWithArgs, interT, strT]
+theorem meet_strIn_str (X : α → Fam) (P : α → ArgFam) {C : α → Fam → ArgFam → Fam → Prop} (S : List String) (n : Nat) (W : WorldT n) (v : Val) :
+    semListWith Ξ X P C (meet (.strIn S) .str) n W v ↔
+      interT (semWithArgsWith Ξ X P C (.strIn S)) (semWithArgsWith Ξ X P C .str) n W v := by
+  simp only [meet, singleton_sem, semWithArgsWith, interT, strT]
   exact ⟨fun h => ⟨h, by obtain ⟨b, -, rfl⟩ := h; exact ⟨b, rfl⟩⟩, And.left⟩
 
-theorem meet_strIn_strLit (X : α → Fam) (P : α → ArgFam) (S : List String) (c : String)
+theorem meet_strIn_strLit (X : α → Fam) (P : α → ArgFam) {C : α → Fam → ArgFam → Fam → Prop} (S : List String) (c : String)
     (n : Nat) (W : WorldT n) (v : Val) :
-    semList Ξ X P (meet (.strIn S) (.strLit c)) n W v ↔
-      interT (semWithArgs Ξ X P (.strIn S)) (semWithArgs Ξ X P (.strLit c)) n W v := by
-  simp only [meet, interT, semWithArgs]
+    semListWith Ξ X P C (meet (.strIn S) (.strLit c)) n W v ↔
+      interT (semWithArgsWith Ξ X P C (.strIn S)) (semWithArgsWith Ξ X P C (.strLit c)) n W v := by
+  simp only [meet, interT, semWithArgsWith]
   by_cases hc : c ∈ S
-  · simp only [List.contains_iff_mem, hc, ite_true, singleton_sem, semWithArgs]
+  · simp only [List.contains_iff_mem, hc, ite_true, singleton_sem, semWithArgsWith]
     exact ⟨fun h => ⟨⟨c, hc, h⟩, h⟩, And.right⟩
-  · simp only [List.contains_iff_mem, hc, ite_false, semList, setSem, List.not_mem_nil, false_and,
+  · simp only [List.contains_iff_mem, hc, ite_false, semListWith, setSem, List.not_mem_nil, false_and,
       exists_false, false_iff, not_and]
     rintro ⟨b, hb, rfl⟩ he
     cases he
     exact hc hb
 
-theorem meet_strIn_strIn (X : α → Fam) (P : α → ArgFam) (S T : List String) (n : Nat) (W : WorldT n) (v : Val) :
-    semList Ξ X P (meet (.strIn S) (.strIn T)) n W v ↔
-      interT (semWithArgs Ξ X P (.strIn S)) (semWithArgs Ξ X P (.strIn T)) n W v := by
-  simp only [meet, semList, strSet_sem, interT, semWithArgs, List.mem_filter, List.contains_iff_mem]
+theorem meet_strIn_strIn (X : α → Fam) (P : α → ArgFam) {C : α → Fam → ArgFam → Fam → Prop} (S T : List String) (n : Nat) (W : WorldT n) (v : Val) :
+    semListWith Ξ X P C (meet (.strIn S) (.strIn T)) n W v ↔
+      interT (semWithArgsWith Ξ X P C (.strIn S)) (semWithArgsWith Ξ X P C (.strIn T)) n W v := by
+  simp only [meet, semListWith, strSet_sem, interT, semWithArgsWith, List.mem_filter, List.contains_iff_mem]
   constructor
   · rintro ⟨b, ⟨hs, ht⟩, rfl⟩
     exact ⟨⟨b, hs, rfl⟩, ⟨b, by simpa using ht, rfl⟩⟩
@@ -918,39 +954,39 @@ theorem meet_strIn_strIn (X : α → Fam) (P : α → ArgFam) (S T : List String
     cases he
     exact ⟨b, ⟨hs, by simpa using ht⟩, rfl⟩
 
-theorem meet_int_num (X : α → Fam) (P : α → ArgFam) (n : Nat) (W : WorldT n) (v : Val) :
-    semList Ξ X P (meet .int .num) n W v ↔
-      interT (semWithArgs Ξ X P .int) (semWithArgs Ξ X P .num) n W v := by
-  simp only [meet, singleton_sem, semWithArgs, interT, numT]
+theorem meet_int_num (X : α → Fam) (P : α → ArgFam) {C : α → Fam → ArgFam → Fam → Prop} (n : Nat) (W : WorldT n) (v : Val) :
+    semListWith Ξ X P C (meet .int .num) n W v ↔
+      interT (semWithArgsWith Ξ X P C .int) (semWithArgsWith Ξ X P C .num) n W v := by
+  simp only [meet, singleton_sem, semWithArgsWith, interT, numT]
   exact ⟨fun h => ⟨h, by obtain ⟨b, rfl, -⟩ := h; exact ⟨b, rfl⟩⟩, And.left⟩
 
-theorem meet_int_int (X : α → Fam) (P : α → ArgFam) (n : Nat) (W : WorldT n) (v : Val) :
-    semList Ξ X P (meet .int .int) n W v ↔
-      interT (semWithArgs Ξ X P .int) (semWithArgs Ξ X P .int) n W v := by
-  simp only [meet, singleton_sem, semWithArgs, interT]
+theorem meet_int_int (X : α → Fam) (P : α → ArgFam) {C : α → Fam → ArgFam → Fam → Prop} (n : Nat) (W : WorldT n) (v : Val) :
+    semListWith Ξ X P C (meet .int .int) n W v ↔
+      interT (semWithArgsWith Ξ X P C .int) (semWithArgsWith Ξ X P C .int) n W v := by
+  simp only [meet, singleton_sem, semWithArgsWith, interT]
   exact ⟨fun h => ⟨h, h⟩, And.left⟩
 
 /-- A number literal within the safe integers is the literal where its bits
 decode, and nothing otherwise. -/
-theorem meet_int_numLit (X : α → Fam) (P : α → ArgFam) (c : UInt64) (n : Nat) (W : WorldT n) (v : Val) :
-    semList Ξ X P (meet .int (.numLit c)) n W v ↔
-      interT (semWithArgs Ξ X P .int) (semWithArgs Ξ X P (.numLit c)) n W v := by
-  simp only [meet, interT, semWithArgs, intT]
+theorem meet_int_numLit (X : α → Fam) (P : α → ArgFam) {C : α → Fam → ArgFam → Fam → Prop} (c : UInt64) (n : Nat) (W : WorldT n) (v : Val) :
+    semListWith Ξ X P C (meet .int (.numLit c)) n W v ↔
+      interT (semWithArgsWith Ξ X P C .int) (semWithArgsWith Ξ X P C (.numLit c)) n W v := by
+  simp only [meet, interT, semWithArgsWith, intT]
   by_cases hc : (SafeIntegers.safeIntOfBits c).isSome
-  · simp only [hc, ite_true, singleton_sem, semWithArgs]
+  · simp only [hc, ite_true, singleton_sem, semWithArgsWith]
     refine ⟨fun h => ⟨⟨c, h, ?_⟩, h⟩, And.right⟩
     exact Option.isSome_iff_ne_none.mp hc
-  · simp only [hc, Bool.false_eq_true, ite_false, semList, setSem, List.not_mem_nil, false_and,
+  · simp only [hc, Bool.false_eq_true, ite_false, semListWith, setSem, List.not_mem_nil, false_and,
       exists_false, false_iff, not_and]
     rintro ⟨b, rfl, hb⟩ he
     cases he
     exact hc (Option.isSome_iff_ne_none.mpr hb)
 
 /-- A tag set within the safe integers keeps the members whose bits decode. -/
-theorem meet_int_numIn (X : α → Fam) (P : α → ArgFam) (S : List UInt64) (n : Nat) (W : WorldT n) (v : Val) :
-    semList Ξ X P (meet .int (.numIn S)) n W v ↔
-      interT (semWithArgs Ξ X P .int) (semWithArgs Ξ X P (.numIn S)) n W v := by
-  simp only [meet, semList, numSet_sem, interT, semWithArgs, intT, List.mem_filter]
+theorem meet_int_numIn (X : α → Fam) (P : α → ArgFam) {C : α → Fam → ArgFam → Fam → Prop} (S : List UInt64) (n : Nat) (W : WorldT n) (v : Val) :
+    semListWith Ξ X P C (meet .int (.numIn S)) n W v ↔
+      interT (semWithArgsWith Ξ X P C .int) (semWithArgsWith Ξ X P C (.numIn S)) n W v := by
+  simp only [meet, semListWith, numSet_sem, interT, semWithArgsWith, intT, List.mem_filter]
   constructor
   · rintro ⟨b, ⟨hs, hb⟩, rfl⟩
     exact ⟨⟨b, rfl, Option.isSome_iff_ne_none.mp hb⟩, ⟨b, hs, rfl⟩⟩
@@ -962,8 +998,8 @@ theorem meet_int_numIn (X : α → Fam) (P : α → ArgFam) (S : List UInt64) (n
 theorem meet_int_comm (c : Clause α) : meet c .int = meet .int c := by
   cases c <;> rfl
 
-theorem meet_sound (X : α → Fam) (P : α → ArgFam) (a b : Clause α) (n : Nat) (W : WorldT n) (v : Val) :
-    semList Ξ X P (meet a b) n W v ↔ interT (semWithArgs Ξ X P a) (semWithArgs Ξ X P b) n W v := by
+theorem meet_sound (X : α → Fam) (P : α → ArgFam) {C : α → Fam → ArgFam → Fam → Prop} (a b : Clause α) (n : Nat) (W : WorldT n) (v : Val) :
+    semListWith Ξ X P C (meet a b) n W v ↔ interT (semWithArgsWith Ξ X P C a) (semWithArgsWith Ξ X P C b) n W v := by
   by_cases ha : a = .top
   · subst ha
     rw [show meet .top b = [b] from rfl, singleton_sem]
@@ -984,7 +1020,7 @@ theorem meet_sound (X : α → Fam) (P : α → ArgFam) (a b : Clause α) (n : N
   by_cases hs : shape a = shape b
   · -- The safe integers meet each number clause, on either side.
     have intCase : ∀ c : Clause α, shape c = 5 →
-        (semList Ξ X P (meet .int c) n W v ↔ interT (semWithArgs Ξ X P .int) (semWithArgs Ξ X P c) n W v) := by
+        (semListWith Ξ X P C (meet .int c) n W v ↔ interT (semWithArgsWith Ξ X P C .int) (semWithArgsWith Ξ X P C c) n W v) := by
       intro c hc
       cases c <;> (try simp [shape] at hc)
       · exact meet_int_num X P n W v
@@ -1032,12 +1068,12 @@ theorem meet_sound (X : α → Fam) (P : α → ArgFam) (a b : Clause α) (n : N
     all_goals try exact absurd ⟨_, rfl⟩ hsb
     all_goals try exact absurd rfl hia
     all_goals try exact absurd rfl hib
-    · simp [singleton_sem, semWithArgs, interT]
-    · simp [singleton_sem, semWithArgs, interT]
+    · simp [singleton_sem, semWithArgsWith, interT]
+    · simp [singleton_sem, semWithArgsWith, interT]
     · rename_i b
-      cases b <;> simp [singleton_sem, semWithArgs, interT, boolT]
+      cases b <;> simp [singleton_sem, semWithArgsWith, interT, boolT]
       all_goals intro hv; subst v; simp
-    · simp only [singleton_sem, semWithArgs, List.map_append]
+    · simp only [singleton_sem, semWithArgsWith, List.map_append]
       rw [famsOf_append, flatten _ _ _ _ n W v]
       simp only [viewsOf_append, viewsT_append, optT_append, methodT_append, stableKeysT_append, interT,
         List.mem_append, or_imp, forall_and]
@@ -1046,7 +1082,7 @@ theorem meet_sound (X : α → Fam) (P : α → ArgFam) (a b : Clause α) (n : N
         fun ⟨⟨r1, v1, o1, m1, k1, s1⟩, ⟨r2, v2, o2, m2, k2, s2⟩⟩ =>
           ⟨⟨r1, r2⟩, ⟨v1, v2⟩, ⟨o1, o2⟩, ⟨m1, m2⟩, ⟨k1, k2⟩, ⟨s1, s2⟩⟩⟩
     · -- refs ∩ dictionary
-      simp only [singleton_sem, semWithArgs, List.map_append]
+      simp only [singleton_sem, semWithArgsWith, List.map_append]
       rw [famsOf_append, flatten _ _ _ _ n W v]
       simp only [viewsOf_append, viewsT_append, optT_append, methodT_append, stableKeysT_append, interT,
         List.mem_append, or_imp, forall_and]
@@ -1055,7 +1091,7 @@ theorem meet_sound (X : α → Fam) (P : α → ArgFam) (a b : Clause α) (n : N
         fun ⟨⟨r1, v1, o1, m1, k1, s1⟩, ⟨r2, v2, d2, o2, m2, k2, s2⟩⟩ =>
           ⟨⟨r1, r2⟩, ⟨v1, v2⟩, d2, ⟨o1, o2⟩, ⟨m1, m2⟩, ⟨k1, k2⟩, ⟨s1, s2⟩⟩⟩
     · -- dictionary ∩ refs
-      simp only [singleton_sem, semWithArgs, List.map_append]
+      simp only [singleton_sem, semWithArgsWith, List.map_append]
       rw [famsOf_append, flatten _ _ _ _ n W v]
       simp only [viewsOf_append, viewsT_append, optT_append, methodT_append, stableKeysT_append, interT,
         List.mem_append, or_imp, forall_and]
@@ -1064,7 +1100,7 @@ theorem meet_sound (X : α → Fam) (P : α → ArgFam) (a b : Clause α) (n : N
         fun ⟨⟨r1, v1, d1, o1, m1, k1, s1⟩, ⟨r2, v2, o2, m2, k2, s2⟩⟩ =>
           ⟨⟨r1, r2⟩, ⟨v1, v2⟩, d1, ⟨o1, o2⟩, ⟨m1, m2⟩, ⟨k1, k2⟩, ⟨s1, s2⟩⟩⟩
     · -- dictionary ∩ dictionary
-      simp only [singleton_sem, semWithArgs, List.map_append,
+      simp only [singleton_sem, semWithArgsWith, List.map_append,
         List.mem_append, or_imp, forall_and]
       rw [famsOf_append, flatten _ _ _ _ n W v]
       simp only [viewsOf_append, viewsT_append, optT_append, methodT_append, stableKeysT_append, interT]
@@ -1073,86 +1109,86 @@ theorem meet_sound (X : α → Fam) (P : α → ArgFam) (a b : Clause α) (n : N
         fun ⟨⟨r1, v1, ⟨d1, c1⟩, o1, m1, k1, s1⟩, ⟨r2, v2, ⟨d2, c2⟩, o2, m2, k2, s2⟩⟩ =>
           ⟨⟨r1, r2⟩, ⟨v1, v2⟩, ⟨⟨d1, d2⟩, ⟨c1, c2⟩⟩, ⟨o1, o2⟩, ⟨m1, m2⟩, ⟨k1, k2⟩, ⟨s1, s2⟩⟩⟩
     · -- arrs ∩ arrs
-      simp only [singleton_sem, semWithArgs, List.map_append]
-      rw [interT, CallEffects.callsT_append, CallEffects.restsT_append]
+      simp only [singleton_sem, semWithArgsWith, List.map_append]
+      rw [interT, CallEffects.callsTWith_append, CallEffects.restsT_append]
       simp only [interT]
       exact ⟨fun ⟨⟨a, b⟩, c, d⟩ => ⟨⟨a, c⟩, b, d⟩, fun ⟨⟨a, c⟩, b, d⟩ => ⟨⟨a, b⟩, c, d⟩⟩
     · -- arrs ∩ callable
-      simp only [singleton_sem, semWithArgs, List.map_append]
-      rw [interT, interT, CallableConjunctions.calls_merge, CallEffects.restsT_append]
+      simp only [singleton_sem, semWithArgsWith, List.map_append]
+      rw [interT, interT, CallableConjunctions.calls_mergeWith, CallEffects.restsT_append]
       simp only [interT]
       exact ⟨fun ⟨⟨⟨o, c⟩, t, r⟩, m⟩ => ⟨⟨c, r⟩, ⟨o, t⟩, m⟩,
         fun ⟨⟨c, r⟩, ⟨o, t⟩, m⟩ => ⟨⟨⟨o, c⟩, t, r⟩, m⟩⟩
     · rename_i b
-      cases b <;> simp [singleton_sem, semWithArgs, interT, boolT]
+      cases b <;> simp [singleton_sem, semWithArgsWith, interT, boolT]
       all_goals intro hv; subst v; simp
     · rename_i b c
-      cases b <;> cases c <;> simp [semWithArgs, interT, semList, setSem]
+      cases b <;> cases c <;> simp [semWithArgsWith, interT, semListWith, setSem]
       all_goals intro hv; subst v; simp
     · -- num ∩ num
-      simp [singleton_sem, semWithArgs, interT, numT]
+      simp [singleton_sem, semWithArgsWith, interT, numT]
     · -- num ∩ numLit: the singleton already implies the family
       rename_i b
-      simp [singleton_sem, semWithArgs, interT, numT]
+      simp [singleton_sem, semWithArgsWith, interT, numT]
       intro hv; subst v; exact ⟨b, rfl⟩
     · -- numLit ∩ num
       rename_i b
-      simp [singleton_sem, semWithArgs, interT, numT]
+      simp [singleton_sem, semWithArgsWith, interT, numT]
       intro hv; subst v; exact ⟨b, rfl⟩
     · -- numLit ∩ numLit: equal spellings are equal numbers
       rename_i a b
       by_cases hab : a = b
-      · subst hab; simp [singleton_sem, semWithArgs, interT]
-      · simp [semList, setSem, semWithArgs, interT, hab]
+      · subst hab; simp [singleton_sem, semWithArgsWith, interT]
+      · simp [semListWith, setSem, semWithArgsWith, interT, hab]
         intro hv; subst hv; simp [hab]
-    · simp [singleton_sem, semWithArgs, interT]
+    · simp [singleton_sem, semWithArgsWith, interT]
     · -- callable ∩ arrs
-      simp only [singleton_sem, semWithArgs, List.map_append]
-      rw [interT, interT, CallableConjunctions.calls_merge, CallEffects.restsT_append]
+      simp only [singleton_sem, semWithArgsWith, List.map_append]
+      rw [interT, interT, CallableConjunctions.calls_mergeWith, CallEffects.restsT_append]
       simp only [interT]
       exact ⟨fun ⟨⟨⟨o, c⟩, r, t⟩, m⟩ => ⟨⟨⟨o, r⟩, m⟩, c, t⟩,
         fun ⟨⟨⟨o, r⟩, m⟩, c, t⟩ => ⟨⟨⟨o, c⟩, r, t⟩, m⟩⟩
     · -- callable ∩ callable
-      simp only [singleton_sem, semWithArgs, List.map_append, List.map_cons]
-      rw [interT, interT, CallableConjunctions.merge, CallEffects.restsT_append, methodT_append]
+      simp only [singleton_sem, semWithArgsWith, List.map_append, List.map_cons]
+      rw [interT, interT, CallableConjunctions.mergeWith, CallEffects.restsT_append, methodT_append]
       simp only [interT]
       exact ⟨fun ⟨⟨⟨o, p⟩, r, t⟩, m1, m2⟩ => ⟨⟨⟨o, r⟩, m1⟩, ⟨p, t⟩, m2⟩,
         fun ⟨⟨⟨o, r⟩, m1⟩, ⟨p, t⟩, m2⟩ => ⟨⟨⟨o, p⟩, r, t⟩, m1, m2⟩⟩
     · -- str ∩ str
-      simp [singleton_sem, semWithArgs, interT, strT]
+      simp [singleton_sem, semWithArgsWith, interT, strT]
     · -- str ∩ strLit
       rename_i s
-      simp [singleton_sem, semWithArgs, interT, strT]
+      simp [singleton_sem, semWithArgsWith, interT, strT]
       intro hv; subst v; exact ⟨s, rfl⟩
     · -- strLit ∩ str
       rename_i s
-      simp [singleton_sem, semWithArgs, interT, strT]
+      simp [singleton_sem, semWithArgsWith, interT, strT]
       intro hv; subst v; exact ⟨s, rfl⟩
     · -- strLit ∩ strLit
       rename_i a b
       by_cases hab : a = b
-      · subst hab; simp [singleton_sem, semWithArgs, interT]
-      · simp [semList, setSem, semWithArgs, interT, hab]
+      · subst hab; simp [singleton_sem, semWithArgsWith, interT]
+      · simp [semListWith, setSem, semWithArgsWith, interT, hab]
         intro hv; subst hv; simp [hab]
     · -- list ∩ list: every contract of both, on the one spine
-      simp only [singleton_sem, semWithArgs, List.mem_append, List.mem_cons, or_imp, forall_and,
+      simp only [singleton_sem, semWithArgsWith, List.mem_append, List.mem_cons, or_imp, forall_and,
         forall_eq, interT]
       exact ⟨fun ⟨ha, hb, hc, hd⟩ => ⟨⟨ha, hb⟩, hc, hd⟩, fun ⟨⟨ha, hb⟩, hc, hd⟩ => ⟨ha, hb, hc, hd⟩⟩
     · -- bigint ∩ bigint
-      simp [singleton_sem, semWithArgs, interT, bigintT]
+      simp [singleton_sem, semWithArgsWith, interT, bigintT]
     · -- bigint ∩ bigintLit: the singleton already implies the family
       rename_i i
-      simp [singleton_sem, semWithArgs, interT, bigintT]
+      simp [singleton_sem, semWithArgsWith, interT, bigintT]
       intro hv; subst v; exact ⟨i, rfl⟩
     · -- symbol ∩ symbol
-      simp [singleton_sem, semWithArgs, interT, symbolT]
+      simp [singleton_sem, semWithArgsWith, interT, symbolT]
     · -- symbol ∩ symbolLit: the singleton already implies the family
       rename_i i
-      simp [singleton_sem, semWithArgs, interT, symbolT]
+      simp [singleton_sem, semWithArgsWith, interT, symbolT]
       intro hv; subst v; exact ⟨i, rfl⟩
     · -- ctors ∩ ctors: every construct signature of both, both bags
       rename_i L S a bs vs M T c ds ws
-      show semList Ξ X P (meet (.ctors L S a bs vs) (.ctors M T c ds ws)) n W v ↔ _
+      show semListWith Ξ X P C (meet (.ctors L S a bs vs) (.ctors M T c ds ws)) n W v ↔ _
       have hbag_nil : ∀ {a' : List (Stored α)} {bs' : List (List (Stored α))},
           CallableConjunctions.propsT (famsOf X a') (bs'.map (famsOf X)) n W v →
           CallableConjunctions.propsT (famsOf X []) ([] : List Fields) n W v := by
@@ -1161,7 +1197,7 @@ theorem meet_sound (X : α → Fam) (P : α → ArgFam) (a b : Clause α) (n : N
       rw [meet_ctors]
       split
       · obtain ⟨rfl, rfl⟩ := ‹_ ∧ _›
-        simp only [singleton_sem, semWithArgs, List.map_append, List.map_nil, interT]
+        simp only [singleton_sem, semWithArgsWith, List.map_append, List.map_nil, interT]
         rw [ctorsT_append, ctorRestsT_append, viewsOf_append]
         constructor
         · rintro ⟨⟨⟨h1, h2⟩, h3, h4⟩, hp, hv⟩
@@ -1173,7 +1209,7 @@ theorem meet_sound (X : α → Fam) (P : α → ArgFam) (a b : Clause α) (n : N
           exact ⟨⟨⟨h1, h2⟩, h3, h4⟩, hp, (CallableConjunctions.views_append _ _).mpr ⟨hv1, hv2⟩⟩
       · split
         · obtain ⟨rfl, rfl⟩ := ‹_ ∧ _›
-          simp only [singleton_sem, semWithArgs, List.map_append, List.map_nil, interT]
+          simp only [singleton_sem, semWithArgsWith, List.map_append, List.map_nil, interT]
           rw [ctorsT_append, ctorRestsT_append, viewsOf_append]
           constructor
           · rintro ⟨⟨⟨h1, h2⟩, h3, h4⟩, hq, hv⟩
@@ -1183,7 +1219,7 @@ theorem meet_sound (X : α → Fam) (P : α → ArgFam) (a b : Clause α) (n : N
           · rintro ⟨⟨⟨h1, h3⟩, -, hv1⟩, ⟨h2, h4⟩, hq, hv2⟩
             obtain ⟨_, _, _, _, _, _, _, _, _, rfl, -⟩ := h1.1
             exact ⟨⟨⟨h1, h2⟩, h3, h4⟩, hq, (CallableConjunctions.views_append _ _).mpr ⟨hv1, hv2⟩⟩
-        · simp only [singleton_sem, semWithArgs, List.map_append, List.map_cons, interT]
+        · simp only [singleton_sem, semWithArgsWith, List.map_append, List.map_cons, interT]
           rw [ctorsT_append, ctorRestsT_append, CallableConjunctions.props_merge, viewsOf_append]
           simp only [interT]
           constructor
@@ -1196,35 +1232,35 @@ theorem meet_sound (X : α → Fam) (P : α → ArgFam) (a b : Clause α) (n : N
             exact ⟨⟨⟨h1, h2⟩, h3, h4⟩, ⟨hp, hq⟩, (CallableConjunctions.views_append _ _).mpr ⟨hv1, hv2⟩⟩
     · -- pack ∩ pack: every contract of both, on the one list
       rename_i a bs c ds
-      simp [singleton_sem, semWithArgs, interT]
+      simp [singleton_sem, semWithArgsWith, interT]
     · -- bigintLit ∩ bigint
       rename_i i
-      simp [singleton_sem, semWithArgs, interT, bigintT]
+      simp [singleton_sem, semWithArgsWith, interT, bigintT]
       intro hv; subst v; exact ⟨i, rfl⟩
     · -- bigintLit ∩ bigintLit: equal integers are equal bigints
       rename_i a b
       by_cases hab : a = b
-      · subst hab; simp [singleton_sem, semWithArgs, interT]
-      · simp [semList, setSem, semWithArgs, interT, hab]
+      · subst hab; simp [singleton_sem, semWithArgsWith, interT]
+      · simp [semListWith, setSem, semWithArgsWith, interT, hab]
         intro hv; subst hv; simp [hab]
     · -- symbolLit ∩ symbol
       rename_i i
-      simp [singleton_sem, semWithArgs, interT, symbolT]
+      simp [singleton_sem, semWithArgsWith, interT, symbolT]
       intro hv; subst v; exact ⟨i, rfl⟩
     · -- symbolLit ∩ symbolLit: equal identities are equal symbols
       rename_i a b
       by_cases hab : a = b
-      · subst hab; simp [singleton_sem, semWithArgs, interT]
-      · simp [semList, setSem, semWithArgs, interT, hab]
+      · subst hab; simp [singleton_sem, semWithArgsWith, interT]
+      · simp [semListWith, setSem, semWithArgsWith, interT, hab]
         intro hv; subst hv; simp [hab]
     · -- view ∩ view: a typed array of one format, with the members of both
       rename_i f ms g ns
       by_cases hfg : f = g
       · subst hfg
-        show semList Ξ X P (if f = f then [Clause.view f (ms ++ ns)] else []) n W v ↔ _
-        simp only [ite_true, singleton_sem, semWithArgs, List.map_append, methodT_append, interT]
+        show semListWith Ξ X P C (if f = f then [Clause.view f (ms ++ ns)] else []) n W v ↔ _
+        simp only [ite_true, singleton_sem, semWithArgsWith, List.map_append, methodT_append, interT]
         exact ⟨fun ⟨h, m1, m2⟩ => ⟨⟨h, m1⟩, h, m2⟩, fun ⟨⟨h, m1⟩, _, m2⟩ => ⟨h, m1, m2⟩⟩
-      · show semList Ξ X P (if f = g then [Clause.view f (ms ++ ns)] else []) n W v ↔ _
+      · show semListWith Ξ X P C (if f = g then [Clause.view f (ms ++ ns)] else []) n W v ↔ _
         rw [ite_eq_right hfg]
         constructor
         · intro h; exact False.elim (nil_sem X P n W v h)
@@ -1242,8 +1278,8 @@ theorem meet_sound (X : α → Fam) (P : α → ArgFam) (a b : Clause α) (n : N
 
 /-- Every key a member's clause says it owns, each bound admits: a clause
 with a member is consistent. -/
-theorem semWithArgs_consistent {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n W v}
-    (h : semWithArgs Ξ X P c n W v) : c.consistent = true := by
+theorem semWithArgs_consistent {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop} {c : Clause α} {n W v}
+    (h : semWithArgsWith Ξ X P C c n W v) : c.consistent = true := by
   -- What an object clause says: its fields and views are at locations of its
   -- one object, whose own keys each bound admits.
   have present : ∀ (a : List (Stored α)) (bs : List (List (Stored α)))
@@ -1278,8 +1314,8 @@ theorem semWithArgs_consistent {X : α → Fam} {P : α → ArgFam} {c : Clause 
   | _ => simp [Clause.consistent, Clause.presentKeys]
 
 /-- A member of an object clause owns every key the clause says it owns. -/
-theorem semWithArgs_owns {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n W v} {k : PropKey}
-    (h : semWithArgs Ξ X P c n W v) (hk : k ∈ c.presentKeys) :
+theorem semWithArgs_owns {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop} {c : Clause α} {n W v} {k : PropKey}
+    (h : semWithArgsWith Ξ X P C c n W v) (hk : k ∈ c.presentKeys) :
     ∃ (flds : List (PropKey × Nat)) (l : Nat) (oid : Nat), v = .objAt flds .absent oid ∧ flds.lookup k = some l := by
   have present : ∀ (a : List (Stored α)) (bs : List (List (Stored α)))
       (vs : List (PropKey × α)),
@@ -1307,8 +1343,8 @@ theorem semWithArgs_owns {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n
   | _ => simp [Clause.presentKeys] at hk
 
 /-- A member of an object clause meets each of the clause's key bounds. -/
-theorem semWithArgs_bounded {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n W v} {K : KeyBound}
-    (h : semWithArgs Ξ X P c n W v) (hK : K ∈ c.keyBounds) : ownKeysT K n W v := by
+theorem semWithArgs_bounded {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop} {c : Clause α} {n W v} {K : KeyBound}
+    (h : semWithArgsWith Ξ X P C c n W v) (hK : K ∈ c.keyBounds) : ownKeysT K n W v := by
   cases c with
   | refs a bs vs os ms ks => exact h.2.2.2.2.1 K hK
   | dict a bs vs ds os ms ks cs => exact h.2.2.2.2.2.1 K hK
@@ -1322,8 +1358,8 @@ def Clause.stableKeys : Clause α → List PropKey
 /-- A member of a clause stating a stable key reads the key one way for its
 life: owned at a location whose contract admits one value, or not owned by an
 object without a prototype (HOST-FAMILIES.md, "Stable keys"). -/
-theorem semWithArgs_stable {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n W v} {k : PropKey}
-    (h : semWithArgs Ξ X P c n W v) (hk : k ∈ c.stableKeys) :
+theorem semWithArgs_stable {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop} {c : Clause α} {n W v} {k : PropKey}
+    (h : semWithArgsWith Ξ X P C c n W v) (hk : k ∈ c.stableKeys) :
     ∃ (flds : List (PropKey × Nat)) (oid : Nat),
       v = .objAt flds .absent oid ∧ StableAt W flds k := by
   cases c with
@@ -1333,7 +1369,8 @@ theorem semWithArgs_stable {X : α → Fam} {P : α → ArgFam} {c : Clause α} 
 
 /-- All constructors remain admissible, without assumptions on the operand
 families. Invariant comparison and arrow guards supply the required stability. -/
-theorem semWithArgs_adm (X : α → Fam) (P : α → ArgFam) (c : Clause α) : Adm (semWithArgs Ξ X P c) := by
+theorem semWithArgs_adm (X : α → Fam) (P : α → ArgFam)
+    {C : α → Fam → ArgFam → Fam → Prop} (c : Clause α) : Adm (semWithArgsWith Ξ X P C c) := by
   cases c with
   | nul => exact nulT_adm
   | bool => exact boolT_adm
@@ -1367,10 +1404,10 @@ theorem semWithArgs_adm (X : α → Fam) (P : α → ArgFam) (c : Clause α) : A
         (methodT_adm _).mono n W U hx v h.2.2.2.2.1,
         fun K hK => (ownKeysT_adm K).mono n W U hx v (h.2.2.2.2.2.1 K hK),
         (stableKeysT_adm _).mono n W U hx v h.2.2.2.2.2.2⟩
-  | arrs L S => exact interT_adm _ _ (CallEffects.callsT_adm _) (CallEffects.restsT_adm _)
+  | arrs L S => exact interT_adm _ _ (CallEffects.callsTWith_adm L X C) (CallEffects.restsT_adm _)
   | callable a bs L S ms =>
     exact interT_adm _ _
-      (interT_adm _ _ (CallableConjunctions.adm _ _ _) (CallEffects.restsT_adm _)) (methodT_adm _)
+      (interT_adm _ _ (CallableConjunctions.admWith _ _ L X C) (CallEffects.restsT_adm _)) (methodT_adm _)
   | ctors L S a bs vs =>
     exact interT_adm _ _ (interT_adm _ _ (ctorsT_adm _) (ctorRestsT_adm _))
       (interT_adm _ _ (CallableConjunctions.props_adm _ _) (CallableConjunctions.views_adm _))
@@ -1486,10 +1523,17 @@ theorem list_congr_below (X Y : α → Fam) (t : Tuple α) (n : Nat)
     obtain ⟨E, c, ⟨e, he, rfl⟩, hw, hag⟩ := hrest i l hi hl
     exact ⟨X e, c, ⟨e, he, rfl⟩, hw, fun j hj W' u => (hag j hj W' u).congr (h e j hj W' u).symm⟩
 
-theorem semWithArgs_congr {Ξ Ξ' : Fam} (X Y : α → Fam) (P Q : α → ArgFam) (n : Nat)
+theorem semWithArgs_congrWith {Ξ Ξ' : Fam} (X Y : α → Fam) (P Q : α → ArgFam)
+    (C₁ C₂ : α → Fam → ArgFam → Fam → Prop) (n : Nat)
     (hexc : Agree Ξ Ξ' n) (h : ∀ a, Agree (X a) (Y a) n)
-    (hP : ∀ a, Agree (P a) (Q a) n) (c : Clause α) (W : WorldT n) (v : Val) :
-    semWithArgs Ξ X P c n W v ↔ semWithArgs Ξ' Y Q c n W v := by
+    (hP : ∀ a, Agree (P a) (Q a) n)
+    (hC : ∀ a,
+      (∀ rc₁ acc₁ res₁, C₁ a rc₁ acc₁ res₁ → ∃ rc₂ acc₂ res₂, C₂ a rc₂ acc₂ res₂ ∧ Agree rc₁ rc₂ n ∧
+        (∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args) ∧ Agree res₁ res₂ n) ∧
+      (∀ rc₂ acc₂ res₂, C₂ a rc₂ acc₂ res₂ → ∃ rc₁ acc₁ res₁, C₁ a rc₁ acc₁ res₁ ∧ Agree rc₁ rc₂ n ∧
+        (∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args) ∧ Agree res₁ res₂ n))
+    (c : Clause α) (W : WorldT n) (v : Val) :
+    semWithArgsWith Ξ X P C₁ c n W v ↔ semWithArgsWith Ξ' Y Q C₂ c n W v := by
   cases c with
   | nul => rfl
   | bool => rfl
@@ -1526,8 +1570,7 @@ theorem semWithArgs_congr {Ξ Ξ' : Fam} (X Y : α → Fam) (P Q : α → ArgFam
       intro As; induction As with
       | nil => exact .nil
       | cons a As ih => exact .cons (h a) ih
-    exact and_congr (CallEffects.callsT_congr L (Arrow.map X) (Arrow.map Y) hexc (fun _ _ => rfl)
-      (fun p _ => ⟨h p.receiver, hd p.arguments, h p.result⟩) W v)
+    exact and_congr (CallEffects.callsTWith_congr L X Y C₁ C₂ hexc h hC W v)
       (CallEffects.restsT_congr S (RestArrow.mapWith X P) (RestArrow.mapWith Y Q) hexc (fun _ _ => rfl)
         (fun s _ => ⟨h s.receiver, hd s.arguments.1, hP s.arguments.2, h s.result⟩) W v)
   | callable a bs L S ms =>
@@ -1535,7 +1578,7 @@ theorem semWithArgs_congr {Ξ Ξ' : Fam} (X Y : α → Fam) (P Q : α → ArgFam
       intro As; induction As with
       | nil => exact .nil
       | cons a As ih => exact .cons (h a) ih
-    exact and_congr (and_congr (CallableConjunctions.congr_below X Y a bs L n hexc h W v)
+    exact and_congr (and_congr (CallableConjunctions.congr_belowWith X Y C₁ C₂ a bs L n hexc h hC W v)
       (CallEffects.restsT_congr S (RestArrow.mapWith X P) (RestArrow.mapWith Y Q) hexc (fun _ _ => rfl)
         (fun s _ => ⟨h s.receiver, hd s.arguments.1, hP s.arguments.2, h s.result⟩) W v))
       (methodT_congr X Y P Q n hexc h hP ms W v)
@@ -1552,6 +1595,13 @@ theorem semWithArgs_congr {Ξ Ξ' : Fam} (X Y : α → Fam) (P Q : α → ArgFam
         (CallableConjunctions.views_congr_below X Y vs n h W v))
   | pack a bs => rfl
   | view f ms => exact and_congr Iff.rfl (methodT_congr X Y P Q n hexc h hP ms W v)
+
+theorem semWithArgs_congr {Ξ Ξ' : Fam} (X Y : α → Fam) (P Q : α → ArgFam) (n : Nat)
+    (hexc : Agree Ξ Ξ' n) (h : ∀ a, Agree (X a) (Y a) n)
+    (hP : ∀ a, Agree (P a) (Q a) n) (c : Clause α) (W : WorldT n) (v : Val) :
+    semWithArgsWith Ξ X P (fun _ _ _ _ => False) c n W v ↔ semWithArgsWith Ξ' Y Q (fun _ _ _ _ => False) c n W v :=
+  semWithArgs_congrWith X Y P Q (fun _ _ _ _ => False) (fun _ _ _ _ => False) n hexc h hP
+    (fun _ => ⟨fun _ _ _ hf => hf.elim, fun _ _ _ hf => hf.elim⟩) c W v
 
 /-! ## Renaming operands
 
@@ -1616,6 +1666,9 @@ theorem Clause.carriesInvariant_of_record {c : Clause α} (h : c.record = true) 
 @[simp] theorem Clause.carriesInvariant_map (f : α → β) (c : Clause α) : (c.map f).carriesInvariant = c.carriesInvariant := by
   cases c <;> rfl
 
+theorem Clause.noPoly_map (f : α → β) (c : Clause α) : (c.map f).noPoly = c.noPoly := by
+  cases c <;> simp [Clause.noPoly, Clause.map, Arrow.map, Contract.map, List.all_map, Function.comp_def]
+
 /-- A clause of a meet the built-ins' invariant applies to comes from an operand
 it applies to. -/
 theorem carriesInvariant_of_meet {a b d : Clause α} (h : d ∈ meet a b) (hd : d.carriesInvariant = true) :
@@ -1639,8 +1692,8 @@ theorem top_of_meet {a b : Clause α} (h : Clause.top ∈ meet a b) : a = .top �
 /-- A member of a clause other than top that the built-ins' invariant does not
 apply to is no plain object: its shape is a primitive's, a spine's or a
 callable's. -/
-theorem semWithArgs_not_plain {X : α → Fam} {P : α → ArgFam} {c : Clause α} {n W v}
-    (hc : c ≠ .top) (hr : c.carriesInvariant = false) (h : semWithArgs Ξ X P c n W v) :
+theorem semWithArgs_not_plain {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop} {c : Clause α} {n W v}
+    (hc : c ≠ .top) (hr : c.carriesInvariant = false) (h : semWithArgsWith Ξ X P C c n W v) :
     ∀ flds oid, v ≠ .objAt flds .absent oid := by
   intro flds oid he
   subst he
@@ -1693,17 +1746,53 @@ theorem tupleFams_map (Y : β → Fam) (f : α → β) (t : Tuple α) :
     tupleFams Y (t.map f) = tupleFams (fun a => Y (f a)) t := by
   simp [tupleFams, Tuple.map, Function.comp_def]
 
-/-- Operand substitution transports value and list operands independently.
+private theorem callsTWith_map (Y : β → Fam) (C : β → Fam → ArgFam → Fam → Prop) (f : α → β) (L : List (Arrow α)) :
+    CallEffects.callsTWith Ξ (L.map (Arrow.map f)) Y C =
+      CallEffects.callsTWith Ξ L (fun a => Y (f a)) (fun a => C (f a)) := by
+  funext k W v
+  apply propext
+  unfold CallEffects.callsTWith
+  have hcb : ∀ (s : Arrow α),
+      (fun (i : Nat) rc acc res => ∃ b, (s.arguments.map f)[i]? = some b ∧ C b rc acc res) =
+      (fun (i : Nat) rc acc res => ∃ a, s.arguments[i]? = some a ∧ C (f a) rc acc res) := by
+    intro s; funext i rc acc res; apply propext
+    simp only [List.getElem?_map, Option.map_eq_some_iff]
+    constructor
+    · rintro ⟨_, ⟨a, ha, rfl⟩, hc⟩; exact ⟨a, ha, hc⟩
+    · rintro ⟨a, ha, hc⟩; exact ⟨f a, ⟨a, ha, rfl⟩, hc⟩
+  refine and_congr Iff.rfl ⟨fun hs s hsL => ?_, fun hs p hp => ?_⟩
+  · have h1 := hs (s.map f) (List.mem_map_of_mem hsL)
+    simp only [Arrow.map, Contract.map, List.map_map, Function.comp_def] at h1
+    rw [hcb s] at h1
+    exact h1
+  · obtain ⟨s, hsL, rfl⟩ := List.mem_map.mp hp
+    have h1 := hs s hsL
+    simp only [Arrow.map, Contract.map, List.map_map, Function.comp_def]
+    rw [hcb s]
+    exact h1
+
+/-- Operand substitution transports value, list, and callback-signature operands independently.
 -/
-theorem semWithArgs_map (Y : β → Fam) (P : β → ArgFam) (f : α → β) (c : Clause α) :
-    semWithArgs Ξ Y P (c.map f) = semWithArgs Ξ (fun a => Y (f a)) (fun a => P (f a)) c := by
+theorem semWithArgsWith_map (Y : β → Fam) (P : β → ArgFam)
+    (C : β → Fam → ArgFam → Fam → Prop) (f : α → β) (c : Clause α) :
+    semWithArgsWith Ξ Y P C (c.map f) =
+      semWithArgsWith Ξ (fun a => Y (f a)) (fun a => P (f a)) (fun a => C (f a)) c := by
   cases c
   case dict =>
-    simp only [semWithArgs, Clause.map, mapFields, mapStored, mapCells, List.forall_mem_map]
+    simp only [semWithArgsWith, Clause.map, mapFields, mapStored, mapCells, List.forall_mem_map]
     simp [mapStored, famsOf_fun, viewsOf_fun, Function.comp_def, Member.of_map, OptionalField.map]
-  all_goals simp [semWithArgs, Clause.map, mapFields, mapStored, famsOf_fun, viewsOf_fun, tupleFams, Tuple.map, Function.comp_def,
-    Member.of_map, OptionalField.map, Arrow.map, RestArrow.map, RestArrow.mapWith, MethodArrow.map,
-    MethodRestArrow.map, MethodRestArrow.mapWith, Contract.map] <;> rfl
+  case arrs L S =>
+    simp only [semWithArgsWith, Clause.map, callsTWith_map]
+    simp [RestArrow.map, RestArrow.mapWith, Contract.map, Function.comp_def]; rfl
+  case callable a bs L S ms =>
+    simp only [semWithArgsWith, Clause.map, CallableConjunctions.objectsTWith, callsTWith_map]
+    simp [mapStored, famsOf_fun, RestArrow.map, RestArrow.mapWith, Contract.map, Member.of_map, Function.comp_def]; rfl
+  all_goals simp [semWithArgsWith, Clause.map, mapFields, mapStored, famsOf_fun, viewsOf_fun, tupleFams, Tuple.map, Function.comp_def,
+    Member.of_map, OptionalField.map, MethodArrow.map, MethodRestArrow.map, MethodRestArrow.mapWith, Contract.map] <;> rfl
+
+theorem semWithArgs_map (Y : β → Fam) (P : β → ArgFam) (f : α → β) (c : Clause α) :
+    semWithArgs Ξ Y P (c.map f) = semWithArgs Ξ (fun a => Y (f a)) (fun a => P (f a)) c :=
+  semWithArgsWith_map Y P (fun _ _ _ _ => False) f c
 
 
 /-- The same syntactic operand substitution preserves the argument component,

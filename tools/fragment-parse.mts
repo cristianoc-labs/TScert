@@ -29,8 +29,8 @@ import type { DeclarationIdentity, IndexFact, ResolutionSlots, TypeDefinition, T
 import type { StatedFrame } from "./type-graph.mts";
 import { withConditions } from "./type-graph.mts";
 import { deepPartMap, mapDocument, mapFunctionParts } from "./fragment-parts.mts";
-import { computedAlias, computedForm, isTransformingMappedNode, literalDefaultName, optionalTerm, resolutionSlots, restPositions, restRefusal, restTerm, REST_PACK_BOUND, REST_PACK_VALUE, statedResult, substitute, typeTerm, visitType, mapTypeParts, type MappedMember, type TermScope } from "./type-term.mts";
-import type { Ast, Expr, FunctionAst, ModuleAst, Stmt, TypeParamAst } from "./fragment.mts";
+import { accOfTypeTerm, computedAlias, computedForm, effectSpecOf, isTransformingMappedNode, literalDefaultName, optionalTerm, parseEffectArg, resolutionSlots, restPositions, restRefusal, restTerm, REST_PACK_BOUND, REST_PACK_VALUE, statedResult, substitute, typeTerm, visitType, mapTypeParts, type MappedMember, type TermScope } from "./type-term.mts";
+import type { Ast, EffectArgAst, EffectParamAst, Expr, FunctionAst, ModuleAst, Stmt, TypeParamAst } from "./fragment.mts";
 import type { Span } from "./span.mts";
 import { requireWellFormedText, wellFormedTextRefusal } from "./wire-strings.mts";
 import { clauseRoots, loopBindings, loopInvariantTags, type ImportedInvariants } from "./bound-annotations.mts";
@@ -197,6 +197,7 @@ export class Gate {
    * no reader keeps either stack (SOURCE-REWRITES.md, "A stack popped
    * through a field"). */
   typeParamScopes: Map<string, string>[] = [];
+  effectParamScopes: Map<string, number>[] = [];
   resolutionScopes: TypeParamAst[][] = [];
   readonly resolutionAliases: Map<string, TypeAliasDeclaration> = new Map();
   standardAwaited: boolean = false;
@@ -207,12 +208,19 @@ export class Gate {
   /** The file names the verifier's `Modifies` (`resolvable.d.ts`), a
    * signature's statement of its frame. */
   standardWithin: boolean = false;
+  /** The file names the verifier's `Effects` (`resolvable.d.ts`), a
+   * signature's closed effect statement. */
+  standardEffects: boolean = false;
   /** The file names the verifier's `Fresh` (`resolvable.d.ts`). */
   standardFresh: boolean = false;
   /** The file names the verifier's `SafeInt` (`resolvable.d.ts`). */
   standardSafeInt: boolean = false;
   /** The file names the verifier's `Dense` (`resolvable.d.ts`). */
   standardDense: boolean = false;
+  /** The file names the verifier's `Footprint`, `AtMost`, and `Join` (`resolvable.d.ts`). */
+  standardFootprint: boolean = false;
+  standardAtMost: boolean = false;
+  standardJoin: boolean = false;
   /** The project's `exactOptionalPropertyTypes` under `strictNullChecks`. */
   exactOptional: boolean | undefined = undefined;
   qualificationHeader: boolean = false;
@@ -259,6 +267,12 @@ export class Gate {
    * that have positions whose parameter has no type meaning, by span: the
    * parameters' kinds (`parameterKinds`), by which each argument is read. */
   readonly meaninglessArguments: Map<string, readonly ParameterKind[]> = new Map();
+  /** Positions of bounded effect arguments (`AtMost<P>`) on calls with explicit
+   * type arguments, by call span. */
+  readonly effectArgPositions: Map<string, readonly number[]> = new Map();
+  /** Bounded callback parameter mappings for function declarations with
+   * `AtMost<P>` effect parameters, by parameter span. */
+  readonly effectCallbacks: Map<string, Answered<number | null>> = new Map();
   /** The file's type references TypeScript binds to a type declared in one
    * of its blocks, by span: that declaration, or the reason it is refused
    * (`blockTypes` of the declaration graph). */
@@ -501,6 +515,25 @@ export class Gate {
     return false;
   }
 
+  hasEffectParam(name: string): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+    for (const scope of this.effectParamScopes) if (scope.has(name)) return true;
+    return false;
+  }
+
+  atMostBound(bound: TypeNode | undefined): TypeNode | null {
+    let cur = bound;
+    while (cur && ts.isParenthesizedTypeNode(cur)) cur = cur.type;
+    if (!cur || !ts.isTypeReferenceNode(cur) || !ts.isIdentifier(cur.typeName)) return null;
+    if (cur.typeName.text !== "AtMost" || !this.standardAtMost ||
+        this.hasTypeParam("AtMost") || this.blockTypeAt(cur) || this.declaredTypes.has("AtMost"))
+      return null;
+    const args = cur.typeArguments ?? [];
+    const [arg] = args;
+    if (args.length !== 1 || !arg)
+      return this.fail(cur, "`AtMost<P>` takes one effect-specification type literal");
+    return arg;
+  }
+
   /** The name a type parameter in scope is emitted under: its spelling, or,
    * for a class's generic method, its member's binder name (`lambda`). */
   typeParamName(name: string): Modifies<{ values: "any"; spines: "grow" }, string> {
@@ -533,8 +566,10 @@ export class Gate {
     qualifiable: boolean = false,
   ): TypeParamAst[] {
     const local = new Map<string, string>();
+    const effectLocal = new Map<string, number>();
     const result: TypeParamAst[] = [];
     this.typeParamScopes.unshift(local);
+    this.effectParamScopes.unshift(effectLocal);
     this.resolutionScopes.unshift(result);
     try {
       if (parameters !== undefined) {
@@ -545,7 +580,7 @@ export class Gate {
             this.fail(tp, "type parameter defaults are outside the fragment");
           if (tp.name.kind !== ts.SyntaxKind.Identifier)
             this.fail(tp, "expected a type-parameter name");
-          if (local.has(tp.name.text)) this.fail(tp, "duplicate type parameter");
+          if (local.has(tp.name.text) || effectLocal.has(tp.name.text)) this.fail(tp, "duplicate type parameter");
           const name = rename ? rename(tp, index) : tp.name.text;
           const qualification = this.qualificationBound(tp.constraint);
           if (qualification) {
@@ -565,6 +600,63 @@ export class Gate {
       return result;
     } catch (error) {
       this.typeParamScopes = this.typeParamScopes.slice(1);
+      this.effectParamScopes = this.effectParamScopes.slice(1);
+      this.resolutionScopes = this.resolutionScopes.slice(1);
+      throw error;
+    }
+  }
+
+  /** Enter a function declaration's type parameters, keeping `E extends AtMost<P>`
+   * effect parameters separate from value `typeParams` so `SchemeRow` stays
+   * untouched. */
+  enterFunctionTypeParams(
+    parameters: readonly TypeParameterDeclaration[] | undefined,
+    at: FunctionDeclaration,
+  ): { typeParams: TypeParamAst[]; effectParams: EffectParamAst[] } {
+    const local = new Map<string, string>();
+    const effectLocal = new Map<string, number>();
+    const result: TypeParamAst[] = [];
+    const pendingEffects: { name: string; boundNode: TypeNode }[] = [];
+    this.typeParamScopes.unshift(local);
+    this.effectParamScopes.unshift(effectLocal);
+    this.resolutionScopes.unshift(result);
+    try {
+      if (parameters !== undefined) {
+        for (let index = 0; index < parameters.length; index++) {
+          const tp = parameters[index];
+          if (!tp) continue;
+          if (tp.defaultType)
+            this.fail(tp, "type parameter defaults are outside the fragment");
+          if (tp.name.kind !== ts.SyntaxKind.Identifier)
+            this.fail(tp, "expected a type-parameter name");
+          if (local.has(tp.name.text) || effectLocal.has(tp.name.text)) this.fail(tp, "duplicate type parameter");
+          const atMost = this.atMostBound(tp.constraint);
+          if (atMost !== null) {
+            effectLocal.set(tp.name.text, pendingEffects.length);
+            pendingEffects.push({ name: tp.name.text, boundNode: atMost });
+            continue;
+          }
+          const name = tp.name.text;
+          const qualification = this.qualificationBound(tp.constraint);
+          if (qualification) {
+            if (parameters.length !== 1) this.fail(tp, "a resolution-qualified signature has exactly one source parameter");
+            result.push({ name, bound: null, resolution: resolutionSlots(name, qualification) });
+            local.set(tp.name.text, name);
+            continue;
+          }
+          const bound: TypeTerm | null = tp.constraint ? this.typeOf(tp.constraint) : null;
+          result.push({ name, bound, resolution: null });
+          local.set(tp.name.text, name);
+        }
+      }
+      const effectParams: EffectParamAst[] = [];
+      for (const pe of pendingEffects) {
+        effectParams.push({ name: pe.name, bound: effectSpecOf(this.termScope(), pe.boundNode, at) });
+      }
+      return { typeParams: result, effectParams };
+    } catch (error) {
+      this.typeParamScopes = this.typeParamScopes.slice(1);
+      this.effectParamScopes = this.effectParamScopes.slice(1);
       this.resolutionScopes = this.resolutionScopes.slice(1);
       throw error;
     }
@@ -592,6 +684,7 @@ export class Gate {
 
   leaveTypeParams(): Modifies<{ values: "any"; spines: "grow" }, void> {
     this.resolutionScopes = this.resolutionScopes.slice(1);
+    this.effectParamScopes = this.effectParamScopes.slice(1);
     const left = this.typeParamScopes[0];
     this.typeParamScopes = this.typeParamScopes.slice(1);
     if (!left) throw new Error("internal: no type-parameter scope to leave");
@@ -758,11 +851,25 @@ export class Gate {
       awaited: (node: ts.TypeReferenceNode): boolean =>
         this.standardAwaited && ts.isIdentifier(node.typeName) &&
         node.typeName.text === "Awaited" && !this.hasTypeParam("Awaited") && !this.blockTypeAt(node),
-      // `Modifies`, where the file names the verifier's and no type parameter,
-      // block type or declaration of the file's shadows it.
+      // `Modifies` or `Effects`, where the file names the verifier's and no type
+      // parameter, block type or declaration of the file's shadows it.
       stated: (node: ts.TypeReferenceNode): boolean =>
-        this.standardWithin && ts.isIdentifier(node.typeName) && node.typeName.text === "Modifies" &&
-        !this.hasTypeParam("Modifies") && !this.blockTypeAt(node) && !this.declaredTypes.has("Modifies"),
+        ts.isIdentifier(node.typeName) &&
+        !this.hasTypeParam(node.typeName.text) && !this.blockTypeAt(node) && !this.declaredTypes.has(node.typeName.text) &&
+        ((this.standardWithin && node.typeName.text === "Modifies") ||
+          (this.standardEffects && node.typeName.text === "Effects")),
+      reach: (root: string, path: readonly string[], at: Node, member: Node) => {
+        if (!ts.isFunctionDeclaration(at))
+          return this.fail(member, "declared reach is stated on a function declaration, whose unit checks it");
+        const param = at.parameters.find(p => ts.isIdentifier(p.name) && p.name.text === root);
+        if (!param || !param.type)
+          return this.fail(member, `declared reach root \`${root}\` requires an annotated parameter of the declaration`);
+        const paramTerm = this.settled(this.typeOf(param.type, param), param);
+        const defs = this.recordDefinitions;
+        const res = accOfTypeTerm(paramTerm, id => defs?.get(definitionKey(id)), path);
+        if (!res.ok) return this.fail(member, res.reason);
+        return res.entries;
+      },
       // `Fresh`, likewise.
       fresh: (node: ts.TypeReferenceNode): boolean =>
         this.standardFresh && ts.isIdentifier(node.typeName) && node.typeName.text === "Fresh" &&
@@ -775,6 +882,17 @@ export class Gate {
       dense: (node: ts.TypeReferenceNode): boolean =>
         this.standardDense && ts.isIdentifier(node.typeName) && node.typeName.text === "Dense" &&
         !this.hasTypeParam("Dense") && !this.blockTypeAt(node) && !this.declaredTypes.has("Dense"),
+      // `AtMost`, `Join`, `Footprint`, likewise.
+      atMost: (node: ts.TypeReferenceNode): boolean =>
+        this.standardAtMost && ts.isIdentifier(node.typeName) && node.typeName.text === "AtMost" &&
+        !this.hasTypeParam("AtMost") && !this.blockTypeAt(node) && !this.declaredTypes.has("AtMost"),
+      join: (node: ts.TypeReferenceNode): boolean =>
+        this.standardJoin && ts.isIdentifier(node.typeName) && node.typeName.text === "Join" &&
+        !this.hasTypeParam("Join") && !this.blockTypeAt(node) && !this.declaredTypes.has("Join"),
+      footprint: (node: ts.TypeReferenceNode): boolean =>
+        this.standardFootprint && ts.isIdentifier(node.typeName) && node.typeName.text === "Footprint" &&
+        !this.hasTypeParam("Footprint") && !this.blockTypeAt(node) && !this.declaredTypes.has("Footprint"),
+      isEffectParam: (name: string): boolean => this.hasEffectParam(name),
       functionRequires: (fnNode: ts.FunctionTypeNode, clauses: readonly string[],
           forms: Extract<TypeTerm, { k: "function" }>[], paramNames: readonly string[],
           hasReceiver: boolean): Extract<TypeTerm, { k: "function" }>[] => {
@@ -981,20 +1099,58 @@ export class Gate {
       arguments: args.map(arg => this.span(arg)), target: declared.declaration },
       args: [...closed, ...withoutMeaning(args, this.meaninglessArguments.get(span.join(":")) ?? [],
         (part: TypeNode, _index: number): TypeTerm => read(part),
-        (arg: TypeNode, message: string): never => this.fail(arg, message)),
+        (arg: TypeNode, message: string): never => this.fail(arg, message), false,
+        (name: string): boolean => this.hasEffectParam(name)),
         ...settledOmitted], span };
   }
 
-  /** A call's or a construction's explicit type arguments, each read at
-   * `at` (or at the argument itself when `at` is null), but none at a
-   * parameter without type meaning (`parameterKinds`), a frame's included;
-   * undefined where none is written. */
+  /** A call's or a construction's explicit value type arguments, omitting any
+   * bounded effect parameter positions (`effectArgPositions`). */
   typeArgumentsOf(node: ts.CallExpression | ts.NewExpression, at: Node | null = null): TypeTerm[] | undefined {
     const written = node.typeArguments;
-    return written && withoutMeaning(written, this.meaninglessArguments.get(this.span(node).join(":")) ?? [],
+    if (!written) return undefined;
+    const key = this.span(node).join(":");
+    const effectPos = this.effectArgPositions.get(key);
+    const meaningless = this.meaninglessArguments.get(key) ?? [];
+    if (!effectPos || effectPos.length === 0) {
+      return withoutMeaning(written, meaningless,
+        (argument: TypeNode, _index: number): TypeTerm =>
+          this.typeOf(argument, at ?? argument),
+        (argument: TypeNode, message: string): never => this.fail(argument, message), true,
+        (name: string): boolean => this.hasEffectParam(name));
+    }
+    const valueWritten: TypeNode[] = [];
+    const valueKinds: ParameterKind[] = [];
+    for (let i = 0; i < written.length; i++) {
+      if (effectPos.includes(i)) continue;
+      const arg = written[i];
+      if (!arg) continue;
+      valueWritten.push(arg);
+      valueKinds.push(meaningless[i] ?? "meaning");
+    }
+    if (valueWritten.length === 0) return undefined;
+    return withoutMeaning(valueWritten, valueKinds,
       (argument: TypeNode, _index: number): TypeTerm =>
         this.typeOf(argument, at ?? argument),
-      (argument: TypeNode, message: string): never => this.fail(argument, message), true);
+      (argument: TypeNode, message: string): never => this.fail(argument, message), true,
+      (name: string): boolean => this.hasEffectParam(name));
+  }
+
+  /** A call's explicit bounded effect arguments, parsed purely syntactically
+   * into `closed`, `var`, or `join` without alias or escape inference. */
+  effectArgsOf(node: ts.CallExpression): EffectArgAst[] | undefined {
+    const written = node.typeArguments;
+    if (!written) return undefined;
+    const effectPos = this.effectArgPositions.get(this.span(node).join(":"));
+    if (!effectPos || effectPos.length === 0) return undefined;
+    const scope = this.termScope();
+    const out: EffectArgAst[] = [];
+    for (const pos of effectPos) {
+      const arg = written[pos];
+      if (!arg) continue;
+      out.push(parseEffectArg(scope, arg));
+    }
+    return out.length ? out : undefined;
   }
 
   /** The complete declaration document's definitions, as a named type's
@@ -1760,6 +1916,7 @@ type PartitionedFile = {
   initNodes: Statement[];
   ambientNames: Identifier[];
   exportedNames: Set<string>;
+  exportedBindings: Set<string>;
 };
 
 type BindingValueScans = {
@@ -2164,6 +2321,24 @@ function partitionFileStatements(source: SourceFile, checker: Checker, gate: Gat
   const exportedNames = new Set<string>(source.statements.flatMap(st =>
     ts.isExportDeclaration(st) && !st.moduleSpecifier && st.exportClause && ts.isNamedExports(st.exportClause)
       ? st.exportClause.elements.map(e => (e.propertyName ?? e.name).text) : []));
+  const exportedBindings = new Set<string>(exportedNames);
+  const addBoundNames = (name: ts.BindingName): void => {
+    if (ts.isIdentifier(name)) exportedBindings.add(name.text);
+    else for (const el of name.elements) if (ts.isBindingElement(el) && el.name) addBoundNames(el.name);
+  };
+  const addExportExprIds = (node: Node): void => {
+    if (ts.isTypeNode(node)) return;
+    if (ts.isIdentifier(node)) exportedBindings.add(node.text);
+    else node.forEachChild(addExportExprIds);
+  };
+  for (const st of source.statements) {
+    if (ts.isExportAssignment(st) && !st.isExportEquals) addExportExprIds(st.expression);
+    else if (ts.isVariableStatement(st) && st.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword))
+      for (const d of st.declarationList.declarations) addBoundNames(d.name);
+    else if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) &&
+        st.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) && st.name)
+      exportedBindings.add(st.name.text);
+  }
   const ambientNames: Identifier[] = [];
   const prologue = gate.useStrict(source.statements);
   gate.strict = prologue.strict;
@@ -2287,7 +2462,7 @@ function partitionFileStatements(source: SourceFile, checker: Checker, gate: Gat
         st.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)));
   return {
     aliasNodes, interfaceNodes, classNodes, fnNodes, fnConstNodes,
-    importNodes, reexportNodes, enumNodes, initNodes, ambientNames, exportedNames,
+    importNodes, reexportNodes, enumNodes, initNodes, ambientNames, exportedNames, exportedBindings,
   };
 }
 
@@ -2927,9 +3102,15 @@ function buildDeclarationTypeAnswers(source: SourceFile, gate: Gate,
     resolvable: () => { gate.standardResolvable = true; },
     awaitable: () => { gate.standardAwaitable = true; },
     within: () => { gate.standardWithin = true; },
+    effects: () => { gate.standardEffects = true; },
     fresh: () => { gate.standardFresh = true; },
     safeInt: () => { gate.standardSafeInt = true; },
     dense: () => { gate.standardDense = true; },
+    footprint: () => { gate.standardFootprint = true; },
+    atMost: () => { gate.standardAtMost = true; },
+    join: () => { gate.standardJoin = true; },
+    effectArgPositions: ([start, end], positions) => { gate.effectArgPositions.set(`${start}:${end}`, positions); },
+    effectCallback: ([start, end], result) => { gate.effectCallbacks.set(`${start}:${end}`, result); },
     associatedAlias: (name, identity) => {
       const alias = partitioned.aliasNodes.find(node => node.name.text === name &&
         node.getStart(source) === identity.span[0] && node.end === identity.span[1]);
@@ -3241,10 +3422,11 @@ function lowerDeclarationsAndInit(source: SourceFile, checker: Checker, gate: Ga
     : null;
   const importedFrom = importedModules(importNodes, members, checker, declarations.values, root);
   const selfParts = renameSelfParts({ declarations, init, functions: parsed }, selfFile, file);
+  const exportedBindings = [...partitioned.exportedBindings].sort();
   const ast: Ast = { file, sourceSha256, declarations: selfParts.declarations, functions: selfParts.functions,
-    init: selfParts.init, omittedMentions: [...ctx.omittedMentions].sort(), modules: [] };
+    init: selfParts.init, omittedMentions: [...ctx.omittedMentions].sort(), exportedBindings, modules: [] };
   const module: ModuleAst | null = location === null ? null : renamedModule({ location, sourceSha256,
-    declarations, init, functions: parsed, absent }, selfFile, location);
+    declarations, init, functions: parsed, absent, exportedBindings }, selfFile, location);
   if (deferredInAst(ast) || (module !== null && deferredInModule(module)))
     gate.fail(null, "a mapped type's value names its key, over a named type read before its definitions were complete");
   return { ast, module, imported: importedFrom };

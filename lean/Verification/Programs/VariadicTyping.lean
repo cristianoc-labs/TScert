@@ -53,7 +53,7 @@ def objectClauses (G : NormalGraph ι) (O : Ty ι) : List (Clause (Ty ι)) :=
 any. -/
 theorem objectClauses_sem {G : NormalGraph ι} {O : Ty ι}
     (hne : objectClauses G O ≠ []) {n W v} (hv : meaning G O n W v) :
-    ∃ c ∈ objectClauses G O, semWithArgs (excOf G) (meaning G) (argMeaning G) c n W v := by
+    ∃ c ∈ objectClauses G O, semWithArgsWith (excOf G) (meaning G) (argMeaning G) (cbSigOf G (meaning G)) c n W v := by
   unfold objectClauses at hne ⊢
   split
   · rename_i c' hO
@@ -83,9 +83,9 @@ def clauseMember (c : Clause (Ty ι)) (k : PropKey) : Option (MethodMembers.Sig 
   | _ => none
 
 /-- A member of a clause's value holds of that value. -/
-theorem clauseMember_at {G : NormalGraph ι} {c : Clause (Ty ι)} {k : PropKey} {m : MethodMembers.Sig (Ty ι)}
+theorem clauseMember_at {G : NormalGraph ι} {C} {c : Clause (Ty ι)} {k : PropKey} {m : MethodMembers.Sig (Ty ι)}
     (hm : clauseMember c k = some m) {n W v}
-    (hs : semWithArgs (excOf G) (meaning G) (argMeaning G) c n W v) :
+    (hs : semWithArgsWith (excOf G) (meaning G) (argMeaning G) C c n W v) :
     m.key = k ∧ MethodMembers.memberT (excOf G) (MethodMembers.Member.of (meaning G) (argMeaning G) m) n W v := by
   unfold clauseMember at hm
   split at hm
@@ -218,17 +218,26 @@ def callSigs (G : NormalGraph ι) (F : Ty ι) : List (Arrow (Ty ι)) :=
   | [.arrs L _] | [.callable _ _ L _ _] => L
   | _ => []
 
-theorem callsT_of_callSigs {G : NormalGraph ι} {F : Ty ι} {p} (hp : p ∈ callSigs G F) {n W v}
+theorem callsT_of_callSigs {G : NormalGraph ι} {F : Ty ι} {p} (hp : p ∈ callSigs G F)
+    (hpoly : p.effect.poly = none) {n W v}
     (hv : meaning G F n W v) :
     CallEffects.callsT (excOf G) [p.map (meaning G)] n W v := by
   unfold callSigs at hp
   split at hp
   · rename_i L S hF
     have hv' := ((represents_raw hF n W v) hv).1
-    exact CallEffects.callsT_select hv' (List.mem_map_of_mem hp)
+    refine ⟨hv'.1, fun q hq => ?_⟩
+    cases List.mem_singleton.mp hq
+    exact (hv'.2 p hp).weakenWith' (CallEffects.Effect.Covers.refl _) (fun _ _ _ _ h => h)
+      (fun _ _ _ _ h => h) (fun _ _ _ _ h => h) (fun _ _ _ _ h => h)
+      (fun _ h => by simp [Arrow.map, Contract.map, hpoly] at h)
   · rename_i P Ps L S ms hF
     have hv' := ((represents_raw hF n W v) hv).1.1.2
-    exact CallEffects.callsT_select hv' (List.mem_map_of_mem hp)
+    refine ⟨hv'.1, fun q hq => ?_⟩
+    cases List.mem_singleton.mp hq
+    exact (hv'.2 p hp).weakenWith' (CallEffects.Effect.Covers.refl _) (fun _ _ _ _ h => h)
+      (fun _ _ _ _ h => h) (fun _ _ _ _ h => h) (fun _ _ _ _ h => h)
+      (fun _ h => by simp [Arrow.map, Contract.map, hpoly] at h)
   · cases hp
 
 /-- Saved slots, in order, at the contracts the environment gives them. -/
@@ -462,13 +471,13 @@ theorem graphRest_invoke {G : NormalGraph ι} {arity E K start Cs A vs n W}
     (href : RefsOk U (.letE (.arrLit (args.drop arity))
         (.goto E K start (.var 0 :: r :: CallArguments.parameters arity args ++ vs) .nul comp))) :
     HeapObservations.SafePostExcV (excOf G) (s.effect.result (meaning G s.result) (s.effect.promised args))
-      (s.effect.schema.exitPostW .normal r args U heap) (s.effect.schema.exitPostW .exceptional r args U heap) j U heap
+      (s.effect.exitPostW .normal r args U heap) (s.effect.exitPostW .exceptional r args U heap) j U heap
       (.letE (.arrLit (args.drop arity))
         (.goto E K start (.var 0 :: r :: CallArguments.parameters arity args ++ vs) .nul comp)) := by
   -- The code's exits carry across the rest's allocation
   -- (`Exits.AllocStable`): its exits from the heap after the allocation are
   -- its exits from the call's entry.
-  have hstable : s.fixed.effect.schema.AllocStable := hs.2.2.1 rfl
+  obtain ⟨hstable, hspecNone⟩ := hs.2.2.2.1 rfl
   have harr_r : RefsOk U (.arrLit (args.drop arity)) := fun x hx => href x (by
     simp only [refs, List.mem_append]; exact .inl hx)
   obtain ⟨hshort, hpack⟩ := ha
@@ -496,13 +505,13 @@ theorem graphRest_invoke {G : NormalGraph ι} {arity E K start Cs A vs n W}
     · exact alloc_throw_exc (fun a hm => hvals a (List.mem_of_mem_drop hm)) (by omega) hu hh
         (builtinExc_errors G _) ⟨[.nul], rfl⟩ harr_r
   have hspineV : HeapObservations.SafePostExcV (excOf G) (meaning G A) (fun _ _ heap' _ => heap.IsPrefix heap')
-      (s.effect.schema.exitPostW .exceptional r args U heap) j U heap (.arrLit (args.drop arity)) := by
+      (s.effect.exitPostW .exceptional r args U heap) j U heap (.arrLit (args.drop arity)) := by
     refine CallEffects.SafePostExcV.weaken_reached hu hh (fun _ _ _ _ _ _ _ hp => hp) ?_
       (HeapObservations.SafePostExcV.iff_lift.mpr hstore)
     rintro s₀ s' val rfl hW rfl hadm hp
     cases eq_of_heq hW
     intro _ _ _ _ _ _
-    exact hstable.2 _ _ _ _ _ hadm hp
+    exact ⟨hstable.2 _ _ _ _ _ hadm hp, fun hc => by cases hc⟩
   apply HeapObservations.SafePostExcV.bind (.letE · _) .letC .letC (by ctx_refs) j U heap _ hu hh
     (fun x hx => href x (by rw [refs_letE] at hx ⊢; exact List.mem_append_right _ (by simpa [refs] using hx))) hspineV
   intro i hi V hy hv heap' a hh' hval harr' hprefix hvr
@@ -546,7 +555,7 @@ theorem graphRest_invoke {G : NormalGraph ι} {arity E K start Cs A vs n W}
         rcases Kinds.subst_refs a _ 0 x hx with hx | hx
         · exact hgoV x (by rw [refs_letE]; exact List.mem_append_right _ hx)
         · exact hvr x hx)
-    have hcode := hs.2.2.2 p _ heap' _ _ (henv'.transfer p (Nat.le_succ p) _ (WExt_refl _))
+    have hcode := hs.2.2.2.2 p _ heap' _ _ (henv'.transfer p (Nat.le_succ p) _ (WExt_refl _))
       (WorldAdm_trunc _ hv) (HeapOk_trunc p V heap' hh') hgo (by
         intro v hm
         rcases List.mem_cons.mp hm with rfl | hm
@@ -562,9 +571,10 @@ theorem graphRest_invoke {G : NormalGraph ι} {arity E K start Cs A vs n W}
     refine CallEffects.SafePostExcV.weaken_reached (WorldAdm_trunc _ hv) (HeapOk_trunc p V heap' hh') ?_ ?_ hcode <;>
       rintro s₁ s₂ val rfl hW rfl - hp hj0 hu0 hh0 _ _ _ <;>
       rw [← eq_of_heq hW] at hp <;>
-      exact hstable.1 _ _ _ ⟨j, U, heap, hj0, hu0, hh0⟩ _ _ _
+      exact ⟨hstable.1 _ _ _ ⟨j, U, heap, hj0, hu0, hh0⟩ _ _ _
         (TolerantFrames.WorldReach.trans ⟨hi, hy⟩ ⟨Nat.le_succ _, by rw [eq_of_heq hW]; exact WExt_refl _⟩) hprefix
-        ((CallEffects.Exits.exitPostW_iff _ _ _ _ s₁ s₂ val).mp hp)
+        ((CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mp hp).1,
+        fun _ => CallEffects.Effect.specHolds_none hspecNone _ _ _ _ _⟩
 
 /-- **Graph code with a rest meets its variadic signatures**: the actuals past
 its fixed parameters are collected, not discarded (`restsT_of_graph` is the
@@ -581,21 +591,23 @@ theorem restsT_of_graphRest {G : NormalGraph ι} {arity E K start Cs vs n W} {ki
   have hself : Scoped 0 (.objAt fs (.graph arity E K start vs kind true comp) oid) := by simpa [Scoped] using hsc
   refine ⟨⟨fs, _, _, rfl, callable_of_kind hkind, hself⟩, ?_⟩
   intro q hq
-  intro j hj U hx hu heap hh hvr r hrv hr hrr args hvals har ha _
   obtain ⟨s, hsm, rfl⟩ := List.mem_map.mp hq
-  have hbind := hb s hsm j U r hr
+  have hbind := hb s hsm
   obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hsm
   have hiA : i < As.length := hlen ▸ hi
   have hz : (S[i], As[i]) ∈ S.zip As :=
     List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr
       ⟨List.getElem?_eq_getElem hi, List.getElem?_eq_getElem hiA⟩)
   obtain ⟨hk, harr, hspec⟩ := hs _ hz
+  have hpoly : S[i].effect.poly = none := hspec.2.2.1
+  simp only [RestArrow.mapWith, Contract.map, CallEffects.PromiseWith, hpoly]
+  intro j hj U hx hu heap hh hvr r hrv hr hrr args hvals har ha _
   have hsc' : ∀ v ∈ vs ++ [Tm.objAt fs (.graph arity E K start vs kind true comp) oid], Scoped 0 v := by
     intro v hv
     rcases List.mem_append.mp hv with hv | hv
     · exact hsc v hv
     · rw [List.mem_singleton.mp hv]; exact hself
-  exact ⟨_, .graph hrv hvals hbind, graphRest_invoke hspec hk harr (hvs.withSelf hcs hself) hsc' (Values.withSelf hvalues rfl) hj hx hu hh hr hvals ha
+  exact ⟨_, .graph hrv hvals (hbind j U r hr), graphRest_invoke hspec hk harr (hvs.withSelf hcs hself) hsc' (Values.withSelf hvalues rfl) hj hx hu hh hr hvals ha
       (restEntry_refs (graph_code_refs hvr).1 (fun a ha => by
         rcases List.mem_append.mp ha with ha | ha
         · exact (graph_code_refs hvr).2 a ha
@@ -665,7 +677,7 @@ theorem offers_sem {G : NormalGraph ι} {arity E K start Cs rest vs n W} {kind :
     (ho : CodeOffers G arity E K start Cs rest L S As)
     (hvs : EnvOk G Cs (envOf vs .nul) n W) (hcs : Cs.length ≤ vs.length)
     (hsc : ∀ v ∈ vs, Scoped 0 v) (hvalues : CallArguments.Values vs) :
-    CallEffects.callsT (excOf G) (L.map (Arrow.map (meaning G))) n W
+    CallEffects.callsTWith (excOf G) L (meaning G) (cbSigOf G (meaning G)) n W
         (.objAt fs (.graph arity E K start vs kind rest comp) oid) ∧
       CallEffects.restsT (excOf G) (S.map (RestArrow.mapWith (meaning G) (argMeaning G))) n W (.objAt fs (.graph arity E K start vs kind rest comp) oid) := by
   obtain ⟨hkind, hrows⟩ := hk
@@ -708,31 +720,36 @@ theorem offers_self {G : NormalGraph ι} {arity E K start Cs vs} {kind : Invoke}
   intro W hvs
   apply (represents_back hr n W _)
   refine ⟨⟨⟨fs, _, _, rfl, callable_of_kind hkind, hself⟩, ?_⟩, ⟨⟨fs, _, _, rfl, callable_of_kind hkind, hself⟩, ?_⟩⟩
-  · intro q hq
+  · intro p hp
+    have hspec := ho p (List.mem_append_left _ hp)
+    have hpoly : p.effect.poly = none := hspec.2.2.1
+    simp only [CallEffects.PromiseWith, hpoly]
     intro j hj U hx hu heap hh hvr r hrv hrr hrref args hvals har ha hreq
-    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hq
+    rw [CallEffects.PolyArgsShort.eq_none hpoly] at ha
     have henv := hvs.transfer j (Nat.le_of_lt hj) U hx
     have hF := ih j hj U henv
     exact ⟨_, .graph hrv hvals (hbL p hp j U r hrr),
-      graph_invoke_at (ho p (List.mem_append_left _ hp)) (henv.withSelfAt hlen hself hF)
+      graph_invoke_at hspec (henv.withSelfAt hlen hself hF)
         (Values.withSelf hvalues rfl) hu hh hrr ha (fun F hF => hreq.2 F hF)
         (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
           rcases List.mem_append.mp ha with ha | ha
           · exact (graph_code_refs hvr).2 a ha
           · rw [List.mem_singleton.mp ha]; exact hvr) hrref har)⟩
   · intro q hq
-    intro j hj U hx hu heap hh hvr r hrv hrr hrref args hvals har ha hreq
     obtain ⟨s, hsm, rfl⟩ := List.mem_map.mp hq
     have hspec := ho _ (List.mem_append_right _ (List.mem_map.mpr ⟨s, hsm, rfl⟩))
+    have hpoly : s.effect.poly = none := hspec.2.2.1
+    simp only [RestArrow.mapWith, Contract.map, CallEffects.PromiseWith, hpoly]
+    intro j hj U hx hu heap hh hvr r hrv hrr hrref args hvals har ha hreq
     have hle : arity ≤ s.arguments.1.length := hspec.1
     have hbelow : s.fixed.effect.entryBelow arity = true := Effect.belowRow_entry hspec.2.1
     have henv := hvs.transfer j (Nat.le_of_lt hj) U hx
     have hF := ih j hj U henv
     have hsafe := graph_invoke_at (comp := comp) hspec (henv.withSelfAt hlen hself hF) (Values.withSelf hvalues rfl) hu hh
       (args := args.take s.arguments.1.length) hrr
-      (by simpa [RestArrow.mapWith, Contract.map, RestArrow.fixed] using ha.1)
+      (by simpa [RestArrow.fixed] using ha.1)
       (fun F hF => (CallEffects.Effect.pre_take hbelow hle hF r args heap).mpr
-        (hreq.2 F (by simpa [RestArrow.mapWith, Contract.map, RestArrow.fixed] using hF)))
+        (hreq.2 F (by simpa [RestArrow.fixed] using hF)))
       (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
           rcases List.mem_append.mp ha with ha | ha
           · exact (graph_code_refs hvr).2 a ha
@@ -1339,13 +1356,13 @@ def rejectsNum (w : UInt64) (c : Clause α) : Bool :=
   | .numIn bs => !bs.contains w
   | c => tagClause .isNum c == some false
 
-theorem rejectsNum_sound {Ξ : Fam} {S : α → Fam} {P : α → ArgFam} {w : UInt64} {c : Clause α}
-    (h : rejectsNum w c = true) {n W} : ¬ semWithArgs Ξ S P c n W (.num w) := by
+theorem rejectsNum_sound {Ξ : Fam} {S : α → Fam} {P : α → ArgFam} {C} {w : UInt64} {c : Clause α}
+    (h : rejectsNum w c = true) {n W} : ¬ semWithArgsWith Ξ S P C c n W (.num w) := by
   intro hv
   unfold rejectsNum at h
   split at h
   · simp only [bne_iff_ne, ne_eq] at h
-    simp only [semWithArgs, Tm.num.injEq] at hv
+    simp only [semWithArgsWith, Tm.num.injEq] at hv
     exact h hv.symm
   · obtain ⟨b, hb, he⟩ := hv
     cases he

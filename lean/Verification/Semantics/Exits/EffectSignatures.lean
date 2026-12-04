@@ -1,6 +1,7 @@
 module
 
 public import Verification.Semantics.Exits.ExitPosts
+public import Verification.Semantics.Exits.EffectSpec
 public import Verification.Semantics.Safety.ExceptionalPosts
 public import Verification.Semantics.Calculus.Purity
 public import Verification.Semantics.Footprints.ClosedFootprints
@@ -43,6 +44,30 @@ theorem ElemsAt.mono {R R' : ElemPred} {r : Tm} {h : Heap} (hle : R.le R' = true
   obtain ⟨s, ls, hs, hl, hall⟩ := he
   exact ⟨s, ls, hs, hl, fun l hm => let ⟨v, hv, hr⟩ := hall l hm; ⟨v, hv, ElemPred.le_sound hle hr⟩⟩
 
+/-- One bounded-callback parameter of an effect-polymorphic callable:
+`param` is its 0-based argument index (`args.getD param .undef`), `effectVar`
+indexes `PolyEffect.bounds`, `nonEscaping` marks a scoped non-escaping callback
+(Slice 5), and `callbackPre` holds its `(arity, facts)` `@callbackRequires`
+precondition (Slice 5). -/
+structure CallbackParamSpec where
+  param : Nat
+  effectVar : Nat
+  nonEscaping : Bool := false
+  callbackPre : Option (Nat × List HeapKnowledge.IndexFact) := none
+  deriving Repr, DecidableEq
+
+/-- Bounded effect-polymorphic specification attached to a callable's `Effect`:
+`bounds` lists the `AtMost<B_k>` upper bounds (read at `callEnv r args`),
+`own` is the callable's own effect outside its bounded-callback invocations
+(read at `callEnv r args`), and `callbacks` maps each bounded-callback parameter
+to its effect variable. -/
+structure PolyEffect where
+  bounds : List EffectSpec
+  own : EffectSpec
+  callbacks : List CallbackParamSpec
+  ownConfined : Bool := true
+  deriving Repr, DecidableEq
+
 /-- **A call signature's guarantee beyond its contract** (the note
 *Tolerant frames*, §6, the specification of a callable, $c:\Phi\mid\Phi^{e}$):
 its specification per completion (`exits`, an `ExitSchema` for the normal
@@ -62,6 +87,8 @@ structure Effect where
   promise : Option TypePromise
   «requires» : Option ElemPred := none
   pre : List HeapKnowledge.IndexFact := []
+  spec : Option EffectSpec := none
+  poly : Option PolyEffect := none
   deriving Repr, DecidableEq
 
 /-- **A signature's specification schema**: its exits. -/
@@ -70,7 +97,94 @@ abbrev Effect.schema (e : Effect) : Exits ExitSchema := e.exits
 /-- A signature with a closed frame on a normal return, `⊤` on a throw, and
 no promise. -/
 def Effect.ofFootprint (c : Footprints.Closed) : Effect :=
-  ⟨⟨⟨c.fp, []⟩, ⟨Parity.topEffect, []⟩⟩, none, none, []⟩
+  ⟨⟨⟨c.fp, []⟩, ⟨Parity.topEffect, []⟩⟩, none, none, [], none, none⟩
+
+/-- What a signature's optional closed `EffectSpec` states of a normal return:
+when `spec = some sp`, the entry and exit heaps meet `sp.Holds modLoc` at `callEnv`. -/
+def Effect.specHolds (e : Effect) (modLoc : Nat → Bool) (r : Tm) (args : List Tm) (before after : Heap) : Prop :=
+  ∀ sp, e.spec = some sp → sp.Holds modLoc (callEnv r args) before after
+
+theorem Effect.specHolds_none {e : Effect} (h : e.spec = none) (modLoc : Nat → Bool) (r : Tm) (args : List Tm)
+    (before after : Heap) : e.specHolds modLoc r args before after :=
+  fun _ hsp => by rw [h] at hsp; cases hsp
+
+/-- Whether every `reach` tree in `e.spec` (if present) is prefix-closed. -/
+def Effect.specWf (e : Effect) : Bool :=
+  match e.spec with
+  | none => true
+  | some sp => sp.wf
+
+/-- Whether every position named by `e.spec` (if present) is at most `n`. -/
+def Effect.specBelow (n : Nat) (e : Effect) : Bool :=
+  match e.spec with
+  | none => true
+  | some sp => sp.belowRow n
+
+/-- Evaluation environment for a `@callbackRequires` precondition: position `0`
+is the callback receiver `r_cb`, positions `1..arity` are the callback's
+positional arguments `args_cb`, and positions `1 + arity + m` are the enclosing
+HOF's 0-based actual arguments `args`. -/
+def callbackPreEnv (arity : Nat) (args : List Tm) (r_cb : Tm) (args_cb : List Tm) : Env :=
+  envOf (r_cb :: CallArguments.parameters arity args_cb ++ args) .undef
+
+/-- What a callback parameter's optional `@callbackRequires` precondition states
+when the HOF invokes the callback with receiver `r_cb` and actuals `args_cb` in
+heap `h`. -/
+def CallbackParamSpec.PreHolds (c : CallbackParamSpec) (args : List Tm) (r_cb : Tm)
+    (args_cb : List Tm) (h : Heap) : Prop :=
+  match c.callbackPre with
+  | none => True
+  | some (arity, facts) =>
+      ∀ F ∈ facts,
+        let ρ := callbackPreEnv arity args r_cb args_cb
+        F.HoldsAt ⟨ρ, h⟩ ρ h
+
+/-- Whether a callback parameter specification's `@callbackRequires` (if present)
+is well-formed: requires `nonEscaping = true`, current-state facts only (no
+`old`), and no reference to slot `0` (the callback receiver). -/
+def CallbackParamSpec.preWf (c : CallbackParamSpec) : Bool :=
+  match c.callbackPre with
+  | none => true
+  | some (_, facts) =>
+      c.nonEscaping && facts.all fun F => F.entrySlots.isEmpty && F.slots.all (· ≥ 1)
+
+/-- Whether a callback parameter specification's `@callbackRequires` (if present)
+only references outer arguments below row arity `n`. -/
+def CallbackParamSpec.preBelowRow (n : Nat) (c : CallbackParamSpec) : Bool :=
+  match c.callbackPre with
+  | none => true
+  | some (arity, facts) =>
+      facts.all fun F => F.slots.all (· < 1 + arity + n)
+
+/-- Whether every `reach` tree in `pe` is prefix-closed and every callback's
+effect variable index lies in `pe.bounds` (and any `callbackPre` is well-formed). -/
+def PolyEffect.wf (pe : PolyEffect) : Bool :=
+  pe.own.wf && pe.bounds.all (·.wf) && pe.callbacks.all fun c =>
+    c.effectVar < pe.bounds.length && c.preWf
+
+/-- Whether every position named by `pe` lies within row arity `n`. -/
+def PolyEffect.belowRow (n : Nat) (pe : PolyEffect) : Bool :=
+  pe.own.belowRow n && pe.bounds.all (·.belowRow n) && pe.callbacks.all fun c =>
+    c.param < n && c.preBelowRow n
+
+/-- Whether `e.poly` (if present) is well-formed. -/
+def Effect.polyWf (e : Effect) : Bool :=
+  match e.poly with
+  | none => true
+  | some pe => pe.wf
+
+/-- Whether `e.poly` (if present) lies within row arity `n`. -/
+def Effect.polyBelow (n : Nat) (e : Effect) : Bool :=
+  match e.poly with
+  | none => true
+  | some pe => pe.belowRow n
+
+/-- The effective closed specification of a signature: its explicit `spec` if
+present, otherwise its normal frame lifted with default `keep`. -/
+def Effect.effectiveSpec (e : Effect) : EffectSpec :=
+  match e.spec with
+  | some sp => sp
+  | none => EffectSpec.ofFootprint e.exits.normal.frame
 
 /-- Trailing `undefined` actuals are the positions a call passes none at. -/
 theorem callEnv_pad (r : Tm) (args : List Tm) {pad : List Tm} (hpad : ∀ a ∈ pad, a = .undef) :
@@ -310,20 +424,28 @@ theorem Effect.within_changeBound {e : Effect} {r : Tm} {args : List Tm} {before
   Footprints.Closed.holds_iff.mpr (Footprints.Closed.post_iff.mp (Footprints.Footprint.close_sound hc h))
 
 /-- **Whether a signature's frame admits every change** (sufficient): its
-class bound (`Footprint.classBound`) is `⊤`, so every change keeping the
-heap's prefix meets the frame (`Effect.within_of_admitsAll`). -/
-def Effect.admitsAll (e : Effect) : Bool := e.frame.classBound == .top
+class bound (`Footprint.classBound`) is `⊤` and it carries no closed `spec` or
+polymorphic `poly`, so every change keeping the heap's prefix meets the frame
+(`Effect.within_of_admitsAll`). -/
+def Effect.admitsAll (e : Effect) : Bool := e.frame.classBound == .top && e.spec.isNone && e.poly.isNone
+
+theorem Effect.admitsAll_spec_none {e : Effect} (h : e.admitsAll = true) : e.spec = none := by
+  simp only [Effect.admitsAll, Bool.and_eq_true, Option.isNone_iff_eq_none] at h; exact h.1.2
+
+theorem Effect.admitsAll_poly_none {e : Effect} (h : e.admitsAll = true) : e.poly = none := by
+  simp only [Effect.admitsAll, Bool.and_eq_true, Option.isNone_iff_eq_none] at h; exact h.2
 
 theorem Effect.within_of_admitsAll {e : Effect} (h : e.admitsAll = true) {r : Tm} {args : List Tm}
     {before after : Heap} (hl : before.length ≤ after.length) : e.within r args before after := by
-  simp only [Effect.admitsAll, beq_iff_eq] at h
-  exact Footprints.Footprint.classBound_sound (by rw [h]; exact Footprints.Closed.holds_top.mpr hl)
+  simp only [Effect.admitsAll, Bool.and_eq_true, beq_iff_eq] at h
+  exact Footprints.Footprint.classBound_sound (by rw [h.1.1]; exact Footprints.Closed.holds_top.mpr hl)
 
 
 /-- Whether the signature's result operand is the result's type and it
-states no precondition: a signature an ordinary arrow can stand for once its
-postcondition, an elements promise included, is forgotten. -/
-def Effect.plain (e : Effect) : Bool := e.promise.isNone && e.requires.isNone && e.pre.isEmpty
+states no precondition or polymorphic effect: a signature an ordinary arrow can
+stand for once its postcondition, an elements promise included, is forgotten. -/
+def Effect.plain (e : Effect) : Bool :=
+  e.promise.isNone && e.requires.isNone && e.pre.isEmpty && e.poly.isNone
 
 
 /-- The actual a promise is about: the one at its parameter, `undefined` where
@@ -350,17 +472,21 @@ theorem Effect.result_none {e : Effect} (h : e.promise = none) (R : Fam) (a : Tm
   simp [Effect.result, h]
 
 theorem Effect.result_plain {e : Effect} (h : e.plain = true) (R : Fam) (a : Tm) : e.result R a = R :=
-  Effect.result_none (by simp only [Effect.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at h; exact h.1.1) R a
+  Effect.result_none (by simp only [Effect.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at h; exact h.1.1.1) R a
 
-theorem Effect.plain_of {e : Effect} (hp : e.promise = none) (hr : e.requires = none) (hpre : e.pre = []) :
+theorem Effect.plain_of {e : Effect} (hp : e.promise = none) (hr : e.requires = none) (hpre : e.pre = [])
+    (hpoly : e.poly = none := by rfl) :
     e.plain = true := by
-  simp [Effect.plain, hp, hr, hpre]
+  simp [Effect.plain, hp, hr, hpre, hpoly]
 
 theorem Effect.plain_requires {e : Effect} (h : e.plain = true) : e.requires = none := by
-  simp only [Effect.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at h; exact h.1.2
+  simp only [Effect.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at h; exact h.1.1.2
 
 theorem Effect.plain_pre {e : Effect} (h : e.plain = true) : e.pre = [] := by
-  simp only [Effect.plain, Bool.and_eq_true, List.isEmpty_iff] at h; exact h.2
+  simp only [Effect.plain, Bool.and_eq_true, List.isEmpty_iff] at h; exact h.1.2
+
+theorem Effect.plain_poly {e : Effect} (h : e.plain = true) : e.poly = none := by
+  simp only [Effect.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at h; exact h.2
 
 theorem Effect.result_mono (e : Effect) {R T : Fam} {a : Tm} {k W u}
     (h : ∀ u, R k W u → T k W u) (hr : ∀ a', R k W a' → T k W a') :
@@ -384,15 +510,18 @@ about the receiver or the actuals the binding saves, which the bound call
 does not pass: binding keeps none. What binding keeps of the exits is their
 weakening at the bound call (`Effect.drop`). -/
 def Effect.keeps (n : Nat) (e : Effect) : Bool :=
-  e.requires.isNone && e.pre.isEmpty && match e.promise with
+  e.requires.isNone && e.pre.isEmpty && e.poly.isNone && match e.promise with
   | some p => n ≤ p.param
   | none => true
 
 theorem Effect.keeps_requires {e : Effect} {n : Nat} (h : e.keeps n = true) : e.requires = none := by
-  simp only [Effect.keeps, Bool.and_eq_true, Option.isNone_iff_eq_none] at h; exact h.1.1
+  simp only [Effect.keeps, Bool.and_eq_true, Option.isNone_iff_eq_none] at h; exact h.1.1.1
 
 theorem Effect.keeps_pre {e : Effect} {n : Nat} (h : e.keeps n = true) : e.pre = [] := by
-  simp only [Effect.keeps, Bool.and_eq_true, List.isEmpty_iff] at h; exact h.1.2
+  simp only [Effect.keeps, Bool.and_eq_true, List.isEmpty_iff] at h; exact h.1.1.2
+
+theorem Effect.keeps_poly {e : Effect} {n : Nat} (h : e.keeps n = true) : e.poly = none := by
+  simp only [Effect.keeps, Bool.and_eq_true, Option.isNone_iff_eq_none] at h; exact h.1.2
 
 /-- Whether a promise is about one of the first `n` parameters, the ones code
 of arity `n` binds. -/
@@ -562,13 +691,14 @@ theorem ElementWrite.holds_pad {w : ElementWrite} {args pad : List Tm} (hpad : �
 same promise, precondition on the receiver's elements and precondition on
 the call's values. Their exits conjoin as schemas (`Exits.meet`). -/
 def Effect.sameResult (a b : Effect) : Bool :=
-  a.promise == b.promise && a.requires == b.requires && a.pre == b.pre
+  a.promise == b.promise && a.requires == b.requires && a.pre == b.pre && a.poly.isNone && b.poly.isNone
 
 theorem Effect.sameResult_same {a b : Effect} (hs : a.sameResult b = true) :
-    b.result = a.result ∧ b.promised = a.promised ∧ b.requires = a.requires ∧ b.pre = a.pre := by
-  simp only [Effect.sameResult, Bool.and_eq_true, beq_iff_eq] at hs
-  obtain ⟨⟨hp, hr⟩, hpre⟩ := hs
-  refine ⟨?_, ?_, hr.symm, hpre.symm⟩
+    b.result = a.result ∧ b.promised = a.promised ∧ b.requires = a.requires ∧ b.pre = a.pre ∧
+      a.poly = none ∧ b.poly = none := by
+  simp only [Effect.sameResult, Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at hs
+  obtain ⟨⟨⟨⟨hp, hr⟩, hpre⟩, hpa⟩, hpb⟩ := hs
+  refine ⟨?_, ?_, hr.symm, hpre.symm, hpa, hpb⟩
   · funext R x; simp [Effect.result, hp]
   · funext args; simp [Effect.promised, hp]
 

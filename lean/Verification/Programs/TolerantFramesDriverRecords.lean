@@ -184,7 +184,7 @@ structure SettledCore (c : Target.RunCall G I) (heads : Nat → Bool) (dead : Li
   node : ∀ (w : SinglePass.Walk ι) (a : Answered G), w.labels[l]? = σ.walk.labels[l]? →
     WalkExtends σ.walk w → SumsPrefix σ.answers a →
     ProgramCertificates.SummariesSound G I a.summaries.toList →
-    ∃ r : NodeChecked G I c.codes c.passChecker c.P (ofPass w heads) (List.range c.inputs.length) (passCtx c) l,
+    ∃ r : NodeChecked G I c.codes c.passChecker c.P (ofPass w heads) (List.range c.inputs.length) (passCtx c) l c.poly.isSome,
       NodePassChecked c dead r ∧ NodeExitTrace c (passEdgesIn w) r ∧
         (w.labels[l]?).bind (·.stepped) = some r.st
   start : l = c.start → ∀ w : SinglePass.Walk ι, w.labels[l]? = σ.walk.labels[l]? →
@@ -241,6 +241,7 @@ structure EnvFacts (c : Target.RunCall G I) (env : SinglePass.WalkEnv ι G I) : 
   regional : env.regional = c.regional
   startKept : SinglePass.startSeparationKept (passStated c c.start) c.entrySeparation = true
   framed : env.framed = c.framed
+  allowPoly : env.allowPoly = c.poly.isSome
 
 omit [Labels ι] in
 /-- A list's true entries, counted by position. -/
@@ -277,11 +278,12 @@ theorem envFacts_of_loopHeads {c : Target.RunCall G I} {env : SinglePass.WalkEnv
     (hmerging : env.merging = passMerging c)
     (hregional : env.regional = c.regional)
     (hstartKept : SinglePass.startSeparationKept (passStated c c.start) c.entrySeparation = true)
-    (hframed : env.framed = c.framed) :
+    (hframed : env.framed = c.framed)
+    (hallowPoly : env.allowPoly = c.poly.isSome) :
     EnvFacts c env := by
   have hc := loopHeads_closed c.P.toArray c.start
   refine ⟨hheads, fun s t hs ht htn => ?_, ⟨hstart, ?_⟩, ?_, hclaimed, hclaims, hgiven, hnodes,
-    by simpa using hn, hcodes, hchecker, hbound, hgoal, hensures, hnames, harg, hstated, hstartLabel, hstartHead, hstartCtx, hstartGiven, hmerging, hregional, hstartKept, hframed⟩
+    by simpa using hn, hcodes, hchecker, hbound, hgoal, hensures, hnames, harg, hstated, hstartLabel, hstartHead, hstartCtx, hstartGiven, hmerging, hregional, hstartKept, hframed, hallowPoly⟩
   · unfold envReached exitsOf at *
     rw [hreached] at hs ⊢
     rw [hnodes] at ht

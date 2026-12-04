@@ -61,4 +61,18 @@ private def farExit : String := withNormal "[]" "[{\"operation\":{\"post\":{\"fr
 #guard (decoded farExit).all fun e => !e.belowRow 1
 #guard (decoded farExit).all fun e => e.belowRow 4
 
+-- A forged EffectSpec whose declared reach AccPath list is not prefix-closed
+-- (`["a", "b"]` without its parent `["a"]`) is refused by `decodeSpec` and by
+-- `EffectSpec.wf`.
+private def nonPrefixClosedSpec : String :=
+  "{\"entries\":[{\"region\":{\"reach\":{\"x\":1,\"acc\":[{\"path\":[],\"keys\":[\"a\"],\"array\":false},{\"path\":[\"a\",\"b\"],\"keys\":[],\"array\":false}]}},\"change\":\"keep\"}],\"else\":\"any\"}"
+private def prefixClosedSpec : String :=
+  "{\"entries\":[{\"region\":{\"reach\":{\"x\":1,\"acc\":[{\"path\":[],\"keys\":[\"a\"],\"array\":false},{\"path\":[\"a\"],\"keys\":[\"b\"],\"array\":false},{\"path\":[\"a\",\"b\"],\"keys\":[],\"array\":false}]}},\"change\":\"keep\"}],\"else\":\"any\"}"
+#guard match Json.parse nonPrefixClosedSpec with
+  | .ok j => (EffectCodec.decodeSpec j).isOk == false
+  | .error _ => false
+#guard match Json.parse prefixClosedSpec with
+  | .ok j => match EffectCodec.decodeSpec j with | .ok sp => sp.wf | .error _ => false
+  | .error _ => false
+
 end Verification.Tests.EffectCodecControls

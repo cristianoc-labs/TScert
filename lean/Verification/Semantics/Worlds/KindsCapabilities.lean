@@ -119,14 +119,14 @@ theorem At.write {cap : Capability} {n : Nat} {W : WorldT n} {h : Heap} {l : Nat
 /-! ## The constructions -/
 
 /-- An ordinary property of type `A`: a field location. -/
-def field (f : PropKey) (A : Fam) : Capability := ⟨f, fun r T => r = .field f ∧ T = A⟩
+def field (f : PropKey) (A : Fam) : Capability := ⟨f, fun r T => r.base = .field f ∧ T = A⟩
 
 /-- A binding's storage of type `A`: a cell, under the binding wrapper's
 key. -/
-def binding (A : Fam) : Capability := ⟨valueField, fun r T => r = .cell valueField ∧ T = A⟩
+def binding (A : Fam) : Capability := ⟨valueField, fun r T => r.base = .cell valueField ∧ T = A⟩
 
 /-- An array's spine, of the spine type `A`. -/
-def arraySpine (A : Fam) : Capability := ⟨arraySpineKey, fun r T => r = .spine .array ∧ T = A⟩
+def arraySpine (A : Fam) : Capability := ⟨arraySpineKey, fun r T => r.base = .spine .array ∧ T = A⟩
 
 theorem objectEntries_snd {k : Nat} {rs : List Role} {cs : List (Ctr k)}
     (h : rs.length = cs.length) : (objectEntries rs cs).map Prod.snd = cs ++ [idCtr] := by
@@ -175,14 +175,14 @@ theorem arraySpine_holds_array {k : Nat} (W : WorldT k) (A : Fam) :
 
 /-- A field write's target is a field location, a binding write's a cell. -/
 theorem field_role {f : PropKey} {A : Fam} {k : Nat} {W : WorldT k} {flds : List (PropKey × Nat)}
-    (h : (field f A).Holds W flds) : ∃ l, flds.lookup f = some l ∧ roleAt W l = some (.field f) := by
-  obtain ⟨l, r, T, hl, hr, rfl, -⟩ := h.role
-  exact ⟨l, hl, hr⟩
+    (h : (field f A).Holds W flds) : ∃ l o, flds.lookup f = some l ∧ roleAt W l = some ⟨.field f, o⟩ := by
+  obtain ⟨l, r, T, hl, hr, hb, -⟩ := h.role
+  exact ⟨l, r.owner, hl, by rwa [show r = ⟨.field f, r.owner⟩ by cases r; simp_all] at hr⟩
 
 theorem binding_role {A : Fam} {k : Nat} {W : WorldT k} {flds : List (PropKey × Nat)}
-    (h : (binding A).Holds W flds) : ∃ l, flds.lookup valueField = some l ∧ roleAt W l = some (.cell valueField) := by
-  obtain ⟨l, r, T, hl, hr, rfl, -⟩ := h.role
-  exact ⟨l, hl, hr⟩
+    (h : (binding A).Holds W flds) : ∃ l o, flds.lookup valueField = some l ∧ roleAt W l = some ⟨.cell valueField, o⟩ := by
+  obtain ⟨l, r, T, hl, hr, hb, -⟩ := h.role
+  exact ⟨l, r.owner, hl, by rwa [show r = ⟨.cell valueField, r.owner⟩ by cases r; simp_all] at hr⟩
 
 /-! ## The meaning of a storage role
 
@@ -350,13 +350,13 @@ theorem _root_.Verification.StorageRole.concrete_cat {s : StorageRole} {k : Prop
 
 /-- **A recorded role is no view spine.** -/
 theorem _root_.Verification.StorageRole.concrete_plain {s : StorageRole} {k : PropKey} {v : Val} {r : Role}
-    (h : s.concrete k v = some r) : ∀ f N buf, r ≠ .spine (.view f N buf) := by
-  intro f N buf hr; subst hr
+    (h : s.concrete k v = some r) : ∀ f N buf, r.base ≠ .spine (.view f N buf) := by
+  intro f N buf hr
   unfold StorageRole.concrete at h
   split at h
-  · split at h <;> cases h
-  · split at h <;> cases h
-  · cases h
+  · split at h <;> cases h; simp at hr
+  · split at h <;> cases h; simp at hr
+  · cases h; simp at hr
   · cases h
 
 /-- Contents of the tag's category determine a recorded role. -/
@@ -372,9 +372,9 @@ category of every role the tag names. -/
 theorem _root_.Verification.StorageRole.cat_of_holds {s : StorageRole} {r : Role} {v : Val}
     (hp : s.permits r) (h : s.Holds v) : Cat r v := by
   cases s with
-  | field => simp only [StorageRole.permits] at hp; obtain ⟨_, rfl⟩ := hp; exact h
-  | cell => simp only [StorageRole.permits] at hp; obtain ⟨_, rfl⟩ := hp; exact h
-  | arraySpine => simp only [StorageRole.permits] at hp; subst hp; exact h
+  | field => simp only [StorageRole.permits] at hp; obtain ⟨k, hk⟩ := hp; simp [Cat, hk, show isSourceVal v = true from h]
+  | cell => simp only [StorageRole.permits] at hp; obtain ⟨k, hk⟩ := hp; simp [Cat, hk, show isSourceVal v = true from h]
+  | arraySpine => simp only [StorageRole.permits] at hp; simp [Cat, hp]; exact h
 
 /-- **A write through a storage position** has the category of the role the
 world records at the position's location. -/
@@ -408,8 +408,8 @@ theorem _root_.Verification.StorageRole.slotRole_of_fitsKey {s : StorageRole} {k
     subst hs
     have hp := StorageRole.concrete_permits hc
     simp only [StorageRole.permits] at hp
-    subst hp
-    exact h1
+    cases r with
+    | mk b o => simp only at hp; subst hp; exact h1
   · rw [ite_eq_right h1] at hf
     have hs : s = .field ∨ s = .cell := by simpa using hf
     rcases hs with rfl | rfl <;>
@@ -452,7 +452,7 @@ theorem concreteRoles_spec : ∀ {ss : List StorageRole} {ks : List PropKey} {vs
 
 /-- **Recorded roles are no view spines.** -/
 theorem concreteRoles_plain {ss : List StorageRole} {ks : List PropKey} {vs : List Val} {rs : List Role}
-    (h : concreteRoles ss ks vs = some rs) : ∀ r ∈ rs, ∀ f N buf, r ≠ .spine (.view f N buf) := by
+    (h : concreteRoles ss ks vs = some rs) : ∀ r ∈ rs, ∀ f N buf, r.base ≠ .spine (.view f N buf) := by
   intro r hr f N buf
   obtain ⟨hl, hkl, hrl, hall⟩ := concreteRoles_spec h
   obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hr

@@ -46,12 +46,16 @@ frames' separation the request's entry separation, or, for a function
 declared without `this`, the code behind the receiver's prologue
 (`UnitIsReceiverless`, `dropReceiver`), its frames' separation the
 request's with the receiver in front (`receiverSeparation`). -/
-def CodeOf (f : FilePlans) (r : Req f) (e e' : CodeEntry (Lab f)) (sep : HeapSeparation.Separation) : Prop :=
-  (UnitIsCode r e ∧ e' = e ∧ sep = r.entrySeparation) ∨
-    (UnitIsReceiverless r e ∧ e' = dropReceiver e ∧ sep = receiverSeparation r.entrySeparation)
+def CodeOf (f : FilePlans) (r : Req f) (e e' : CodeEntry (Lab f))
+    (sep : HeapSeparation.Separation) (ce : EffectSpecCheck.ConfinedEntry) : Prop :=
+  r.publicEntry = none ∧
+  ((UnitIsCode r e ∧ e' = e ∧ sep = r.entrySeparation ∧ ce = r.confinedEntry) ∨
+    (UnitIsReceiverless r e ∧ e' = dropReceiver e ∧ sep = receiverSeparation r.entrySeparation ∧
+      ce = r.confinedEntry.shift1))
 
 /-- **A signature realized by a member**: the member `j`'s plan is a graph
-request that is a code's (`CodeOf`) at the module function's separation,
+request that is a code's (`CodeOf`) at the module function's separation and
+confined-entry seed,
 meeting the row conditions, and that code is the module function's code `c`
 at the signature `p`, or at a promise row whose plain row is `p`
 (`promisePlain`), `p`'s result admitting the promise's results
@@ -59,28 +63,29 @@ at the signature `p`, or at a promise row whose plain row is `p`
 def RowRealized (f : FilePlans) (c : ModuleCode (Lab f) String) (j : Nat) (p : CallEffects.Arrow (Ty (Lab f))) :
     Prop :=
   ∃ (name : String) (pos : Span) (r : Req f) (e e' : CodeEntry (Lab f)), PlanAt f j name pos r ∧
-    CodeOf f r e e' c.sep ∧ rowConditions e = true ∧ e'.arity = c.arity ∧ e'.exprs = c.exprs ∧ e'.conts = c.conts ∧ e'.start = c.start ∧
+    CodeOf f r e e' c.sep c.confined ∧ rowConditions e = true ∧ e'.arity = c.arity ∧ e'.exprs = c.exprs ∧ e'.conts = c.conts ∧ e'.start = c.start ∧
     e'.captures = c.captures ∧ e'.spine = none ∧
     (e'.row = p ∨ ∃ π, e'.row.effect.promise = some π ∧ p = promisePlain e'.row p.result ∧
       promiseAdmits (graphOf f) p.result π = true)
 
 /-- **A realized signature is met by the module function's code** (proved):
 where the realizing member is safe and its plan is over the file's store, as
-a module row at the function's separation. -/
+a module row at the function's separation and confined-entry seed. -/
 theorem rowRealized_spec {f : FilePlans} (hover : OverStore f)
     {c : ModuleCode (Lab f) String} {j : Nat} {p : CallEffects.Arrow (Ty (Lab f))}
     (hrow : RowRealized f c j p) (hj : MemberSafe f j) :
-    RowSpec (graphOf f) c.arity c.exprs c.conts c.start c.captures p c.sep := by
+    RowSpec (graphOf f) c.arity c.exprs c.conts c.start c.captures p c.sep c.confined := by
   obtain ⟨name, pos, r, e, e', hplan, hcode, hcond, ha, hex, hco, hst, hca, hsto, hrow⟩ := hrow
   have hr := requestSafe_of_member hj hplan
   have hG : RequestJson.graph r.toRequest = graphOf f := by
     show StoreView.graph r.types = _
     rw [hover.graph hplan]
   have hspec : ∀ η, RowSpec (reassign (RequestJson.graph r.toRequest) η) e'.arity e'.exprs e'.conts e'.start
-      e'.captures e'.row c.sep := by
-    rcases hcode with ⟨hu, rfl, hsep⟩ | ⟨hu, rfl, hsep⟩
-    · rw [hsep]; exact rowSpec_of_requestSafe hr hu hcond hsto
-    · rw [hsep]; exact receiverDropSound hr hu hcond
+      e'.captures e'.row c.sep c.confined := by
+    obtain ⟨hpub, hcode⟩ := hcode
+    rcases hcode with ⟨hu, rfl, hsep, hce⟩ | ⟨hu, rfl, hsep, hce⟩
+    · rw [hsep, hce]; exact rowSpec_of_requestSafe hr hpub hu hcond hsto
+    · rw [hsep, hce]; exact receiverDropSound hr hpub hu hcond
   rw [hG] at hspec
   have he := hspec (graphOf f).env
   rw [reassign_env] at he
@@ -128,8 +133,9 @@ such a value's objects and cells are allocated at. With no import, no host
 value and no module constant, no slot is outside and this holds vacuously. -/
 def OutsideContracts {f : FilePlans} {selection : Option (List String)} {S : List String}
     (m : ModuleLayout f selection S) {N : Nat} (W₀ : WorldT N) : Prop :=
-  ∀ u ∈ m.D, ∀ (k : Nat) v A, (m.code u).slots[k]? = some (Slot.outside v) → (m.code u).captures[k]? = some A →
-    ∀ i, ∀ j ≤ i, ∀ V : WorldT j, Above W₀ V → meaning (graphOf f) A j V (v i)
+  (∀ u ∈ m.D, ∀ (k : Nat) v A, (m.code u).slots[k]? = some (Slot.outside v) → (m.code u).captures[k]? = some A →
+    ∀ i, ∀ j ≤ i, ∀ V : WorldT j, Above W₀ V → meaning (graphOf f) A j V (v i)) ∧
+  (∀ u ∈ m.D, CapturesConfined m.code W₀ u)
 
 /-- **Every laid-out function is realized** (proved) at the base world of the
 outside contracts: where each unit of `S` is a selected unit whose group is
@@ -141,8 +147,8 @@ theorem layout_realizes {f : FilePlans} {selection : Option (List String)}
     ∀ x, x ∈ layout.D → Realizes (graphOf f) layout.code layout.iface (· ∈ layout.D) W₀ x := by
   intro x hx
   obtain ⟨L, Sg, hrep, hk, hlen, hagree, hrows⟩ := layout.shape x hx
-  refine ⟨L, Sg, hrep, hk, ?_, hlen, hagree, fun k v A hs hA i j hj V hV => hout x hx k v A hs hA i j hj V hV,
-    layout.apart x hx⟩
+  refine ⟨L, Sg, hrep, hk, ?_, hlen, hagree, fun k v A hs hA i j hj V hV => hout.1 x hx k v A hs hA i j hj V hV,
+    layout.apart x hx, hout.2 x hx⟩
   intro p hp
   obtain ⟨u, hu, hall⟩ := hrows p hp
   obtain ⟨i, hi, hid, hunit⟩ := hsafe u hu

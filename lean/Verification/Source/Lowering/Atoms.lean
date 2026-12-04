@@ -146,13 +146,13 @@ def narrowed (Γ : List (Ty Tree)) (narrowing : List (Nat × Ty Tree)) : List (T
     let O ← exprType fc o
     pure ((objSplit.map (·.2)).getD O)
   let sourceArgs := match original with
-    | .call _ _ xs _ _ | .invoke _ _ xs _ _ | .callWithReceiver _ _ _ xs => xs
+    | .call _ _ xs _ _ _ | .invoke _ _ xs _ _ | .callWithReceiver _ _ _ xs => xs
     | _ => args
   let operands := match e with
     | .callWithReceiver _ _ receiver _ => receiver :: args
     | _ => args
   let spreads := match e with
-    | .call _ _ _ s _ | .invoke _ _ _ s _ => s
+    | .call _ _ _ s _ _ | .invoke _ _ _ s _ => s
     | _ => []
   -- A method call saves the object, a computed key, then the method read
   -- from it; the method is the callee and the object the receiver. The
@@ -364,6 +364,39 @@ def narrowed (Γ : List (Ty Tree)) (narrowing : List (Nat × Ty Tree)) : List (T
           obligation callee.span plan.goal (some plan) "method-receiver" callScope
   let call ← emitAt e.span callTerm (.bind drop) callEnv A
     (scope := (List.replicate k anonymous) ++ temporaries ++ scope)
+  if let .call _ _ _ _ _ effectArgs := e then
+    if !effectArgs.isEmpty then
+      let resolveRoot := fun (root : String) => do
+        match resolve callScope root with
+        | some (slot, .value) => pure slot
+        | some (_, _) => throw (locatedRefusal (← table) e.span .bindingAnnotation
+            s!"effect argument root '{root}' must be an immutable binding")
+        | none => throw (locatedRefusal (← table) e.span .bindingAnnotation
+            s!"unknown effect argument root '{root}'")
+      let resolveLocalSpec := fun (sp : Fragment.LocalEffectSpec) => do
+        let entries ← sp.entries.mapM fun (reg, ch) => do
+          let r : CallEffects.EffectRegion ← match reg with
+            | .all => pure (.base .all)
+            | .allFields => pure (.base .allFields)
+            | .modState => pure .modState
+            | .cls sel => pure (.base (.cls sel))
+            | .path root fields key => pure (.base (.path (← resolveRoot root) fields key))
+            | .pathFields root fields => pure (.base (.pathFields (← resolveRoot root) fields))
+            | .pathCells root fields => pure (.base (.pathCells (← resolveRoot root) fields))
+            | .reach root acc => pure (.reach (← resolveRoot root) acc)
+          pure (r, ch)
+        pure ({ entries := entries, dflt := sp.else } : CallEffects.EffectSpec)
+      let resolved ← effectArgs.mapM fun arg => match arg with
+        | .closed sp => PolyCallArg.closed <$> resolveLocalSpec sp
+        | .var name => do
+          let some idx ← effectParamIndex name
+            | throw (locatedRefusal (← table) e.span .bindingAnnotation s!"unknown effect variable '{name}'")
+          pure (.var idx)
+        | .join name extra => do
+          let some idx ← effectParamIndex name
+            | throw (locatedRefusal (← table) e.span .bindingAnnotation s!"unknown effect variable '{name}'")
+          pure (.join idx (← resolveLocalSpec extra))
+      recordPolyCallArgs call.label resolved
   -- The reads run in position order, so they are emitted from the last back.
   let reads ← (List.range k).reverse.foldlM (fun next g => do
     let some E := elements[g]? | throw "a spread element has no contract"
@@ -1016,7 +1049,10 @@ Mappings discard only the temporaries introduced by this expression. -/
       compileAtom recursive fc
         ((operands.take i |>.map fun a => held ⟨"",some a.span⟩).reverse ++ scope)
         ((As.take i).reverse ++ Γ) arg next) make
-  | .bindWithReceiver .. | .withValue .. | .lambda .. | .ctor .. =>
+  | .lambda .. =>
+    let p ← LoweringClosures.graphClosure recursive fc scope Γ e A
+    emitPlanned e.span p (.bind next) Γ A (scope := scope)
+  | .bindWithReceiver .. | .withValue .. | .ctor .. =>
     let t ← LoweringExpression.closureExpr recursive fc scope Γ e
     emitAt e.span t.term (.bind next) Γ A (scope := scope)
   | .construct _ callee args spreads _ => do
@@ -1214,7 +1250,7 @@ Mappings discard only the temporaries introduced by this expression. -/
       | some xs => compileAtom recursive fc (operandScope.drop 1 ++ scope) (saved.drop 1 ++ Γ) xs prepare
     let afterReceiver ← compileAtom recursive fc (held ⟨"",some callee.span⟩ :: scope) (B::Γ) receiver afterList
     compileAtom recursive fc scope Γ callee afterReceiver
-  | .call _ callee args _ _ | .callWithReceiver _ callee _ args | .invoke _ callee args _ _ =>
+  | .call _ callee args _ _ _ | .callWithReceiver _ callee _ args | .invoke _ callee args _ _ =>
     -- A method of a saved object that may be nullish throws before the
     -- actuals are evaluated: the saved slot is read past a guard, and the
     -- call made with it refined.
@@ -1490,7 +1526,7 @@ The call atom retains source metadata for spread and primitive dispatch checks. 
   | .invokeSaved original prepared receiver method =>
     let .invoke pos _ args spreads typeArgs := prepared
       | throw "internal execution plan: expected a saved invocation"
-    let call := Fragment.Expr.call pos (.var method.source method.name) args spreads typeArgs
+    let call := Fragment.Expr.call pos (.var method.source method.name) args spreads typeArgs []
     withSavedInvocation original receiver.name (compileAtom recursive fc scope Γ call next)
   | _ => throw "internal execution plan: expected a method operation"
 

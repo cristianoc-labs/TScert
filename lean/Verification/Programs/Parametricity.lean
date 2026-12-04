@@ -213,9 +213,9 @@ theorem Local_reassign (j : Sequent ι) (r : Rule ι) (ps : List (Sequent ι))
   rfl
 
 theorem LocalRequires_reassign (j : Sequent ι) (r : Rule ι) (ps : List (Sequent ι))
-    (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) (allow : Bool) :
-    LocalUsing (reassign G η) (images.reassign η) j r ps codes (sums := sums) (allowRequires := allow) =
-      LocalUsing G images j r ps codes (sums := sums) (allowRequires := allow) := by
+    (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) (allow : Bool) (allowPoly : Bool := false) :
+    LocalUsing (reassign G η) (images.reassign η) j r ps codes (sums := sums) (allowRequires := allow) (allowPoly := allowPoly) =
+      LocalUsing G images j r ps codes (sums := sums) (allowRequires := allow) (allowPoly := allowPoly) := by
   unfold LocalUsing MemberProofsUsing
   simp (config := { iota := false }) only [check_fun_reassign, CallProofs_reassign, RestProofs_reassign, graphCodesChecked_reassign,
     ctorSchemeChecked_reassign, allocBuiltinsUsing_reassign, offersChecked_reassign]

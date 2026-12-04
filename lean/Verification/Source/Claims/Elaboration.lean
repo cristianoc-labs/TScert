@@ -7,6 +7,7 @@ public import Verification.Source.Claims.Plans
 public import Verification.Source.Lowering
 public import Verification.Source.FlowJson
 public import Verification.Source.FragmentTypes
+public import Verification.Programs.ModuleConfinement
 
 @[expose] public section
 
@@ -42,15 +43,24 @@ footprint. -/
 abbrev QualifiedEffect := EffectJson.StatedEffect × Footprints.Closed
 
 def QualifiedEffect.ofClosed (fp : Footprints.Closed) (onThrow : Bool)
-    (ret : Footprints.Closed := .top) (retAlias : Option Nat := none) (fresh : Bool := false) : QualifiedEffect :=
-  (⟨fp, onThrow, fresh, [], retAlias⟩, ret)
+    (ret : Footprints.Closed := .top) (retAlias : Option Nat := none) (fresh : Bool := false)
+    (spec : Option CallEffects.EffectSpec := none) (freshRegion : Bool := false)
+    (poly : Option CallEffects.PolyEffect := none) : QualifiedEffect :=
+  (⟨fp, onThrow, fresh, [], retAlias, spec, freshRegion, poly⟩, ret)
 
 /-- The entry effect a module function publishes, matching `ordinarySlots`. -/
 def publishedEffect (f : Fragment.Fn) (c : Function Tree) : QualifiedEffect :=
+  let polyOpt : Option CallEffects.PolyEffect :=
+    c.poly <|> f.basePolyEffect
   let stated : EffectJson.StatedEffect := match f.stated with
-    | some s => if !s.regions.isEmpty then ⟨s.closed, s.onThrow, false, s.regions, c.returnAlias⟩
-      else ⟨c.footprint, c.onThrow, s.fresh || c.fresh, [], c.returnAlias⟩
-    | none => ⟨c.footprint, c.onThrow, c.fresh, [], c.returnAlias⟩
+    | some s =>
+      if polyOpt.isSome then ⟨.top, false, false, [], c.returnAlias, none, false, polyOpt⟩
+      else if s.spec.isSome then ⟨s.closed, s.onThrow, false, [], c.returnAlias, s.spec, false, none⟩
+      else if !s.regions.isEmpty then ⟨s.closed, s.onThrow, false, s.regions, c.returnAlias, none, false, none⟩
+      else ⟨c.footprint, c.onThrow, s.fresh || c.fresh, [], c.returnAlias, none, c.freshRegion, none⟩
+    | none =>
+      if polyOpt.isSome then ⟨.top, false, false, [], c.returnAlias, none, false, polyOpt⟩
+      else ⟨c.footprint, c.onThrow, c.fresh, [], c.returnAlias, none, c.freshRegion, none⟩
   (stated, c.resultFootprint)
 
 /-- An import a certified unit stands for, read as the unit's module reads
@@ -69,8 +79,8 @@ def importedArrow (T : EquationStore.State) (U : List Tree) (q : QualifiedEffect
     else [⟨"this", graphClaim a.receiver, false⟩]
   let params : List Fragment.Param := receiver ++ a.arguments.zipIdx.map fun (A, i) => ⟨s!"p{i}", graphClaim A, false⟩
   let ret ← resultWithFootprint T (graphClaim a.result) result
-  moduleArrow ⟨"", (0, 0), params, ret, [], false, guard, false, none, a.effect.pre, a.effect.schema.normal.facts⟩
-    s.closed s.onThrow s.fresh s.regions s.retAlias
+  moduleArrow ⟨"", (0, 0), params, ret, [], false, guard, false, none, a.effect.pre, a.effect.schema.normal.facts, [], [], []⟩
+    s.closed s.onThrow s.fresh s.regions s.retAlias s.spec s.freshRegion s.poly
 
 /-- Whether a declaration's module is one with a body, whose functions a
 module check certifies: a source file, not a declaration file. -/
@@ -201,6 +211,9 @@ structure Front where
   /-- The module cells whose objects the module owns
   (`SourceElaboration.ownedModuleCells`), over every unit's code. -/
   moduleOwned : List String
+  /-- The module-private bindings whose storage lies in `@state`
+  (`ModuleConfinement.classifyModule`), over every unit's code. -/
+  moduleConfined : List ModuleConfinement.ConfinedBinding := []
   /-- Each unit's units reached by name (`Front.edgesOf`), by its index. -/
   edgeTable : Array (List Nat)
   /-- Each unit's group (`Front.groupOf`), by its index. -/
@@ -379,11 +392,25 @@ def ordinarySlots (d : Document EquationStore.State Tree) (ordinary : List Fragm
     let r ← returning u
     let c := claimOf u
     let retAlias := c.bind (·.returnAlias)
-    match u.stated.bind fun (s : EffectJson.StatedEffect) => if s.regions.isEmpty then none else some s with
-    | some s => moduleArrow r s.closed s.onThrow false s.regions retAlias
+    let polyOpt : Option CallEffects.PolyEffect :=
+      (c.bind (·.poly)) <|> u.basePolyEffect
+    if let some pe := polyOpt then
+      moduleArrow r .top false false [] retAlias none false (some pe)
+    else
+    match u.stated with
+    | some s =>
+      if s.spec.isSome then
+        moduleArrow r s.closed s.onThrow false [] retAlias s.spec false
+      else if !s.regions.isEmpty then
+        moduleArrow r s.closed s.onThrow false s.regions retAlias none false
+      else
+        let fresh := s.fresh || (c.map (·.fresh)).getD false
+        let freshRegion := (c.map (·.freshRegion)).getD false
+        moduleArrow r ((c.map (·.footprint)).getD .top) ((c.map (·.onThrow)).getD false) fresh [] retAlias none freshRegion
     | none =>
-      let fresh := u.stated.any (·.fresh : EffectJson.StatedEffect → Bool) || (c.map (·.fresh)).getD false
-      moduleArrow r ((c.map (·.footprint)).getD .top) ((c.map (·.onThrow)).getD false) fresh [] retAlias
+      let fresh := (c.map (·.fresh)).getD false
+      let freshRegion := (c.map (·.freshRegion)).getD false
+      moduleArrow r ((c.map (·.footprint)).getD .top) ((c.map (·.onThrow)).getD false) fresh [] retAlias none freshRegion
   names.filterMap fun name => do
     let units := overloads.getD name []
     let g ← units.head?
@@ -529,8 +556,8 @@ def fileFrontFrom (ast : Json) (prepared : Thunk (Except String Prepared))
       if binders.map (·.name) != (initBinders.map (·.1)).filter (!·.endsWith "#pack") then
         throw "the module initialization's binders are not its generic classes'"
       -- Nothing calls the initialization unit with a receiver.
-      pure [(⟨"", span, [], undefinedType, init, false, none, false, none, [], []⟩, binders,
-        ⟨"", span, [], .labels [Labels.undef], c.entries, c.expressions, c.contracts, .top, false, .top, none, false, c.arrows⟩)]
+      pure [(⟨"", span, [], undefinedType, init, false, none, false, none, [], [], [], [], []⟩, binders,
+        ⟨"", span, [], .labels [Labels.undef], c.entries, c.expressions, c.contracts, .top, false, .top, none, false, false, none, c.arrows⟩)]
   -- Initialization order is the initialization unit's own obligation.
   let initOrder := if initUnit.isEmpty then none else match checkInitializationOrder d.types all init with
     | .ok () => none
@@ -538,9 +565,12 @@ def fileFrontFrom (ast : Json) (prepared : Thunk (Except String Prepared))
   if all.length != d.functions.length then throw "function claim count mismatch"
   let units := all.map (fun (f, tps) => (f, tps, none)) ++
     initUnit.map (fun (f, tps, c) => (f, tps, some c))
+  let omitted ← Fragment.decodeOmittedMentions ast
+  let exported ← Fragment.decodeExportedBindings ast
   return Front.indexed ⟨ast, d, functionJsons, init, generics, unitBinders, initBinders, classNames, freshConstructors,
     moduleFunctions, moduleConstants, classSelves, units, qualified.map (·.1), initOrder,
-    SourceElaboration.ownedModuleCells init (all.map (·.1.body)) (← Fragment.decodeOmittedMentions ast),
+    SourceElaboration.ownedModuleCells init (all.map (·.1.body)) omitted,
+    ModuleConfinement.classifyModule init (all.map (·.1)) omitted exported,
     #[], #[], imported, values, fun _ => none, [], .initialization⟩
 
 def fileFront (ast claims : Json) (fileKey : String)
@@ -592,7 +622,7 @@ def elaborateMember {ω : Type} (fr : Front) (T : EquationStore.State)
     (schemeEffects : ω → List (Span × CallEffects.Effect) := fun _ => []) :
     Except String (EquationStore.State × FunctionPlan EquationStore.State Tree) := do
   let ⟨ast, d, functionJsons, init, generics, unitBinders, initBinders, classNames, freshConstructors,
-    moduleFunctions, moduleConstants, classSelves, _, _, initOrder, moduleOwned, _, _, _, values, componentAt,
+    moduleFunctions, moduleConstants, classSelves, _, _, initOrder, moduleOwned, _, _, _, _, values, componentAt,
     incomingConstants, _⟩ := fr
   let (f, tps, initClaims) := u
   if let (some _, some reason) := (initClaims, initOrder) then throw reason
@@ -821,7 +851,7 @@ def elaborateMember {ω : Type} (fr : Front) (T : EquationStore.State)
           (row, tps.flatMap fun p => ResolutionWire.ownedNames p.name p.resolution)) cachedWalk
       | none => pure (d.types, c.normalized, ([], []))
     let request ← lowerNormalizedFn types f claims module (SourceElaboration.sourceClasses init) freshConstructors
-      moduleOwned (readValues values) componentAt
+      moduleOwned (readValues values) componentAt fr.moduleConfined
     -- The contracts the walk and the lowering read, each once: their
     -- members, and the declaration document's values among the names they
     -- read.

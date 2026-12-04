@@ -84,7 +84,7 @@ theorem replayedUnit_sound {u v : UnitCheck.UnitInput} {digest : String → δ}
       let hasInit := u.members.any UnitRef.isInit
       let owned := (u.ownedCells ++ (u.bindings.filter (·.2.ownedCell)).map (·.1)).eraseDups
       let initOrd := if hasInit then u.initOrder <|> raw.initOrder else u.initOrder
-      let fr₀ := { raw with moduleOwned := owned, initOrder := initOrd, initRef := UnitCheck.unitInitRef u.members }
+      let fr₀ := { raw with moduleOwned := owned, moduleConfined := u.confinedBindings, initOrder := initOrd, initRef := UnitCheck.unitInitRef u.members }
       let refs := (GroupProjection.UnitNames.ofFront fr₀).references
       (refs.finIdxOf? leader).map Fin.val = some i ∧
       u.members.mapM (fun id => match (Std.HashMap.ofList refs.toList.zipIdx).get? id with

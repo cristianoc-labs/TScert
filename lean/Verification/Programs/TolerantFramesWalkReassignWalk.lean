@@ -26,7 +26,7 @@ variable {ι : Type} [DecidableEq ι] [Hashable ι] [Instantiates ι]
 step's equation replaced by `StepChecked`. -/
 structure NodeChecked (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
     (pc : PassChecker G images) (P : ControlFlow.Program) (w : Walk ι) (startNames : List Nat)
-    (ctx : Nat → List (Ty ι)) (l : Nat) where
+    (ctx : Nat → List (Ty ι)) (l : Nat) (allowPoly : Bool := false) where
   node : Node
   hP : P[l]? = some node
   c : PointClaim ι
@@ -37,7 +37,7 @@ structure NodeChecked (G : NormalGraph ι) (images : InstanceImageCheck G) (code
   answers : Answered G
   st : Stepped ι
   ans : Answered G
-  hstep : StepChecked G images pc codes c node entry ms fresh answers ans st
+  hstep : StepChecked G images pc codes c node entry ms fresh answers ans st allowPoly
   wf : StoreWF entry.store
   below : NamesBelow entry (w.implies l) startNames fresh
   width : entry.names.length ≤ c.context.length
@@ -65,12 +65,22 @@ the answers reassigned, the summary table checked
 def nodeChecked_reassign {G : NormalGraph ι} {η : MixedAssignment ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {pc : PassChecker G images} {pc' : PassChecker (reassign G η) (images.reassign η)}
     {P : ControlFlow.Program} {w : Walk ι} {startNames : List Nat} {ctx : Nat → List (Ty ι)} {l : Nat}
-    (hpc : PassCheckerReassign G η images pc pc') (r : NodeChecked G images codes pc P w startNames ctx l) :
-    NodeChecked (reassign G η) (images.reassign η) codes pc' P w startNames ctx l :=
+    {allowPoly : Bool}
+    (hpc : PassCheckerReassign G η images pc pc') (r : NodeChecked G images codes pc P w startNames ctx l allowPoly) :
+    NodeChecked (reassign G η) (images.reassign η) codes pc' P w startNames ctx l allowPoly :=
   ⟨r.node, r.hP, r.c, r.hctx, r.entry, r.ms, r.fresh, Answered.reassign r.answers η, r.st,
     Answered.reassign r.ans η, stepChecked_reassign hpc r.hstep r.sums, r.wf, r.below, r.width,
     Parametricity.summariesSound_reassign G η images r.sums, r.hentry,
     (passShapeCheck'_reassign G η r.c.type r.node.continuation).trans r.hshape, r.ys⟩
+
+/-- Cast a `NodeChecked`'s `allowPoly` flag while keeping every other field definitionally unchanged. -/
+def NodeChecked.castAllowPoly {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} {pc : PassChecker G images}
+    {P : ControlFlow.Program} {w : Walk ι} {startNames : List Nat} {ctx : Nat → List (Ty ι)} {l : Nat}
+    {allow₁ allow₂ : Bool} (h : allow₁ = allow₂)
+    (r : NodeChecked G images codes pc P w startNames ctx l allow₁) :
+    NodeChecked G images codes pc P w startNames ctx l allow₂ :=
+  { r with hstep := h ▸ r.hstep }
 
 omit [Hashable ι] [Instantiates ι] in
 /-- **A qualified body's checker at an admitted instance**: where the

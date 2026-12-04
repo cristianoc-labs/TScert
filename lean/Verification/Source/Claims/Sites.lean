@@ -63,7 +63,7 @@ private partial def exprSitesCore (includeBodies : Bool) : Fragment.Expr → Sit
   | .assign p _ _ e => joinSites ([],[p],[]) (exprSitesCore includeBodies e)
   | .bindWithReceiver p f receiver args | .callWithReceiver p f receiver args => args.foldl (fun acc a => joinSites acc (exprSitesCore includeBodies a))
       (joinSites ([],[p],[]) (joinSites (exprSitesCore includeBodies f) (exprSitesCore includeBodies receiver)))
-  | .call p f args _ _ | .invoke p f args _ _ => args.foldl (fun acc a => joinSites acc (exprSitesCore includeBodies a)) (joinSites ([],[p],[]) (exprSitesCore includeBodies f))
+  | .call p f args _ _ _ | .invoke p f args _ _ => args.foldl (fun acc a => joinSites acc (exprSitesCore includeBodies a)) (joinSites ([],[p],[]) (exprSitesCore includeBodies f))
   -- A class value is one expression; its constructor's body has its own sites.
   | .ctor p lam fs =>
     let own := fs.foldl (fun acc f => joinSites acc (exprSitesCore includeBodies f.2)) ([],[p],[])

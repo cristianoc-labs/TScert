@@ -243,7 +243,7 @@ theorem regionalAt_state {env : WalkEnv ι G I} {l : Nat} {en : Entered ι} {sd 
     {rg : Regional} {a : Answered G} {incoming : Array (List RegionState)} {done : RegionalDone ι}
     (h : regionalAt G I env l en sd rg a incoming = .ok done) :
     let here : RegionState := if l == env.start then
-      { facts := ((rg.regions.map fun (x : Footprints.ArgumentSpineRegion) =>
+      { facts := (((rg.regions.filter (!·.allFields)).map fun (x : Footprints.ArgumentSpineRegion) =>
           ({ position := x.position, path := [] } : Footprints.ArgumentSpineRegion)).eraseDups).map fun x => ⟨x.position, x⟩ }
       else if env.isHead[l]! then ((rg.heads[l]?).join).getD {}
       else RegionState.meet (incoming[l]!)
@@ -388,7 +388,8 @@ theorem regionsRecorded_of_visitTables (hv : RegionalVisitTables ι) : RegionsRe
 /-- Regional typing at visited nodes follows from their recorded derivation
 checks and the local step bridge, at every admitted reassignment. -/
 theorem regionsTyped_of_visitTables (hv : RegionalVisitTables ι) (hb : RegionalStepBridge ι) : RegionsTyped ι := by
-  intro G I c after admits hp r hchk Φ regions exc hreg l hl
+  intro G I c after admits hpoly hp r hchk Φ regions exc hreg l hl
+  have hpf : c.poly.isSome = false := by simp [hpoly]
   obtain ⟨_, _, _, hnodes⟩ := hv G I c after admits hp r hchk Φ regions exc hreg
   obtain ⟨env, σ, en, sd, rg, a, incoming, done, hstep, hr, hcodes, hclaim, hnode, hentry, hst,
     _, _, _, hsums, _⟩ := hnodes l hl
@@ -425,7 +426,7 @@ theorem regionsTyped_of_visitTables (hv : RegionalVisitTables ι) (hb : Regional
   refine ⟨hshape, ?_⟩
   intro η hη
   obtain ⟨pc', hpc'⟩ := scope_reassign hp.2.1 hη
-  let rn := nodeChecked_reassign hpc' (r.node l hl)
+  let rn := (nodeChecked_reassign hpc' (r.node l hl)).castAllowPoly hpf
   have hb' := hb G I env σ l en sd hstep rg a incoming done hr η
   dsimp only at hb'
   rw [hclaim, hnode, hentry, hst] at hb'

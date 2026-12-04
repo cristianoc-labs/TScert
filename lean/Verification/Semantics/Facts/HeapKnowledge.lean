@@ -9171,10 +9171,10 @@ def atomsOnce (G : NormalGraph ι) (A : Ty ι) : Option (List Atom) :=
   · next h => rw [expand_of_plain h]
   · rfl
 
-theorem primitive_sem {G : NormalGraph ι} {cs R} (hc : primitive cs = some R) (n W v) :
-    semList (excOf G) (meaning G) (argMeaning G) cs n W v ↔ ∃ a ∈ R, a.holds v := by
+theorem primitive_sem {G : NormalGraph ι} {C} {cs R} (hc : primitive cs = some R) (n W v) :
+    semListWith (excOf G) (meaning G) (argMeaning G) C cs n W v ↔ ∃ a ∈ R, a.holds v := by
   induction cs generalizing R with
-  | nil => simp [primitive] at hc; subst R; simp [semList,setSem]
+  | nil => simp [primitive] at hc; subst R; simp [semListWith, setSem]
   | cons c cs ih =>
     cases c <;> simp only [primitive] at hc
     all_goals try contradiction
@@ -9185,9 +9185,9 @@ theorem primitive_sem {G : NormalGraph ι} {cs R} (hc : primitive cs = some R) (
         simp only [hr,Option.map_some,Option.some.injEq] at hc
         subst R
         have hi := ih hr
-        simp only [semList,setSem,List.mem_cons,exists_eq_or_imp] at hi ⊢
+        simp only [semListWith, setSem, List.mem_cons, exists_eq_or_imp] at hi ⊢
         rw [hi]
-        simp [semWithArgs,nulT,undefT,boolT,numT,strT,Atom.holds,apply_ite,or_assoc]
+        simp [semWithArgsWith, nulT, undefT, boolT, numT, strT, Atom.holds, apply_ite, or_assoc]
         all_goals try (split <;> simp_all [Atom.holds])
         all_goals try (
           constructor
@@ -11414,11 +11414,11 @@ theorem clauseExcludesInt_sound {G : NormalGraph ι} {c : Clause (Ty ι)} {n : N
   cases c with
   | numLit b =>
     simp only [clauseExcludesInt, Option.isNone_iff_eq_none] at hc
-    have : v = .num b := by simpa [semWithArgs] using h1
+    have : v = .num b := by simpa [semWithArgsWith] using h1
     subst this; simp [intValue, hc]
   | numIn bs =>
     simp only [clauseExcludesInt, List.all_eq_true, Option.isNone_iff_eq_none] at hc
-    obtain ⟨b, hb, rfl⟩ : ∃ b ∈ bs, v = .num b := by simpa [semWithArgs] using h1
+    obtain ⟨b, hb, rfl⟩ : ∃ b ∈ bs, v = .num b := by simpa [semWithArgsWith] using h1
     simp [intValue, hc b hb]
   | _ =>
     have hq := tagClause_sound (beq_iff_eq.mp (by simpa [clauseExcludesInt] using hc)) h1
@@ -11447,16 +11447,16 @@ theorem clauseExcludesPastSafe_sound {G : NormalGraph ι} {c : Clause (Ty ι)} {
   cases c with
   | int =>
     obtain ⟨b, rfl, hb⟩ : ∃ b, v = .num b ∧ SafeIntegers.safeIntOfBits b ≠ none := by
-      simpa [semWithArgs, PositiveNormalization.intT] using h1
+      simpa [semWithArgsWith, PositiveNormalization.intT] using h1
     intro heq; injection heq with hbe; subst hbe
     exact hb SafeIntegers.safeIntOfBits_pastSafe
   | numLit b =>
     simp only [clauseExcludesPastSafe, bne_iff_ne] at hc
-    have : v = .num b := by simpa [semWithArgs] using h1
+    have : v = .num b := by simpa [semWithArgsWith] using h1
     subst this; intro heq; injection heq with hbe; exact hc hbe
   | numIn bs =>
     simp only [clauseExcludesPastSafe, List.all_eq_true, bne_iff_ne] at hc
-    obtain ⟨b, hb, rfl⟩ : ∃ b ∈ bs, v = .num b := by simpa [semWithArgs] using h1
+    obtain ⟨b, hb, rfl⟩ : ∃ b ∈ bs, v = .num b := by simpa [semWithArgsWith] using h1
     intro heq; injection heq with hbe; exact hc b hb hbe
   | _ =>
     have hq := tagClause_sound (beq_iff_eq.mp (by simpa [clauseExcludesPastSafe] using hc)) h1
@@ -11512,13 +11512,13 @@ theorem typeFiniteInts_sound {G : NormalGraph ι} {A : Ty ι} {S : List Int} {v 
     | numLit b =>
       simp only [clauseFiniteInts, Option.map_eq_some_iff] at hci
       obtain ⟨i, hi, rfl⟩ := hci
-      have : v = .num b := by simpa [semWithArgs] using hsem.1
+      have : v = .num b := by simpa [semWithArgsWith] using hsem.1
       subst this
       exact ⟨i, List.mem_flatten.mpr ⟨[i], his, List.mem_singleton_self i⟩,
         intValue_num (SafeIntegers.safeIntOfBits_sound hi)⟩
     | numIn bs =>
       simp only [clauseFiniteInts] at hci
-      obtain ⟨b, hb, rfl⟩ : ∃ b ∈ bs, v = .num b := by simpa [semWithArgs] using hsem.1
+      obtain ⟨b, hb, rfl⟩ : ∃ b ∈ bs, v = .num b := by simpa [semWithArgsWith] using hsem.1
       obtain ⟨i, hi, hbi⟩ := mapM_safeIntOfBits_mem hci hb
       exact ⟨i, List.mem_flatten.mpr ⟨is, his, hi⟩,
         intValue_num (SafeIntegers.safeIntOfBits_sound hbi)⟩

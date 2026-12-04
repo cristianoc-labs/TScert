@@ -59,7 +59,8 @@ theorem returnOk_check {env : SinglePass.WalkEnv ι G I} {l : Nat} {entry : Sing
     {st : SinglePass.Stepped ι} {ys : List (PromiseCalls.Yield ι)} {a : Answered G}
     (h : SinglePass.returnOk G I env l entry st ys a = true)
     (hr : (env.nodes[l]!).continuation = .ret) :
-    (SinglePass.returnCheck G I env.goal env.ensures env.claimed[l]! l entry st.store st.result env.start
+    (SinglePass.returnCheck G I env.goal env.ensures env.claimed[l]! l entry
+      (SinglePass.keptStep (SinglePass.framedAt env.framed l) entry st).store st.result env.start
       env.startNames env.argName ys env.debugNode a).1 = none := by
   unfold SinglePass.returnOk SinglePass.returnRun at h
   rw [hr] at h
@@ -98,19 +99,19 @@ theorem visitStep_yields {env : SinglePass.WalkEnv ι G I} {σ : SinglePass.Walk
     (himp : w.implies l = en.implies)
     (harg : env.argName = env.goal.slot.bind (env.startNames[·]?)) :
     NodeYieldChecks G I env.codes sd.steppedAnswers.summaries.toList w env.startNames env.goal env.ensures
-      l env.nodes[l]! env.claimed[l]! en.entry sd.st (sd.yields.getD []) := by
+      l env.nodes[l]! env.claimed[l]! en.entry sd.st (sd.yields.getD []) (SinglePass.framedAt env.framed l) := by
   obtain ⟨-, hr, hy⟩ := visitStep_checks h
   refine ⟨?_, fun hk => ⟨env.start, env.argName, env.debugNode, sd.yieldAnswers, returnOk_check hr hk, harg⟩⟩
   rcases stepYields_kept hy with h0 | ⟨xs, ys0, hx, hy⟩
   · exact .inl h0
   · exact .inr ⟨xs, SinglePass.derivOf env.claimed[l]! env.nodes[l]! sd.st, ys0,
-      sd.steppedAnswers.summaries.toList, fun x h => himp.symm ▸ hx x h, fun _ h => h, hy⟩
+      sd.steppedAnswers.summaries.toList, fun x h => himp.symm ▸ hx x h, fun _ h => h, rfl, hy⟩
 
 /-- A checked step preserves soundness of its summary table. -/
 theorem StepChecked.summaries {pc : SinglePass.PassChecker G I} {codes : CodeEntry ι → Bool}
     {c : PointClaim ι} {node : Node} {entry : SinglePass.State} {ms : List Nat} {fresh : Nat}
-    {a b : Answered G} {st : SinglePass.Stepped ι}
-    (h : StepChecked G I pc codes c node entry ms fresh a b st)
+    {a b : Answered G} {st : SinglePass.Stepped ι} {allowPoly : Bool}
+    (h : StepChecked G I pc codes c node entry ms fresh a b st allowPoly)
     (ha : SummariesSound G I a.summaries.toList) : SummariesSound G I b.summaries.toList := by
   rcases h with ⟨_, _, _, _, _, _, _, _, rfl⟩ | ⟨_, _, _, _, hs⟩
   · exact ha
@@ -128,7 +129,7 @@ theorem visitStep_node {c : Target.RunCall G I} {env : SinglePass.WalkEnv ι G I
     (hwidth : en.entry.names.length ≤ (env.claimed[l]!).context.length)
     (hentry : en.entry = w.entry l) (himp : w.implies l = en.implies)
     (hsums : SummariesSound G I σ.answers.summaries.toList) :
-    ∃ r : NodeChecked G I c.codes c.passChecker c.P w (List.range c.inputs.length) (passCtx c) l,
+    ∃ r : NodeChecked G I c.codes c.passChecker c.P w (List.range c.inputs.length) (passCtx c) l c.poly.isSome,
       NodePassChecked c env.deadArr.toList r ∧ r.node = env.nodes[l]! ∧ r.c = env.claimed[l]! ∧
       r.entry = en.entry ∧ r.st = sd.st ∧ r.ans = sd.steppedAnswers ∧ r.ys = sd.yields.getD [] := by
   obtain ⟨⟨ms, stats, hr⟩, -, -⟩ := visitStep_ok h
@@ -138,14 +139,14 @@ theorem visitStep_node {c : Target.RunCall G I} {env : SinglePass.WalkEnv ι G I
     have hpl : l < c.P.length := hE.nodeCount ▸ hl
     simp [Array.getElem!_eq_getD, Array.getD_eq_getD_getElem?, List.getElem?_eq_getElem hpl]
   have hc' := hc
-  rw [hE.codes, hE.checker] at hc'
-  let r : NodeChecked G I c.codes c.passChecker c.P w (List.range c.inputs.length) (passCtx c) l :=
+  rw [hE.codes, hE.checker, hE.allowPoly] at hc'
+  let r : NodeChecked G I c.codes c.passChecker c.P w (List.range c.inputs.length) (passCtx c) l c.poly.isSome :=
     ⟨env.nodes[l]!, hn, env.claimed[l]!, (hE.context hl).symm, en.entry, ms, en.fresh, σ.answers,
       sd.st, sd.steppedAnswers, hc', hw, himp.symm ▸ hb, hwidth, hsums, hentry, stepRun_shape hr,
       sd.yields.getD []⟩
   obtain ⟨hbound, hret, -⟩ := visitStep_checks h
   have hy := visitStep_yields h himp (by rw [hE.goal, hE.startNames]; exact hE.argName)
-  rw [hE.codes, hE.startNames, hE.goal, hE.ensures] at hy
+  rw [hE.codes, hE.startNames, hE.goal, hE.ensures, hE.framed] at hy
   refine ⟨r, nodePassChecked_of r ?_ (fun _ hk => ?_) ⟨sd.steppedAnswers.summaries.toList, ha, hy⟩,
     rfl, rfl, rfl, rfl, rfl, rfl⟩
   · change passBounded G I c.codes c.bound env.deadArr l _ _ _ _ _ _ = true

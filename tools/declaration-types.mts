@@ -41,6 +41,7 @@ export type Region =
   | { readonly fields: { readonly x: number }; readonly field?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never }
   | { readonly cells: { readonly x: number }; readonly field?: never; readonly fields?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never }
   | { readonly cls: Selector; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never }
+  | "allFields"
   | "all"
   | { readonly path: { readonly x: number; readonly fields: readonly string[]; readonly key: Key }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never }
   | { readonly pathFields: { readonly x: number; readonly fields: readonly string[] }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never }
@@ -87,22 +88,23 @@ export type Arith = "add" | "sub" | "mul" | "div" | "pow" | "xor" | "rem" | "bit
  * position and `exit` an exit position, freshness and `elementsWhen` at exit
  * positions, a fact at its phase's positions raised by `lift`. */
 export type OperationPost =
-  | { readonly arith: { readonly op: Arith; readonly left: Witness; readonly right: Witness; readonly result: Path }; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
-  | { readonly stringLength: { readonly string: Path; readonly result: Path }; readonly arith?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
-  | { readonly stringRead: { readonly string: Path; readonly index: Witness; readonly result: Path }; readonly arith?: never; readonly stringLength?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
-  | { readonly lengthsKept: { readonly x: number; readonly exit: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
-  | { readonly boundedWrite: { readonly x: number; readonly i: number; readonly exit: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
-  | { readonly push: { readonly x: number; readonly exit: number; readonly args: WitnessSeq }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
-  | { readonly fact: { readonly phase: "before" | "after"; readonly lift: number; readonly fact: IndexFact }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
-  | { readonly freshSpine: { readonly x: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
-  | { readonly freshObject: { readonly x: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
-  | { readonly freshRegion: { readonly x: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
-  | { readonly freshBuffer: { readonly x: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly arith: { readonly op: Arith; readonly left: Witness; readonly right: Witness; readonly result: Path }; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly spineWithin?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly stringLength: { readonly string: Path; readonly result: Path }; readonly arith?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly spineWithin?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly stringRead: { readonly string: Path; readonly index: Witness; readonly result: Path }; readonly arith?: never; readonly stringLength?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly spineWithin?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly lengthsKept: { readonly x: number; readonly exit: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly spineWithin?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly boundedWrite: { readonly x: number; readonly i: number; readonly exit: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly spineWithin?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly push: { readonly x: number; readonly exit: number; readonly args: WitnessSeq }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly spineWithin?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly fact: { readonly phase: "before" | "after"; readonly lift: number; readonly fact: IndexFact }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly spineWithin?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly freshSpine: { readonly x: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly spineWithin?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly freshObject: { readonly x: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly spineWithin?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly freshRegion: { readonly x: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly spineWithin?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly freshBuffer: { readonly x: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly spineWithin?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
   | { readonly elementsWhen: { readonly x: number; readonly value: Literal; readonly y: number;
-      readonly predicate: ElementKinds }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
-  | { readonly spineExtends: { readonly x: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
-  | { readonly shallowCopy: { readonly x: number; readonly exit: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly viewWrite?: never }
-  | { readonly viewWrite: { readonly x: number; readonly i: number; readonly v: number; readonly format: ViewFormat | null }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never };
+      readonly predicate: ElementKinds }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly spineExtends?: never; readonly spineWithin?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly spineExtends: { readonly x: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineWithin?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly spineWithin: { readonly x: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly shallowCopy?: never; readonly viewWrite?: never }
+  | { readonly shallowCopy: { readonly x: number; readonly exit: number }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly spineWithin?: never; readonly viewWrite?: never }
+  | { readonly viewWrite: { readonly x: number; readonly i: number; readonly v: number; readonly format: ViewFormat | null }; readonly arith?: never; readonly stringLength?: never; readonly stringRead?: never; readonly lengthsKept?: never; readonly boundedWrite?: never; readonly push?: never; readonly fact?: never; readonly freshSpine?: never; readonly freshObject?: never; readonly freshRegion?: never; readonly freshBuffer?: never; readonly elementsWhen?: never; readonly spineExtends?: never; readonly spineWithin?: never; readonly shallowCopy?: never };
 /** A two-state postcondition of a specification
  * (`FormulaF WitnessSeq TransportSchema`, no assertion-arena node). */
 export type Formula =
@@ -118,17 +120,70 @@ export type Formula =
 export type ExitSchema = { readonly frame: Frame; readonly ensures: readonly Formula[] };
 /** One datum per completion of a call (`Exits`). */
 export type Exits<A> = { readonly normal: A; readonly exceptional: A };
+/** One node of a finite, prefix-closed access tree (`CallEffects.AccPath`),
+ * derived purely from a parameter's declared type: field path from the root
+ * (with `"[*]"` stepping through array elements), own named string keys at
+ * this node, and whether this node may hold an array spine/cells. */
+export type AccPath = {
+  readonly path: readonly string[];
+  readonly keys: readonly string[];
+  readonly array: boolean;
+};
+/** A region in a closed effect specification (`CallEffects.EffectRegion`):
+ * a base `Footprints.Region`, a declared-reach region `x.**` with its
+ * prefix-closed access tree `acc`, or module-private confined state `"modState"`. */
+export type EffectRegion =
+  | Region
+  | "modState"
+  | {
+      readonly reach: { readonly x: number; readonly acc: readonly AccPath[] };
+      readonly field?: never; readonly fields?: never; readonly cells?: never;
+      readonly cls?: never; readonly path?: never; readonly pathFields?: never;
+      readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never;
+    };
+/** A closed effect specification (`CallEffects.EffectSpec`): a list of
+ * `(region, change)` bindings with default `else` for locations outside every
+ * listed region. */
+export type EffectSpec = {
+  readonly entries: readonly { readonly region: EffectRegion; readonly change: Change }[];
+  readonly else: Change;
+};
+/** Precondition on a callback parameter (`CallbackParamSpec.callbackPre`). */
+export type CallbackPre = {
+  readonly arity: number;
+  readonly facts: readonly IndexFact[];
+};
+/** One bounded callback parameter in a polymorphic effect (`CallEffects.CallbackParamSpec`). */
+export type CallbackParamSpec = {
+  readonly param: number;
+  readonly effectVar: number;
+  readonly nonEscaping: boolean;
+  readonly callbackPre: CallbackPre | null;
+};
+/** Polymorphic effect specification (`CallEffects.PolyEffect`): effect-variable
+ * bounds, the function's own closed effect specification, and bounded callback
+ * parameters. */
+export type PolyEffect = {
+  readonly bounds: readonly EffectSpec[];
+  readonly own: EffectSpec;
+  readonly callbacks: readonly CallbackParamSpec[];
+  readonly ownConfined: boolean;
+};
 /** **A callable's effect** (`CallEffects.Effect`, REQUEST-PROTOCOL.md, "The
  * serialized effect"): its two exits, a normal return's and a throw's,
  * read at the call's entry positions (`0` the receiver, `i + 1` the `i`-th
  * actual) and at the exit's (`0` the returned or thrown value, `1` the
  * receiver, `i + 2` the `i`-th actual); an optional promise; a precondition
- * on the receiver's elements; and preconditions on the call's values. */
+ * on the receiver's elements; preconditions on the call's values; an
+ * optional closed effect specification (`spec`, omitted when absent); and an
+ * optional polymorphic effect (`poly`, omitted when absent). */
 export type CallEffect = {
   readonly exits: Exits<ExitSchema>;
   readonly promise: CallPromise | null;
   readonly requires: ElementKinds | null;
   readonly pre: readonly IndexFact[];
+  readonly spec?: EffectSpec;
+  readonly poly?: PolyEffect;
 };
 /** What a typed array's element write keeps (`CallEffects.ElementWrite`):
  * every location holding no spine and every spine's length (`"spines"`);

@@ -270,8 +270,8 @@ partial def linOf (K : String → HeapKnowledge.Term.Kind) : Expr → Option (Li
   | .var _ n => if n.startsWith "%" || n == "this" then none else some ([((n, [], .value), 1)], 0)
   | .read _ (.str "length") e => do
     let (r, p) ← pathOf e; pure ([((r, p, if p.isEmpty then K r else .length), 1)], 0)
-  | .call _ (.var _ "%ByteLength%") [e] _ _ => do let (r, p) ← pathOf e; pure ([((r, p, .view), 1)], 0)
-  | .call _ (.var _ "%ArrayLength%") [e] _ _ => linOf K e
+  | .call _ (.var _ "%ByteLength%") [e] _ _ _ => do let (r, p) ← pathOf e; pure ([((r, p, .view), 1)], 0)
+  | .call _ (.var _ "%ArrayLength%") [e] _ _ _ => linOf K e
   | .cast _ _ e => linOf K e
   | .arith _ .add a b => do
     let (ta, ka) ← linOf K a; let (tb, kb) ← linOf K b; pure (addTerms ta tb, ka + kb)
@@ -346,7 +346,7 @@ partial def kids : Expr → List Expr
       (fun q => q.target :: q.default_.toList) ++ (rest.map (·.2.2.target)).toList
   | .bindWithReceiver _ f r args | .callWithReceiver _ f r args => f :: r :: args
   | .applyWithReceiver _ f r list _ => f :: r :: list.toList
-  | .call _ f args _ _ | .invoke _ f args _ _ => f :: args
+  | .call _ f args _ _ _ | .invoke _ f args _ _ => f :: args
   | .objectAssign _ t ss => t :: ss
   | .block .. => []
 
@@ -417,7 +417,7 @@ partial def quiet : Expr → Bool
   -- A typed array's length and element reads (`%ByteLength%`, `%ByteAt%`),
   -- an array's element read (`%ElementAt%`, which writes nothing:
   -- `linear_facts.ml:heap_free`).
-  | .call _ (.var _ n) args _ _ => (n == "%ByteLength%" || n == "%ByteAt%" || n == "%ElementAt%") && args.all quiet
+  | .call _ (.var _ n) args _ _ _ => (n == "%ByteLength%" || n == "%ByteAt%" || n == "%ElementAt%") && args.all quiet
   -- An object literal of named fields, an array literal without spreads:
   -- an allocation writing only its own fresh locations
   -- (`linear_facts.ml:heap_free`'s `Alloc` and `ArrayLiteral`).
@@ -901,7 +901,7 @@ def separations (arrays : List String) (freshOf : String → Bool) (ctx : Ctx) (
       | .str f, .arrayLit _ [] _ => (arrays.filter (· != x)).map fun a => Fact.apart [] x [f] a []
       | _, _ => []
   | .arrayLit _ _ _ => freshAparts
-  | .call _ callee _ _ _ | .invoke _ callee _ _ _ =>
+  | .call _ callee _ _ _ _ | .invoke _ callee _ _ _ =>
     let named := match callee with | .var _ f => freshOf f | _ => false
     if named || freshCallee callee.span then freshAparts else []
   | .var _ o => copies o []
@@ -1024,7 +1024,7 @@ at most (`upper`) or at least, its body's fact restated at the index `k`
 partial def Ctx.elemBound (K : String → HeapKnowledge.Term.Kind) (ctx : Ctx) (upper : Bool) : Expr →
     List (List (Key × Int) × Int)
   | .cast _ _ e => ctx.elemBound K upper e
-  | .call _ (.var _ n) [xs, k] _ _ =>
+  | .call _ (.var _ n) [xs, k] _ _ _ =>
     if n == "%ElementAt%" || n == "%ByteAt%" then ctx.elemBound K upper (.index default none xs k) else []
   | .index _ none (.var _ xs) k => match linOf K k with
     | none => []
@@ -1161,7 +1161,7 @@ def callEnsures (K : String → HeapKnowledge.Term.Kind) («ensures» : String �
     (x : String) (forced : Bool := false)
     (e : Expr) (ensuresAt : Span → Nat → List HeapKnowledge.IndexFact := fun _ _ => []) : List Fact :=
   match e with
-  | .call _ callee args [] _ | .invoke _ callee args [] _ =>
+  | .call _ callee args [] _ _ | .invoke _ callee args [] _ =>
     let byName := match callee with | .var _ f => ensures f | _ => []
     let raw := if byName.isEmpty then ensuresAt callee.span args.length else byName
     let recvPath := match e, callee with
@@ -1463,7 +1463,7 @@ def headFacts (rules : Rules) (ctx : Ctx) (cond : Expr) (loop : List Stmt) (upda
   -- where the entry entails each and the loop assigns no binding it names:
   -- the join's candidates both edges state (`linear_facts.ml:join`).
   let called := (loopEs.flatMap allExprs).flatMap fun
-    | .call _ (.var _ g) args [] _ =>
+    | .call _ (.var _ g) args [] _ _ =>
       let nameAt := fun (p : Nat) => if p < 2 then none else match args[p - 2]? with
         | some (.var _ a) => some a
         | _ => none
@@ -1538,12 +1538,12 @@ def Ctx.bindTo (rules : Rules) (ctx : Ctx) (x : String) (init : Expr) : Ctx := I
     | .cast _ _ e => elemPathOf e
     | .index _ none arr (.var _ idx) =>
         (pathOf arr).map fun (a, p) => (a, p, idx, false)
-    | .call _ (.var _ n) [arr, .var _ idx] _ _ =>
+    | .call _ (.var _ n) [arr, .var _ idx] _ _ _ =>
         if n == "%ElementAt%" || n == "%ByteAt%" then (pathOf arr).map fun (a, p) => (a, p, idx, false) else none
     | .coalesce _ (.optional _ _ arr body) (.lit _ .vnull) =>
         let idx? := match body with
           | .index _ none (.var _ _) (.var _ idx) => some idx
-          | .call _ (.var _ n) [_, .var _ idx] _ _ => if n == "%ElementAt%" || n == "%ByteAt%" then some idx else none
+          | .call _ (.var _ n) [_, .var _ idx] _ _ _ => if n == "%ElementAt%" || n == "%ByteAt%" then some idx else none
           | _ => none
         idx?.bind fun idx => (pathOf arr).map fun (a, p) => (a, p, idx, true)
     | .coalesce _ rhs (.lit _ .vnull) =>

@@ -38,7 +38,7 @@ the native's world extension makes every fresh cell it lists one. -/
 theorem Arr.Within.refs {k : Nat} {W : WorldT k} {b : Nat} {orig : List (Option Nat)} {a : Arr}
     (hw : a.Within b orig) (ho : RefsOk W (.arr orig))
     (hfresh : ∀ l, b ≤ l → some l ∈ a.ls → roleAt W l = some .elem) : RefsOk W (.arr a.ls) :=
-  RefsOk_arr_iff.mpr fun l hl => (hw.2 l hl).elim (RefsOk_arr_iff.mp ho l) (fun hb => hfresh l hb hl)
+  RefsOk_arr_iff.mpr fun l hl => (hw.2 l hl).elim (RefsOk_arr_iff.mp ho l) (fun hb => ⟨none, hfresh l hb hl⟩)
 
 private theorem foldl_within' {b orig} {f : Arr → Nat → Arr}
     (hf : ∀ a k, a.Within b orig → (f a k).Within b orig) :

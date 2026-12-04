@@ -53,6 +53,8 @@ structure ModuleCode (ι U : Type) where
   /-- The separation its calls' frames assume: its module cells' apart
   (`moduleCellSeparation`), at the frame's depth. -/
   sep : HeapSeparation.Separation := {}
+  /-- The module-confined entry seed its calls' frames assume (`ConfinedEntry`). -/
+  confined : EffectSpecCheck.ConfinedEntry := {}
   /-- The component whose code it is: the ghost tag of its frames. -/
   comp : ComponentTag
 
@@ -161,6 +163,181 @@ theorem approx_stable {ι U : Type} {code : U → ModuleCode ι U} {ht : U → N
 section
 variable {ι : Type}
 
+/-! ## Helpers for polymorphic module rows -/
+
+private theorem tmValsArgs_mem_of_mem {vs : List Tm} {u : Tm} (hu : u ∈ vs) {x : Val} (hx : x ∈ CallEffects.tmVals u) :
+    x ∈ CallEffects.tmValsArgs vs := by
+  induction vs with
+  | nil => cases hu
+  | cons a rest ih =>
+    simp only [CallEffects.tmValsArgs, List.mem_append]
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact .inl hx
+    · exact .inr (ih hu)
+
+private theorem noPrivRef_closure_capture {P : Nat → Prop} {fs : List (PropKey × Nat)}
+    {arity start : Nat} {E : List Tm} {K : List (ControlFlow.Continuation × Option ControlFlow.Target)}
+    {vs : List Tm} {kind : Invoke} {rest : Bool} {comp : ComponentTag} {oid : Nat}
+    (h : CallEffects.NoPrivRef P (.objAt fs (.graph arity E K start vs kind rest comp) oid)) :
+    ∀ u ∈ vs, CallEffects.NoPrivRef P u := by
+  intro u hu x hx l hl
+  exact h x (by
+    simp only [CallEffects.tmVals, List.mem_cons, List.mem_append]
+    exact .inr (.inr (tmValsArgs_mem_of_mem hu hx))) l hl
+
+private theorem interleavedAt_mono_noLeak {own : CallEffects.EffectSpec}
+    {I : Nat → Val → List Val → Heap → Heap → Prop} {nVars : Nat} {modLoc : Nat → Bool}
+    {ρ : Env} {h₀ : Heap} {nl₁ nl₂ : (Nat → Prop) → Prop}
+    (hsub : ∀ P, nl₁ P → nl₂ P) {owned : Nat → Prop} {h : Heap}
+    (hi : CallEffects.InterleavedAt own I nVars modLoc ρ h₀ nl₂ owned h) :
+    CallEffects.InterleavedAt own I nVars modLoc ρ h₀ nl₁ owned h := by
+  induction hi with
+  | refl => exact .refl
+  | ownStep _ hst ih =>
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hst
+    exact ih.ownStep ⟨h1, h2, h3, h4, h5, h6, h7,
+      fun P E hP hE hcov hnl => h8 P E hP hE hcov (hsub P hnl)⟩
+  | cbStep _ hk hI ih => exact ih.cbStep hk hI
+
+private theorem parameters_len (n : Nat) (xs : List Tm) : (CallArguments.parameters n xs).length = n := by
+  induction n generalizing xs with
+  | zero => rfl
+  | succ n ih => cases xs <;> simp [CallArguments.parameters, ih]
+
+private theorem interleaved_mono_noLeak {own : CallEffects.EffectSpec}
+    {I : Nat → Val → List Val → Heap → Heap → Prop} {nVars : Nat} {modLoc : Nat → Bool}
+    {ρ : Env} {h₀ h : Heap} {nl₁ nl₂ : (Nat → Prop) → Prop}
+    (hsub : ∀ P, nl₁ P → nl₂ P)
+    (hi : CallEffects.Interleaved own I nVars modLoc ρ h₀ h nl₂) :
+    CallEffects.Interleaved own I nVars modLoc ρ h₀ h nl₁ :=
+  let ⟨owned, h1⟩ := hi; ⟨owned, interleavedAt_mono_noLeak hsub h1⟩
+
+private theorem interleavedAt_congr {own : CallEffects.EffectSpec}
+    {I : Nat → Val → List Val → Heap → Heap → Prop} {nVars : Nat}
+    {modLoc₁ modLoc₂ : Nat → Bool} {ρ₁ ρ₂ : Env} {h₀ : Heap}
+    {nl : (Nat → Prop) → Prop}
+    (hbnd : ∀ l, l < h₀.length → own.bnd modLoc₁ ρ₁ h₀ l = own.bnd modLoc₂ ρ₂ h₀ l)
+    (hmod : ∀ l, l < h₀.length → modLoc₁ l = modLoc₂ l)
+    {owned : Nat → Prop} {h : Heap}
+    (hi : CallEffects.InterleavedAt own I nVars modLoc₁ ρ₁ h₀ nl owned h) :
+    CallEffects.InterleavedAt own I nVars modLoc₂ ρ₂ h₀ nl owned h := by
+  induction hi with
+  | refl => exact .refl
+  | ownStep _ hst ih =>
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hst
+    refine ih.ownStep ⟨h1, h2, ?_, ?_, h5, h6, h7, ?_⟩
+    · intro l v hlt hv; rw [← hbnd l hlt]; exact h3 l v hlt hv
+    · intro l hlt hkp hd hms hno
+      exact h4 l hlt (fun h0 => by rw [hbnd l h0]; exact hkp h0) hd hms hno
+    · intro P E hP hE hcov hnl
+      exact h8 P E hP hE (fun l h0 hnp hm => by rw [hbnd l h0]; exact hcov l h0 hnp (by rw [← hmod l h0]; exact hm)) hnl
+  | cbStep _ hk hI ih => exact ih.cbStep hk hI
+
+private theorem interleaved_congr {own : CallEffects.EffectSpec}
+    {I : Nat → Val → List Val → Heap → Heap → Prop} {nVars : Nat}
+    {modLoc₁ modLoc₂ : Nat → Bool} {ρ₁ ρ₂ : Env} {h₀ h : Heap}
+    {nl : (Nat → Prop) → Prop}
+    (hbnd : ∀ l, l < h₀.length → own.bnd modLoc₁ ρ₁ h₀ l = own.bnd modLoc₂ ρ₂ h₀ l)
+    (hmod : ∀ l, l < h₀.length → modLoc₁ l = modLoc₂ l)
+    (hi : CallEffects.Interleaved own I nVars modLoc₁ ρ₁ h₀ h nl) :
+    CallEffects.Interleaved own I nVars modLoc₂ ρ₂ h₀ h nl :=
+  let ⟨owned, h1⟩ := hi; ⟨owned, interleavedAt_congr hbnd hmod h1⟩
+
+private theorem effectRegion_mem_of_env_eq {r : CallEffects.EffectRegion} {modLoc : Nat → Bool} {n : Nat}
+    {ρ₁ ρ₂ : Env} {h : Heap} {l : Nat}
+    (hb : r.belowRow n = true) (heq : ∀ x ≤ n, ρ₁ x = ρ₂ x) :
+    r.mem modLoc ρ₁ h l = r.mem modLoc ρ₂ h l := by
+  cases r with
+  | base br =>
+    cases br with
+    | cls _ | all | allFields => rfl
+    | field x _ | fields x | cells x | viewBuffer x _ | path x _ _ | pathFields x _ | pathCells x _ | spine x _ | elemSpines x _ =>
+      have hx : x ≤ n := by simpa [CallEffects.EffectRegion.belowRow] using hb
+      simp [CallEffects.EffectRegion.mem, Footprints.Region.mem, heq x hx]
+  | reach x acc =>
+    have hx : x ≤ n := by simpa [CallEffects.EffectRegion.belowRow] using hb
+    simp [CallEffects.EffectRegion.mem, CallEffects.reachMem, heq x hx]
+  | modState => rfl
+
+private theorem effectSpec_bnd_of_env {spec : CallEffects.EffectSpec} {modLoc : Nat → Bool} {n : Nat}
+    {ρ₁ ρ₂ : Env} {h : Heap} (hb : spec.belowRow n = true) (heq : ∀ x ≤ n, ρ₁ x = ρ₂ x) (l : Nat) :
+    spec.bnd modLoc ρ₁ h l = spec.bnd modLoc ρ₂ h l := by
+  unfold CallEffects.EffectSpec.bnd CallEffects.EffectSpec.cov
+  congr 2
+  apply List.filter_congr
+  intro e hm
+  exact effectRegion_mem_of_env_eq (List.all_eq_true.mp hb e hm) heq
+
+private theorem effectRegion_mem_pastReceiver {r r' : CallEffects.EffectRegion} {modLoc : Nat → Bool} {n : Nat}
+    {ρ₁ ρ₂ : Env} {h : Heap} {l : Nat}
+    (hb : r.belowRow n = true)
+    (hp : r.renameM (fun p => if p = 0 then none else some (p - 1)) = some r')
+    (heq : ∀ x, 1 ≤ x → x ≤ n → ρ₁ x = ρ₂ x) :
+    r.mem modLoc ρ₁ h l = r.mem modLoc ρ₂ h l := by
+  cases r with
+  | base br =>
+    cases br with
+    | cls _ | all | allFields => rfl
+    | field x _ | fields x | cells x | viewBuffer x _ | path x _ _ | pathFields x _ | pathCells x _ | spine x _ | elemSpines x _ =>
+      have hx : x ≤ n := by simpa [CallEffects.EffectRegion.belowRow] using hb
+      have hne0 : x ≠ 0 := by
+        intro h0; subst h0
+        simp [CallEffects.EffectRegion.renameM, CallEffects.renameBaseRegionM] at hp
+      simp [CallEffects.EffectRegion.mem, Footprints.Region.mem, heq x (by omega) hx]
+  | reach x acc =>
+    have hx : x ≤ n := by simpa [CallEffects.EffectRegion.belowRow] using hb
+    have hne0 : x ≠ 0 := by
+      intro h0; subst h0
+      simp [CallEffects.EffectRegion.renameM] at hp
+    simp [CallEffects.EffectRegion.mem, CallEffects.reachMem, heq x (by omega) hx]
+  | modState => rfl
+
+private theorem effectSpec_bnd_pastReceiver {spec : CallEffects.EffectSpec} {modLoc : Nat → Bool} {n : Nat}
+    {ρ₁ ρ₂ : Env} {h : Heap} (hb : spec.belowRow n = true)
+    (hp : (EffectJson.effectSpecPastReceiver spec).isSome = true)
+    (heq : ∀ x, 1 ≤ x → x ≤ n → ρ₁ x = ρ₂ x) (l : Nat) :
+    spec.bnd modLoc ρ₁ h l = spec.bnd modLoc ρ₂ h l := by
+  obtain ⟨sp', hsp'⟩ := Option.isSome_iff_exists.mp hp
+  simp only [EffectJson.effectSpecPastReceiver, Option.map_eq_some_iff] at hsp'
+  obtain ⟨es', hes', -⟩ := hsp'
+  unfold CallEffects.EffectSpec.bnd CallEffects.EffectSpec.cov
+  congr 2
+  apply List.filter_congr
+  intro e hm
+  have hmem : ∃ y ∈ es', ((e.1.renameM fun p => if p = 0 then none else some (p - 1)).map (·, e.2)) = some y := by
+    clear hb heq
+    generalize hse : spec.entries = es at hm hes'
+    clear hse
+    induction es generalizing es' with
+    | nil => cases hm
+    | cons a rest ih =>
+      simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hes'
+      obtain ⟨y, hy, rest', hrest', rfl⟩ := hes'
+      rcases List.mem_cons.mp hm with rfl | hm'
+      · exact ⟨y, List.mem_cons_self, hy⟩
+      · obtain ⟨y', hy', hfy'⟩ := ih rest' hm' hrest'
+        exact ⟨y', List.mem_cons_of_mem _ hy', hfy'⟩
+  obtain ⟨y, _, hy⟩ := hmem
+  simp only [Option.map_eq_some_iff] at hy
+  obtain ⟨r', hr', _⟩ := hy
+  exact effectRegion_mem_pastReceiver (List.all_eq_true.mp hb e hm) hr' heq
+
+private theorem safePostExcV_grow {Ξ T : Fam} {Q : HeapObservations.WPost} {R : HeapObservations.WExcV} {b : Nat} :
+    ∀ {n W h t}, b ≤ h.length → HeapObservations.SafePostExcV Ξ T Q R n W h t →
+      HeapObservations.SafePostExcV Ξ T (fun k U h' v => Q k U h' v ∧ b ≤ h'.length)
+        (fun k U h' e => R k U h' e ∧ b ≤ h'.length) n W h t := by
+  intro n
+  induction n with
+  | zero => intro _ _ _ _ hs; exact hs
+  | succ n ih =>
+    intro W h t hb hs
+    obtain ⟨hrf, hs⟩ := hs
+    refine ⟨hrf, ?_⟩
+    rcases hs with (⟨hv, hT, hQ⟩ | ⟨v, hraise, hsc, hΞ, hR⟩) | ⟨U, h', t', hx, hu, step, hh, hs⟩
+    · exact .inl (.inl ⟨hv, hT, hQ, hb⟩)
+    · exact .inl (.inr ⟨v, hraise, hsc, hΞ, hR, hb⟩)
+    · exact .inr ⟨U, h', t', hx, hu, step, hh, ih (Nat.le_trans hb (Footprints.step_length_le step)) hs⟩
+
 /-! ## A module row's specification -/
 
 /-- **A module function's code at one of its signatures** (`RowSpec`): code
@@ -169,29 +346,72 @@ of `arity`, collecting no rest, whose effect is one module code realizes
 receiver and its parameters admitted), safe, run at every component, from
 every frame meeting the signature's, its precondition and the separation
 `sep`, at the signature's result and its specification on both exits
-(`Exits.exitPostW`). A run's component is ghost
-(`HeapObservations.SafePostExcV.goto_comp_iff`), so safety at one component,
-as a module closure's code has (`none`: `ModuleCode.closure`), is safety at
-every one. `GraphCodeSpec` at no rest spine, at `sep = {}` and with no
-postcondition, is one (`rowSpec_of_graphCodeSpec`). -/
+(`Exits.exitPostW`), or, for an effect-polymorphic row (`row.effect.poly = some pe`),
+the corresponding `Interleaved` polymorphic contract. -/
 def RowSpec (G : NormalGraph ι) (arity : Nat) (E : List Tm)
     (K : List (ControlFlow.Continuation × Option ControlFlow.Target)) (start : Nat)
-    (Cs : List (Ty ι)) (row : CallEffects.Arrow (Ty ι)) (sep : HeapSeparation.Separation) : Prop :=
+    (Cs : List (Ty ι)) (row : CallEffects.Arrow (Ty ι)) (sep : HeapSeparation.Separation)
+    (ce : EffectSpecCheck.ConfinedEntry := {}) : Prop :=
   arity ≤ row.arguments.length ∧ row.effect.belowRow arity = true ∧
-  ∀ n W h L comp, EnvOk G (codeFrame arity row Cs none) (envOf L .nul) n W → WorldAdm W →
-    HeapOk n W h → RefsOk W (.goto E K start L .nul comp) → CallArguments.Values L →
-    PreAt row.effect (none : Option (Ty ι)) L h → HeapSeparation.Holds sep (envOf L .nul) →
-    ∀ r args, FrameValues arity (none : Option (Ty ι)) L r args →
-      HeapObservations.SafePostExcV (excOf G)
-        (row.effect.result (meaning G row.result) (framePromised row.effect (frameOffset (none : Option (Ty ι))) L))
-        (row.effect.schema.exitPostW .normal r args W h) (row.effect.schema.exitPostW .exceptional r args W h)
-        n W h (.goto E K start L .nul comp)
+  match row.effect.poly with
+  | none =>
+    ∀ n W h L comp, EnvOk G (codeFrame arity row Cs none) (envOf L .nul) n W → WorldAdm W →
+      HeapOk n W h → RefsOk W (.goto E K start L .nul comp) → CallArguments.Values L →
+      PreAt row.effect (none : Option (Ty ι)) L h → HeapSeparation.Holds sep (envOf L .nul) →
+      ce.Holds h W (envOf L .nul) →
+      ∀ r args, FrameValues arity (none : Option (Ty ι)) L r args →
+        HeapObservations.SafePostExcV (excOf G)
+          (row.effect.result (meaning G row.result) (framePromised row.effect (frameOffset (none : Option (Ty ι))) L))
+          (row.effect.exitPostW .normal r args W h) (row.effect.exitPostW .exceptional r args W h)
+          n W h (.goto E K start L .nul comp)
+  | some pe =>
+    ∀ (cbSigs : Nat → Fam × ArgFam × Fam),
+      (∀ c ∈ pe.callbacks, cbSigOf G (meaning G) (row.arguments.getD c.param [])
+        (cbSigs c.param).1 (cbSigs c.param).2.1 (cbSigs c.param).2.2) →
+      ∀ n W h L comp,
+        PolyCalls.ScopedEnvOk G ((pe.callbacks.filter (·.nonEscaping)).map (·.param + 1))
+          (codeFrame arity row Cs none) (envOf L .nul) n W → WorldAdm W →
+        HeapOk n W h → RefsOk W (.goto E K start L .nul comp) → CallArguments.Values L →
+        PreAt row.effect (none : Option (Ty ι)) L h → HeapSeparation.Holds sep (envOf L .nul) →
+        ce.Holds h W (envOf L .nul) →
+        ∀ r args vs, L = r :: CallArguments.parameters arity args ++ vs →
+          ∀ (I : Nat → Val → List Val → Heap → Heap → Prop),
+            (∀ c ∈ pe.callbacks, CallEffects.Anchored (I c.effectVar) (args.getD c.param .undef)) →
+            (∀ idx B, pe.bounds[idx]? = some B →
+              ∀ r_cb args_cb h₁ h₂,
+                CallEffects.Interleaved pe.own I pe.bounds.length (isConfined W) (CallEffects.callEnv r args) h h₁
+                  (fun P => pe.ownConfined = true ∧ ∀ j, j < Cs.length → CallEffects.NoPrivRef P (vs.getD j .nul)) →
+                B.Same (isConfined W) (CallEffects.callEnv r args) h h₁ →
+                I idx r_cb args_cb h₁ h₂ → B.Holds (isConfined W) (CallEffects.callEnv r args) h₁ h₂) →
+            (∀ c ∈ pe.callbacks,
+              let cb := args.getD c.param .undef
+              cb ≠ .undef → cb ≠ .nul →
+              ∀ (m : Nat) (hm : m < n) (V : WorldT m), WExt (trunc m (Nat.le_of_lt hm) W) V →
+                WorldAdm V → ∀ (h₁ : Heap), HeapOk m V h₁ → RefsOk V cb →
+                  CallEffects.Interleaved pe.own I pe.bounds.length (isConfined W) (CallEffects.callEnv r args) h h₁
+                    (fun P => pe.ownConfined = true ∧ ∀ j, j < Cs.length → CallEffects.NoPrivRef P (vs.getD j .nul)) →
+                  (∀ B, pe.bounds[c.effectVar]? = some B → B.Same (isConfined W) (CallEffects.callEnv r args) h h₁) →
+                  ∀ r_cb, isVal r_cb = true → (cbSigs c.param).1 m V r_cb → RefsOk V r_cb →
+                  ∀ args_cb, CallArguments.Values args_cb → (∀ a ∈ args_cb, RefsOk V a) →
+                    (cbSigs c.param).2.1 m V args_cb →
+                    c.PreHolds args r_cb args_cb h₁ →
+                    ∃ res_cb, CallArguments.Invoke ⟨cb, r_cb, args_cb⟩ res_cb ∧
+                      HeapObservations.SafePostExcV (excOf G) (cbSigs c.param).2.2
+                        (fun _ _ h₂ _ => I c.effectVar r_cb args_cb h₁ h₂)
+                        (fun _ _ _ _ => True) m V h₁ res_cb) →
+            HeapObservations.SafePostExcV (excOf G)
+              (row.effect.result (meaning G row.result) (framePromised row.effect (frameOffset (none : Option (Ty ι))) L))
+              (fun k' V' h' u => row.effect.exitPostW .normal r args W h k' V' h' u ∧
+                CallEffects.Interleaved pe.own I pe.bounds.length (isConfined W) (CallEffects.callEnv r args) h h'
+                  (fun P => pe.ownConfined = true ∧ ∀ j, j < Cs.length → CallEffects.NoPrivRef P (vs.getD j .nul)))
+              (row.effect.exitPostW .exceptional r args W h) n W h (.goto E K start L .nul comp)
 
 /-- **Graph code at a signature is module code at it** (proved). -/
 theorem rowSpec_of_graphCodeSpec {G : NormalGraph ι} {arity E K start Cs row}
-    (hs : GraphCodeSpec G arity E K start Cs row) : RowSpec G arity E K start Cs row {} :=
-  ⟨hs.1, hs.2.1,
-    fun n W h L comp he hw hh hgo hv hpre _ r args hf => hs.2.2.2 n W h L comp he hw hh hgo hv hpre r args hf⟩
+    (hs : GraphCodeSpec G arity E K start Cs row) : RowSpec G arity E K start Cs row {} {} := by
+  refine ⟨hs.1, hs.2.1, ?_⟩
+  rw [hs.2.2.1]
+  exact fun n W h L comp he hw hh hgo hv hpre _ _ r args hf => hs.2.2.2.2 n W h L comp he hw hh hgo hv hpre r args hf
 
 /-- A promise's results meet a plain result admitting them (proved). -/
 theorem promiseAdmits_result [DecidableEq ι] {G : NormalGraph ι} {R T : Ty ι} {π : CallEffects.TypePromise}
@@ -213,45 +433,57 @@ theorem belowRow_promise_none {e : CallEffects.Effect} {n : Nat} (h : e.belowRow
     ({ e with promise := none } : CallEffects.Effect).belowRow n = true := by
   simp only [CallEffects.Effect.belowRow, CallEffects.Effect.entryBelow, CallEffects.Effect.promiseBelow,
     Bool.and_eq_true] at h ⊢
-  exact ⟨⟨trivial, h.1.2⟩, h.2⟩
+  exact ⟨⟨⟨⟨trivial, h.1.1.1.2⟩, h.1.1.2⟩, h.1.2⟩, h.2⟩
 
 /-- **A promise row's code meets its plain row** (proved): code meeting a
 signature stating the promise `π` as a module row meets, at the same
 separation, the plain row beside it (`promisePlain`) whose result admits
-the promise's results. The frame, the precondition and both postconditions
-read no promise; a run's normal value, `true` or `false` for a guard,
-`undefined` for an assertion, is in the plain result. -/
+the promise's results. -/
 theorem rowSpec_plain_of_promise [DecidableEq ι] {G : NormalGraph ι} {arity E K start Cs}
-    {p : CallEffects.Arrow (Ty ι)} {sep : HeapSeparation.Separation} {π : CallEffects.TypePromise} {R : Ty ι}
+    {p : CallEffects.Arrow (Ty ι)} {sep : HeapSeparation.Separation} {ce : EffectSpecCheck.ConfinedEntry}
+    {π : CallEffects.TypePromise} {R : Ty ι}
     (hp : p.effect.promise = some π) (hR : promiseAdmits G R π = true)
-    (hs : RowSpec G arity E K start Cs p sep) : RowSpec G arity E K start Cs (promisePlain p R) sep := by
+    (hs : RowSpec G arity E K start Cs p sep ce) : RowSpec G arity E K start Cs (promisePlain p R) sep ce := by
   refine ⟨hs.1, belowRow_promise_none hs.2.1, ?_⟩
-  intro n W h L comp he hw hh hgo hv hpre hsep r args hf
-  have hrun := hs.2.2 n W h L comp he hw hh hgo hv hpre hsep r args hf
+  have hbody := hs.2.2
   have hres : ∀ a, p.effect.result (meaning G p.result) a = π.result (meaning G p.result) a := by
     intro a; simp [CallEffects.Effect.result, hp]
-  rw [hres] at hrun
-  show HeapObservations.SafePostExcV (excOf G) (meaning G R) (p.effect.schema.exitPostW .normal r args W h)
-    (p.effect.schema.exitPostW .exceptional r args W h) n W h _
-  exact HeapObservations.SafePostExcV.mono_result (fun j W' u hu => promiseAdmits_result hR _ j W' u hu) hrun
+  change match p.effect.poly with | none => _ | some pe => _
+  cases hpoly : p.effect.poly with
+  | none =>
+    rw [hpoly] at hbody
+    intro n W h L comp he hw hh hgo hv hpre hsep hce r args hf
+    have hrun := hbody n W h L comp he hw hh hgo hv hpre hsep hce r args hf
+    rw [hres] at hrun
+    show HeapObservations.SafePostExcV (excOf G) (meaning G R) (p.effect.exitPostW .normal r args W h)
+      (p.effect.exitPostW .exceptional r args W h) n W h _
+    exact HeapObservations.SafePostExcV.mono_result (fun j W' u hu => promiseAdmits_result hR _ j W' u hu) hrun
+  | some pe =>
+    rw [hpoly] at hbody
+    intro cbSigs hcb n W h L comp he hw hh hgo hv hpre hsep hce r args vs hL I hanch hbd hcbOk
+    have hrun := hbody cbSigs hcb n W h L comp he hw hh hgo hv hpre hsep hce r args vs hL I hanch hbd hcbOk
+    rw [hres] at hrun
+    show HeapObservations.SafePostExcV (excOf G) (meaning G R) _ _ n W h _
+    exact HeapObservations.SafePostExcV.mono_result (fun j W' u hu => promiseAdmits_result hR _ j W' u hu) hrun
 
-/-- **Invoking a module row's code from a frame at the call's own level**
-(proved): as `graph_invoke_at`, the frame's separation given, the run at
-any component `comp`. -/
-theorem row_invoke_at {G : NormalGraph ι} {arity E K start Cs row vs sep} {comp : ComponentTag}
-    (hs : RowSpec G arity E K start Cs row sep) {j : Nat} {U : WorldT j}
+/-- **Invoking a non-polymorphic module row's code from a frame at the call's own level** (proved). -/
+theorem row_invoke_at {G : NormalGraph ι} {arity E K start Cs row vs sep ce} {comp : ComponentTag}
+    (hs : RowSpec G arity E K start Cs row sep ce) (hpoly : row.effect.poly = none)
+    {j : Nat} {U : WorldT j}
     (hvs : EnvOk G Cs (envOf vs .nul) j U) (hvalues : CallArguments.Values vs)
     (hu : WorldAdm U) {heap : Heap} (hh : HeapOk j U heap) {r : Tm} (hr : meaning G row.receiver j U r)
     {args : List Tm} (ha : ArgsShort (row.arguments.map (meaning G)) j U args)
     (hq : ∀ F ∈ row.effect.pre, F.HoldsAt ⟨CallEffects.callEnv r args, heap⟩ (CallEffects.callEnv r args) heap)
     (hsep : HeapSeparation.Holds sep (envOf (r :: CallArguments.parameters arity args ++ vs) .nul))
+    (hce : ce.Holds heap U (envOf (r :: CallArguments.parameters arity args ++ vs) .nul))
     (hgo : RefsOk U (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp)) :
     HeapObservations.SafePostExcV (excOf G) (row.effect.result (meaning G row.result) (row.effect.promised args))
-      (row.effect.schema.exitPostW .normal r args U heap) (row.effect.schema.exitPostW .exceptional r args U heap) j U heap
+      (row.effect.exitPostW .normal r args U heap) (row.effect.exitPostW .exceptional r args U heap) j U heap
       (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp) := by
   have hx : WExt (trunc j (Nat.le_refl j) U) U := by rw [trunc_id]; exact WExt_refl U
   have hb := CallEffects.Effect.belowRow_entry hs.2.1
-  have hsafe := hs.2.2 j U heap _ comp (frame_envOk hs.1 hvs (Nat.le_refl j) hx hr ha) hu hh hgo (by
+  have hbody := hs.2.2; rw [hpoly] at hbody
+  have hsafe := hbody j U heap _ comp (frame_envOk hs.1 hvs (Nat.le_refl j) hx hr ha) hu hh hgo (by
     intro v hv
     rcases List.mem_cons.mp hv with rfl | hv
     · exact (meaning_value hr).1
@@ -260,7 +492,181 @@ theorem row_invoke_at {G : NormalGraph ι} {arity E K start Cs row vs sep} {comp
           (ArgsT_values (fun A hA => by obtain ⟨a, _, rfl⟩ := List.mem_map.mp (List.mem_of_mem_take hA); exact meaning_valOnly G a) ha.2.1) v hv
       · exact hvalues v hv)
     (fun _ F hF => (CallEffects.Effect.pre_frame hb (F := F) hF r args vs .nul heap).mp (hq F hF))
-    hsep r args ⟨[], vs, rfl, rfl⟩
+    hsep hce r args ⟨[], vs, rfl, rfl⟩
+  have hp := framePromised_params hb [r] args vs
+  simp only [List.length_singleton, List.singleton_append] at hp
+  have hp' : framePromised row.effect 1 (r :: CallArguments.parameters arity args ++ vs) =
+      row.effect.promised args := hp
+  rw [show frameOffset (none : Option (Ty ι)) = 1 from rfl, hp'] at hsafe
+  exact hsafe
+
+/-- Build `ScopedEnvOk` for a polymorphic row's entry frame from `PolyArgsShort`. -/
+private theorem frame_scopedEnvOk {G : NormalGraph ι} {arity : Nat} {row : CallEffects.Arrow (Ty ι)}
+    {Cs : List (Ty ι)} {vs : List Tm} {pe : CallEffects.PolyEffect}
+    {j : Nat} {U : WorldT j} {r : Tm} {args : List Tm}
+    (harity : arity ≤ row.arguments.length) (hpoly : row.effect.poly = some pe)
+    (hvs : EnvOk G Cs (envOf vs .nul) j U)
+    (hr : meaning G row.receiver j U r)
+    (ha : CallEffects.PolyArgsShort row.effect (row.arguments.map (meaning G)) j U args) :
+    PolyCalls.ScopedEnvOk G ((pe.callbacks.filter (·.nonEscaping)).map (·.param + 1))
+      (codeFrame arity row Cs none) (envOf (r :: CallArguments.parameters arity args ++ vs) .nul) j U := by
+  have hx : WExt (trunc j (Nat.le_refl j) U) U := by rw [trunc_id]; exact WExt_refl U
+  unfold CallEffects.PolyArgsShort at ha
+  rw [hpoly] at ha
+  dsimp only at ha
+  by_cases hne : pe.callbacks.any (·.nonEscaping) = true
+  · simp only [hne, ↓reduceIte] at ha
+    have hpar_len : ∀ k (xs : List Tm), (CallArguments.parameters k xs).length = k := by
+      intro k; induction k with
+      | zero => intro xs; rfl
+      | succ k ih => intro xs; cases xs <;> simp [CallArguments.parameters, ih]
+    have hpar_get : ∀ k (xs : List Tm) i, i < k → (CallArguments.parameters k xs)[i]? = some (xs.getD i .undef) := by
+      intro k; induction k with
+      | zero => intro _ _ hi; omega
+      | succ k ih =>
+        intro xs i hi
+        cases xs with
+        | nil =>
+          cases i with
+          | zero => rfl
+          | succ i => simp only [CallArguments.parameters, List.getElem?_cons_succ]; exact ih [] i (by omega)
+        | cons x xs =>
+          cases i with
+          | zero => rfl
+          | succ i => simp only [CallArguments.parameters, List.getElem?_cons_succ]; exact ih xs i (by omega)
+    have hargs_sc : ∀ i (hi : i < args.length), Scoped 0 args[i] := by
+      intro i hi
+      have hltA : i < row.arguments.length := by have := ha.1; simp at this; omega
+      have h1 := ha.2.1 i hi
+      rw [List.getElem?_map, List.getElem?_eq_getElem hltA] at h1
+      simp only [Option.map_some] at h1
+      by_cases hsc : pe.callbacks.any (fun c => c.param == i && c.nonEscaping) = true
+      · simp only [hsc, ↓reduceIte] at h1
+        rcases h1 with hm | ⟨_, hsc0, _⟩
+        · exact (meaning_value hm).2
+        · exact hsc0
+      · simp only [hsc, Bool.false_eq_true, ↓reduceIte] at h1
+        exact (meaning_value h1).2
+    refine ⟨fun x => ?_, fun x T hT => ?_⟩
+    · cases x with
+      | zero => exact (meaning_value hr).2
+      | succ k =>
+        simp only [envOf, List.cons_append, List.getD_eq_getElem?_getD, List.getElem?_cons_succ]
+        by_cases hk : k < arity
+        · rw [List.getElem?_append_left (by rw [hpar_len]; exact hk), hpar_get arity args k hk, Option.getD_some]
+          by_cases hka : k < args.length
+          · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hka, Option.getD_some]
+            exact hargs_sc k hka
+          · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by omega), Option.getD_none]
+            trivial
+        · rw [List.getElem?_append_right (by rw [hpar_len]; omega), hpar_len]
+          exact hvs.1 (k - arity)
+    · cases x with
+      | zero =>
+        simp only [codeFrame, bodyFrame, List.cons_append, List.getElem?_cons_zero, Option.some.injEq] at hT
+        subst hT
+        have hnot : (((pe.callbacks.filter (·.nonEscaping)).map (·.param + 1)).contains 0) = false := by
+          simp
+        simp only [hnot, Bool.false_eq_true, ↓reduceIte, envOf, List.cons_append, List.getD_eq_getElem?_getD,
+          List.getElem?_cons_zero, Option.getD_some]
+        exact hr
+      | succ k =>
+        simp only [codeFrame, bodyFrame, List.cons_append, List.getElem?_cons_succ] at hT
+        simp only [envOf, List.cons_append, List.getD_eq_getElem?_getD, List.getElem?_cons_succ]
+        by_cases hk : k < arity
+        · rw [List.getElem?_append_left (by rw [List.length_take, Nat.min_eq_left harity]; exact hk),
+            List.getElem?_take_of_lt hk] at hT
+          rw [List.getElem?_append_left (by rw [hpar_len]; exact hk), hpar_get arity args k hk, Option.getD_some]
+          have hltA : k < row.arguments.length := Nat.lt_of_lt_of_le hk harity
+          have hmem : ((pe.callbacks.filter (·.nonEscaping)).map (·.param + 1)).contains (k + 1) =
+              pe.callbacks.any (fun c => c.param == k && c.nonEscaping) := by
+            apply Bool.eq_iff_iff.mpr
+            simp only [List.contains_iff_mem, List.mem_map, List.mem_filter,
+              List.any_eq_true, Bool.and_eq_true, beq_iff_eq]
+            constructor
+            · rintro ⟨c, ⟨hc, hne'⟩, heq⟩; exact ⟨c, hc, by omega, hne'⟩
+            · rintro ⟨c, hc, hpk, hne'⟩; exact ⟨c, ⟨hc, hne'⟩, by omega⟩
+          rw [hmem]
+          by_cases hka : k < args.length
+          · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hka, Option.getD_some]
+            have h1 := ha.2.1 k hka
+            rw [List.getElem?_map, hT] at h1
+            exact h1
+          · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by omega), Option.getD_none]
+            have hmemDrop : meaning G T ∈ (row.arguments.map (meaning G)).drop args.length := by
+              refine List.mem_iff_getElem?.mpr ⟨k - args.length, ?_⟩
+              rw [List.getElem?_drop, List.getElem?_map, show args.length + (k - args.length) = k by omega, hT]; rfl
+            have hu := ha.2.2 _ hmemDrop
+            split
+            · exact Or.inl hu
+            · exact hu
+        · rw [List.getElem?_append_right (by rw [List.length_take, Nat.min_eq_left harity]; omega),
+            List.length_take, Nat.min_eq_left harity] at hT
+          rw [List.getElem?_append_right (by rw [hpar_len]; omega), hpar_len]
+          have hv := hvs.2 (k - arity) T hT
+          split
+          · exact Or.inl hv
+          · exact hv
+  · simp only [hne, Bool.false_eq_true, ↓reduceIte] at ha
+    exact PolyCalls.ScopedEnvOk.of_envOk (frame_envOk harity hvs (Nat.le_refl j) hx hr ha)
+
+/-- **Invoking a polymorphic module row's code from a frame at the call's own level** (proved). -/
+theorem row_invoke_at_poly {G : NormalGraph ι} {arity E K start Cs row vs sep ce} {comp : ComponentTag}
+    {pe : CallEffects.PolyEffect}
+    (hs : RowSpec G arity E K start Cs row sep ce) (hpoly : row.effect.poly = some pe)
+    {cbSigs : Nat → Fam × ArgFam × Fam}
+    (hcb : ∀ c ∈ pe.callbacks, cbSigOf G (meaning G) (row.arguments.getD c.param [])
+      (cbSigs c.param).1 (cbSigs c.param).2.1 (cbSigs c.param).2.2)
+    {j : Nat} {U : WorldT j}
+    (hvs : EnvOk G Cs (envOf vs .nul) j U) (hvalues : CallArguments.Values vs)
+    (hu : WorldAdm U) {heap : Heap} (hh : HeapOk j U heap) {r : Tm} (hr : meaning G row.receiver j U r)
+    {args : List Tm} (hargVals : CallArguments.Values args)
+    (ha : CallEffects.PolyArgsShort row.effect (row.arguments.map (meaning G)) j U args)
+    (hq : ∀ F ∈ row.effect.pre, F.HoldsAt ⟨CallEffects.callEnv r args, heap⟩ (CallEffects.callEnv r args) heap)
+    (hsep : HeapSeparation.Holds sep (envOf (r :: CallArguments.parameters arity args ++ vs) .nul))
+    (hce : ce.Holds heap U (envOf (r :: CallArguments.parameters arity args ++ vs) .nul))
+    (hgo : RefsOk U (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp))
+    {I : Nat → Val → List Val → Heap → Heap → Prop}
+    (hanch : ∀ c ∈ pe.callbacks, CallEffects.Anchored (I c.effectVar) (args.getD c.param .undef))
+    (hbd : ∀ idx B, pe.bounds[idx]? = some B →
+      ∀ r_cb args_cb h₁ h₂,
+        CallEffects.Interleaved pe.own I pe.bounds.length (isConfined U) (CallEffects.callEnv r args) heap h₁
+          (fun P => pe.ownConfined = true ∧ ∀ k, k < Cs.length → CallEffects.NoPrivRef P (vs.getD k .nul)) →
+        B.Same (isConfined U) (CallEffects.callEnv r args) heap h₁ →
+        I idx r_cb args_cb h₁ h₂ → B.Holds (isConfined U) (CallEffects.callEnv r args) h₁ h₂)
+    (hcbOk : ∀ c ∈ pe.callbacks,
+      let cb := args.getD c.param .undef
+      cb ≠ .undef → cb ≠ .nul →
+      ∀ (m : Nat) (hm : m < j) (V : WorldT m), WExt (trunc m (Nat.le_of_lt hm) U) V →
+        WorldAdm V → ∀ (h₁ : Heap), HeapOk m V h₁ → RefsOk V cb →
+          CallEffects.Interleaved pe.own I pe.bounds.length (isConfined U) (CallEffects.callEnv r args) heap h₁
+            (fun P => pe.ownConfined = true ∧ ∀ k, k < Cs.length → CallEffects.NoPrivRef P (vs.getD k .nul)) →
+          (∀ B, pe.bounds[c.effectVar]? = some B → B.Same (isConfined U) (CallEffects.callEnv r args) heap h₁) →
+          ∀ r_cb, isVal r_cb = true → (cbSigs c.param).1 m V r_cb → RefsOk V r_cb →
+          ∀ args_cb, CallArguments.Values args_cb → (∀ a ∈ args_cb, RefsOk V a) →
+            (cbSigs c.param).2.1 m V args_cb →
+            c.PreHolds args r_cb args_cb h₁ →
+            ∃ res_cb, CallArguments.Invoke ⟨cb, r_cb, args_cb⟩ res_cb ∧
+              HeapObservations.SafePostExcV (excOf G) (cbSigs c.param).2.2
+                (fun _ _ h₂ _ => I c.effectVar r_cb args_cb h₁ h₂)
+                (fun _ _ _ _ => True) m V h₁ res_cb) :
+    HeapObservations.SafePostExcV (excOf G) (row.effect.result (meaning G row.result) (row.effect.promised args))
+      (fun k' V' h' u => row.effect.exitPostW .normal r args U heap k' V' h' u ∧
+        CallEffects.Interleaved pe.own I pe.bounds.length (isConfined U) (CallEffects.callEnv r args) heap h'
+          (fun P => pe.ownConfined = true ∧ ∀ k, k < Cs.length → CallEffects.NoPrivRef P (vs.getD k .nul)))
+      (row.effect.exitPostW .exceptional r args U heap) j U heap
+      (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp) := by
+  have hb := CallEffects.Effect.belowRow_entry hs.2.1
+  have hbody := hs.2.2; rw [hpoly] at hbody
+  have hsafe := hbody cbSigs hcb j U heap _ comp (frame_scopedEnvOk hs.1 hpoly hvs hr ha) hu hh hgo (by
+    intro v hv
+    rcases List.mem_cons.mp hv with rfl | hv
+    · exact (meaning_value hr).1
+    · rcases List.mem_append.mp hv with hv | hv
+      · exact CallArguments.parameters_property (P := fun v => isVal v = true) rfl hargVals v hv
+      · exact hvalues v hv)
+    (fun _ F hF => (CallEffects.Effect.pre_frame hb (F := F) hF r args vs .nul heap).mp (hq F hF))
+    hsep hce r args vs rfl I hanch hbd hcbOk
   have hp := framePromised_params hb [r] args vs
   simp only [List.length_singleton, List.singleton_append] at hp
   have hp' : framePromised row.effect 1 (r :: CallArguments.parameters arity args ++ vs) =
@@ -269,32 +675,27 @@ theorem row_invoke_at {G : NormalGraph ι} {arity E K start Cs row vs sep} {comp
   exact hsafe
 
 /-- **The signatures a module function's code offers** (`RowOffers`): each
-row of its clause (`offerRows`) at the separation `sep`. -/
+row of its clause (`offerRows`) at the separation `sep` and confined entry `ce`. -/
 def RowOffers (G : NormalGraph ι) (arity : Nat) (E : List Tm)
     (K : List (ControlFlow.Continuation × Option ControlFlow.Target)) (start : Nat)
     (Cs : List (Ty ι)) (L : List (CallEffects.Arrow (Ty ι))) (S : List (CallEffects.RestArrow (Ty ι)))
-    (sep : HeapSeparation.Separation) : Prop :=
-  ∀ p ∈ offerRows L S, RowSpec G arity E K start Cs p sep
+    (sep : HeapSeparation.Separation) (ce : EffectSpecCheck.ConfinedEntry := {}) : Prop :=
+  ∀ p ∈ offerRows L S, RowSpec G arity E K start Cs p sep ce
 
 /-! ## A closure meets its arrow -/
 
 /-- **A closure meets its arrow from captures meeting theirs below the
-budget** (proved): code of fixed arity and of any component `comp`
-offering the signatures of `F` as module rows (`RowOffers`) at the
-separation `sep`, whose captured values meet
-their types at every budget `j` below `n` in every world extending `W`
-truncated to `j`, and every frame of whose calls meets `sep`, meets `F` at
-`n` in `W`. Every call of the closure runs its code below the budget at
-which it is made, in such a world. The induction of `offers_self` with the
-self entry replaced by captures given at every smaller budget. -/
+budget** (proved). -/
 theorem closure_meets_below {G : NormalGraph ι} {arity E K start Cs vs} {kind : Invoke} {comp : ComponentTag}
     {F : Ty ι} {L : List (CallEffects.Arrow (Ty ι))} {S : List (CallEffects.RestArrow (Ty ι))} (fs : List (PropKey × Nat)) {oid : Nat}
-    {sep : HeapSeparation.Separation}
+    {sep : HeapSeparation.Separation} {ce : EffectSpecCheck.ConfinedEntry}
     (hr : Represents G F (.arrs L S)) (hk : KindOffers G kind L S)
-    (ho : RowOffers G arity E K start Cs L S sep)
+    (ho : RowOffers G arity E K start Cs L S sep ce)
     (hlen : Cs.length ≤ vs.length) (hsc : ∀ v ∈ vs, Scoped 0 v) (hvalues : CallArguments.Values vs)
     (hsep : ∀ r args more, HeapSeparation.Holds sep (envOf (r :: CallArguments.parameters arity args ++ (vs ++ more)) .nul))
     {n : Nat} (W : WorldT n)
+    (hce : ∀ j (hj : j < n) (U : WorldT j) heap r args more, WExt (trunc j (Nat.le_of_lt hj) W) U → HeapOk j U heap →
+      ce.Holds heap U (envOf (r :: CallArguments.parameters arity args ++ (vs ++ more)) .nul))
     (hcaps : ∀ j (hj : j < n) (U : WorldT j), WExt (trunc j (Nat.le_of_lt hj) W) U → EnvOk G Cs (envOf vs .nul) j U) :
     meaning G F n W (.objAt fs (.graph arity E K start vs kind false comp) oid) := by
   obtain ⟨hkind, hrows⟩ := hk
@@ -303,48 +704,170 @@ theorem closure_meets_below {G : NormalGraph ι} {arity E K start Cs vs} {kind :
   have hbS : ∀ s ∈ S, KindBinds G kind s.receiver :=
     fun s hs => kindOffers_binds (hrows _ (List.mem_append_right _ (List.mem_map.mpr ⟨s, hs, rfl⟩)))
   have hself : Scoped 0 (.objAt fs (.graph arity E K start vs kind false comp) oid) := by simpa [Scoped] using hsc
+  have hnoLeak_sub : ∀ (pe : CallEffects.PolyEffect) (P : Nat → Prop),
+      pe.noLeakOf (.objAt fs (.graph arity E K start vs kind false comp) oid) P →
+      pe.ownConfined = true ∧ ∀ k, k < Cs.length → CallEffects.NoPrivRef P ((vs ++ [Tm.objAt fs (.graph arity E K start vs kind false comp) oid]).getD k .nul) := by
+    intro pe P hP
+    cases hoc : pe.ownConfined with
+    | false => simp [CallEffects.PolyEffect.noLeakOf, hoc] at hP
+    | true =>
+      simp only [CallEffects.PolyEffect.noLeakOf, hoc, ↓reduceIte] at hP
+      refine ⟨rfl, fun k hk => ?_⟩
+      have hkv : k < vs.length := Nat.lt_of_lt_of_le hk hlen
+      rw [List.getD_eq_getElem?_getD, List.getElem?_append_left hkv, List.getElem?_eq_getElem hkv, Option.getD_some]
+      exact noPrivRef_closure_capture hP vs[k] (List.getElem_mem hkv)
   apply (represents_back hr n W _)
   refine ⟨⟨⟨fs, _, _, rfl, callable_of_kind hkind, hself⟩, ?_⟩, ⟨⟨fs, _, _, rfl, callable_of_kind hkind, hself⟩, ?_⟩⟩
-  · intro q hq
-    intro j hj U hx hu heap hh hvr r hrv hrr hrref args hvals har ha hreq
-    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hq
-    have henv := (hcaps j hj U hx).withSelf hlen hself
-    exact ⟨_, .graph hrv hvals (hbL p hp j U r hrr),
-      row_invoke_at (ho p (List.mem_append_left _ hp)) henv
-        (Values.withSelf hvalues rfl) hu hh hrr ha (fun F hF => hreq.2 F hF) (hsep r args _)
+  · intro p hp
+    have hspec := ho p (List.mem_append_left _ hp)
+    cases hpoly : p.effect.poly with
+    | none =>
+      simp only [CallEffects.PromiseWith, hpoly]
+      intro j hj U hx hu heap hh hvr r hrv hrr hrref args hvals har ha hreq
+      rw [CallEffects.PolyArgsShort.eq_none hpoly] at ha
+      have henv := (hcaps j hj U hx).withSelf hlen hself
+      exact ⟨_, .graph hrv hvals (hbL p hp j U r hrr),
+        row_invoke_at hspec hpoly henv
+          (Values.withSelf hvalues rfl) hu hh hrr ha (fun F hF => hreq.2 F hF) (hsep r args _) (hce j hj U heap r args _ hx hh)
+          (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
+            rcases List.mem_append.mp ha with ha | ha
+            · exact (graph_code_refs hvr).2 a ha
+            · rw [List.mem_singleton.mp ha]; exact hvr) hrref har)⟩
+    | some pe =>
+      simp only [CallEffects.PromiseWith, CallEffects.PolyPromiseWith, hpoly]
+      intro cbSigs hcb j hj U hx hu heap hh hvr r hrv hrr hrref args hvals har ha hreq I hanch hbd hcbOk
+      have henv := (hcaps j hj U hx).withSelf hlen hself
+      have hcb' : ∀ c ∈ pe.callbacks, cbSigOf G (meaning G) (p.arguments.getD c.param [])
+          (cbSigs c.param).1 (cbSigs c.param).2.1 (cbSigs c.param).2.2 := by
+        intro c hc
+        obtain ⟨a, ha_eq, hcs⟩ := hcb c hc
+        simpa [List.getD_eq_getElem?_getD, ha_eq] using hcs
+      have hsafe := row_invoke_at_poly (comp := comp) hspec hpoly hcb' henv
+        (Values.withSelf hvalues rfl) hu hh hrr hvals ha (fun F hF => hreq.2 F hF) (hsep r args _) (hce j hj U heap r args _ hx hh)
         (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
           rcases List.mem_append.mp ha with ha | ha
           · exact (graph_code_refs hvr).2 a ha
-          · rw [List.mem_singleton.mp ha]; exact hvr) hrref har)⟩
+          · rw [List.mem_singleton.mp ha]; exact hvr) hrref har)
+        hanch
+        (fun idx B hB r_c args_c h₁ h₂ hint hsame hI =>
+          hbd idx B hB r_c args_c h₁ h₂ (interleaved_mono_noLeak (hnoLeak_sub pe) hint) hsame hI)
+        (fun c hc hne_u hne_n m hm V hW' hadm' h₁ hok₁ hcbR hint hsame r_c hr_v hr_s hr_r args_c ha_v ha_r ha_s hpre_c =>
+          hcbOk c hc hne_u hne_n m hm V hW' hadm' h₁ hok₁ hcbR (interleaved_mono_noLeak (hnoLeak_sub pe) hint) hsame
+            r_c hr_v hr_s hr_r args_c ha_v ha_r ha_s hpre_c)
+      exact ⟨_, .graph hrv hvals (hbL p hp j U r hrr),
+        HeapObservations.SafePostExcV.weaken
+          (fun _ _ _ _ ⟨h1, h2⟩ => ⟨h1, interleaved_mono_noLeak (hnoLeak_sub pe) h2⟩)
+          (fun _ _ _ _ h => h) hsafe⟩
   · intro q hq
-    intro j hj U hx hu heap hh hvr r hrv hrr hrref args hvals har ha hreq
     obtain ⟨s, hsm, rfl⟩ := List.mem_map.mp hq
     have hspec := ho _ (List.mem_append_right _ (List.mem_map.mpr ⟨s, hsm, rfl⟩))
-    have hle : arity ≤ s.arguments.1.length := hspec.1
-    have hrow : s.fixed.effect.belowRow arity = true := hspec.2.1
-    have hbelow := CallEffects.Effect.belowRow_entry hrow
-    have henv := (hcaps j hj U hx).withSelf hlen hself
-    have hp : CallArguments.parameters arity (args.take s.arguments.1.length) =
-        CallArguments.parameters arity args := by
-      rw [← CallArguments.parameters_take arity (args.take _), List.take_take,
-        Nat.min_eq_left hle, CallArguments.parameters_take]
-    have hsafe := row_invoke_at (comp := comp) hspec henv (Values.withSelf hvalues rfl) hu hh
-      (args := args.take s.arguments.1.length) hrr
-      (by simpa [CallEffects.RestArrow.mapWith, CallEffects.Contract.map, CallEffects.RestArrow.fixed] using ha.1)
-      (fun F hF => (CallEffects.Effect.pre_take hbelow hle (F := F) hF r args heap).mpr
-        (hreq.2 F (by simpa [CallEffects.RestArrow.mapWith, CallEffects.Contract.map, CallEffects.RestArrow.fixed] using hF)))
-      (by rw [hp]; exact hsep r args _)
-      (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
-        rcases List.mem_append.mp ha with ha | ha
-        · exact (graph_code_refs hvr).2 a ha
-        · rw [List.mem_singleton.mp ha]; exact hvr) hrref (fun a ha => har a (List.mem_of_mem_take ha)))
-    have hpr : s.fixed.effect.promised (args.take s.arguments.1.length) = s.fixed.effect.promised args :=
-      CallEffects.Effect.promised_take hbelow hle args
-    rw [hp, hpr] at hsafe
-    -- Module code's signature is about its receiver and its parameters
-    -- (`Effect.belowRow`): its exits at the actuals it takes hold at every
-    -- longer list of actuals (`Effect.exitPost_take`).
-    exact ⟨_, .graph hrv hvals (hbS s hsm j U r hrr), CallEffects.Effect.safe_exits_take hrow hle hu hh hsafe⟩
+    cases hpoly : s.effect.poly with
+    | none =>
+      simp only [CallEffects.RestArrow.mapWith, CallEffects.Contract.map, CallEffects.PromiseWith, hpoly]
+      intro j hj U hx hu heap hh hvr r hrv hrr hrref args hvals har ha hreq
+      have hle : arity ≤ s.arguments.1.length := hspec.1
+      have hrow : s.fixed.effect.belowRow arity = true := hspec.2.1
+      have hbelow := CallEffects.Effect.belowRow_entry hrow
+      have henv := (hcaps j hj U hx).withSelf hlen hself
+      have hp : CallArguments.parameters arity (args.take s.arguments.1.length) =
+          CallArguments.parameters arity args := by
+        rw [← CallArguments.parameters_take arity (args.take _), List.take_take,
+          Nat.min_eq_left hle, CallArguments.parameters_take]
+      have hsafe := row_invoke_at (comp := comp) hspec hpoly henv (Values.withSelf hvalues rfl) hu hh
+        (args := args.take s.arguments.1.length) hrr
+        (by simpa [CallEffects.RestArrow.fixed] using ha.1)
+        (fun F hF => (CallEffects.Effect.pre_take hbelow hle (F := F) hF r args heap).mpr
+          (hreq.2 F (by simpa [CallEffects.RestArrow.fixed] using hF)))
+        (by rw [hp]; exact hsep r args _)
+        (by rw [hp]; exact hce j hj U heap r args _ hx hh)
+        (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
+          rcases List.mem_append.mp ha with ha | ha
+          · exact (graph_code_refs hvr).2 a ha
+          · rw [List.mem_singleton.mp ha]; exact hvr) hrref (fun a ha => har a (List.mem_of_mem_take ha)))
+      have hpr : s.fixed.effect.promised (args.take s.arguments.1.length) = s.fixed.effect.promised args :=
+        CallEffects.Effect.promised_take hbelow hle args
+      rw [hp, hpr] at hsafe
+      exact ⟨_, .graph hrv hvals (hbS s hsm j U r hrr), CallEffects.Effect.safe_exits_take hrow hle hu hh hsafe⟩
+    | some pe =>
+      simp only [CallEffects.RestArrow.mapWith, CallEffects.Contract.map, CallEffects.PromiseWith,
+        CallEffects.PolyPromiseWith, hpoly]
+      intro cbSigs hcb j hj U hx hu heap hh hvr r hrv hrr hrref args hvals har ha hreq I hanch hbd hcbOk
+      have hle : arity ≤ s.arguments.1.length := hspec.1
+      have hrow : s.fixed.effect.belowRow arity = true := hspec.2.1
+      have hbelow := CallEffects.Effect.belowRow_entry hrow
+      have hpb : pe.belowRow arity = true := by
+        have h1 := hrow
+        simp only [CallEffects.Effect.belowRow, CallEffects.Effect.polyBelow, CallEffects.RestArrow.fixed,
+          hpoly, Bool.and_eq_true] at h1
+        exact h1.2
+      simp only [CallEffects.PolyEffect.belowRow, Bool.and_eq_true] at hpb
+      have hce_take : ∀ i ≤ arity, CallEffects.callEnv r (args.take s.arguments.1.length) i = CallEffects.callEnv r args i := by
+        intro i hi
+        cases i with
+        | zero => rfl
+        | succ k =>
+          simp only [CallEffects.callEnv, Nat.succ_ne_zero, ↓reduceIte, Nat.add_sub_cancel,
+            List.getD_eq_getElem?_getD, List.getElem?_take_of_lt (by omega : k < s.arguments.1.length)]
+      have hown_bnd : ∀ l, pe.own.bnd (isConfined U) (CallEffects.callEnv r (args.take s.arguments.1.length)) heap l =
+          pe.own.bnd (isConfined U) (CallEffects.callEnv r args) heap l :=
+        effectSpec_bnd_of_env hpb.1.1 hce_take
+      have hB_bnd : ∀ B ∈ pe.bounds, ∀ h_x l,
+          B.bnd (isConfined U) (CallEffects.callEnv r (args.take s.arguments.1.length)) h_x l =
+          B.bnd (isConfined U) (CallEffects.callEnv r args) h_x l :=
+        fun B hBm _ => effectSpec_bnd_of_env (List.all_eq_true.mp hpb.1.2 B hBm) hce_take
+      have henv := (hcaps j hj U hx).withSelf hlen hself
+      have hp : CallArguments.parameters arity (args.take s.arguments.1.length) =
+          CallArguments.parameters arity args := by
+        rw [← CallArguments.parameters_take arity (args.take _), List.take_take,
+          Nat.min_eq_left hle, CallArguments.parameters_take]
+      have hsafe := row_invoke_at_poly (comp := comp) hspec hpoly
+        (cbSigs := cbSigs) (fun c hc => False.elim (hcb c hc))
+        henv (Values.withSelf hvalues rfl) hu hh
+        (args := args.take s.arguments.1.length) hrr
+        (fun a ha' => hvals a (List.mem_of_mem_take ha'))
+        (CallEffects.PolyArgsShort.of_argsShort s.fixed.effect (by simpa [CallEffects.RestArrow.fixed] using ha.1))
+        (fun F hF => (CallEffects.Effect.pre_take hbelow hle (F := F) hF r args heap).mpr
+          (hreq.2 F (by simpa [CallEffects.RestArrow.fixed] using hF)))
+        (by rw [hp]; exact hsep r args _)
+        (by rw [hp]; exact hce j hj U heap r args _ hx hh)
+        (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
+          rcases List.mem_append.mp ha with ha | ha
+          · exact (graph_code_refs hvr).2 a ha
+          · rw [List.mem_singleton.mp ha]; exact hvr) hrref (fun a ha => har a (List.mem_of_mem_take ha)))
+        (fun c hc => False.elim (hcb c hc))
+        (fun idx B hB r_c args_c h₁ h₂ hint hsame hI => by
+          have hBm := List.mem_of_getElem? hB
+          have hint' := interleaved_mono_noLeak (hnoLeak_sub pe) (interleaved_congr (fun l _ => hown_bnd l) (fun _ _ => rfl) hint)
+          have hsame' : B.Same (isConfined U) (CallEffects.callEnv r args) heap h₁ :=
+            ⟨hsame.1, fun l hl => by rw [← hB_bnd B hBm h₁ l, ← hB_bnd B hBm heap l]; exact hsame.2 l hl⟩
+          have hbh := hbd idx B hB r_c args_c h₁ h₂ hint' hsame' hI
+          refine ⟨hbh.1, fun l v hv => ?_⟩
+          obtain ⟨v', hv', hch⟩ := hbh.2 l v hv
+          rw [← hB_bnd B hBm h₁ l] at hch
+          exact ⟨v', hv', hch⟩)
+        (fun c hc => False.elim (hcb c hc))
+      have hpr : s.fixed.effect.promised (args.take s.arguments.1.length) = s.fixed.effect.promised args :=
+        CallEffects.Effect.promised_take hbelow hle args
+      rw [hp, hpr] at hsafe
+      have hsafe' : HeapObservations.SafePostExcV (excOf G)
+          (s.fixed.effect.result (meaning G s.fixed.result) (s.fixed.effect.promised args))
+          (fun k' V' h' u => s.fixed.effect.exitPostW .normal r (args.take s.arguments.1.length) U heap k' V' h' u ∧
+            CallEffects.Interleaved pe.own I pe.bounds.length (isConfined U) (CallEffects.callEnv r args) heap h'
+              (pe.noLeakOf (.objAt fs (.graph arity E K start vs kind false comp) oid)))
+          (s.fixed.effect.exitPostW .exceptional r (args.take s.arguments.1.length) U heap) j U heap
+          (.goto E K start (r :: CallArguments.parameters arity args ++ (vs ++ [.objAt fs (.graph arity E K start vs kind false comp) oid])) .nul comp) :=
+        HeapObservations.SafePostExcV.weaken
+          (fun _ _ _ _ ⟨h1, h2⟩ => ⟨h1, interleaved_mono_noLeak (hnoLeak_sub pe) (interleaved_congr (fun l _ => hown_bnd l) (fun _ _ => rfl) h2)⟩)
+          (fun _ _ _ _ h => h) hsafe
+      exact ⟨_, .graph hrv hvals (hbS s hsm j U r hrr),
+        CallEffects.SafePostExcV.weaken_reached hu hh
+          (by rintro s' s'' val rfl hW rfl - ⟨h1, h2⟩; cases eq_of_heq hW
+              exact ⟨(CallEffects.Effect.exitPostW_iff _ _ _ _ s' s'' val).mpr
+                (CallEffects.Effect.exitPost_take hrow hle ((CallEffects.Effect.exitPostW_iff _ _ _ _ s' s'' val).mp h1)), h2⟩)
+          (by rintro s' s'' val rfl hW rfl - hp; cases eq_of_heq hW
+              exact (CallEffects.Effect.exitPostW_iff _ _ _ _ s' s'' val).mpr
+                (CallEffects.Effect.exitPost_take hrow hle ((CallEffects.Effect.exitPostW_iff _ _ _ _ s' s'' val).mp hp)))
+          hsafe'⟩
 
 theorem reassign_env (G : NormalGraph ι) : reassign G G.env = G := by
   cases G; rfl
@@ -365,19 +888,60 @@ throws. -/
 def RegionalBound (r : SourceRequest σ ι) (e : CallEffects.Effect) (receiverless : Bool) : Prop :=
   ∃ Φ qregs regs,
     r.regional = some (Φ, qregs) ∧
+    r.poly = none ∧
+    e.spec = none ∧
+    e.poly = none ∧
     e.schema.normal.freshResult = false ∧
+    e.schema.normal.freshRegionResult = false ∧
     (if receiverless then regs.mapM Footprints.ArgumentSpineRegion.pastReceiver = some qregs else regs = qregs) ∧
     e.schema.normal.frame = Φ.fp ++ regs.map Footprints.ArgumentSpineRegion.entry ∧
     (e.schema.exceptional.frame = Parity.topEffect ∨
       (r.stated.any (·.onThrow) = true ∧
         e.schema.exceptional.frame = Φ.fp ++ regs.map Footprints.ArgumentSpineRegion.entry))
 
+/-- **A request's `EffectSpecCheck` establishes a signature's closed `EffectSpec`**:
+its `effectSpec` matches the signature's `spec` (shifted past the receiver where
+`receiverless`), no fresh result or fresh region is claimed, and both exit
+class bounds are `⊤`. -/
+def SpecBound (r : SourceRequest σ ι) (e : CallEffects.Effect) (receiverless : Bool) : Prop :=
+  ∃ qsp qot esp,
+    r.effectSpec = some (qsp, qot) ∧
+    r.poly = none ∧
+    e.spec = some esp ∧
+    e.poly = none ∧
+    e.schema.normal.freshResult = false ∧
+    e.schema.normal.freshRegionResult = false ∧
+    (if receiverless then EffectJson.effectSpecPastReceiver esp = some qsp else esp = qsp) ∧
+    (exitBounds e).normal = .top ∧
+    (exitBounds e).exceptional = .top
+
+/-- **A request's polymorphic check establishes a signature's `PolyEffect`**:
+its `poly` matches the signature's `poly`, its receiver flag and capture count
+match the row's frame, no closed `spec` or fresh result is claimed, both exit
+class bounds are `⊤`, and when `receiverless`, `pe.own` and every bound omit
+slot `0`. -/
+def PolyBound (r : SourceRequest σ ι) (e : CallEffects.Effect) (receiverless : Bool) (capturesLen : Nat) : Prop :=
+  ∃ pe,
+    r.poly = some pe ∧
+    e.poly = some pe ∧
+    r.receiver = !receiverless ∧
+    r.siblings.length = capturesLen ∧
+    e.spec = none ∧
+    e.schema.normal.freshResult = false ∧
+    e.schema.normal.freshRegionResult = false ∧
+    (exitBounds e).normal = .top ∧
+    (exitBounds e).exceptional = .top ∧
+    (receiverless = true →
+      (EffectJson.effectSpecPastReceiver pe.own).isSome = true ∧
+      pe.bounds.all (fun B => (EffectJson.effectSpecPastReceiver B).isSome) = true)
+
 /-- **A unit request is a code's**: unqualified, its inputs the code's frame
 (receiver, parameters, then the captures), its program the code's node
 lists, its start and goal the code's, the code's precondition as its entry
 facts, the signature's postcondition as its own (a function declaring
 `this` reads each call position at the input slot of the same number), and
-its run's bound (`RunBound.ofRequest`) or regional check (`RegionalBound`)
+its run's bound (`RunBound.ofRequest`), regional check (`RegionalBound`),
+closed effect specification (`SpecBound`), or polymorphic check (`PolyBound`)
 the code's. Its entry separation is the separation of the code's frames
 (`rowSpec_of_requestSafe`). -/
 structure UnitIsCode (r : SourceRequest σ ι) (c : CodeEntry ι) : Prop where
@@ -389,8 +953,13 @@ structure UnitIsCode (r : SourceRequest σ ι) (c : CodeEntry ι) : Prop where
   goal : r.goal = c.goal
   indices : r.entryIndices = GraphCode.codeEntryIndices c
   «ensures» : r.ensures = c.row.effect.schema.normal.facts
-  bound : RunBound.ofRequest r.footprint r.onThrow r.fresh = (exitBounds c.row.effect, c.row.effect.schema.normal.freshResult) ∨
-    RegionalBound r c.row.effect false
+  bound :
+    (RunBound.ofRequest r.footprint r.onThrow r.fresh = (exitBounds c.row.effect, c.row.effect.schema.normal.freshResult) ∧
+      r.poly = none ∧ c.row.effect.spec = none ∧ c.row.effect.poly = none ∧
+      (c.row.effect.schema.normal.freshRegionResult = true → r.freshRegion = true)) ∨
+    RegionalBound r c.row.effect false ∨
+    SpecBound r c.row.effect false ∨
+    PolyBound r c.row.effect false c.captures.length
 
 omit [Labels ι] [StoreView σ ι] in
 /-- **The bound a code's run is given**: the bounds of its signature's
@@ -435,6 +1004,28 @@ theorem safePostExc_and {Ξ T : Fam} {Q Q' : HeapObservations.Post} {R : Heap �
       · obtain ⟨rfl, rfl⟩ := Step_det st1 st2
         exact .inr ⟨U, h1, t1, hx, hu, st1, hh1, ih hq1 hr2⟩
 
+theorem safePostExc_and_right {Ξ T : Fam} {Q Q' : HeapObservations.Post} {R R' : Heap → Prop} :
+    ∀ {n W W' h t}, HeapObservations.SafePostExc Ξ T Q R n W h t →
+      HeapObservations.SafePostExc Ξ T Q' R' n W' h t →
+      HeapObservations.SafePostExc Ξ T (fun h' u => Q h' u ∧ Q' h' u) R n W h t := by
+  intro n; induction n with
+  | zero => intro _ _ _ _ hq _; exact hq
+  | succ n ih =>
+    intro W W' h t hq hr
+    obtain ⟨hrf, hq⟩ := hq
+    refine ⟨hrf, ?_⟩
+    rcases hq with (⟨hv, ht, hq⟩ | ⟨hth, hR⟩) | ⟨U, h1, t1, hx, hu, st1, hh1, hq1⟩
+    · rcases hr.2 with (⟨_, _, hr⟩ | ⟨hth', _⟩) | ⟨_, _, _, _, _, st2, _, _⟩
+      · exact .inl (.inl ⟨hv, ht, hq, hr⟩)
+      · exact absurd hth' (val_not_thrown hv)
+      · exact absurd st2 (value_no_step hv)
+    · exact .inl (.inr ⟨hth, hR⟩)
+    · rcases hr.2 with (⟨hv', _, _⟩ | ⟨hth', _⟩) | ⟨U2, h2, t2, _, _, st2, _, hr2⟩
+      · exact absurd st1 (value_no_step hv')
+      · exact absurd st1 hth'.no_step
+      · obtain ⟨rfl, rfl⟩ := Step_det st1 st2
+        exact .inr ⟨U, h1, t1, hx, hu, st1, hh1, ih hq1 hr2⟩
+
 section
 variable {ι : Type}
 
@@ -442,14 +1033,15 @@ variable {ι : Type}
 postcondition, is module code at its signature** (proved): a code meeting
 the row conditions (`rowConditions`) and collecting no rest, whose graph is
 safe at every assignment from its frame and the separation `sep`, within its
-bound where it has one, and, where its signature states a postcondition,
-returns with the postcondition's facts true of the result and its entry
-frame, meets its signature as a module row (`RowSpec`) at `sep`: the run
-(`codeRun_of_clauses`) with the facts at the call's values
-(`Effect.ensures_frame`) establishes every postcondition the signature
-exports on both exits (`exportsEstablished_sound`). -/
+bound where it has one, returning a fresh array region where its signature
+states one, and, where its signature states a postcondition, returns with
+the postcondition's facts true of the result and its entry frame, meets its
+signature as a module row (`RowSpec`) at `sep`. -/
 theorem rowSpec_of_clauses {G : NormalGraph ι} {c : CodeEntry ι} {sep : HeapSeparation.Separation}
+    {ce : EffectSpecCheck.ConfinedEntry}
     (hcond : rowConditions c = true) (hspine : c.spine = none)
+    (hspNone : c.row.effect.spec = none)
+    (hpoly : c.row.effect.poly = none)
     (hsafeG : ∀ η n W h ρ, EntryHolds (reassign G η) (codeFrame c.arity c.row c.captures c.spine) sep
       (GraphCode.codeEntryIndices c) ρ n W h →
       (∀ node ∈ GraphCode.program c.exprs c.conts, RefsOk W node.expression) → (∀ i, RefsOk W (ρ i)) →
@@ -463,6 +1055,13 @@ theorem rowSpec_of_clauses {G : NormalGraph ι} {c : CodeEntry ι} {sep : HeapSe
         (GoalHolds (reassign G η) c.goal (c.goal.argument (envOf L d)))
         (fun h' v => Φ.Holds h h' ∧ (fresh = true → Footprints.FreshAt h.length v))
         (fun h' => Ψ ≠ .top → Ψ.Holds h h') n W h (.goto c.exprs c.conts c.start L d none))
+    (hfrRegG : c.row.effect.schema.normal.freshRegionResult = true → ∀ η n W h L d,
+      EntryHolds (reassign G η) (codeFrame c.arity c.row c.captures c.spine) sep (GraphCode.codeEntryIndices c)
+        (envOf L d) n W h → ce.Holds h W (envOf L d) → RefsOk W (.goto c.exprs c.conts c.start L d none) →
+      HeapObservations.SafePostExc (excOf (reassign G η))
+        (GoalHolds (reassign G η) c.goal (c.goal.argument (envOf L d)))
+        (fun h' v => Footprints.FreshRegionAt h.length h' v)
+        (fun _ => True) n W h (.goto c.exprs c.conts c.start L d none))
     (hensG : c.row.effect.schema.normal.facts ≠ [] → ∀ η n W h L d,
       EntryHolds (reassign G η) (codeFrame c.arity c.row c.captures c.spine) sep (GraphCode.codeEntryIndices c)
         (envOf L d) n W h → RefsOk W (.goto c.exprs c.conts c.start L d none) →
@@ -470,12 +1069,13 @@ theorem rowSpec_of_clauses {G : NormalGraph ι} {c : CodeEntry ι} {sep : HeapSe
         (GoalHolds (reassign G η) c.goal (c.goal.argument (envOf L d)))
         (fun h' v => GraphCode.EnsuresAt c.row.effect.schema.normal.facts ⟨envOf L d, h⟩ h' (push v (envOf L d))) n W h
         (.goto c.exprs c.conts c.start L d none)) :
-    ∀ η, RowSpec (reassign G η) c.arity c.exprs c.conts c.start c.captures c.row sep := by
+    ∀ η, RowSpec (reassign G η) c.arity c.exprs c.conts c.start c.captures c.row sep ce := by
   intro η
   simp only [rowConditions, Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at hcond
-  obtain ⟨⟨⟨harity, hrow⟩, _hreq⟩, hx⟩ := hcond
+  obtain ⟨⟨⟨⟨⟨harity, hrow⟩, _hreq⟩, _hspWf⟩, hpolyWf⟩, hx⟩ := hcond
   refine ⟨harity, hrow, ?_⟩
-  intro n W heap L comp he hw hh hgo hvalues hpre hsep r args hframe
+  rw [hpoly]
+  intro n W heap L comp he hw hh hgo hvalues hpre hsep hce r args hframe
   -- The premises state the run outside every component (`none`), and a
   -- run's component is ghost (`SafePostExcV.goto_comp_iff`).
   replace hgo := (goto_refsOk_comp_iff comp none).mp hgo
@@ -486,19 +1086,42 @@ theorem rowSpec_of_clauses {G : NormalGraph ι} {c : CodeEntry ι} {sep : HeapSe
   have hentry : EntryHolds (reassign G η) (codeFrame c.arity c.row c.captures c.spine) sep
       (GraphCode.codeEntryIndices c) (envOf L .nul) n W heap :=
     ⟨he', hsep, GraphCode.codeEntryIndices_holds hpre', hw, hh⟩
-  have hrun := codeRun_of_clauses hsafeG hboundG η n W heap L .nul hentry hgo hvalues rfl
-  rw [code_goal, hspine] at hrun
+  have hrun0 := codeRun_of_clauses hsafeG hboundG η n W heap L .nul hentry hgo hvalues rfl
+  rw [code_goal, hspine] at hrun0
   obtain ⟨pre, vs, hpl, rfl⟩ := hframe
   have hpre0 : pre = [] := List.eq_nil_of_length_eq_zero (by simpa [frameOffset] using hpl)
   subst hpre0
-  refine exportsEstablished_sound hx hw hh ?_
+  have hrun : HeapObservations.SafePostExc (excOf (reassign G η))
+      (c.row.effect.result (meaning (reassign G η) c.row.result)
+        (framePromised c.row.effect (frameOffset (none : Option (Ty ι))) ([] ++ r :: CallArguments.parameters c.arity args ++ vs)))
+      (fun h' v => Footprints.Post c.row.effect.schema.normal.frame (CallEffects.callEnv r args) heap h' ∧
+        c.row.effect.specHolds (isConfined W) r args heap h' ∧
+        (c.row.effect.schema.normal.freshResult = true → Footprints.FreshAt heap.length v) ∧
+        (c.row.effect.schema.normal.freshRegionResult = true → Footprints.FreshRegionAt heap.length h' v))
+      (fun h' => Footprints.Post c.row.effect.schema.exceptional.frame (CallEffects.callEnv r args) heap h')
+      n W heap (.goto c.exprs c.conts c.start ([] ++ r :: CallArguments.parameters c.arity args ++ vs) .nul none) := by
+    cases hfr : c.row.effect.schema.normal.freshRegionResult with
+    | false =>
+      exact HeapObservations.SafePostExc.weaken
+        (fun h' _ hq => ⟨Footprints.Footprint.classBound_sound hq.1, CallEffects.Effect.specHolds_none hspNone _ _ _ _ _,
+          hq.2, fun h => by cases h⟩)
+        (fun _ hq => Footprints.Footprint.classBound_sound hq) hrun0
+    | true =>
+      have hreg := hfrRegG hfr η n W heap _ .nul hentry hce hgo
+      rw [code_goal, hspine] at hreg
+      exact HeapObservations.SafePostExc.weaken
+        (fun h' _ hq => ⟨Footprints.Footprint.classBound_sound hq.1.1, CallEffects.Effect.specHolds_none hspNone _ _ _ _ _,
+          hq.1.2, fun _ => hq.2⟩)
+        (fun _ hq => Footprints.Footprint.classBound_sound hq) (safePostExc_and_right hrun0 hreg)
+  refine exportsEstablished_frame_spec_sound hx hw hh ?_
   by_cases hne : c.row.effect.schema.normal.facts = []
-  · exact HeapObservations.SafePostExc.weaken (fun _ _ hq => ⟨hq.1, hq.2, by simp [hne]⟩) (fun _ h => h) hrun
+  · exact HeapObservations.SafePostExc.weaken (fun _ _ hq => ⟨hq.1, hq.2.1, hq.2.2.1, hq.2.2.2, by simp [hne]⟩)
+      (fun _ h => h) hrun
   · have hens := hensG hne η n W heap _ .nul hentry hgo
     rw [code_goal, hspine] at hens
     refine HeapObservations.SafePostExc.weaken (fun h' v hq => ?_) (fun _ h => h) (safePostExc_and hrun hens)
-    obtain ⟨⟨h1, h2⟩, hq⟩ := hq
-    exact ⟨h1, h2, fun F hF =>
+    obtain ⟨⟨h1, h2, h3, h4⟩, hq⟩ := hq
+    exact ⟨h1, h2, h3, h4, fun F hF =>
       (CallEffects.Effect.ensures_frame (CallEffects.Effect.belowRow_ensures hrow hF).1
         (CallEffects.Effect.belowRow_ensures hrow hF).2 v r args vs .nul heap h').mpr (by simpa using hq F hF)⟩
 
@@ -513,7 +1136,7 @@ where the request's bound equals the code's exit bounds and freshness, any
 any component (`SafePostExcW.goto_comp_iff`). Shared by `rowSpec_of_requestSafe`
 and `receiverDropSound`. -/
 private theorem requestBound_of_footprint {r : SourceRequest σ ι} {c : CodeEntry ι} {comp : ComponentTag}
-    (hfp : FootprintClause r)
+    (hfp : FootprintClause r) (hpub : r.publicEntry = none)
     (hbound : RunBound.ofRequest r.footprint r.onThrow r.fresh =
       (exitBounds c.row.effect, c.row.effect.schema.normal.freshResult))
     (hgoto : ∀ L d, gotoOf r.program r.start L d r.comp = .goto c.exprs c.conts c.start L d r.comp) :
@@ -543,7 +1166,7 @@ private theorem requestBound_of_footprint {r : SourceRequest σ ι} {c : CodeEnt
         · exact absurd ⟨h1, by simp [h2], hf⟩ hne
         · rfl
     · exact .inl h1
-  have := hfp hpre η n W h L d he (GraphCode.goto_refs hgo).2 hvals hd
+  have := hfp hpre η n W h L d he (by rw [hpub]; trivial) (GraphCode.goto_refs hgo).2 hvals hd
   rw [hgoto, hfr] at this
   replace this := (HeapObservations.SafePostExcW.goto_comp_iff r.comp comp).mp this
   refine HeapObservations.SafePostExc.weaken (fun _ _ hq => hq) (fun _ hq ht => ?_) this
@@ -559,47 +1182,56 @@ meets the row conditions (`rowConditions`), the request's safety
 code meet its signature as a module row at the request's entry separation,
 at every assignment. -/
 theorem rowSpec_of_requestSafe {r : SourceRequest σ ι} {c : CodeEntry ι}
-    (hsafe : RequestSafe r) (hu : UnitIsCode r c) (hcond : rowConditions c = true) (hspine : c.spine = none) :
+    (hsafe : RequestSafe r) (hpub : r.publicEntry = none) (hu : UnitIsCode r c) (hcond : rowConditions c = true) (hspine : c.spine = none) :
     ∀ η, RowSpec (reassign (RequestJson.graph r.toRequest) η) c.arity c.exprs c.conts c.start c.captures c.row
-      r.entrySeparation := by
+      r.entrySeparation r.confinedEntry := by
   have hadm : ∀ η, r.Admits η := fun η => by simp [SourceRequest.Admits, hu.unqualified]
   have hprog : r.program = GraphCode.program c.exprs c.conts := by
     rw [hu.exprs, hu.conts, program_nodes]
   -- The unit's run, at its own component, is the code's at any (`SameRun`).
   have hgoto : ∀ L d, gotoOf r.program r.start L d r.comp = .goto c.exprs c.conts c.start L d r.comp := by
     intro L d; simp only [gotoOf, hu.exprs, hu.conts, hu.start]
-  rcases hu.bound with hclosed | hreg
-  · apply rowSpec_of_clauses hcond hspine
+  rcases hu.bound with ⟨hclosed, hpolyR, hspNone, hpolyE, hfrReg⟩ | hreg | hspec | hpolyB
+  · apply rowSpec_of_clauses hcond hspine hspNone hpolyE
     · intro η n W h ρ he hP hρ
-      have := hsafe.1 η (hadm η) n W h ρ (by rw [hu.inputs, hu.indices]; exact he) hρ
+      have := hsafe.1 hpolyR η (hadm η) n W h ρ (by rw [hu.inputs, hu.indices]; exact he) (by rw [hpub]; trivial) hρ
       rw [hprog, hu.goal, hu.start] at this
       exact this
     · intro Φ Ψ fresh hb η n W h L d he hgo hvals hd
       rw [← hu.goal]
-      exact requestBound_of_footprint hsafe.2.1 hclosed hgoto Φ Ψ fresh hb η n W h L d
+      exact requestBound_of_footprint hsafe.2.1 hpub hclosed hgoto Φ Ψ fresh hb η n W h L d
         (by rw [hu.inputs, hu.indices]; exact he) hgo hvals hd
+    · intro hfr η n W h L d he hce hgo
+      have := hsafe.2.2.2.2.2.2.1.2 (hfrReg hfr) η n W h L d (by rw [hu.inputs, hu.indices]; exact he) (by rw [hpub]; trivial) hce
+        (GraphCode.goto_refs hgo).2
+      rw [hgoto, hu.goal] at this
+      exact (HeapObservations.SafePostExcW.goto_comp_iff r.comp none).mp this
     · intro hne η n W h L d he hgo
-      have := hsafe.2.2.1 (by rw [hu.ensures]; exact hne) η n W h L d (by rw [hu.inputs, hu.indices]; exact he)
+      have := hsafe.2.2.1 hpolyR (by rw [hu.ensures]; exact hne) η n W h L d (by rw [hu.inputs, hu.indices]; exact he) (by rw [hpub]; trivial)
         (GraphCode.goto_refs hgo).2
       rw [hgoto, hu.goal, hu.ensures] at this
       exact (HeapObservations.SafePostW.goto_comp_iff r.comp none).mp this
-  · obtain ⟨Φ, qregs, regs, hrg, hfr, hregs, hnorm, hexc⟩ := hreg
+  · obtain ⟨Φ, qregs, regs, hrg, hpolyR, hspNone, hpolyE, hfr, hfrReg, hregs, hnorm, hexc⟩ := hreg
     simp only [Bool.false_eq_true, ↓reduceIte] at hregs
     subst hregs
     simp only [rowConditions, Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at hcond
-    obtain ⟨⟨⟨harity, hrow⟩, _hreq⟩, hx⟩ := hcond
-    have hpos : ∀ g ∈ regs, g.position ≤ c.arity := by
-      intro g hg
+    obtain ⟨⟨⟨⟨⟨harity, hrow⟩, _hreq⟩, _hspWf⟩, hpolyWf⟩, hx⟩ := hcond
+    have hpos : ∀ g ∈ regs, g.allFields = false → g.position ≤ c.arity := by
+      intro g hg hga
       have hsb := CallEffects.Effect.schema_belowRow hrow
       simp only [CallEffects.Exits.belowRow, CallEffects.ExitSchema.belowRow, Bool.and_eq_true] at hsb
       have hsc := List.all_eq_true.mp hsb.1.2.1.1 g.entry (by rw [hnorm]; exact List.mem_append_right _ (List.mem_map.mpr ⟨g, hg, rfl⟩))
       have hlt : g.position < c.arity + 1 := by
-        cases hgk : g.key <;>
-          simpa [Footprints.ArgumentSpineRegion.entry, hgk, Parity.regionRoots] using hsc
+        cases hgc : g.cells with
+        | true => simpa [Footprints.ArgumentSpineRegion.entry, hga, hgc, Parity.regionRoots] using hsc
+        | false =>
+          cases hgk : g.key <;>
+            simpa [Footprints.ArgumentSpineRegion.entry, hga, hgc, hgk, Parity.regionRoots] using hsc
       omega
     intro η
     refine ⟨harity, hrow, ?_⟩
-    intro n W heap L comp he hw hh hgo hvalues hpre hsep recv args hframe
+    rw [hpolyE]
+    intro n W heap L comp he hw hh hgo hvalues hpre hsep _hce recv args hframe
     replace hgo := (goto_refsOk_comp_iff comp none).mp hgo
     apply (HeapObservations.SafePostExcV.goto_comp_iff none comp).mp
     have he' : EnvOk (reassign (RequestJson.graph r.toRequest) η) (codeFrame c.arity c.row c.captures c.spine) (envOf L .nul) n W := by
@@ -614,7 +1246,7 @@ theorem rowSpec_of_requestSafe {r : SourceRequest σ ι} {c : CodeEntry ι}
     simp only [List.nil_append] at he hgo hvalues hpre hsep hentry ⊢
     have hregRun := SafePostExc.grow (Nat.le_refl heap.length)
       ((HeapObservations.SafePostExcW.goto_comp_iff r.comp none).mp
-        (by rw [← hgoto]; exact hsafe.2.2.2.1 Φ regs hrg η n W heap _ .nul hentry (GraphCode.goto_refs hgo).2))
+        (by rw [← hgoto]; exact hsafe.2.2.2.1 Φ regs hrg η n W heap _ .nul hentry (by rw [hpub]; trivial) (GraphCode.goto_refs hgo).2))
     rw [hu.goal, code_goal, hspine] at hregRun
     have htransfer : ∀ h', Footprints.ArgumentSpineRegionsWithin Φ regs
         (envOf (recv :: CallArguments.parameters c.arity args ++ vs) .nul) heap h' →
@@ -622,7 +1254,7 @@ theorem rowSpec_of_requestSafe {r : SourceRequest σ ι} {c : CodeEntry ι}
       intro h' hw'
       exact Footprints.ArgumentSpineRegionsWithin.iff_post.mp
         (Footprints.ArgumentSpineRegionsWithin.of_env (fun g hg =>
-          ⟨g, hg, rfl, rfl, rfl, CallEffects.callEnv_frame (hpos g hg) recv args vs .nul⟩) hw')
+          ⟨g, hg, rfl, rfl, rfl, rfl, rfl, fun hga => CallEffects.callEnv_frame (hpos g hg hga) recv args vs .nul⟩) hw')
     have hbase : HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
         (c.row.effect.result (meaning (reassign (RequestJson.graph r.toRequest) η) c.row.result)
           (framePromised c.row.effect (frameOffset (none : Option (Ty ι))) (recv :: CallArguments.parameters c.arity args ++ vs)))
@@ -636,17 +1268,280 @@ theorem rowSpec_of_requestSafe {r : SourceRequest σ ι} {c : CodeEntry ι}
         · rw [htop]
           exact Footprints.Footprint.classBound_sound (show Parity.topEffect.classBound.Holds heap h' from Footprints.Closed.holds_top.mpr hq.2)
         · rw [hframeExc]; exact htransfer h' (hq.1 hot)
-    refine exportsEstablished_frame_sound hx hw hh ?_
+    refine exportsEstablished_frame_sound hx hspNone hfrReg hw hh ?_
     by_cases hne : c.row.effect.schema.normal.facts = []
     · exact HeapObservations.SafePostExc.weaken (fun _ _ hq => ⟨hq.1, hq.2, by simp [hne]⟩) (fun _ h => h) hbase
     · have hens := (HeapObservations.SafePostW.goto_comp_iff r.comp none).mp
-        (by rw [← hgoto]; exact hsafe.2.2.1 (by rw [hu.ensures]; exact hne) η n W heap _ .nul hentry (GraphCode.goto_refs hgo).2)
+        (by rw [← hgoto]; exact hsafe.2.2.1 hpolyR (by rw [hu.ensures]; exact hne) η n W heap _ .nul hentry (by rw [hpub]; trivial) (GraphCode.goto_refs hgo).2)
       rw [hu.goal, hu.ensures, code_goal, hspine] at hens
       refine HeapObservations.SafePostExc.weaken (fun h' v hq => ?_) (fun _ h => h) (safePostExc_and hbase hens)
       obtain ⟨⟨h1, h2⟩, hq⟩ := hq
       exact ⟨h1, h2, fun F hF =>
         (CallEffects.Effect.ensures_frame (CallEffects.Effect.belowRow_ensures hrow hF).1
           (CallEffects.Effect.belowRow_ensures hrow hF).2 v recv args vs .nul heap h').mpr (by simpa using hq F hF)⟩
+  · obtain ⟨qsp, qot, esp, hspR, hpolyR, hspE, hpolyE, hfr, hfrReg, hspEq, hnormTop, hexcTop⟩ := hspec
+    simp only [Bool.false_eq_true, ↓reduceIte] at hspEq
+    subst hspEq
+    simp only [rowConditions, Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at hcond
+    obtain ⟨⟨⟨⟨⟨harity, hrow⟩, _hreq⟩, _hspWf⟩, hpolyWf⟩, hx⟩ := hcond
+    have hspBelow : esp.belowRow c.arity = true := by
+      have hsb := CallEffects.Effect.belowRow_spec hrow
+      simpa [CallEffects.Effect.specBelow, hspE] using hsb
+    intro η
+    refine ⟨harity, hrow, ?_⟩
+    rw [hpolyE]
+    intro n W heap L comp he hw hh hgo hvalues hpre hsep hce recv args hframe
+    replace hgo := (goto_refsOk_comp_iff comp none).mp hgo
+    apply (HeapObservations.SafePostExcV.goto_comp_iff none comp).mp
+    have he' : EnvOk (reassign (RequestJson.graph r.toRequest) η) (codeFrame c.arity c.row c.captures c.spine) (envOf L .nul) n W := by
+      rw [hspine]; exact he
+    have hpre' : PreAt c.row.effect c.spine L heap := by rw [hspine]; exact hpre
+    have hentry : EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
+        (envOf L .nul) n W heap := by
+      rw [hu.inputs, hu.indices]; exact ⟨he', hsep, GraphCode.codeEntryIndices_holds hpre', hw, hh⟩
+    obtain ⟨pre, vs, hpl, rfl⟩ := hframe
+    have hpre0 : pre = [] := List.eq_nil_of_length_eq_zero (by simpa [frameOffset] using hpl)
+    subst hpre0
+    simp only [List.nil_append] at he hgo hvalues hpre hsep hce hentry ⊢
+    have hspRun := SafePostExc.grow (Nat.le_refl heap.length)
+      ((HeapObservations.SafePostExcW.goto_comp_iff r.comp none).mp
+        (by rw [← hgoto]; exact hsafe.2.2.2.2.2.2.1.1 esp qot hspR η n W heap _ .nul hentry (by rw [hpub]; trivial) hce (GraphCode.goto_refs hgo).2))
+    rw [hu.goal, code_goal, hspine] at hspRun
+    have hbase : HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
+        (c.row.effect.result (meaning (reassign (RequestJson.graph r.toRequest) η) c.row.result)
+          (framePromised c.row.effect (frameOffset (none : Option (Ty ι))) (recv :: CallArguments.parameters c.arity args ++ vs)))
+        (fun h' v => Footprints.Post c.row.effect.schema.normal.frame (CallEffects.callEnv recv args) heap h' ∧
+          c.row.effect.specHolds (isConfined W) recv args heap h' ∧
+          (c.row.effect.schema.normal.freshResult = true → Footprints.FreshAt heap.length v) ∧
+          (c.row.effect.schema.normal.freshRegionResult = true → Footprints.FreshRegionAt heap.length h' v))
+        (fun h' => Footprints.Post c.row.effect.schema.exceptional.frame (CallEffects.callEnv recv args) heap h')
+        n W heap (.goto c.exprs c.conts c.start (recv :: CallArguments.parameters c.arity args ++ vs) .nul none) := by
+      refine HeapObservations.SafePostExc.weaken (fun h' _ hq => ?_) (fun h' hq => ?_) hspRun
+      · refine ⟨Footprints.Footprint.classBound_sound (by
+          show (exitBounds c.row.effect).normal.Holds heap h'
+          rw [hnormTop]; exact Footprints.Closed.holds_top.mpr hq.2), ?_, by simp [hfr], by simp [hfrReg]⟩
+        simp only [CallEffects.Effect.specHolds, hspE]
+        intro sp hspEq; cases hspEq
+        exact EffectJson.effectSpec_holds_of_env hspBelow
+          (fun x hx => (CallEffects.callEnv_frame hx recv args vs .nul).symm) hq.1
+      · exact Footprints.Footprint.classBound_sound (by
+          show (exitBounds c.row.effect).exceptional.Holds heap h'
+          rw [hexcTop]; exact Footprints.Closed.holds_top.mpr hq.2)
+    refine exportsEstablished_frame_spec_sound hx hw hh ?_
+    by_cases hne : c.row.effect.schema.normal.facts = []
+    · exact HeapObservations.SafePostExc.weaken (fun _ _ hq => ⟨hq.1, hq.2.1, hq.2.2.1, hq.2.2.2, by simp [hne]⟩)
+        (fun _ h => h) hbase
+    · have hens := (HeapObservations.SafePostW.goto_comp_iff r.comp none).mp
+        (by rw [← hgoto]; exact hsafe.2.2.1 hpolyR (by rw [hu.ensures]; exact hne) η n W heap _ .nul hentry (by rw [hpub]; trivial) (GraphCode.goto_refs hgo).2)
+      rw [hu.goal, hu.ensures, code_goal, hspine] at hens
+      refine HeapObservations.SafePostExc.weaken (fun h' v hq => ?_) (fun _ h => h) (safePostExc_and hbase hens)
+      obtain ⟨⟨h1, h2, h3, h4⟩, hq⟩ := hq
+      exact ⟨h1, h2, h3, h4, fun F hF =>
+        (CallEffects.Effect.ensures_frame (CallEffects.Effect.belowRow_ensures hrow hF).1
+          (CallEffects.Effect.belowRow_ensures hrow hF).2 v recv args vs .nul heap h').mpr (by simpa using hq F hF)⟩
+  · obtain ⟨pe, hpolyR, hpolyE, hrecv, hsib, hspNone, hfr, hfrReg, hnormTop, hexcTop, _⟩ := hpolyB
+    simp only [rowConditions, Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at hcond
+    obtain ⟨⟨⟨⟨⟨harity, hrow⟩, _hreq⟩, _hspWf⟩, hpolyWf⟩, hx⟩ := hcond
+    have hpb : pe.belowRow c.arity = true := by
+      have h1 := hrow
+      simp only [CallEffects.Effect.belowRow, CallEffects.Effect.polyBelow, hpolyE, Bool.and_eq_true] at h1
+      exact h1.2
+    simp only [CallEffects.PolyEffect.belowRow, Bool.and_eq_true] at hpb
+    have hpwf : pe.wf = true := by
+      simp only [CallEffects.Effect.polyWf, hpolyE] at hpolyWf; exact hpolyWf
+    simp only [CallEffects.PolyEffect.wf, Bool.and_eq_true] at hpwf
+    obtain ⟨sp, hsp_pe, hsp_ce, hsp_recv, hsp_np, hsp_cbs, hpg⟩ := hsafe.2.2.2.2.2.2.2 pe hpolyR
+    have hrecvF : sp.receiverless = false := by rw [hsp_recv, hrecv]; rfl
+    have hilen : r.inputs.length = 1 + c.arity + c.captures.length := by
+      rw [hu.inputs, hspine]; simp only [codeFrame, bodyFrame, List.length_cons, List.length_append,
+        List.length_take, Nat.min_eq_left harity]; omega
+    have hnp_eq : sp.nParams = 1 + c.arity := by rw [hsp_np, hilen, hsib]; omega
+    have hcb_lt_np : ∀ p ∈ sp.cbEntrySlots, p.2 < sp.nParams := by
+      intro p hp
+      rw [hsp_cbs, hrecv] at hp
+      obtain ⟨cb, hcbm, rfl⟩ := List.mem_map.mp hp
+      have hcb_ok := (List.all_eq_true.mp hpb.2 cb hcbm)
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hcb_ok
+      simp only [Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte]; omega
+    have hscoped_sub : ∀ x, sp.scopedEntrySlots.contains x = true →
+        ((pe.callbacks.filter (·.nonEscaping)).map (·.param + 1)).contains x = true := by
+      intro x hx
+      simp only [PolyCalls.SelfPoly.scopedEntrySlots, List.contains_iff_mem, List.mem_map,
+        List.mem_filter, List.any_eq_true, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
+        decide_eq_true_eq] at hx ⊢
+      obtain ⟨p, ⟨hp, cb, hcbm, ⟨hne, hev⟩, hpos⟩, rfl⟩ := hx
+      rw [hsp_pe] at hcbm
+      have hlt := hcb_lt_np p hp
+      rcases hpos with hpos | hge
+      · rw [hrecvF] at hpos; simp only [Bool.false_eq_true, ↓reduceIte] at hpos
+        exact ⟨cb, ⟨hcbm, hne⟩, hpos⟩
+      · omega
+    intro η
+    refine ⟨harity, hrow, ?_⟩
+    rw [hpolyE]
+    intro cbSigs hcb n W heap L comp he hw hh hgo hvalues hpre hsep hce recv args vs hL I hanch hbd hcbOk
+    subst hL
+    have he' : PolyCalls.ScopedEnvOk (reassign (RequestJson.graph r.toRequest) η) sp.scopedEntrySlots
+        (codeFrame c.arity c.row c.captures c.spine)
+        (envOf (recv :: CallArguments.parameters c.arity args ++ vs) .nul) n W := by
+      rw [hspine]
+      refine ⟨he.1, fun x T hT => ?_⟩
+      have h1 := he.2 x T hT
+      by_cases hsc : sp.scopedEntrySlots.contains x = true
+      · simp only [hsc, ↓reduceIte]
+        have hsc' := hscoped_sub x hsc
+        simp only [hsc', ↓reduceIte] at h1
+        exact h1
+      · simp only [hsc, Bool.false_eq_true, ↓reduceIte]
+        by_cases hsc' : ((pe.callbacks.filter (·.nonEscaping)).map (·.param + 1)).contains x = true
+        · exfalso
+          simp only [List.contains_iff_mem, List.mem_map, List.mem_filter] at hsc'
+          obtain ⟨cb, ⟨hcbm, hne⟩, rfl⟩ := hsc'
+          have hmem : sp.scopedEntrySlots.contains (cb.param + 1) = true := by
+            simp only [PolyCalls.SelfPoly.scopedEntrySlots, List.contains_iff_mem, List.mem_map,
+              List.mem_filter, List.any_eq_true, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
+              decide_eq_true_eq]
+            refine ⟨(cb.effectVar, cb.param + 1), ⟨?_, cb, by rw [hsp_pe]; exact hcbm, ⟨hne, rfl⟩, .inl (by simp [hrecvF])⟩, rfl⟩
+            rw [hsp_cbs, hrecv]; exact List.mem_map.mpr ⟨cb, hcbm, rfl⟩
+          exact hsc hmem
+        · simp only [hsc', Bool.false_eq_true, ↓reduceIte] at h1
+          exact h1
+    have hpre' : PreAt c.row.effect c.spine (recv :: CallArguments.parameters c.arity args ++ vs) heap := by
+      rw [hspine]; exact hpre
+    have hentry : Verification.TolerantFrames.Target.ScopedEntryHolds (reassign (RequestJson.graph r.toRequest) η) sp.scopedEntrySlots
+        r.inputs r.entrySeparation r.entryIndices
+        (envOf (recv :: CallArguments.parameters c.arity args ++ vs) .nul) n W heap := by
+      rw [hu.inputs, hu.indices]; exact ⟨he', hsep, GraphCode.codeEntryIndices_holds hpre', hw, hh⟩
+    have hselfEnv : selfCallEnv sp.receiverless (recv :: CallArguments.parameters c.arity args ++ vs) .nul =
+        envOf (recv :: CallArguments.parameters c.arity args ++ vs) .nul := by
+      simp [selfCallEnv, hrecvF]
+    have hown_bnd : ∀ l, pe.own.bnd (isConfined W) (envOf (recv :: CallArguments.parameters c.arity args ++ vs) .nul) heap l =
+        pe.own.bnd (isConfined W) (CallEffects.callEnv recv args) heap l :=
+      effectSpec_bnd_of_env hpb.1.1 (fun x hx => (CallEffects.callEnv_frame hx recv args vs .nul).symm)
+    have hB_bnd : ∀ B ∈ pe.bounds, ∀ h_x l,
+        B.bnd (isConfined W) (envOf (recv :: CallArguments.parameters c.arity args ++ vs) .nul) h_x l =
+        B.bnd (isConfined W) (CallEffects.callEnv recv args) h_x l :=
+      fun B hBm _ => effectSpec_bnd_of_env (List.all_eq_true.mp hpb.1.2 B hBm)
+        (fun x hx => (CallEffects.callEnv_frame hx recv args vs .nul).symm)
+    have hnoLeak_eq : (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp r.inputs.length j = true →
+          CallEffects.NoPrivRef P (envOf (recv :: CallArguments.parameters c.arity args ++ vs) .nul j)) =
+        (fun P => pe.ownConfined = true ∧ ∀ j, j < c.captures.length → CallEffects.NoPrivRef P (vs.getD j .nul)) := by
+      funext P; apply propext; rw [hsp_pe]; refine and_congr Iff.rfl ⟨fun h j hj => ?_, fun h j hj => ?_⟩
+      · have hlen_p : (recv :: CallArguments.parameters c.arity args).length = 1 + c.arity := by
+          simp [parameters_len]; omega
+        have h1 := h (1 + c.arity + j) (by
+          simp only [PolyCalls.isOwnCaptureSlot, Bool.and_eq_true, decide_eq_true_eq,
+            Bool.not_eq_true', List.any_eq_false]
+          exact ⟨⟨by omega, by omega⟩, fun p hp => by
+            simp only [beq_iff_eq]; have := hcb_lt_np p hp; omega⟩)
+        have hget : envOf (recv :: CallArguments.parameters c.arity args ++ vs) .nul (1 + c.arity + j) =
+            vs.getD j .nul := by
+          have hge : (recv :: CallArguments.parameters c.arity args).length ≤ 1 + c.arity + j := by rw [hlen_p]; omega
+          simp only [envOf, List.getD_eq_getElem?_getD]
+          rw [List.getElem?_append_right hge, hlen_p]
+          congr 2; omega
+        rwa [hget] at h1
+      · simp only [PolyCalls.isOwnCaptureSlot, Bool.and_eq_true, decide_eq_true_eq] at hj
+        obtain ⟨⟨hj1, hj2⟩, _⟩ := hj
+        have hlen_p : (recv :: CallArguments.parameters c.arity args).length = 1 + c.arity := by
+          simp [parameters_len]; omega
+        have hk : j - (1 + c.arity) < c.captures.length := by omega
+        have h1 := h (j - (1 + c.arity)) hk
+        have hget : envOf (recv :: CallArguments.parameters c.arity args ++ vs) .nul j =
+            vs.getD (j - (1 + c.arity)) .nul := by
+          have hge : (recv :: CallArguments.parameters c.arity args).length ≤ j := by rw [hlen_p]; omega
+          simp only [envOf, List.getD_eq_getElem?_getD]
+          rw [List.getElem?_append_right hge, hlen_p]
+        rwa [hget]
+    have harg_slot : ∀ cb ∈ pe.callbacks,
+        envOf (recv :: CallArguments.parameters c.arity args ++ vs) .nul (cb.param + 1) = args.getD cb.param .undef := by
+      intro cb hcbm
+      have hcb_ok := List.all_eq_true.mp hpb.2 cb hcbm
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hcb_ok
+      exact (CallEffects.callEnv_frame (by omega : cb.param + 1 ≤ c.arity) recv args vs .nul).symm
+    have hin_slot : ∀ cb ∈ pe.callbacks,
+        r.inputs.getD (cb.param + 1) [] = c.row.arguments.getD cb.param [] := by
+      intro cb hcbm
+      have hcb_ok := List.all_eq_true.mp hpb.2 cb hcbm
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hcb_ok
+      have hlt : cb.param < c.arity := hcb_ok.1
+      rw [hu.inputs, hspine]
+      simp only [codeFrame, bodyFrame, List.getD_eq_getElem?_getD, List.cons_append, List.getElem?_cons_succ,
+        List.getElem?_append_left (by rw [List.length_take, Nat.min_eq_left harity]; exact hlt),
+        List.getElem?_take_of_lt hlt]
+    have hsafe_raw := safePostExcV_grow (Nat.le_refl heap.length)
+      (hpg.polySafe c.exprs c.conts hprog.symm η (hadm η) n W heap
+        (recv :: CallArguments.parameters c.arity args ++ vs) .nul comp hentry (by rw [hpub]; trivial)
+        (hsp_ce ▸ hce) (by rw [hu.start]; exact hgo)
+        (fun s => cbSigs (s - 1))
+        (by intro p hp; simp [hsp_cbs, hrecv] at hp
+            obtain ⟨cb, hcbm, rfl⟩ := hp
+            dsimp only
+            rw [Nat.add_sub_cancel, hin_slot cb hcbm]
+            exact hcb cb hcbm)
+        I
+        (by intro p hp; simp [hsp_cbs, hrecv] at hp
+            obtain ⟨cb, hcbm, rfl⟩ := hp
+            dsimp only
+            rw [harg_slot cb hcbm]; exact hanch cb hcbm)
+        (by intro idx B hB r_c args_c h₁ h₂ hint hsame hI
+            rw [hnoLeak_eq] at hint
+            rw [hsp_pe] at hB hint
+            rw [hselfEnv] at hint hsame ⊢
+            have hBm := List.mem_of_getElem? hB
+            have hint' := interleaved_congr (fun l _ => hown_bnd l) (fun _ _ => rfl) hint
+            have hsame' : B.Same (isConfined W) (CallEffects.callEnv recv args) heap h₁ :=
+              ⟨hsame.1, fun l hl => by rw [← hB_bnd B hBm h₁ l, ← hB_bnd B hBm heap l]; exact hsame.2 l hl⟩
+            have hbh := hbd idx B hB r_c args_c h₁ h₂ hint' hsame' hI
+            refine ⟨hbh.1, fun l v hv => ?_⟩
+            obtain ⟨v', hv', hch⟩ := hbh.2 l v hv
+            rw [← hB_bnd B hBm h₁ l] at hch
+            exact ⟨v', hv', hch⟩)
+        (by intro p hp; simp [hsp_cbs, hrecv] at hp
+            obtain ⟨cb, hcbm, rfl⟩ := hp
+            dsimp only; rw [harg_slot cb hcbm, hnoLeak_eq, hsp_pe, hselfEnv]
+            simp only [Nat.add_sub_cancel]
+            intro hne_u hne_n m hm V hW' hadm' h₁ hok₁ hcbR hint hsame r_c hr_v hr_s hr_r args_c ha_v ha_r ha_s hpre_sp
+            have hpre_cb : cb.PreHolds args r_c args_c h₁ := by
+              have h1 := hpre_sp cb (by rw [hsp_pe]; exact hcbm) rfl (.inl (by simp [hrecvF]))
+              have hcb_ok := List.all_eq_true.mp hpb.2 cb hcbm
+              simp only [Bool.and_eq_true] at hcb_ok
+              have hcb_wf := (Bool.and_eq_true _ _ |>.mp (List.all_eq_true.mp hpwf.2 cb hcbm)).2
+              exact (PolyCalls.cbPreHoldsEnv_callEnv cb recv args r_c args_c h₁).mp
+                ((PolyCalls.cbPreHoldsEnv_of_env hcb_wf hcb_ok.2
+                  (fun i _ hi2 => (CallEffects.callEnv_frame hi2 recv args vs .nul).symm)).mp h1)
+            exact hcbOk cb hcbm hne_u hne_n m hm V hW' hadm' h₁ hok₁ hcbR
+              (interleaved_congr (fun l _ => hown_bnd l) (fun _ _ => rfl) hint)
+              (fun B hB =>
+                let hBm := List.mem_of_getElem? hB
+                ⟨(hsame B hB).1, fun l hl => by rw [← hB_bnd B hBm h₁ l, ← hB_bnd B hBm heap l]; exact (hsame B hB).2 l hl⟩)
+              r_c hr_v hr_s hr_r args_c ha_v ha_r ha_s hpre_cb))
+    rw [hu.start, hu.goal, hu.ensures, code_goal, hspine, hnoLeak_eq, hsp_pe, hselfEnv] at hsafe_raw
+    simp only [exportsEstablished, Bool.and_eq_true] at hx
+    obtain ⟨hxn, hxe⟩ := hx
+    refine CallEffects.SafePostExcV.weaken_reached hw hh ?_ ?_ hsafe_raw
+    · rintro s' s'' u rfl hW rfl hadm ⟨⟨hint, hens⟩, hlen⟩
+      cases eq_of_heq hW
+      refine ⟨(CallEffects.Effect.exitPostW_iff _ _ _ _ s' s'' u).mpr ⟨?_, fun _ => CallEffects.Effect.specHolds_none hspNone _ _ _ _ _⟩,
+        interleaved_congr (fun l _ => hown_bnd l) (fun _ _ => rfl) hint⟩
+      refine Exits.exitPost_of_frame hadm (Footprints.Footprint.classBound_sound (by
+          show (exitBounds c.row.effect).normal.Holds s'.h s''.h
+          rw [hnormTop]; exact Footprints.Closed.holds_top.mpr hlen))
+        hxn (by simp [hfr]) (by simp [hfrReg]) ?_
+      by_cases hne : c.row.effect.schema.normal.facts = []
+      · simp [hne]
+      · intro F hF
+        exact (CallEffects.Effect.ensures_frame (CallEffects.Effect.belowRow_ensures hrow hF).1
+          (CallEffects.Effect.belowRow_ensures hrow hF).2 u recv args vs .nul s'.h s''.h).mpr
+          (by simpa using hens hne F hF)
+    · rintro s' s'' e rfl hW rfl hadm ⟨_, hlen⟩
+      cases eq_of_heq hW
+      exact (CallEffects.Effect.exitPostW_iff _ _ _ _ s' s'' e).mpr
+        ⟨Exits.exitPost_of_frame (fresh := false) (freshRegion := false) (facts := []) hadm
+          (Footprints.Footprint.classBound_sound (by
+            show (exitBounds c.row.effect).exceptional.Holds s'.h s''.h
+            rw [hexcTop]; exact Footprints.Closed.holds_top.mpr hlen))
+          hxe (by simp) (by simp) (by simp), fun hc => by cases hc⟩
 
 end
 
@@ -706,12 +1601,18 @@ structure UnitIsReceiverless (r : SourceRequest σ ι) (c : CodeEntry ι) : Prop
   separation : ∀ a ∈ r.entrySeparation.facts,
     r.entrySeparation.depth ≤ r.inputs.length ∧ a.slot < r.entrySeparation.depth ∧
     ∀ p ∈ a.partners, p.1 < r.entrySeparation.depth
+  confinedBelow : r.confinedEntry.below r.inputs.length = true
   indices : ∀ (L : List Tm) (recv d : Tm) h,
     HeapKnowledge.IndexHolds ⟨envOf (recv :: L) d, h⟩ (GraphCode.codeEntryIndices c) (envOf (recv :: L) d) h →
     HeapKnowledge.IndexHolds ⟨envOf L d, h⟩ r.entryIndices (envOf L d) h
   «ensures» : c.row.effect.schema.normal.facts.mapM HeapKnowledge.IndexFact.pastReceiver = some r.ensures
-  bound : RunBound.ofRequest r.footprint r.onThrow r.fresh = (exitBounds c.row.effect, c.row.effect.schema.normal.freshResult) ∨
-    RegionalBound r c.row.effect true
+  bound :
+    (RunBound.ofRequest r.footprint r.onThrow r.fresh = (exitBounds c.row.effect, c.row.effect.schema.normal.freshResult) ∧
+      r.poly = none ∧ c.row.effect.spec = none ∧ c.row.effect.poly = none ∧
+      (c.row.effect.schema.normal.freshRegionResult = true → r.freshRegion = true)) ∨
+    RegionalBound r c.row.effect true ∨
+    SpecBound r c.row.effect true ∨
+    PolyBound r c.row.effect true c.captures.length
 
 end
 
@@ -888,6 +1789,26 @@ private theorem safePostExc_prefix {Ξ T : Fam} {Q : HeapObservations.Post} {R :
       exact .inr ⟨U, h', t₁', hx, hu, st', hh,
         ih hp' (fun e he => RefsOk_mono hx (RefsOk_trunc _ (hE₂ e he))) hs₁⟩
 
+private theorem safePostExcV_prefix {Ξ T : Fam} {Q : HeapObservations.WPost} {R : HeapObservations.WExcV}
+    {E E₂ : List Tm} {K K₂ : List (ControlFlow.Continuation × Option ControlFlow.Target)} {comp : ComponentTag} :
+    ∀ {n W h t t'}, PrefixTerm E E₂ K K₂ comp t t' → (∀ e ∈ E₂, RefsOk W e) →
+      HeapObservations.SafePostExcV Ξ T Q R n W h t →
+      HeapObservations.SafePostExcV Ξ T Q R n W h t' := by
+  intro n
+  induction n with
+  | zero => intro _ _ _ _ hp hE₂ hs; exact hp.refsOk hE₂ hs
+  | succ n ih =>
+    intro W h t t' hp hE₂ hs
+    obtain ⟨hrf, hs⟩ := hs
+    refine ⟨hp.refsOk hE₂ hrf, ?_⟩
+    rcases hs with (⟨hv, hT, hQ⟩ | ⟨v, hraise, hsc, hΞ, hR⟩) | ⟨U, h', t₁, hx, hu, st, hh, hs₁⟩
+    · cases hp.eq_of_val hv
+      exact .inl (.inl ⟨hv, hT, hQ⟩)
+    · exact .inl (.inr ⟨v, hp.raises hraise, hsc, hΞ, hR⟩)
+    · obtain ⟨t₁', st', hp'⟩ := hp.step st
+      exact .inr ⟨U, h', t₁', hx, hu, st', hh,
+        ih hp' (fun e he => RefsOk_mono hx (RefsOk_trunc _ (hE₂ e he))) hs₁⟩
+
 /-- The prologue's mapped frame agrees with `recv :: tail` shifted by one on
 every slot below `arity + captures.length + 1`. -/
 private theorem dropReceiver_envOf_lt (k : Nat) (recv : Tm) (tail : List Tm) {i : Nat} (hi : i < k) :
@@ -896,22 +1817,12 @@ private theorem dropReceiver_envOf_lt (k : Nat) (recv : Tm) (tail : List Tm) {i 
   simp only [envOf, List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_range hi,
     Option.map_some, Option.getD_some]
 
-/-- **The receiver's prologue keeps a safe request safe** (proved): where a
-request with no receiver slot is a code's behind the prologue
-(`UnitIsReceiverless`) and the code meets the row conditions, the request's
-safety makes the code with the prologue (`dropReceiver`) meet its signature
-as a module row at every assignment, at the request's entry separation read
-with the receiver in front (`receiverSeparation`). The prologue's two
-transitions (`gotoEnter` on `.undef`, then `frameEffect` with the slot map)
-leave the heap unchanged and land at the request's start with the shifted
-frame and the receiver as default slot value, where every later step is
-simulated by the request's program (`safePostExc_prefix`) and the row's
-postcondition transfers via `holdsAt_pastReceiver`. -/
+/-- **The receiver's prologue keeps a safe request safe** (proved). -/
 theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : SourceRequest σ ι} {c : CodeEntry ι}
-    (hsafe : RequestSafe r) (hu : UnitIsReceiverless r c) (hcond : rowConditions c = true) :
+    (hsafe : RequestSafe r) (hpub : r.publicEntry = none) (hu : UnitIsReceiverless r c) (hcond : rowConditions c = true) :
     ∀ η, RowSpec (reassign (RequestJson.graph r.toRequest) η) (dropReceiver c).arity (dropReceiver c).exprs
       (dropReceiver c).conts (dropReceiver c).start (dropReceiver c).captures (dropReceiver c).row
-      (receiverSeparation r.entrySeparation) := by
+      (receiverSeparation r.entrySeparation) r.confinedEntry.shift1 := by
   have hadm : ∀ η, r.Admits η := fun η => by simp [SourceRequest.Admits, hu.unqualified]
   have hprog : r.program = GraphCode.program c.exprs c.conts := by
     rw [hu.exprs, hu.conts, program_nodes]
@@ -920,16 +1831,397 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
   have hgoto : ∀ L d, gotoOf r.program r.start L d r.comp = .goto c.exprs c.conts c.start L d r.comp := by
     intro L d; simp only [gotoOf, hu.exprs, hu.conts, hu.start]
   simp only [rowConditions, Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at hcond
-  obtain ⟨⟨⟨harity, hrow⟩, _hreq⟩, hx⟩ := hcond
+  obtain ⟨⟨⟨⟨⟨harity, hrow⟩, _hreq⟩, _hspWf⟩, hpolyWf⟩, hx⟩ := hcond
   have hilen : r.inputs.length = c.arity + c.captures.length := by
     rw [hu.inputs, List.length_append, List.length_take, Nat.min_eq_left harity]
   intro η
   refine ⟨harity, hrow, ?_⟩
-  intro n W heap L comp he hw hh hgo hvalues hpre hsep recv args hframe
+  change match c.row.effect.poly with | none => _ | some pe => _
+  cases hpolyE : c.row.effect.poly with
+  | some pe =>
+    have hpolyB : PolyBound r c.row.effect true c.captures.length := by
+      rcases hu.bound with ⟨_, _, _, hp, _⟩ | ⟨_, _, _, _, _, _, hp, _⟩ | ⟨_, _, _, _, _, _, hp, _⟩ | hb
+      · rw [hp] at hpolyE; cases hpolyE
+      · rw [hp] at hpolyE; cases hpolyE
+      · rw [hp] at hpolyE; cases hpolyE
+      · exact hb
+    obtain ⟨pe', hpolyR, hpolyE', hrecv, hsib, hspNone, hfr, hfrReg, hnormTop, hexcTop, hpast⟩ := hpolyB
+    rw [hpolyE] at hpolyE'; cases hpolyE'
+    obtain ⟨hpastOwn, hpastBds⟩ := hpast rfl
+    have hpb : pe.belowRow c.arity = true := by
+      have h1 := hrow
+      simp only [CallEffects.Effect.belowRow, CallEffects.Effect.polyBelow, hpolyE, Bool.and_eq_true] at h1
+      exact h1.2
+    simp only [CallEffects.PolyEffect.belowRow, Bool.and_eq_true] at hpb
+    obtain ⟨sp, hsp_pe, hsp_ce, hsp_recv, hsp_np, hsp_cbs, hpg⟩ := hsafe.2.2.2.2.2.2.2 pe hpolyR
+    have hrecvT : sp.receiverless = true := by rw [hsp_recv, hrecv]; rfl
+    have hnp_eq : sp.nParams = c.arity := by rw [hsp_np, hilen, hsib]; omega
+    intro cbSigs hcb n W heap L comp he hw hh hgo hvalues hpre hsep hce recv args vs hL I hanch hbd hcbOk
+    subst hL
+    let tail : List Tm := CallArguments.parameters c.arity args ++ vs
+    let kLen : Nat := c.arity + c.captures.length + 1
+    let slots : List Nat := (List.range kLen).map (· + 1)
+    let kPro : ControlFlow.Continuation × Option ControlFlow.Target := (.effect ⟨c.start, some slots⟩, none)
+    let E' : List Tm := c.exprs ++ [.undef]
+    let K' : List (ControlFlow.Continuation × Option ControlFlow.Target) := c.conts ++ [kPro]
+    let G : NormalGraph ι := reassign (RequestJson.graph r.toRequest) η
+    let T : Fam := c.row.effect.result (meaning G c.row.result)
+      (framePromised c.row.effect (frameOffset (none : Option (Ty ι))) (recv :: tail))
+    have hstep1 : Step heap (.goto E' K' c.exprs.length (recv :: tail) .nul comp)
+        heap (.frame E' K' .undef (recv :: tail) .nul (.effect ⟨c.start, some slots⟩) none comp) := by
+      have he1 : E'[c.exprs.length]? = some .undef := by simp [E']
+      have hk1 : K'[c.exprs.length]? = some kPro := by simp [K', ← hclen]
+      simpa [instantiate] using Step.gotoEnter (h := heap) (L := recv :: tail) (d := .nul) (comp := comp) he1 hk1
+    have hframeRefs : ∀ {m : Nat} {U : WorldT m}, RefsOk U (.goto E' K' c.exprs.length (recv :: tail) .nul comp) →
+        RefsOk U (.frame E' K' .undef (recv :: tail) .nul (.effect ⟨c.start, some slots⟩) none comp) := by
+      intro m U hr r' hr'
+      simp only [refs, refsArgs_eq, List.mem_append, List.mem_flatMap] at hr'
+      rcases hr' with ((⟨e, he', h⟩ | h) | ⟨a, ha', h⟩) | h
+      · exact hr r' (by simp only [refs, refsArgs_eq, List.mem_append, List.mem_flatMap]; exact .inl (.inl ⟨e, he', h⟩))
+      · simp at h
+      · exact hr r' (by simp only [refs, refsArgs_eq, List.mem_append, List.mem_flatMap]; exact .inl (.inr ⟨a, ha', h⟩))
+      · exact hr r' (by simp only [refs, refsArgs_eq, List.mem_append]; exact .inr h)
+    simp only [exportsEstablished, Bool.and_eq_true] at hx
+    obtain ⟨hxn, hxe⟩ := hx
+    refine CallEffects.SafePostExcV.weaken_reached hw hh
+      (Q := fun _ _ h' u =>
+        (Footprints.Post c.row.effect.schema.normal.frame (CallEffects.callEnv recv args) heap h' ∧
+          c.row.effect.specHolds (isConfined W) recv args heap h' ∧
+          (c.row.effect.schema.normal.freshResult = true → Footprints.FreshAt heap.length u) ∧
+          (c.row.effect.schema.normal.freshRegionResult = true → Footprints.FreshRegionAt heap.length h' u) ∧
+          ∀ F ∈ c.row.effect.schema.normal.facts, F.HoldsAt ⟨CallEffects.callEnv recv args, heap⟩ (CallEffects.ensuresEnv u recv args) h') ∧
+        CallEffects.Interleaved pe.own I pe.bounds.length (isConfined W) (CallEffects.callEnv recv args) heap h'
+          (fun P => pe.ownConfined = true ∧ ∀ j, j < c.captures.length → CallEffects.NoPrivRef P (vs.getD j .nul)))
+      (R := fun _ _ h' _ => Footprints.Post c.row.effect.schema.exceptional.frame (CallEffects.callEnv recv args) heap h')
+      (by rintro s' s'' u rfl hW' rfl hadm ⟨hp, hint⟩; cases eq_of_heq hW'
+          exact ⟨(CallEffects.Effect.exitPostW_iff _ _ _ _ s' s'' u).mpr
+            ⟨Exits.exitPost_of_frame hadm hp.1 hxn hp.2.2.1 hp.2.2.2.1 hp.2.2.2.2, fun _ => hp.2.1⟩, hint⟩)
+      (by rintro s' s'' e rfl hW' rfl hadm hp; cases eq_of_heq hW'
+          exact (CallEffects.Effect.exitPostW_iff _ _ _ _ s' s'' e).mpr
+            ⟨Exits.exitPost_of_frame (fresh := false) (freshRegion := false) (facts := []) hadm hp hxe
+              (by simp) (by simp) (by simp), fun hc => by cases hc⟩) ?_
+    cases n with
+    | zero => exact hgo
+    | succ n1 =>
+      refine ⟨hgo, .inr ⟨trunc n1 (Nat.le_succ n1) W, heap, _, WExt_refl _, WorldAdm_trunc _ hw,
+        hstep1, HeapOk_trunc n1 W heap hh, ?_⟩⟩
+      have hgo1 : RefsOk (trunc n1 (Nat.le_succ n1) W) (.goto E' K' c.exprs.length (recv :: tail) .nul comp) :=
+        RefsOk_trunc (Nat.le_succ n1) hgo
+      have hfr1 := hframeRefs hgo1
+      cases n1 with
+      | zero => exact hfr1
+      | succ k =>
+        let L' : List Tm := slots.map ((recv :: tail).getD · .nul)
+        have hmap : envMap (some slots) (recv :: tail) .nul = (L', recv) := rfl
+        have hstep2 : Step heap (.frame E' K' .undef (recv :: tail) .nul (.effect ⟨c.start, some slots⟩) none comp)
+            heap (.goto E' K' c.start L' recv comp) := by
+          simpa [hmap] using Step.frameEffect (h := heap) (E := E') (K := K') (v := .undef)
+            (L := recv :: tail) (d := .nul) (l := ⟨c.start, some slots⟩) (x := none) (comp := comp) rfl
+        let W₁ : WorldT (k + 1) := trunc (k + 1) (Nat.le_succ (k + 1)) W
+        let W₂ : WorldT k := trunc k (Nat.le_succ k) W₁
+        have hW₂ : W₂ = trunc k (by omega) W := trunc_trunc (Nat.le_succ k) (Nat.le_succ (k + 1)) W
+        have hw₂ : WorldAdm W₂ := WorldAdm_trunc _ (WorldAdm_trunc _ hw)
+        have hh₂ : HeapOk k W₂ heap := HeapOk_trunc k W₁ heap (HeapOk_trunc (k + 1) W heap hh)
+        refine ⟨hfr1, .inr ⟨W₂, heap, .goto E' K' c.start L' recv comp, WExt_refl _, hw₂, hstep2, hh₂, ?_⟩⟩
+        have hgo₂ : RefsOk W₂ (.goto E' K' c.exprs.length (recv :: tail) .nul comp) :=
+          RefsOk_trunc (Nat.le_succ k) hgo1
+        have hrefsE' : ∀ e ∈ E', RefsOk W₂ e := (GraphCode.goto_refs hgo₂).1
+        have hrefsE : ∀ e ∈ c.exprs, RefsOk W₂ e := fun e he => hrefsE' e (List.mem_append_left _ he)
+        have hrefsE₂ : ∀ e ∈ ([.undef] : List Tm), RefsOk W₂ e := fun e he => hrefsE' e (List.mem_append_right _ he)
+        have hrefsL : ∀ a ∈ recv :: tail, RefsOk W₂ a := (GraphCode.envOf_refs (GraphCode.goto_refs hgo₂).2).1
+        have hrefsNul : RefsOk W₂ .nul := (GraphCode.envOf_refs (GraphCode.goto_refs hgo₂).2).2
+        have hmemL' : ∀ x, (x ∈ L' ∨ x = recv) → x ∈ recv :: tail ∨ x = .nul := fun x hx =>
+          envMap_mem (m := some slots) (L := recv :: tail) (d := .nul) hx
+        have hrefsL' : ∀ a ∈ L', RefsOk W₂ a := fun a ha => by
+          rcases hmemL' a (.inl ha) with hm | rfl
+          · exact hrefsL a hm
+          · exact hrefsNul
+        have hrefsRecv : RefsOk W₂ recv := hrefsL recv List.mem_cons_self
+        have hgoR : RefsOk W₂ (.goto c.exprs c.conts c.start L' recv comp) := by
+          intro r' hr'
+          simp only [refs, refsArgs_eq, List.mem_append, List.mem_flatMap] at hr'
+          rcases hr' with (⟨e, he', h⟩ | ⟨a, ha', h⟩) | h
+          · exact hrefsE e he' r' h
+          · exact hrefsL' a ha' r' h
+          · exact hrefsRecv r' h
+        have hpwf : pe.wf = true := by
+          simp only [CallEffects.Effect.polyWf, hpolyE] at hpolyWf; exact hpolyWf
+        simp only [CallEffects.PolyEffect.wf, Bool.and_eq_true] at hpwf
+        have hcb_lt_np : ∀ p ∈ sp.cbEntrySlots, p.2 < sp.nParams := by
+          intro p hp
+          rw [hsp_cbs, hrecv] at hp
+          obtain ⟨cb, hcbm, rfl⟩ := List.mem_map.mp hp
+          have hcb_ok := List.all_eq_true.mp hpb.2 cb hcbm
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hcb_ok
+          simp only [Bool.not_true, Bool.not_false, ↓reduceIte]; omega
+        have hscoped_iff : ∀ i, sp.scopedEntrySlots.contains i =
+            ((pe.callbacks.filter (·.nonEscaping)).map (·.param + 1)).contains (i + 1) := by
+          intro i
+          apply Bool.eq_iff_iff.mpr
+          simp only [PolyCalls.SelfPoly.scopedEntrySlots, List.contains_iff_mem,
+            List.mem_map, List.mem_filter, List.any_eq_true, Bool.and_eq_true, Bool.or_eq_true,
+            beq_iff_eq, decide_eq_true_eq]
+          constructor
+          · rintro ⟨p, ⟨hp, cb, hcbm, ⟨hne, _⟩, hpos⟩, rfl⟩
+            rw [hsp_pe] at hcbm
+            have hlt := hcb_lt_np p hp
+            rcases hpos with hpos | hge
+            · rw [hrecvT] at hpos; simp only [↓reduceIte] at hpos
+              exact ⟨cb, ⟨hcbm, hne⟩, by omega⟩
+            · omega
+          · rintro ⟨cb, ⟨hcbm, hne⟩, heq⟩
+            refine ⟨(cb.effectVar, cb.param), ⟨?_, cb, by rw [hsp_pe]; exact hcbm, ⟨hne, rfl⟩, .inl (by simp [hrecvT])⟩, by omega⟩
+            rw [hsp_cbs, hrecv]; exact List.mem_map.mpr ⟨cb, hcbm, rfl⟩
+        have heW₂ : PolyCalls.ScopedEnvOk G ((pe.callbacks.filter (·.nonEscaping)).map (·.param + 1))
+            (codeFrame c.arity c.row c.captures none) (envOf (recv :: tail) .nul) k W₂ := by
+          rw [hW₂]; exact he.transfer (by omega) (WExt_refl _)
+        have he' : PolyCalls.ScopedEnvOk G sp.scopedEntrySlots r.inputs (envOf L' recv) k W₂ := by
+          refine ⟨fun i => ?_, fun i A hA => ?_⟩
+          · have hget : envOf L' recv i ∈ L' ∨ envOf L' recv i = recv := getD_mem_or L' i recv
+            rcases hmemL' _ hget with hm | heq
+            · obtain ⟨idx, hidx⟩ := List.mem_iff_getElem?.mp hm
+              have hsc := he.1 idx
+              have hsc' : Scoped 0 ((recv :: tail)[idx]?.getD .nul) := hsc
+              rw [hidx] at hsc'; exact hsc'
+            · rw [heq]; simp [Scoped]
+          · have hi : i < r.inputs.length := (List.getElem?_eq_some_iff.mp hA).1
+            have hik : i < kLen := by omega
+            rw [dropReceiver_envOf_lt kLen recv tail hik, hscoped_iff i]
+            have hcf : (codeFrame c.arity c.row c.captures none)[i + 1]? = some A := by
+              simp only [codeFrame, bodyFrame, List.cons_append, List.getElem?_cons_succ]
+              rw [← hu.inputs]; exact hA
+            exact heW₂.2 (i + 1) A hcf
+        have hsep' : HeapSeparation.Holds r.entrySeparation (envOf L' recv) := by
+          intro a ha
+          obtain ⟨hdle, has, hps⟩ := hu.separation a ha
+          have hsa := hsep a ha
+          refine ⟨has, fun p hp => ?_⟩
+          have hpp := hps p hp
+          refine ⟨hpp, fun g hg => ?_⟩
+          have hap := (hsa.2 p hp).2 g hg
+          have haIdx : r.entrySeparation.depth - 1 - a.slot < kLen := by omega
+          have hpIdx : r.entrySeparation.depth - 1 - p.1 < kLen := by omega
+          have heqA : envOf L' recv (r.entrySeparation.depth - 1 - a.slot) =
+              envOf (recv :: tail) .nul ((receiverSeparation r.entrySeparation).depth - 1 - a.slot) := by
+            rw [dropReceiver_envOf_lt kLen recv tail haIdx]; congr 1; simp only [receiverSeparation]; omega
+          have heqP : envOf L' recv (r.entrySeparation.depth - 1 - p.1) =
+              envOf (recv :: tail) .nul ((receiverSeparation r.entrySeparation).depth - 1 - p.1) := by
+            rw [dropReceiver_envOf_lt kLen recv tail hpIdx]; congr 1; simp only [receiverSeparation]; omega
+          exact hap.congr heqA heqP
+        have hidx' : HeapKnowledge.IndexHolds ⟨envOf L' recv, heap⟩ r.entryIndices (envOf L' recv) heap := by
+          refine hu.indices L' recv recv heap fun a ha _ => ?_
+          unfold GraphCode.codeEntryIndices at ha
+          simp only [hu.spine, ↓reduceIte] at ha
+          obtain ⟨F, hF, rfl⟩ := List.mem_map.mp ha
+          have hF1 : F.toNow.HoldsAt ⟨envOf (recv :: tail) .nul, heap⟩ (envOf (recv :: tail) .nul) heap :=
+            (CallEffects.Effect.pre_toNow ⟨envOf (recv :: tail) .nul, heap⟩ _ heap).mp (hpre rfl F hF)
+          have hF2 : F.toNow.HoldsAt ⟨envOf (recv :: tail) .nul, heap⟩ (envOf (recv :: L') recv) heap := by
+            refine (HeapKnowledge.IndexFact.holdsAt_congr fun s hs => ?_).mp hF1
+            have hsl : s ≤ c.arity := CallEffects.Effect.entryBelow_pre (CallEffects.Effect.belowRow_entry hrow) F hF s hs
+            cases s with
+            | zero => rfl
+            | succ j => exact (dropReceiver_envOf_lt kLen recv tail (by omega)).symm
+          exact (CallEffects.Effect.pre_toNow ⟨envOf (recv :: tail) .nul, heap⟩ _ heap).mpr hF2
+        have hentry' : Verification.TolerantFrames.Target.ScopedEntryHolds G sp.scopedEntrySlots r.inputs r.entrySeparation r.entryIndices (envOf L' recv) k W₂ heap :=
+          ⟨he', hsep', hidx', hw₂, hh₂⟩
+        have hce' : r.confinedEntry.Holds heap W₂ (envOf L' recv) :=
+          EffectSpecCheck.ConfinedEntry.holds_of_shift1 (m := r.inputs.length) hu.confinedBelow
+            (fun j hj => dropReceiver_envOf_lt kLen recv tail (by omega))
+            (EffectSpecCheck.ConfinedEntry.holds_of_isConfined_eq
+              (funext fun l => by simp [W₂, W₁, isConfined, roleAt_trunc]) hce)
+        have hgoal : GoalHolds G r.goal (r.goal.argument (envOf L' recv)) = T := by
+          rw [hu.goal]; simp only [receiverlessGoal, T]
+          rcases hpr : c.row.effect.promise with _ | (p | p)
+          · rw [CallEffects.Effect.result_none hpr]; rfl
+          · have hp : p < c.arity := by
+              have := CallEffects.Effect.entryBelow_promise (CallEffects.Effect.belowRow_entry hrow)
+              simp only [CallEffects.Effect.promiseBelow, CallEffects.TypePromise.param, hpr] at this
+              exact of_decide_eq_true this
+            have harg : envOf L' recv p = envOf (recv :: tail) .nul (1 + p) := by
+              rw [dropReceiver_envOf_lt kLen recv tail (by omega), Nat.add_comm]
+            simp only [GoalHolds, ControlFlow.Goal.argument, ControlFlow.Goal.slot, CallEffects.Effect.result,
+              framePromised, frameOffset, hpr, CallEffects.TypePromise.result, CallEffects.TypePromise.param, harg]
+          · have hp : p < c.arity := by
+              have := CallEffects.Effect.entryBelow_promise (CallEffects.Effect.belowRow_entry hrow)
+              simp only [CallEffects.Effect.promiseBelow, CallEffects.TypePromise.param, hpr] at this
+              exact of_decide_eq_true this
+            have harg : envOf L' recv p = envOf (recv :: tail) .nul (1 + p) := by
+              rw [dropReceiver_envOf_lt kLen recv tail (by omega), Nat.add_comm]
+            simp only [GoalHolds, ControlFlow.Goal.argument, ControlFlow.Goal.slot, CallEffects.Effect.result,
+              framePromised, frameOffset, hpr, CallEffects.TypePromise.result, CallEffects.TypePromise.param, harg]
+        have hconf_eq : isConfined W₂ = isConfined W :=
+          funext fun l => by simp [W₂, W₁, isConfined, roleAt_trunc]
+        have hself_pos : ∀ x, 1 ≤ x → x ≤ c.arity →
+            selfCallEnv sp.receiverless L' recv x = CallEffects.callEnv recv args x := by
+          intro x hx1 hx2
+          obtain ⟨j, rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : x ≠ 0)
+          simp only [selfCallEnv, hrecvT, ↓reduceIte]
+          rw [dropReceiver_envOf_lt kLen recv tail (by omega)]
+          exact (CallEffects.callEnv_frame hx2 recv args vs .nul).symm
+        have hown_bnd : ∀ l, pe.own.bnd (isConfined W₂) (selfCallEnv sp.receiverless L' recv) heap l =
+            pe.own.bnd (isConfined W) (CallEffects.callEnv recv args) heap l := by
+          intro l; rw [hconf_eq]
+          exact effectSpec_bnd_pastReceiver hpb.1.1 hpastOwn hself_pos l
+        have hB_bnd : ∀ B ∈ pe.bounds, ∀ h_x l,
+            B.bnd (isConfined W₂) (selfCallEnv sp.receiverless L' recv) h_x l =
+            B.bnd (isConfined W) (CallEffects.callEnv recv args) h_x l := by
+          intro B hBm h_x l; rw [hconf_eq]
+          exact effectSpec_bnd_pastReceiver (List.all_eq_true.mp hpb.1.2 B hBm)
+            (List.all_eq_true.mp hpastBds B hBm) hself_pos l
+        have hnoLeak_eq : (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp r.inputs.length j = true →
+              CallEffects.NoPrivRef P (envOf L' recv j)) =
+            (fun P => pe.ownConfined = true ∧ ∀ j, j < c.captures.length → CallEffects.NoPrivRef P (vs.getD j .nul)) := by
+          funext P; apply propext; rw [hsp_pe]; refine and_congr Iff.rfl ⟨fun h j hj => ?_, fun h j hj => ?_⟩
+          · have h1 := h (c.arity + j) (by
+              simp only [PolyCalls.isOwnCaptureSlot, Bool.and_eq_true, decide_eq_true_eq,
+                Bool.not_eq_true', List.any_eq_false]
+              exact ⟨⟨by omega, by omega⟩, fun p hp => by
+                simp only [beq_iff_eq]; have := hcb_lt_np p hp; omega⟩)
+            rw [dropReceiver_envOf_lt kLen recv tail (by omega)] at h1
+            have hlen_p : (recv :: CallArguments.parameters c.arity args).length = 1 + c.arity := by
+              simp [parameters_len]; omega
+            have hget : envOf (recv :: tail) .nul (c.arity + j + 1) = vs.getD j .nul := by
+              have hge : (recv :: CallArguments.parameters c.arity args).length ≤ c.arity + j + 1 := by rw [hlen_p]; omega
+              simp only [envOf, tail, List.getD_eq_getElem?_getD]
+              have hcons : recv :: (CallArguments.parameters c.arity args ++ vs) =
+                  (recv :: CallArguments.parameters c.arity args) ++ vs := rfl
+              rw [hcons, List.getElem?_append_right hge, hlen_p]
+              congr 2; omega
+            rwa [hget] at h1
+          · simp only [PolyCalls.isOwnCaptureSlot, Bool.and_eq_true, decide_eq_true_eq] at hj
+            obtain ⟨⟨hj1, hj2⟩, _⟩ := hj
+            have hj_lt : j < kLen := by omega
+            rw [dropReceiver_envOf_lt kLen recv tail hj_lt]
+            have hlen_p : (recv :: CallArguments.parameters c.arity args).length = 1 + c.arity := by
+              simp [parameters_len]; omega
+            have hget : envOf (recv :: tail) .nul (j + 1) = vs.getD (j - c.arity) .nul := by
+              have hge : (recv :: CallArguments.parameters c.arity args).length ≤ j + 1 := by rw [hlen_p]; omega
+              simp only [envOf, tail, List.getD_eq_getElem?_getD]
+              have hcons : recv :: (CallArguments.parameters c.arity args ++ vs) =
+                  (recv :: CallArguments.parameters c.arity args) ++ vs := rfl
+              rw [hcons, List.getElem?_append_right hge, hlen_p]
+              congr 2; omega
+            rw [hget]; exact h (j - c.arity) (by omega)
+        have harg_slot : ∀ cb ∈ pe.callbacks, envOf L' recv cb.param = args.getD cb.param .undef := by
+          intro cb hcbm
+          have hcb_ok := List.all_eq_true.mp hpb.2 cb hcbm
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hcb_ok
+          rw [dropReceiver_envOf_lt kLen recv tail (by omega)]
+          exact (CallEffects.callEnv_frame (by omega : cb.param + 1 ≤ c.arity) recv args vs .nul).symm
+        have hin_slot : ∀ cb ∈ pe.callbacks, r.inputs.getD cb.param [] = c.row.arguments.getD cb.param [] := by
+          intro cb hcbm
+          have hcb_ok := List.all_eq_true.mp hpb.2 cb hcbm
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hcb_ok
+          have hlt : cb.param < c.arity := hcb_ok.1
+          rw [hu.inputs]
+          simp only [List.getD_eq_getElem?_getD,
+            List.getElem?_append_left (by rw [List.length_take, Nat.min_eq_left harity]; exact hlt),
+            List.getElem?_take_of_lt hlt]
+        have hsafe_raw := safePostExcV_grow (Nat.le_refl heap.length)
+          (hpg.polySafe c.exprs c.conts hprog.symm η (hadm η) k W₂ heap L' recv comp
+            hentry' (by rw [hpub]; trivial) (hsp_ce ▸ hce') (by rw [hu.start]; exact hgoR)
+            cbSigs
+            (by intro p hp; simp [hsp_cbs, hrecv] at hp
+                obtain ⟨cb, hcbm, rfl⟩ := hp; dsimp only; rw [hin_slot cb hcbm]; exact hcb cb hcbm)
+            I
+            (by intro p hp; simp [hsp_cbs, hrecv] at hp
+                obtain ⟨cb, hcbm, rfl⟩ := hp; dsimp only; rw [harg_slot cb hcbm]; exact hanch cb hcbm)
+            (by intro idx B hB r_c args_c h₁ h₂ hint hsame hI
+                rw [hnoLeak_eq] at hint
+                rw [hsp_pe] at hB hint
+                have hBm := List.mem_of_getElem? hB
+                have hint' := interleaved_congr (fun l _ => hown_bnd l) (fun l _ => congrFun hconf_eq l) hint
+                have hsame' : B.Same (isConfined W) (CallEffects.callEnv recv args) heap h₁ :=
+                  ⟨hsame.1, fun l hl => by rw [← hB_bnd B hBm h₁ l, ← hB_bnd B hBm heap l]; exact hsame.2 l hl⟩
+                have hbh := hbd idx B hB r_c args_c h₁ h₂ hint' hsame' hI
+                refine ⟨hbh.1, fun l v hv => ?_⟩
+                obtain ⟨v', hv', hch⟩ := hbh.2 l v hv
+                rw [← hB_bnd B hBm h₁ l] at hch; exact ⟨v', hv', hch⟩)
+            (by intro p hp; simp [hsp_cbs, hrecv] at hp
+                obtain ⟨cb, hcbm, rfl⟩ := hp
+                dsimp only; rw [harg_slot cb hcbm, hnoLeak_eq, hsp_pe]
+                intro hne_u hne_n m hm V hW' hadm' h₁ hok₁ hcbR hint hsame r_c hr_v hr_s hr_r args_c ha_v ha_r ha_s hpre_sp
+                have hm_lt : m < k + 2 := by omega
+                have hW_lt : WExt (trunc m (Nat.le_of_lt hm_lt) W) V := by
+                  rw [hW₂, trunc_trunc] at hW'; exact hW'
+                have hpre_cb : cb.PreHolds args r_c args_c h₁ := by
+                  have h1 := hpre_sp cb (by rw [hsp_pe]; exact hcbm) rfl (.inl (by simp [hrecvT]))
+                  have hcb_ok := List.all_eq_true.mp hpb.2 cb hcbm
+                  simp only [Bool.and_eq_true] at hcb_ok
+                  have hcb_wf := (Bool.and_eq_true _ _ |>.mp (List.all_eq_true.mp hpwf.2 cb hcbm)).2
+                  exact (PolyCalls.cbPreHoldsEnv_callEnv cb recv args r_c args_c h₁).mp
+                    ((PolyCalls.cbPreHoldsEnv_of_env hcb_wf hcb_ok.2 hself_pos).mp h1)
+                exact hcbOk cb hcbm hne_u hne_n m hm_lt V hW_lt hadm' h₁ hok₁ hcbR
+                  (interleaved_congr (fun l _ => hown_bnd l) (fun l _ => congrFun hconf_eq l) hint)
+                  (fun B hB =>
+                    let hBm := List.mem_of_getElem? hB
+                    ⟨(hsame B hB).1, fun l hl => by rw [← hB_bnd B hBm h₁ l, ← hB_bnd B hBm heap l]; exact (hsame B hB).2 l hl⟩)
+                  r_c hr_v hr_s hr_r args_c ha_v ha_r ha_s hpre_cb))
+        rw [hu.start, hgoal, hnoLeak_eq, hsp_pe] at hsafe_raw
+        have hsafe_fin : HeapObservations.SafePostExcV (excOf G) T
+            (fun _ _ h' u =>
+              (Footprints.Post c.row.effect.schema.normal.frame (CallEffects.callEnv recv args) heap h' ∧
+                c.row.effect.specHolds (isConfined W) recv args heap h' ∧
+                (c.row.effect.schema.normal.freshResult = true → Footprints.FreshAt heap.length u) ∧
+                (c.row.effect.schema.normal.freshRegionResult = true → Footprints.FreshRegionAt heap.length h' u) ∧
+                ∀ F ∈ c.row.effect.schema.normal.facts, F.HoldsAt ⟨CallEffects.callEnv recv args, heap⟩ (CallEffects.ensuresEnv u recv args) h') ∧
+              CallEffects.Interleaved pe.own I pe.bounds.length (isConfined W) (CallEffects.callEnv recv args) heap h'
+                (fun P => pe.ownConfined = true ∧ ∀ j, j < c.captures.length → CallEffects.NoPrivRef P (vs.getD j .nul)))
+            (fun _ _ h' _ => Footprints.Post c.row.effect.schema.exceptional.frame (CallEffects.callEnv recv args) heap h')
+            k W₂ heap (.goto c.exprs c.conts c.start L' recv comp) := by
+          refine HeapObservations.SafePostExcV.weaken (fun _ _ h' u ⟨⟨hint, hens⟩, hlen⟩ => ?_)
+            (fun _ _ h' _ ⟨_, hlen⟩ => ?_) hsafe_raw
+          · refine ⟨⟨Footprints.Footprint.classBound_sound (by
+                show (exitBounds c.row.effect).normal.Holds heap h'
+                rw [hnormTop]; exact Footprints.Closed.holds_top.mpr hlen),
+              CallEffects.Effect.specHolds_none hspNone _ _ _ _ _,
+              by simp [hfr], by simp [hfrReg], ?_⟩,
+              interleaved_congr (fun l _ => hown_bnd l) (fun l _ => congrFun hconf_eq l) hint⟩
+            by_cases hne : c.row.effect.schema.normal.facts = []
+            · simp [hne]
+            · have hneR : r.ensures ≠ [] := by
+                intro he0; apply hne
+                cases hfs : c.row.effect.schema.normal.facts with
+                | nil => rfl
+                | cons a t =>
+                  have huens := hu.ensures; rw [hfs, he0] at huens
+                  simp [List.mapM_cons, Option.bind_eq_some_iff] at huens
+              intro F hF
+              obtain ⟨F', hF'mem, hF'eq⟩ := mapM_some_mem hu.ensures F hF
+              have h1' : F.HoldsAt ⟨envOf (recv :: L') recv, heap⟩ (push u (envOf (recv :: L') recv)) h' :=
+                (HeapKnowledge.IndexFact.holdsAt_pastReceiver hF'eq L' recv recv u heap h').mp (hens hneR F' hF'mem)
+              have h2' : F.HoldsAt ⟨envOf (recv :: tail) .nul, heap⟩ (push u (envOf (recv :: L') recv)) h' := by
+                refine (HeapKnowledge.IndexFact.holdsAt_congr_entry (ε := ⟨envOf (recv :: L') recv, heap⟩)
+                  (ε' := ⟨envOf (recv :: tail) .nul, heap⟩) rfl fun s hs => ?_).mp h1'
+                have hsl := (CallEffects.Effect.belowRow_ensures hrow hF).2 s hs
+                cases s with
+                | zero => rfl
+                | succ j => exact dropReceiver_envOf_lt kLen recv tail (by omega)
+              have h3' : F.HoldsAt ⟨envOf (recv :: tail) .nul, heap⟩ (push u (envOf (recv :: tail) .nul)) h' := by
+                refine (HeapKnowledge.IndexFact.holdsAt_congr fun s hs => ?_).mp h2'
+                have hsl := (CallEffects.Effect.belowRow_ensures hrow hF).1 s hs
+                rcases s with _ | _ | j
+                · rfl
+                · rfl
+                · exact dropReceiver_envOf_lt kLen recv tail (by omega)
+              exact (CallEffects.Effect.ensures_frame (CallEffects.Effect.belowRow_ensures hrow hF).1
+                (CallEffects.Effect.belowRow_ensures hrow hF).2 u recv args vs .nul heap h').mpr h3'
+          · exact Footprints.Footprint.classBound_sound (by
+              show (exitBounds c.row.effect).exceptional.Holds heap h'
+              rw [hexcTop]; exact Footprints.Closed.holds_top.mpr hlen)
+        exact safePostExcV_prefix .goto hrefsE₂ hsafe_fin
+  | none =>
+  have hpolyR : r.poly = none := by
+    rcases hu.bound with ⟨_, hp, _⟩ | ⟨_, _, _, _, hp, _⟩ | ⟨_, _, _, _, hp, _⟩ | ⟨_, _, hp, _⟩
+    · exact hp
+    · exact hp
+    · exact hp
+    · rw [hp] at hpolyE; cases hpolyE
+  intro n W heap L comp he hw hh hgo hvalues hpre hsep hce recv args hframe
   obtain ⟨pre, vs, hpl, rfl⟩ := hframe
   have hpre0 : pre = [] := List.eq_nil_of_length_eq_zero (by simpa [frameOffset] using hpl)
   subst hpre0
-  simp only [List.nil_append] at he hgo hvalues hpre hsep ⊢
+  simp only [List.nil_append] at he hgo hvalues hpre hsep hce ⊢
   let tail : List Tm := CallArguments.parameters c.arity args ++ vs
   let kLen : Nat := c.arity + c.captures.length + 1
   let slots : List Nat := (List.range kLen).map (· + 1)
@@ -941,7 +2233,7 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
     (framePromised c.row.effect (frameOffset (none : Option (Ty ι))) (recv :: tail))
   have hE' : E' = (dropReceiver c).exprs := rfl
   have hK' : K' = (dropReceiver c).conts := rfl
-  refine exportsEstablished_frame_sound hx hw hh ?_
+  refine exportsEstablished_frame_spec_sound hx hw hh ?_
   -- Step through the prologue's two transitions (`gotoEnter`, `frameEffect`).
   have hstep1 : Step heap (.goto E' K' c.exprs.length (recv :: tail) .nul comp)
       heap (.frame E' K' .undef (recv :: tail) .nul (.effect ⟨c.start, some slots⟩) none comp) := by
@@ -1065,6 +2357,11 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
         exact (CallEffects.Effect.pre_toNow ⟨envOf (recv :: tail) .nul, heap⟩ _ heap).mpr hF2
       have hentry' : EntryHolds G r.inputs r.entrySeparation r.entryIndices (envOf L' recv) k W₂ heap :=
         ⟨he', hsep', hidx', hw₂, hh₂⟩
+      have hce' : r.confinedEntry.Holds heap W₂ (envOf L' recv) :=
+        EffectSpecCheck.ConfinedEntry.holds_of_shift1 (m := r.inputs.length) hu.confinedBelow
+          (fun j hj => dropReceiver_envOf_lt kLen recv tail (by omega))
+          (EffectSpecCheck.ConfinedEntry.holds_of_isConfined_eq
+            (funext fun l => by simp [W₂, W₁, isConfined, roleAt_trunc]) hce)
       have hgoal : GoalHolds G r.goal (r.goal.argument (envOf L' recv)) = T := by
         rw [hu.goal]
         simp only [receiverlessGoal, T]
@@ -1086,40 +2383,56 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
             rw [dropReceiver_envOf_lt kLen recv tail (by omega), Nat.add_comm]
           simp only [GoalHolds, ControlFlow.Goal.argument, ControlFlow.Goal.slot, CallEffects.Effect.result,
             framePromised, frameOffset, hpr, CallEffects.TypePromise.result, CallEffects.TypePromise.param, harg]
-      -- Run `r` from `(k, W₂, heap, L', recv)` via either its closed bound or its regional bound.
+      -- Run `r` from `(k, W₂, heap, L', recv)` via its closed bound, regional bound, or `EffectSpec`.
       have hrunR : HeapObservations.SafePostExc (excOf G) T
           (fun h' v => Footprints.Post c.row.effect.schema.normal.frame (CallEffects.callEnv recv args) heap h' ∧
-            (c.row.effect.schema.normal.freshResult = true → Footprints.FreshAt heap.length v))
+            c.row.effect.specHolds (isConfined W₂) recv args heap h' ∧
+            (c.row.effect.schema.normal.freshResult = true → Footprints.FreshAt heap.length v) ∧
+            (c.row.effect.schema.normal.freshRegionResult = true → Footprints.FreshRegionAt heap.length h' v))
           (fun h' => Footprints.Post c.row.effect.schema.exceptional.frame (CallEffects.callEnv recv args) heap h')
           k W₂ heap (.goto c.exprs c.conts c.start L' recv comp) := by
-        rcases hu.bound with hclosed | hreg
+        rcases hu.bound with ⟨hclosed, _, hspNone, _, hfrReg⟩ | hreg | hspec | hpolyB
         · have hrun := codeRun_of_clauses (G := RequestJson.graph r.toRequest) (c := c)
             (inputs := r.inputs) (sep := r.entrySeparation) (indices := r.entryIndices) (goal := r.goal) (comp := comp)
             (fun η' n' W' h' ρ' he' _ hρ' => by
-              have := hsafe.1 η' (hadm η') n' W' h' ρ' he' hρ'
+              have := hsafe.1 hpolyR η' (hadm η') n' W' h' ρ' he' (by rw [hpub]; trivial) hρ'
               rw [hprog, hu.start] at this
               exact this)
-            (requestBound_of_footprint hsafe.2.1 hclosed hgoto)
+            (requestBound_of_footprint hsafe.2.1 hpub hclosed hgoto)
             η k W₂ heap L' recv hentry' hgoR hvals' hvalRecv
           rw [hgoal] at hrun
-          exact HeapObservations.SafePostExc.weaken
-            (fun _ _ hq => ⟨Footprints.Footprint.classBound_sound hq.1, hq.2⟩)
-            (fun _ hq => Footprints.Footprint.classBound_sound hq) hrun
-        · obtain ⟨Φ, qregs, regs, hrg, hfr, hregs, hnorm, hexc⟩ := hreg
+          cases hfr : c.row.effect.schema.normal.freshRegionResult with
+          | false =>
+            exact HeapObservations.SafePostExc.weaken
+              (fun _ _ hq => ⟨Footprints.Footprint.classBound_sound hq.1, CallEffects.Effect.specHolds_none hspNone _ _ _ _ _,
+                hq.2, fun h => by cases h⟩)
+              (fun _ hq => Footprints.Footprint.classBound_sound hq) hrun
+          | true =>
+            have hreg := (HeapObservations.SafePostExcW.goto_comp_iff r.comp comp).mp
+              (by rw [← hgoto]; exact hsafe.2.2.2.2.2.2.1.2 (hfrReg hfr) η k W₂ heap L' recv hentry' (by rw [hpub]; trivial) hce' hroots')
+            rw [hgoal] at hreg
+            exact HeapObservations.SafePostExc.weaken
+              (fun _ _ hq => ⟨Footprints.Footprint.classBound_sound hq.1.1, CallEffects.Effect.specHolds_none hspNone _ _ _ _ _,
+                hq.1.2, fun _ => hq.2⟩)
+              (fun _ hq => Footprints.Footprint.classBound_sound hq) (safePostExc_and_right hrun hreg)
+        · obtain ⟨Φ, qregs, regs, hrg, _, hspNone, _, hfr, hfrReg, hregs, hnorm, hexc⟩ := hreg
           simp only [↓reduceIte] at hregs
-          have hpos : ∀ g ∈ regs, g.position ≤ c.arity := by
-            intro g hg
+          have hpos : ∀ g ∈ regs, g.allFields = false → g.position ≤ c.arity := by
+            intro g hg hga
             have hsb := CallEffects.Effect.schema_belowRow hrow
             simp only [CallEffects.Exits.belowRow, CallEffects.ExitSchema.belowRow, Bool.and_eq_true] at hsb
             have hsc := List.all_eq_true.mp hsb.1.2.1.1 g.entry
               (by rw [hnorm]; exact List.mem_append_right _ (List.mem_map.mpr ⟨g, hg, rfl⟩))
             have hlt : g.position < c.arity + 1 := by
-              cases hgk : g.key <;>
-                simpa [Footprints.ArgumentSpineRegion.entry, hgk, Parity.regionRoots] using hsc
+              cases hgc : g.cells with
+              | true => simpa [Footprints.ArgumentSpineRegion.entry, hga, hgc, Parity.regionRoots] using hsc
+              | false =>
+                cases hgk : g.key <;>
+                  simpa [Footprints.ArgumentSpineRegion.entry, hga, hgc, hgk, Parity.regionRoots] using hsc
             omega
           have hregRun := SafePostExc.grow (Nat.le_refl heap.length)
             ((HeapObservations.SafePostExcW.goto_comp_iff r.comp comp).mp
-              (by rw [← hgoto]; exact hsafe.2.2.2.1 Φ qregs hrg η k W₂ heap L' recv hentry' hroots'))
+              (by rw [← hgoto]; exact hsafe.2.2.2.1 Φ qregs hrg η k W₂ heap L' recv hentry' (by rw [hpub]; trivial) hroots'))
           rw [hgoal] at hregRun
           have htransfer : ∀ h', Footprints.ArgumentSpineRegionsWithin Φ qregs (envOf L' recv) heap h' →
               Footprints.Post (Φ.fp ++ regs.map Footprints.ArgumentSpineRegion.entry) (CallEffects.callEnv recv args) heap h' := by
@@ -1129,32 +2442,71 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
             obtain ⟨g, hg, hfg⟩ := mapM_mem_orig hregs g' hg'
             unfold Footprints.ArgumentSpineRegion.pastReceiver at hfg
             split at hfg
-            · cases hfg
-            · rename_i hne0
+            · rename_i hga
               simp only [Option.some.injEq] at hfg
               subst hfg
-              refine ⟨g, hg, rfl, rfl, rfl, ?_⟩
-              have hle := hpos g hg
-              have h1 := CallEffects.callEnv_frame hle recv args vs .nul
-              have h2 := dropReceiver_envOf_lt kLen recv tail (i := g.position - 1) (by omega)
-              have hadd : g.position - 1 + 1 = g.position := by omega
-              rw [hadd] at h2
-              exact h1.trans h2.symm
+              exact ⟨g, hg, rfl, rfl, rfl, rfl, rfl, fun hfalse => by rw [hga] at hfalse; cases hfalse⟩
+            · rename_i hga
+              simp only [Bool.not_eq_true] at hga
+              split at hfg
+              · cases hfg
+              · rename_i hne0
+                simp only [Option.some.injEq] at hfg
+                subst hfg
+                refine ⟨g, hg, rfl, rfl, rfl, rfl, rfl, fun _ => ?_⟩
+                have hle := hpos g hg hga
+                have h1 := CallEffects.callEnv_frame hle recv args vs .nul
+                have h2 := dropReceiver_envOf_lt kLen recv tail (i := g.position - 1) (by omega)
+                have hadd : g.position - 1 + 1 = g.position := by omega
+                rw [hadd] at h2
+                exact h1.trans h2.symm
           refine HeapObservations.SafePostExc.weaken (fun h' _ hq => ?_) (fun h' hq => ?_) hregRun
-          · exact ⟨by rw [hnorm]; exact htransfer h' hq.1, by simp [hfr]⟩
+          · exact ⟨by rw [hnorm]; exact htransfer h' hq.1, CallEffects.Effect.specHolds_none hspNone _ _ _ _ _,
+              by simp [hfr], by simp [hfrReg]⟩
           · rcases hexc with htop | ⟨hot, hframeExc⟩
             · rw [htop]
               exact Footprints.Footprint.classBound_sound (show Parity.topEffect.classBound.Holds heap h' from Footprints.Closed.holds_top.mpr hq.2)
             · rw [hframeExc]; exact htransfer h' (hq.1 hot)
+        · obtain ⟨qsp, qot, esp, hspR, _, hspE, _, hfr, hfrReg, hspPast, hnormTop, hexcTop⟩ := hspec
+          simp only [↓reduceIte] at hspPast
+          have hspBelow : esp.belowRow c.arity = true := by
+            have hsb := CallEffects.Effect.belowRow_spec hrow
+            simpa [CallEffects.Effect.specBelow, hspE] using hsb
+          have hspRun := SafePostExc.grow (Nat.le_refl heap.length)
+            ((HeapObservations.SafePostExcW.goto_comp_iff r.comp comp).mp
+              (by rw [← hgoto]; exact hsafe.2.2.2.2.2.2.1.1 qsp qot hspR η k W₂ heap L' recv hentry' (by rw [hpub]; trivial) hce' hroots'))
+          rw [hgoal] at hspRun
+          refine HeapObservations.SafePostExc.weaken (fun h' _ hq => ?_) (fun h' hq => ?_) hspRun
+          · refine ⟨Footprints.Footprint.classBound_sound (by
+              show (exitBounds c.row.effect).normal.Holds heap h'
+              rw [hnormTop]; exact Footprints.Closed.holds_top.mpr hq.2), ?_, by simp [hfr], by simp [hfrReg]⟩
+            simp only [CallEffects.Effect.specHolds, hspE]
+            intro sp hspEq; cases hspEq
+            have h1 : esp.Holds (isConfined W₂) (envOf (recv :: L') recv) heap h' :=
+              EffectJson.effectSpec_holds_pastReceiver hspPast (fun _ => rfl) hq.1
+            have h2 : esp.Holds (isConfined W₂) (envOf (recv :: tail) .nul) heap h' :=
+              EffectJson.effectSpec_holds_of_env hspBelow (fun s hs => by
+                cases s with
+                | zero => rfl
+                | succ j => exact dropReceiver_envOf_lt kLen recv tail (by omega)) h1
+            exact EffectJson.effectSpec_holds_of_env hspBelow
+              (fun s hs => (CallEffects.callEnv_frame hs recv args vs .nul).symm) h2
+          · exact Footprints.Footprint.classBound_sound (by
+              show (exitBounds c.row.effect).exceptional.Holds heap h'
+              rw [hexcTop]; exact Footprints.Closed.holds_top.mpr hq.2)
+        · obtain ⟨_, _, hp, _⟩ := hpolyB
+          rw [hp] at hpolyE; cases hpolyE
       have hfullR : HeapObservations.SafePostExc (excOf G) T
           (fun h' v => Footprints.Post c.row.effect.schema.normal.frame (CallEffects.callEnv recv args) heap h' ∧
+            c.row.effect.specHolds (isConfined W₂) recv args heap h' ∧
             (c.row.effect.schema.normal.freshResult = true → Footprints.FreshAt heap.length v) ∧
+            (c.row.effect.schema.normal.freshRegionResult = true → Footprints.FreshRegionAt heap.length h' v) ∧
             ∀ F ∈ c.row.effect.schema.normal.facts,
               F.HoldsAt ⟨CallEffects.callEnv recv args, heap⟩ (CallEffects.ensuresEnv v recv args) h')
           (fun h' => Footprints.Post c.row.effect.schema.exceptional.frame (CallEffects.callEnv recv args) heap h')
           k W₂ heap (.goto c.exprs c.conts c.start L' recv comp) := by
         by_cases hne : c.row.effect.schema.normal.facts = []
-        · exact HeapObservations.SafePostExc.weaken (fun _ _ hq => ⟨hq.1, hq.2, by simp [hne]⟩)
+        · exact HeapObservations.SafePostExc.weaken (fun _ _ hq => ⟨hq.1, hq.2.1, hq.2.2.1, hq.2.2.2, by simp [hne]⟩)
             (fun _ h => h) hrunR
         · have hneR : r.ensures ≠ [] := by
             intro he0
@@ -1165,12 +2517,12 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
               have huens := hu.ensures
               rw [hfs, he0] at huens
               simp [List.mapM_cons, Option.bind_eq_some_iff] at huens
-          have hens := hsafe.2.2.1 hneR η k W₂ heap L' recv hentry' hroots'
+          have hens := hsafe.2.2.1 hpolyR hneR η k W₂ heap L' recv hentry' (by rw [hpub]; trivial) hroots'
           rw [hgoto, hgoal] at hens
           replace hens := (HeapObservations.SafePostW.goto_comp_iff r.comp comp).mp hens
           refine HeapObservations.SafePostExc.weaken (fun h' v hq => ?_) (fun _ h => h) (safePostExc_and hrunR hens)
-          obtain ⟨⟨h1, h2⟩, hq⟩ := hq
-          refine ⟨h1, h2, fun F hF => ?_⟩
+          obtain ⟨⟨h1, h2, h3, h4⟩, hq⟩ := hq
+          refine ⟨h1, h2, h3, h4, fun F hF => ?_⟩
           obtain ⟨F', hF'mem, hF'eq⟩ := mapM_some_mem hu.ensures F hF
           have h1' : F.HoldsAt ⟨envOf (recv :: L') recv, heap⟩ (push v (envOf (recv :: L') recv)) h' :=
             (HeapKnowledge.IndexFact.holdsAt_pastReceiver hF'eq L' recv recv v heap h').mp (hq F' hF'mem)
@@ -1190,6 +2542,8 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
             · exact dropReceiver_envOf_lt kLen recv tail (by omega)
           exact (CallEffects.Effect.ensures_frame (CallEffects.Effect.belowRow_ensures hrow hF).1
             (CallEffects.Effect.belowRow_ensures hrow hF).2 v recv args vs .nul heap h').mpr h3'
+      have hconf_eq : isConfined W₂ = isConfined W := funext fun l => by simp [W₂, W₁, isConfined, roleAt_trunc]
+      rw [hconf_eq] at hfullR
       exact safePostExc_prefix .goto hrefsE₂ hfullR
 
 /-! ## The module's environment meets every closed unit's interface -/
@@ -1207,6 +2561,16 @@ def CapturesApart (code : U → ModuleCode ι U) (u : U) : Prop :=
     HeapSeparation.Holds (code u).sep
       (envOf (r :: CallArguments.parameters (code u).arity args ++ ((code u).captured f i ++ more)) .nul)
 
+/-- **A function's frames meet its confined-entry seed** (`CapturesConfined`):
+every frame a call of its closure enters at any depth of the module's
+environment, in any world above `W₀` and heap typed by it, satisfies the
+function's `ConfinedEntry`. Holds trivially when `(code u).confined = {}`. -/
+def CapturesConfined (code : U → ModuleCode ι U) {N : Nat} (W₀ : WorldT N) (u : U) : Prop :=
+  ∀ (f : U → Tm) (i j : Nat) (U : WorldT j) (heap : Heap) (r : Tm) (args more : List Tm),
+    Above W₀ U → HeapOk j U heap →
+    (code u).confined.Holds heap U
+      (envOf (r :: CallArguments.parameters (code u).arity args ++ ((code u).captured f i ++ more)) .nul)
+
 /-- **What a unit of the module must meet to be realized**: its interface
 `iface u` presents one clause of signatures `L` and variadic signatures `Sg`
 which its code offers, kind included (`CodeOffers`, `KindOffers`); each of its
@@ -1214,18 +2578,20 @@ captures is a slot; each linked capture is read at its callee's interface
 and its callee is in the set (`S`): the slot agreement; and each outside
 capture's value at each depth meets its type at every budget up to that
 depth in every world above the base world `W₀` (`Above`): the
-contract of the import, host value, stand-in or module value it holds; and
-its frames meet its separation (`CapturesApart`). -/
+contract of the import, host value, stand-in or module value it holds; its
+frames meet its separation (`CapturesApart`); and its frames meet its
+confined-entry seed (`CapturesConfined`). -/
 def Realizes (G : NormalGraph ι) (code : U → ModuleCode ι U) (iface : U → Ty ι) (S : U → Prop) {N : Nat}
     (W₀ : WorldT N) (u : U) : Prop :=
   ∃ (L : List (CallEffects.Arrow (Ty ι))) (Sg : List (CallEffects.RestArrow (Ty ι))),
     Represents G (iface u) (.arrs L Sg) ∧ KindOffers G (code u).kind L Sg ∧
-    RowOffers G (code u).arity (code u).exprs (code u).conts (code u).start (code u).captures L Sg (code u).sep ∧
+    RowOffers G (code u).arity (code u).exprs (code u).conts (code u).start (code u).captures L Sg (code u).sep (code u).confined ∧
     (code u).captures.length = (code u).slots.length ∧
     (∀ (k : Nat) d, (code u).slots[k]? = some (Slot.linked d) → (code u).captures[k]? = some (iface d) ∧ S d) ∧
     (∀ (k : Nat) v A, (code u).slots[k]? = some (Slot.outside v) → (code u).captures[k]? = some A →
       ∀ i, ∀ j ≤ i, ∀ V : WorldT j, Above W₀ V → meaning G A j V (v i)) ∧
-    CapturesApart code u
+    CapturesApart code u ∧
+    CapturesConfined code W₀ u
 
 /-- The captures of a realized unit meet their types at `j` in a world
 above the base, where every linked function's value, given by `f`, meets
@@ -1236,7 +2602,7 @@ theorem captures_envOk {G : NormalGraph ι} {code : U → ModuleCode ι U} {ifac
     (hf : ∀ d, isVal (f d) = true ∧ Scoped 0 (f d)) {i j : Nat} (hji : j ≤ i) {V : WorldT j} (hV : Above W₀ V)
     (hm : ∀ d, S d → meaning G (iface d) j V (f d)) :
     EnvOk G (code u).captures (envOf ((code u).captured f i) .nul) j V := by
-  obtain ⟨L, Sg, -, -, -, hlen, hagree, hout, -⟩ := hr
+  obtain ⟨L, Sg, -, -, -, hlen, hagree, hout, -, -⟩ := hr
   apply EnvOk.envOf_nul (fun v hv => (captured_values ho hf u i v hv).2)
     (by simp [ModuleCode.captured, hlen])
   intro k A hA v hv
@@ -1271,20 +2637,22 @@ theorem approx_meets {G : NormalGraph ι} {code : U → ModuleCode ι U} {iface 
   induction n with
   | zero =>
     intro u hu m hm W _
-    obtain ⟨L, Sg, hrep, hk, hoff, hlen, -, -, hsep⟩ := hreal u hu
+    obtain ⟨L, Sg, hrep, hk, hoff, hlen, -, -, hsep, -⟩ := hreal u hu
     have hm0 : m = 0 := Nat.le_zero.mp hm
     subst hm0
     exact closure_meets_below (code u).fields hrep hk hoff (by simp [ModuleCode.captured, hlen])
       (fun v hv => (captured_values ho (approxEnv_value ho 0) u 0 v hv).2)
       (fun v hv => (captured_values ho (approxEnv_value ho 0) u 0 v hv).1)
-      (hsep _ 0) W (fun j hj => absurd hj (Nat.not_lt_zero j))
+      (hsep _ 0) W (fun j hj => absurd hj (Nat.not_lt_zero j)) (fun j hj => absurd hj (Nat.not_lt_zero j))
   | succ n ih =>
     intro u hu m hm W hW
-    obtain ⟨L, Sg, hrep, hk, hoff, hlen, -, -, hsep⟩ := hreal u hu
+    obtain ⟨L, Sg, hrep, hk, hoff, hlen, -, -, hsep, hconf⟩ := hreal u hu
     exact closure_meets_below (code u).fields hrep hk hoff (by simp [ModuleCode.captured, hlen])
       (fun v hv => (captured_values ho (approxEnv_value ho (n + 1)) u (n + 1) v hv).2)
       (fun v hv => (captured_values ho (approxEnv_value ho (n + 1)) u (n + 1) v hv).1)
-      (hsep _ (n + 1)) W (fun j hj V hx => captures_envOk (hreal u hu) ho (approxEnv_value ho (n + 1)) (by omega)
+      (hsep _ (n + 1)) W
+      (fun j hj V heap r args more hx hh => hconf _ (n + 1) j V heap r args more (hW.below _ hx) hh)
+      (fun j hj V hx => captures_envOk (hreal u hu) ho (approxEnv_value ho (n + 1)) (by omega)
         (hW.below _ hx) (fun d hd => ih d hd j (by omega) V (hW.below _ hx)))
 
 /-- **Each closed unit's captures are met by the module's environment**

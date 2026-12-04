@@ -94,6 +94,45 @@ export function ensuresTags(trivia: string): Modifies<{ values: "any"; spines: "
   return tagsOf(trivia, "ensures");
 }
 
+/** The `@callbackRequires` clauses of a function declaration. */
+export function callbackRequiresTags(trivia: string): Modifies<{ values: "any"; spines: "grow" }, string[]> {
+  return tagsOf(trivia, "callbackRequires");
+}
+
+/** One parsed `@callbackRequires cb: (a1, ..., aK) => clause` header and body. */
+export type ParsedCallbackRequiresTag = {
+  readonly cbName: string;
+  readonly cbParams: readonly string[];
+  readonly clause: string;
+};
+
+/** Mechanically parse a `@callbackRequires` tag body `cb: (a1, ..., aK) => clause`. */
+export function parseCallbackRequiresTag(
+  text: string,
+): Modifies<{ values: "any"; spines: "grow" }, ParsedCallbackRequiresTag | string> {
+  const m = /^([A-Za-z_$][\w$]*)\s*:\s*\(([^)]*)\)\s*=>\s*([\s\S]+)$/.exec(text.trim());
+  if (m === null) return `@callbackRequires must have the form "cb: (a1, ..., aK) => clause", got "${text}"`;
+  const cbName = m[1] ?? "";
+  const rawParams = (m[2] ?? "").trim();
+  const clause = (m[3] ?? "").trim();
+  if (clause.length === 0) return `@callbackRequires ${cbName} has an empty clause`;
+  const cbParams: string[] = [];
+  const seen = new Set<string>();
+  if (rawParams.length > 0) {
+    const parts = rawParams.split(",");
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (part === undefined) continue;
+      const p = part.trim();
+      if (!/^[A-Za-z_$][\w$]*$/.test(p)) return `@callbackRequires ${cbName} has invalid parameter name "${p}"`;
+      if (seen.has(p)) return `@callbackRequires ${cbName} has duplicate parameter name "${p}"`;
+      seen.add(p);
+      cbParams.push(p);
+    }
+  }
+  return { cbName, cbParams, clause };
+}
+
 /** The leading JSDoc of a function literal or its binding statement.
  * A statement's clauses apply to each function literal it binds. */
 export function closureRequiresTags(node: ts.Node): Modifies<{ values: "any"; spines: "grow" }, string[]> {
@@ -199,7 +238,7 @@ export type ImportedInvariants = { receiver: boolean; params: readonly boolean[]
 /** The JSDoc tags a program's annotations are written in (ANNOTATIONS.md):
  * every reader of a tag names it from this list, through `tagsOf` and
  * `statesTag`. */
-export const annotationTags = ["requires", "ensures", "invariant", "representation", "stable"] as const;
+export const annotationTags = ["requires", "ensures", "invariant", "representation", "stable", "callbackRequires"] as const;
 export type AnnotationTag = (typeof annotationTags)[number];
 
 /** Whether the last JSDoc comment in a leading trivia states the tag `name`,

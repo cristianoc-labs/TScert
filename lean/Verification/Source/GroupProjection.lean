@@ -13,11 +13,12 @@ def footprint (f : Footprints.Closed) : Json := toJson
   [EffectJson.changeName f.value, EffectJson.changeName f.array, EffectJson.changeName f.view]
 
 def answersWire (answers : List (String × Option StandIn)) : Json :=
-  toJson (answers.map fun (n, s) => (n, s.map fun (v : StandIn) => Json.mkObj [
+  toJson (answers.map fun (n, s) => (n, s.map fun (v : StandIn) => Json.mkObj ([
     ("name", toJson v.name), ("normal", toJson (v.summary.normal.map footprint)),
     ("exceptional", toJson (v.summary.exceptional.map footprint)),
     ("result", footprint v.resultFootprint), ("alias", toJson v.returnAlias),
-    ("fresh", toJson v.fresh)]))
+    ("fresh", toJson v.fresh), ("freshRegion", toJson v.freshRegion)] ++
+    match v.poly with | some pe => [("poly", EffectCodec.polyEffectJ pe)] | none => [])))
 
 private def decodeFootprint (j : Json) : Except String Footprints.Closed := do
   let [v,a,w] := (← j.getArr?).toList | throw "expected three footprint changes"
@@ -31,9 +32,12 @@ def decodeAnswers (wire : Json) : Except String (List (String × Option StandIn)
         let f ← j.getObjVal? k
         if f.isNull then return none
         return some (← decodeFootprint f)
+      let poly ← match j.getObjVal? "poly" with
+        | .ok pj => some <$> EffectCodec.decodePoly pj
+        | .error _ => pure none
       return (⟨← j.getObjValAs? String "name", ⟨← exit "normal", ← exit "exceptional"⟩,
         ← decodeFootprint (← j.getObjVal? "result"), ← j.getObjValAs? (Option Nat) "alias",
-        ← j.getObjValAs? Bool "fresh"⟩ : StandIn)
+        ← j.getObjValAs? Bool "fresh", ← j.getObjValAs? Bool "freshRegion", poly⟩ : StandIn)
     return (name, value)
   unless answersWire answers == wire do throw "invalid group proposal encoding"
   return answers
@@ -1033,6 +1037,7 @@ def Slice.fields (s : Slice) : List (String × Json) :=
    ("members", toJson (parts.filterMap (fun (f,m) => if m then some f else none))), ("callees", toJson (parts.filterMap (fun (f,m) => if m then none else some f))),
    ("order", toJson membership), ("init", ast.getObjValD "init"),
    ("declarations", ast.getObjValD "declarations"), ("omittedMentions", ast.getObjValD "omittedMentions"),
+   ("exportedBindings", ast.getObjValD "exportedBindings"),
    ("file", ast.getObjValD "file"), ("sourceSha256", ast.getObjValD "sourceSha256"),
    ("group", toJson members), ("owned", toJson owned), ("initOrder", toJson initOrder),
    ("demand", toJson demand), ("resultConsumers", toJson resultConsumers),

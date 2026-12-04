@@ -61,7 +61,7 @@ The equations are about execution at `G`, not execution at reassigned graphs. -/
     (c : Target.RunCall G I)
     (edgesIn : Nat → List (List (Ty ι) × List (PromiseCalls.Implication ι) × PointClaims.Mapping))
     {w : Walk ι} {ctx : Nat → List (Ty ι)} {l : Nat}
-    (r : NodeChecked G I c.codes c.passChecker c.P w (List.range c.inputs.length) ctx l) : Prop :=
+    (r : NodeChecked G I c.codes c.passChecker c.P w (List.range c.inputs.length) ctx l c.poly.isSome) : Prop :=
   ∃ (raw : SinglePass.Walk ι) (env : SinglePass.WalkEnv ι G I) (σ : SinglePass.WalkState ι G)
       (en : SinglePass.Entered ι) (sd : SinglePass.StepDone ι G) (ex : SinglePass.ExitsDone ι G),
     w = ofPass raw (passHeads c) ∧ edgesIn = passEdgesIn raw ∧

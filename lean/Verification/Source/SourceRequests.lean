@@ -3,6 +3,7 @@ module
 public import Verification.Programs.ExpressionClaims
 public import Verification.Programs.DirectObligation
 public import Verification.Programs.ArgumentRegionCertificates
+public import Verification.Programs.EffectSpecCheck
 -- SourceResolution.lean constructs the qualified body checker from the retained
 -- source signature and proves the descriptor evidence used by source instances.
 public import Verification.Source.SourceResolution
@@ -15,14 +16,53 @@ open Lean ProgramTyping PositiveRules ControlFlow CertificateProducer RequestJso
 open LabelStore
 open EquationGraphs (Tree)
 
+/-- One resolved call-site effect argument at a lowered CFG call node. -/
+inductive PolyCallArg where
+  | closed (spec : CallEffects.EffectSpec)
+  | var (idx : Nat)
+  | join (idx : Nat) (extra : CallEffects.EffectSpec)
+  deriving Repr, DecidableEq
+
+/-- Remap every slot index in a `Footprints.Region` through `f`. -/
+def remapFootprintRegion (f : Nat → Nat) : Footprints.Region → Footprints.Region
+  | .field x k => .field (f x) k
+  | .fields x => .fields (f x)
+  | .cells x => .cells (f x)
+  | .cls s => .cls s
+  | .allFields => .allFields
+  | .all => .all
+  | .path x p k => .path (f x) p k
+  | .pathFields x p => .pathFields (f x) p
+  | .pathCells x p => .pathCells (f x) p
+  | .spine x p => .spine (f x) p
+  | .elemSpines x p => .elemSpines (f x) p
+  | .viewBuffer x p => .viewBuffer (f x) p
+
+/-- Remap every slot index in a `CallEffects.EffectRegion` through `f`. -/
+def remapEffectRegion (f : Nat → Nat) : CallEffects.EffectRegion → CallEffects.EffectRegion
+  | .base r => .base (remapFootprintRegion f r)
+  | .reach x acc => .reach (f x) acc
+  | .modState => .modState
+
+/-- Remap every slot index in a `CallEffects.EffectSpec` through `f`. -/
+def remapEffectSpec (f : Nat → Nat) (sp : CallEffects.EffectSpec) : CallEffects.EffectSpec :=
+  { entries := sp.entries.map fun (r, c) => (remapEffectRegion f r, c), dflt := sp.dflt }
+
+/-- Remap every slot index in a `PolyCallArg` through `f`. -/
+def PolyCallArg.remap (f : Nat → Nat) : PolyCallArg → PolyCallArg
+  | .closed sp => .closed (remapEffectSpec f sp)
+  | .var idx => .var idx
+  | .join idx extra => .join idx (remapEffectSpec f extra)
+
 /-- What the source says of one code request's graph, as of a unit's: its
-source map, its required assertions, its statement entries' candidate facts
-and its cuts. -/
+source map, its required assertions, its statement entries' candidate facts,
+its cuts, and its resolved call-site effect arguments. -/
 structure CodeSource where
   sourceMap : SourceMap := []
   assertions : List (Nat × HeapKnowledge.Knowledge) := []
   candidates : List (Nat × List HeapKnowledge.Candidate) := []
   cuts : List Nat := []
+  polyCallArgs : List (Nat × List PolyCallArg) := []
 
 /-- A contract a unit's check read, recorded where the check reads it and
 reported with its verdict (DESIGN.md, "Trust surface"); no check reads the
@@ -85,6 +125,25 @@ structure SourceRequest (σ ι : Type) [Labels ι] [StoreView σ ι] extends Req
   (`"x[*]": "any"`, `"x.f[*]": "any"`), which its graph must establish off
   those spines (`regionalResult`). -/
   regional : Option (Footprints.Closed × List Footprints.ArgumentSpineRegion) := none
+  /-- The closed effect specification the declaration states (`Effects<P, T>`
+  with declared reach `x.**` or non-`keep` `else`), shifted to input slots,
+  together with whether it also bounds throws, certified by `EffectSpecCheck`. -/
+  effectSpec : Option (CallEffects.EffectSpec × Bool) := none
+  /-- Whether the declaration promises a fresh array region (spine and every
+  present element cell allocated during the call, `FreshRegionAt`), certified
+  by `EffectSpecCheck`. -/
+  freshRegion : Bool := false
+  /-- Module-confined entry slots seeded from whole-module `ModuleConfinement.classifyModule`,
+  mapping captured sibling slots to `EffectSpecCheck.ConfinedEntry`. -/
+  confinedEntry : EffectSpecCheck.ConfinedEntry := {}
+  /-- Module-confined entry slots exempted from `EntryPublic` when caller-side
+  `@state` framing is active (`none` when the unit makes no `.modState` call). -/
+  publicEntry : Option (List Nat) := none
+  /-- Bounded effect-polymorphic contract declared on this function (`E extends AtMost<P>`),
+  with `bounds` in call-environment positions (`0` receiver, `i + 1` arg `i`). -/
+  poly : Option CallEffects.PolyEffect := none
+  /-- Resolved call-site effect arguments keyed by lowered CFG call node label. -/
+  polyCallArgs : List (Nat × List PolyCallArg) := []
   /-- The facts the declaration states at its returns (`Fragment.Fn.ensures`),
   position `0` the result and `q + 1` input slot `q`'s entry value, which
   each return of its graph must establish (`ensuresResult`). -/
@@ -214,8 +273,8 @@ decides whether the result holds on every edge. -/
     (regions : List Footprints.ArgumentSpineRegion) : List (List GraphCode.ArgumentPathTracking.Fact) :=
   let nodes := (P.zip C).zipIdx
   -- Each region's root, its position's own value, and the region itself.
-  let roots := (regions.map fun r => ({ position := r.position, path := [] } : Footprints.ArgumentSpineRegion)).eraseDups
-  let candidates := (roots ++ regions).eraseDups
+  let roots := ((regions.filter (!·.allFields)).map fun r => ({ position := r.position, path := [] } : Footprints.ArgumentSpineRegion)).eraseDups
+  let candidates := (roots ++ regions.filter (!·.allFields)).eraseDups
   let init := (nodes.map fun ((_, c), l) =>
     if l = start then roots.map fun r => ⟨r.position, r⟩
     else (List.range (ControlFlow.entry c).length).flatMap fun j => candidates.map fun r => ⟨j, r⟩).toArray
@@ -473,10 +532,39 @@ def SourceRequest.over (F : Frozen) (r : SourceRequest EquationStore.State Tree)
     let some body := SourceResolution.bodyChecking context.1 context.2 s (StoreView.images F.store)
       | throw "invalid descriptor groups in the source signature"
     return body
+  let hasModCall : Bool :=
+    let G := StoreView.graph F.store
+    let specHasMod : CallEffects.Effect → Bool := fun eff =>
+      (match eff.spec with
+      | some sp => sp.entries.any fun e => e.1 == .modState
+      | none => false) ||
+      (match eff.poly with
+      | some pe => pe.own.entries.any (fun e => e.1 == .modState) ||
+          pe.bounds.any (fun b => b.entries.any fun e => e.1 == .modState)
+      | none => false)
+    (r.polyCallArgs.any fun (_, args) =>
+      args.any fun
+        | .closed sp | .join _ sp => sp.hasModState
+        | .var _ => false) ||
+    (r.program.zip claims).any fun (node, c) =>
+      match node.expression with
+      | .invoke (.var fi) _ _ =>
+        match c.context[fi]? with
+        | some A =>
+          (PositiveRules.expand G A).any fun cl =>
+            match cl with
+            | .arrs L S | .callable _ _ L S _ =>
+              L.any (fun a => specHasMod a.effect) || S.any (fun s => specHasMod s.fixed.effect)
+            | _ => false
+        | none => false
+      | _ => false
+  let publicEntry : Option (List Nat) :=
+    if hasModCall then some r.confinedEntry.allSlots else none
   return { toRequest := request, sourceScheme, qualification, obligations := obligations, sourceMap := r.sourceMap,
            assertions := r.assertions, candidates := r.candidates, cuts := r.cuts, hints := hints, codeSources := r.codeSources,
            nodePlans := nodePlans, footprint := r.footprint, onThrow := r.onThrow, fresh := r.fresh, regional := r.regional,
-           ensures := r.ensures,
+           effectSpec := r.effectSpec, freshRegion := r.freshRegion, confinedEntry := r.confinedEntry,
+           publicEntry := publicEntry, poly := r.poly, polyCallArgs := r.polyCallArgs, ensures := r.ensures,
            async := r.async, stated := r.stated, contractReads := r.contractReads, comp := r.comp, siblings := r.siblings, receiver := r.receiver,
            restParam := r.restParam }
 

@@ -37,20 +37,20 @@ theorem represents_sem {G : NormalGraph ι} {A c} (hr : Represents G A c) (n W v
 
 /-- A member of a represented type is a member of its clause. -/
 theorem represents_raw {G : NormalGraph ι} {A c} (hr : Represents G A c) (n W v) :
-    meaning G A n W v → semWithArgs (excOf G) (meaning G) (argMeaning G) c n W v :=
+    meaning G A n W v → semWithArgsWith (excOf G) (meaning G) (argMeaning G) (cbSigOf G (meaning G)) c n W v :=
   fun h => ((represents_sem hr n W v).mp h).1
 
 /-- A member of a clause that is not a record's is a member of the type it
 represents: the built-ins asks nothing of it. -/
 theorem represents_back {G : NormalGraph ι} {A c} (hr : Represents G A c) (n W v)
     (hc : c.carriesInvariant = false := by rfl) :
-    semWithArgs (excOf G) (meaning G) (argMeaning G) c n W v → meaning G A n W v :=
+    semWithArgsWith (excOf G) (meaning G) (argMeaning G) (cbSigOf G (meaning G)) c n W v → meaning G A n W v :=
   fun h => (represents_sem hr n W v).mpr ⟨h, builtinInvariant_of_withoutInvariant hc n W v⟩
 
 /-- A value of a class's key clause is a key the class admits, by the
 `ToPropertyKey` a computed key's step applies. -/
-theorem keyClause_admits {G : NormalGraph ι} {K : IndexKeys} {n W v}
-    (h : semWithArgs (excOf G) (meaning G) (argMeaning G) (keyClause K) n W v) :
+theorem keyClause_admits {G : NormalGraph ι} {C} {K : IndexKeys} {n W v}
+    (h : semWithArgsWith (excOf G) (meaning G) (argMeaning G) C (keyClause K) n W v) :
     ∃ f, propertyKey v = some f ∧ K.Admits f := by
   cases K
   · obtain ⟨s, rfl⟩ := h; exact ⟨_, rfl, trivial⟩
@@ -528,14 +528,14 @@ it as a premise. -/
 def GraphCodeSpec (G : NormalGraph ι) (arity : Nat) (E : List Tm)
     (K : List (ControlFlow.Continuation × Option ControlFlow.Target)) (start : Nat)
     (Cs : List (Ty ι)) (row : Arrow (Ty ι)) (store : Option (Ty ι) := none) : Prop :=
-  arity ≤ row.arguments.length ∧ row.effect.belowRow arity = true ∧
-  (store.isSome → row.effect.schema.AllocStable) ∧
+  arity ≤ row.arguments.length ∧ row.effect.belowRow arity = true ∧ row.effect.poly = none ∧
+  (store.isSome → row.effect.schema.AllocStable ∧ row.effect.spec = none) ∧
   ∀ n W h L comp, EnvOk G (codeFrame arity row Cs store) (envOf L .nul) n W → WorldAdm W →
     HeapOk n W h → RefsOk W (.goto E K start L .nul comp) → CallArguments.Values L → PreAt row.effect store L h →
     ∀ r args, FrameValues arity store L r args →
       HeapObservations.SafePostExcV (excOf G)
         (row.effect.result (meaning G row.result) (framePromised row.effect (frameOffset store) L))
-        (row.effect.schema.exitPostW .normal r args W h) (row.effect.schema.exitPostW .exceptional r args W h)
+        (row.effect.exitPostW .normal r args W h) (row.effect.exitPostW .exceptional r args W h)
         n W h (.goto E K start L .nul comp)
 
 /-- A graph code the certificate of a unit has checked at one signature: the
@@ -730,9 +730,9 @@ theorem graph_invoke {G : NormalGraph ι} {arity E K start Cs row vs n W}
     (hq : ∀ F ∈ row.effect.pre, F.HoldsAt ⟨CallEffects.callEnv r args, heap⟩ (CallEffects.callEnv r args) heap)
     (hgo : RefsOk U (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp)) :
     HeapObservations.SafePostExcV (excOf G) (row.effect.result (meaning G row.result) (row.effect.promised args))
-      (row.effect.schema.exitPostW .normal r args U heap) (row.effect.schema.exitPostW .exceptional r args U heap) j U heap
+      (row.effect.exitPostW .normal r args U heap) (row.effect.exitPostW .exceptional r args U heap) j U heap
       (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp) := by
-  have hsafe := hs.2.2.2 j U heap _ _ (frame_envOk hs.1 hvs (Nat.le_of_lt hj) hx hr ha) hu hh hgo (by
+  have hsafe := hs.2.2.2.2 j U heap _ _ (frame_envOk hs.1 hvs (Nat.le_of_lt hj) hx hr ha) hu hh hgo (by
     intro v hv
     rcases List.mem_cons.mp hv with rfl | hv
     · exact (meaning_value hr).1
@@ -759,10 +759,10 @@ theorem graph_invoke_at {G : NormalGraph ι} {arity E K start Cs row vs}
     (hq : ∀ F ∈ row.effect.pre, F.HoldsAt ⟨CallEffects.callEnv r args, heap⟩ (CallEffects.callEnv r args) heap)
     (hgo : RefsOk U (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp)) :
     HeapObservations.SafePostExcV (excOf G) (row.effect.result (meaning G row.result) (row.effect.promised args))
-      (row.effect.schema.exitPostW .normal r args U heap) (row.effect.schema.exitPostW .exceptional r args U heap) j U heap
+      (row.effect.exitPostW .normal r args U heap) (row.effect.exitPostW .exceptional r args U heap) j U heap
       (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp) := by
   have hx : WExt (trunc j (Nat.le_refl j) U) U := by rw [trunc_id]; exact WExt_refl U
-  have hsafe := hs.2.2.2 j U heap _ _ (frame_envOk hs.1 hvs (Nat.le_refl j) hx hr ha) hu hh hgo (by
+  have hsafe := hs.2.2.2.2 j U heap _ _ (frame_envOk hs.1 hvs (Nat.le_refl j) hx hr ha) hu hh hgo (by
     intro v hv
     rcases List.mem_cons.mp hv with rfl | hv
     · exact (meaning_value hr).1
@@ -785,14 +785,17 @@ theorem callsT_of_graph {G : NormalGraph ι} {arity E K start Cs vs n W} {kind :
     (hs : ∀ p ∈ L, GraphCodeSpec G arity E K start Cs p) (hvs : EnvOk G Cs (envOf vs .nul) n W)
     (hlen : Cs.length ≤ vs.length)
     (hsc : ∀ v ∈ vs, Scoped 0 v) (hvalues : CallArguments.Values vs) :
-    CallEffects.callsT (excOf G) (L.map (Arrow.map (meaning G))) n W
+    CallEffects.callsTWith (excOf G) L (meaning G) (cbSigOf G (meaning G)) n W
       (.objAt fs (.graph arity E K start vs kind (comp := comp)) oid) := by
   have hself : Scoped 0 (.objAt fs (.graph arity E K start vs kind (comp := comp)) oid) := by simpa [Scoped] using hsc
   refine ⟨⟨fs, _, _, rfl, callable_of_kind hk, hself⟩, ?_⟩
-  intro q hq
+  intro p hp
+  have hspec := hs p hp
+  have hpoly : p.effect.poly = none := hspec.2.2.1
+  simp only [CallEffects.PromiseWith, hpoly]
   intro j hj U hx hu heap hh hvr r hrv hr hrr args hvals har ha hreq
-  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hq
-  exact ⟨_, .graph hrv hvals (hb p hp j U r hr), graph_invoke (hs p hp) (hvs.withSelf hlen hself)
+  rw [CallEffects.PolyArgsShort.eq_none hpoly] at ha
+  exact ⟨_, .graph hrv hvals (hb p hp j U r hr), graph_invoke hspec (hvs.withSelf hlen hself)
     (Values.withSelf hvalues rfl) hj hx hu hh hr ha (fun F hF => hreq.2 F hF)
     (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
       rcases List.mem_append.mp ha with ha | ha
@@ -812,17 +815,19 @@ theorem restsT_of_graph {G : NormalGraph ι} {arity E K start Cs vs n W} {kind :
   have hself : Scoped 0 (.objAt fs (.graph arity E K start vs kind (comp := comp)) oid) := by simpa [Scoped] using hsc
   refine ⟨⟨fs, _, _, rfl, callable_of_kind hk, hself⟩, ?_⟩
   intro q hq
-  intro j hj U hx hu heap hh hvr r hrv hr hrr args hvals har ha hreq
   obtain ⟨s, hsm, rfl⟩ := List.mem_map.mp hq
   have hspec := hs s hsm
+  have hpoly : s.effect.poly = none := hspec.2.2.1
+  simp only [RestArrow.mapWith, Contract.map, CallEffects.PromiseWith, hpoly]
+  intro j hj U hx hu heap hh hvr r hrv hr hrr args hvals har ha hreq
   have hle : arity ≤ s.arguments.1.length := hspec.1
   have hbelow : s.fixed.effect.belowRow arity = true := hspec.2.1
   have hentry := CallEffects.Effect.belowRow_entry hbelow
   have hsafe := graph_invoke (comp := comp) hspec (hvs.withSelf hlen hself) (Values.withSelf hvalues rfl) hj hx hu hh
     (args := args.take s.arguments.1.length) hr
-    (by simpa [RestArrow.mapWith, Contract.map, RestArrow.fixed] using ha.1)
+    (by simpa [RestArrow.fixed] using ha.1)
     (fun F hF => (CallEffects.Effect.pre_take hentry hle hF r args heap).mpr
-      (hreq.2 F (by simpa [RestArrow.mapWith, Contract.map, RestArrow.fixed] using hF)))
+      (hreq.2 F (by simpa [RestArrow.fixed] using hF)))
     (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
       rcases List.mem_append.mp ha with ha | ha
       · exact (graph_code_refs hvr).2 a ha
@@ -1196,8 +1201,8 @@ theorem litVal_inj {x y : LitKey} (h : litVal x = litVal y) : x = y := by
   cases x <;> cases y <;> simp_all [litVal]
 
 theorem litsOf_sem {c : Clause α} {ks : List LitKey} (h : litsOf c = some ks) {Ξ : Fam} {X : α → Fam}
-    {P : α → ArgFam} {n W v} : semWithArgs Ξ X P c n W v ↔ ∃ x ∈ ks, v = litVal x := by
-  cases c <;> simp [litsOf] at h <;> subst h <;> simp only [semWithArgs, List.mem_map,
+    {P : α → ArgFam} {C} {n W v} : semWithArgsWith Ξ X P C c n W v ↔ ∃ x ∈ ks, v = litVal x := by
+  cases c <;> simp [litsOf] at h <;> subst h <;> simp only [semWithArgsWith, List.mem_map,
     List.mem_singleton, exists_eq_left, litVal]
   · exact ⟨fun ⟨b, hb, hv⟩ => ⟨.num b, ⟨b, hb, rfl⟩, hv⟩, fun ⟨_, ⟨b, hb, rfl⟩, hv⟩ => ⟨b, hb, hv⟩⟩
   · exact ⟨fun ⟨b, hb, hv⟩ => ⟨.str b, ⟨b, hb, rfl⟩, hv⟩, fun ⟨_, ⟨b, hb, rfl⟩, hv⟩ => ⟨b, hb, hv⟩⟩
@@ -1263,7 +1268,7 @@ def recordFields : Clause α → Option (List (Stored α))
   | _ => none
 
 theorem recordFields_rec {c : Clause α} {fs : List (Stored α)} (h : recordFields c = some fs)
-    {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {n W v} (hs : semWithArgs Ξ X P c n W v) :
+    {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C} {n W v} (hs : semWithArgsWith Ξ X P C c n W v) :
     recT (ReferenceConjunctions.famsOf X fs) n W v := by
   match c, h with
   | .refs _ [] _ _ _ _ _, rfl => exact hs.1.1
@@ -1411,8 +1416,8 @@ def tagClause (tag : Tag) (c : Clause α) : Option Bool :=
 
 /-- An object clause's answer for a key is its members': each is a plain
 object, owning the key exactly as the answer says. -/
-theorem keyAnswer_sound {S : α → Fam} {P : α → ArgFam} {c : Clause α} {k : PropKey} {q n W v}
-    (hq : keyAnswer k c = some q) (hv : semWithArgs Ξ S P c n W v) :
+theorem keyAnswer_sound {S : α → Fam} {P : α → ArgFam} {C} {c : Clause α} {k : PropKey} {q n W v}
+    (hq : keyAnswer k c = some q) (hv : semWithArgsWith Ξ S P C c n W v) :
     ∃ flds oid, v = .objAt flds .absent oid ∧ (flds.lookup k).isSome = q := by
   unfold keyAnswer at hq
   by_cases hp : c.presentKeys.contains k = true
@@ -1432,8 +1437,8 @@ theorem keyAnswer_sound {S : α → Fam} {P : α → ArgFam} {c : Clause α} {k 
     · simp [hb] at hq
 
 /-- An object clause's `Array.isArray` answer is its members'. -/
-theorem arrayAnswer_sound {S : α → Fam} {P : α → ArgFam} {c : Clause α} {q n W v}
-    (hq : arrayAnswer c = some q) (hv : semWithArgs Ξ S P c n W v) : tagHolds .isArray v = q := by
+theorem arrayAnswer_sound {S : α → Fam} {P : α → ArgFam} {C} {c : Clause α} {q n W v}
+    (hq : arrayAnswer c = some q) (hv : semWithArgsWith Ξ S P C c n W v) : tagHolds .isArray v = q := by
   obtain ⟨flds, oid, rfl, h⟩ := keyAnswer_sound hq hv
   simpa [tagHolds, CallArguments.arraySpineField] using h
 
@@ -1457,8 +1462,8 @@ private theorem tagShape_sound {tag : Tag} {v : Val} {q : Bool} (h7 : valueShape
         | (cases hq <;> rfl)
         | (rename_i kind _ _; cases kind <;> (cases hq <;> rfl)))
 
-theorem tagClause_sound {S : α → Fam} {P : α → ArgFam} {c tag q n W v}
-    (hq : tagClause tag c = some q) (hv : semWithArgs Ξ S P c n W v) : tagHolds tag v = q := by
+theorem tagClause_sound {S : α → Fam} {P : α → ArgFam} {C} {c tag q n W v}
+    (hq : tagClause tag c = some q) (hv : semWithArgsWith Ξ S P C c n W v) : tagHolds tag v = q := by
   by_cases hc : c = .top
   · subst hc; cases tag <;> simp [tagClause] at hq
   by_cases hj : c = .source
@@ -1517,8 +1522,8 @@ theorem answers_sound {G : NormalGraph ι} {A tag q n W v}
   obtain ⟨c, hc, hv, -⟩ := (expand_sem G A hq.1 n W v).mp hv
   exact tagClause_sound (hq.2 c hc) hv
 
-theorem inAnswer_protoFree {S : α → Fam} {P : α → ArgFam} {c : Clause α} {k : PropKey} {q n W v}
-    (hin : inAnswer k c = some q) (hv : semWithArgs Ξ S P c n W v) : protoFree (.hasKey k) v = true := by
+theorem inAnswer_protoFree {S : α → Fam} {P : α → ArgFam} {C} {c : Clause α} {k : PropKey} {q n W v}
+    (hin : inAnswer k c = some q) (hv : semWithArgsWith Ξ S P C c n W v) : protoFree (.hasKey k) v = true := by
   unfold inAnswer at hin
   by_cases hp : c.presentKeys.contains k = true
   · obtain ⟨flds, l, oid, rfl, hl⟩ := semWithArgs_owns hv (List.contains_iff_mem.mp hp)
@@ -1536,8 +1541,8 @@ theorem inAnswer_protoFree {S : α → Fam} {P : α → ArgFam} {c : Clause α} 
 
 /-- A clause that answers `key in o` reads no prototype: its members own the
 key, or have no prototype. -/
-theorem tagClause_protoFree {S : α → Fam} {P : α → ArgFam} {c tag q n W v}
-    (hq : tagClause tag c = some q) (hv : semWithArgs Ξ S P c n W v) : protoFree tag v = true := by
+theorem tagClause_protoFree {S : α → Fam} {P : α → ArgFam} {C} {c tag q n W v}
+    (hq : tagClause tag c = some q) (hv : semWithArgsWith Ξ S P C c n W v) : protoFree tag v = true := by
   cases tag
   case hasKey k =>
     cases c

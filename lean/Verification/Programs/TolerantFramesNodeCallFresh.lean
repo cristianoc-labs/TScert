@@ -126,7 +126,7 @@ theorem callFresh_of_checked {G : NormalGraph ι} {images : InstanceImageCheck G
     rw [heff] at hfr
     simp only at hfr
     have hs : SafePost (excOf G) (meaning G (claim d).type)
-        (eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ (claim d).term))
+        (eff.callPost (isConfined s.W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim d).term))
           (ExpressionEffects.actualsOf (instantiate 0 ρ (claim d).term)) s.h) s.n s.W s.h
         (instantiate 0 ρ (claim d).term) := by
       rcases Bool.or_eq_true_iff.mp htree with htree | hreq
@@ -147,7 +147,8 @@ bound at this node", under `bound = some (⟨Φ, Ψ⟩, ret)` and the region
 (`passOutFreshChecked`). -/
 def BoundChecked {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
     {pc : SinglePass.PassChecker G images} {P : ControlFlow.Program} {w : Walk ι} {startNames : List Nat}
-    {ctx : Nat → List (Ty ι)} {l : Nat} (r : NodeChecked G images codes pc P w startNames ctx l)
+    {ctx : Nat → List (Ty ι)} {l : Nat} {allowPoly : Bool}
+    (r : NodeChecked G images codes pc P w startNames ctx l allowPoly)
     (Φ Ψ : Footprints.Closed) (dead : List Bool) (ret : Bool) : Prop :=
   (GraphCode.deadAt dead l = true →
     GraphCode.deadNode G dead r.node (passDeadEvidence r.c r.node) = true ∧ Ψ = .top) ∧
@@ -176,8 +177,9 @@ checks at `G` is checked at `reassign G η`, the node carried by
 theorem BoundChecked.reassign {G : NormalGraph ι} {η : MixedAssignment ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {pc : SinglePass.PassChecker G images}
     {pc' : SinglePass.PassChecker (reassign G η) (images.reassign η)} {P : ControlFlow.Program} {w : Walk ι}
-    {startNames : List Nat} {ctx : Nat → List (Ty ι)} {l : Nat} (hpc : PassCheckerReassign G η images pc pc')
-    {r : NodeChecked G images codes pc P w startNames ctx l} {Φ : Footprints.Closed} {dead : List Bool}
+    {startNames : List Nat} {ctx : Nat → List (Ty ι)} {l : Nat} {allowPoly : Bool}
+    (hpc : PassCheckerReassign G η images pc pc')
+    {r : NodeChecked G images codes pc P w startNames ctx l allowPoly} {Φ : Footprints.Closed} {dead : List Bool}
     {Ψ : Footprints.Closed} {ret : Bool} (hb : BoundChecked r Φ Ψ dead ret) :
     BoundChecked (nodeChecked_reassign hpc r) Φ Ψ dead ret := by
   refine ⟨fun hd => hb.1 hd, fun hd => ?_⟩

@@ -128,13 +128,13 @@ function replacer(shape: RegExpShape, effect: Effect = ordinaryEffect): TypeTerm
  * footprint. `exec`, `test`, `[Symbol.match]` and `[Symbol.replace]` (at a
  * string replacement) state the empty footprint where the regex is neither
  * global nor sticky; where it is, or where the shape is the conservative
- * one, whose flags are not read, `exec` and `test` state
- * `{this.lastIndex: scalar}` (closed bound `{value: scalar, spine: keep}`) and
- * `[Symbol.match]` and `[Symbol.replace]` (at a string replacement) state
- * `{value: scalar, spine: keep}`: they leave `lastIndex`, an own property of
- * the receiver holding a number, where the last match ended (0 after the
- * last). `[Symbol.search]` and `[Symbol.split]` of the conservative shape
- * state none (SOURCE-CONTRACTS.md, "Native footprints"). */
+ * one, whose flags are not read, `exec`, `test`, `[Symbol.match]` and
+ * `[Symbol.replace]` (at a string replacement) state
+ * `{this.lastIndex: scalar}` (closed bound `{value: scalar, spine: keep}`):
+ * they leave `lastIndex`, an own property of the receiver holding a number,
+ * where the last match ended (0 after the last). `[Symbol.search]` and
+ * `[Symbol.split]` of the conservative shape state none
+ * (SOURCE-CONTRACTS.md, "Native footprints"). */
 function members(shape: RegExpShape | null, keys: RegExpKeys, callback: boolean = false): Field[] {
   const exec = execResult(shape);
   const optionalNumber = either(atom("number"), atom("undefined"));
@@ -146,7 +146,7 @@ function members(shape: RegExpShape | null, keys: RegExpKeys, callback: boolean 
   const changesLastIndex: Effect = frameEffect([{ region: { field: { x: 0, key: "lastIndex" } }, change: "scalar" }]);
   const stateful = shape === null || shape.global || shape.sticky;
   const execTestEffect: Effect = stateful ? changesLastIndex : emptyEffect;
-  const dispatchEffect: Effect = stateful ? footprintEffect({ value: "scalar", spine: "keep" }) : emptyEffect;
+  const dispatchEffect: Effect = stateful ? changesLastIndex : emptyEffect;
   const scopedMethod = (name: string, params: TypeTerm[], result: TypeTerm, effect: Effect): Field =>
     ({ name, optional: false, readonly: true, span,
       type: { k: "function", effect, receiver: matcherMark, params, rest: null, result, span } });
@@ -242,11 +242,19 @@ export function dispatchIntrinsic(method: DispatchMethod, keys: RegExpKeys):
     : method === "split" ? [keys.split, [atom("string"), limit], [limit], x]
     : [keys.replace, [atom("string"), x], [x], atom("string")];
   const memberResult = method === "replace" || method === "replaceAll" ? atom("string") : x;
-  const signature = (effect: Effect): Signature => ({ k: "function", effect, receiver: null,
-    params: [atom("string"), record([methodField({ symbol: key }, memberParams, memberResult, effect), ...mark]),
+  const signature = (memberEffect: Effect, callEffect: Effect = memberEffect): Signature => ({
+    k: "function", effect: callEffect, receiver: null,
+    params: [atom("string"), record([methodField({ symbol: key }, memberParams, memberResult, memberEffect), ...mark]),
       ...rest], rest: null, result, span });
   const parts: TypeTerm[] = [];
-  for (const f of closedFootprints) parts.push(signature(footprintEffect(f)));
+  const recvLastIndex: Effect = frameEffect([{ region: { field: { x: 0, key: "lastIndex" } }, change: "scalar" }]);
+  const argLastIndex: Effect = frameEffect([{ region: { field: { x: 2, key: "lastIndex" } }, change: "scalar" }]);
+  for (const f of closedFootprints) {
+    parts.push(signature(footprintEffect(f)));
+    if (f.value === "keep" && f.spine === "keep" && (f.view ?? "keep") === "keep") {
+      parts.push(signature(recvLastIndex, argLastIndex));
+    }
+  }
   return { name: dispatchName(method), typeParams: [{ name: "X", bound: null, resolution: null }],
     type: { k: "intersection", parts, span } };
 }

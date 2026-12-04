@@ -90,7 +90,7 @@ checker proves it from the callee's signature at the call
     (Γ : List (Ty ι)) (asserts : Bool) (e : Fragment.Expr) (original : String → String := id) :
     Option (Nat × Ty ι) := do
   let (callee, args) ← match e with
-    | .call _ callee args [] [] | .invoke _ callee args [] [] => some (callee, args)
+    | .call _ callee args [] [] _ | .invoke _ callee args [] [] => some (callee, args)
     | _ => none
   let slotType := fun (name : String) => do
     let i ← valueSlot scope (original name)

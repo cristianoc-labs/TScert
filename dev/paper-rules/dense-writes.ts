@@ -2,19 +2,7 @@
 // an element write `arr[i] = v` on a `Dense<T[]>` with `0 <= i < arr.length`
 // certifies `Effects<{ "arr[#]": "any" }, void>` without `arr[*]: grow`;
 // appending (`i === arr.length`), non-`Dense` arrays, or unbounded indices
-// are refused by `denseWriteStep`.
-
-type Footprint = {
-  [location: string]:
-    | "keep"
-    | "init"
-    | "scalar"
-    | "extend"
-    | "grow"
-    | "any"
-    | true;
-};
-type Effects<P extends Footprint, T> = T;
+// are refused by proved `SinglePass` (`denseWriteSlot` / `EffectSpecCheck`).
 
 /**
  * @requires safeInteger(count) && 0 <= count

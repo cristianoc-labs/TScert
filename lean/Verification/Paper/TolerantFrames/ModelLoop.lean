@@ -207,9 +207,14 @@ theorem write_safe {Ξ T : Fam} (hT : ∀ n W, T n W .nul) {ρ : Env} {b : UInt6
   | succ n1 =>
   obtain ⟨flds, fl, cfl, oid, ls, ho4, hfd, hcfl, hagf, hfl, hst⟩ := arrayF_spine ho hout
   rw [ho4] at hout href ⊢
-  have hrfl : roleAt W fl = some (.spine .array) := by
+  have hrfl : ∃ o, roleAt W fl = some (.owned o (.spine .array)) := by
     obtain ⟨r, hr, hp⟩ := recT_role (List.mem_singleton_self _) hout hfd
-    simp only [StorageRole.permits] at hp; subst hp; exact hr
+    cases r with
+    | mk b o =>
+      simp only [StorageRole.permits] at hp
+      subst hp
+      exact ⟨o, hr⟩
+  obtain ⟨ofl, hrfl⟩ := hrfl
   have hvr : RefsOk W v := href.sub (fun r hr => by simp [refs, hr])
   have hls : RefsOk W (.arr ls) := ho.refs_at hfl
   have st1 : Step h (.writeAt arraySpineKey (.objAt flds .absent oid)
@@ -234,10 +239,10 @@ theorem write_safe {Ξ T : Fam} (hT : ∀ n W, T n W .nul) {ρ : Env} {b : UInt6
     obtain ⟨c, w, hc, hagc, hw, hws⟩ := cell_src ho1 hst1 hli
     have hlt : l < h.length := (List.getElem?_eq_some_iff.mp hw).1
     have hnarr : isArr w = false := srcF_not_arr (n := 0) (W := trunc 0 (Nat.zero_le _) W) hws
-    have hrl : roleAt W l = some .elem := (ho.spine_cells hfl (List.mem_of_getElem? hli)).1
+    obtain ⟨ol, hrl⟩ := (ho.spine_cells hfl (List.mem_of_getElem? hli)).1
     have ho2 : HeapOk n2 (trunc n2 (Nat.le_succ n2) (trunc (n2 + 1) (Nat.le_succ _) W)) (h.set l v) :=
-      write_sound n2 _ h l _ .elem v (HeapOk_trunc n2 _ h ho1) (lookup_trunc (Nat.le_succ n2) _ l c hc)
-        (by simpa using hrl) (fun j hj => (hagc j (by omega) _ v).mpr hv)
+      write_sound n2 _ h l _ (.owned ol .elem) v (HeapOk_trunc n2 _ h ho1) (lookup_trunc (Nat.le_succ n2) _ l c hc)
+        (by simpa [Role.owned] using hrl) (fun j hj => (hagc j (by omega) _ v).mpr hv)
         ⟨hv, RefsOk_trunc _ (RefsOk_trunc _ hvr)⟩
     have hr2 : RefsOk W (.writeAt arraySpineKey (.objAt flds .absent oid) (.arr ls)) :=
       hr1.sub (fun r hr => by simp [refs] at hr ⊢; grind)
@@ -249,7 +254,7 @@ theorem write_safe {Ξ T : Fam} (hT : ∀ n W, T n W .nul) {ρ : Env} {b : UInt6
     -- the spine is put back, unchanged
     have hcfl2 := lookup_trunc (Nat.le_succ (n3 + 1)) _ fl _
       (lookup_trunc (Nat.le_succ (n3 + 2)) W fl cfl hcfl)
-    have ho3 := write_sound n3 _ (h.set l v) fl _ (.spine .array) (.arr ls) (HeapOk_trunc n3 _ _ ho2)
+    have ho3 := write_sound n3 _ (h.set l v) fl _ (.owned ofl (.spine .array)) (.arr ls) (HeapOk_trunc n3 _ _ ho2)
       (lookup_trunc (Nat.le_succ n3) _ fl _ hcfl2) (by simpa using hrfl) (fun j hj => by
         show cfl j _ _ (.arr ls)
         simp only [trunc_trunc]
@@ -292,8 +297,9 @@ theorem write_safe {Ξ T : Fam} (hT : ∀ n W, T n W .nul) {ρ : Env} {b : UInt6
       rw [RefsOk_arr_iff]
       intro l hl
       rcases Kinds.mem_placeAt hl with hl | rfl
-      · exact WExt_roleAt hx2 (by simpa [W1] using (ho.spine_cells hfl hl).1)
-      · exact hnewr
+      · obtain ⟨ol, hrl⟩ := (ho.spine_cells hfl hl).1
+        exact ⟨ol, WExt_roleAt hx2 (by simpa [W1] using hrl)⟩
+      · exact ⟨none, hnewr⟩
     have hobj2 : RefsOk W2 (.objAt flds .absent oid) := RefsOk_mono hx2 (RefsOk_trunc _ (RefsOk_trunc _ hobj))
     have hr2 : RefsOk W2 (.writeAt arraySpineKey (.objAt flds .absent oid) (.arr (placeAt ls k h.length))) :=
       fun r hr => by
@@ -307,8 +313,8 @@ theorem write_safe {Ξ T : Fam} (hT : ∀ n W, T n W .nul) {ρ : Env} {b : UInt6
     | succ n3 =>
     have hcfl2 := WExt_lookup hx2 (lookup_trunc (Nat.le_succ (n3 + 1)) _ fl _
       (lookup_trunc (Nat.le_succ (n3 + 2)) W fl cfl hcfl))
-    have hrfl2 : roleAt W2 fl = some (.spine .array) := WExt_roleAt hx2 (by simpa [W1] using hrfl)
-    have ho3 := write_sound n3 _ (h ++ [v]) fl _ (.spine .array) (.arr (placeAt ls k h.length))
+    have hrfl2 : roleAt W2 fl = some (.owned ofl (.spine .array)) := WExt_roleAt hx2 (by simpa [W1] using hrfl)
+    have ho3 := write_sound n3 _ (h ++ [v]) fl _ (.owned ofl (.spine .array)) (.arr (placeAt ls k h.length))
       (HeapOk_trunc n3 _ _ ho2)
       (lookup_trunc (Nat.le_succ n3) _ fl _ hcfl2) (by simpa using hrfl2) (fun j hj => by
         show cfl j _ _ _
@@ -679,12 +685,12 @@ theorem aliasWorld_roleAt {n l : Nat} {r : Role} (hl : roleAt (aliasWorld n) l =
   · exact .inr (.inr ⟨rfl, hl.symm⟩)
 
 theorem aliasWorld_adm (n : Nat) : WorldAdm (aliasWorld n) := by
-  refine ⟨fun l c hl => ?_, fun l f N buf hr => ?_⟩
+  refine ⟨fun l c hl => ?_, fun l f N buf o hr => ?_⟩
   · rcases aliasWorld_lookup hl with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩
     · exact res_ctrAdm (listT_adm _) spineF_valOnly
     · exact res_ctrAdm srcF_adm srcF_valOnly
     · exact ⟨fun _ _ _ _ _ _ hv => hv, fun _ _ _ v hv => by simp only [idCtr] at hv; subst hv; rfl⟩
-  · rcases aliasWorld_roleAt hr with ⟨-, h⟩ | ⟨-, h⟩ | ⟨-, h⟩ <;> cases h
+  · rcases aliasWorld_roleAt hr with ⟨-, h⟩ | ⟨-, h⟩ | ⟨-, h⟩ <;> simp [Role.spine, Role.elem, Role.identity] at h
 
 theorem aliasSpine (n : Nat) : spineF n (aliasWorld n) (.arr [some 1]) := by
   refine ⟨_, rfl, fun _ _ => by simp [SpinePresence, anyTuple], by simp [anyTuple], by decide,

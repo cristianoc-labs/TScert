@@ -50,7 +50,7 @@ of hypothesis `h`. -/
 elab "gen_ite " h:ident " as " x:ident " with " hx:ident : tactic => withMainContext do
   let d ← getLocalDeclFromUserName h.getId
   let ty ← instantiateMVars d.type
-  let some e := ty.find? (fun e => e.isAppOfArity ``ite 5) | throwError "gen_ite: no if"
+  let some e := ty.find? (fun e => e.isAppOfArity ``ite 5 && !e.hasLooseBVars) | throwError "gen_ite: no if"
   let cond := e.getArg! 1
   let b := match cond.eq? with
     | some (_, b, _) => b
@@ -140,8 +140,8 @@ after the heap facts it is not handed are dropped. -/
 def StepAccepted (G : NormalGraph ι) (images : InstanceImageCheck G) (pc : PassChecker G images)
     (codes : CodeEntry ι → Bool) (c : PointClaim ι) (node : Node) (entry : SinglePass.State) (ms : List Nat)
     (fresh : Nat) (effect : HeapExpressionRules.StepEvidence ι) (sums : List (ReadSummary ι))
-    (st : Stepped ι) : Prop :=
-  ∃ out pre, (pc.checker.select (jOf G c node entry ms) (kOf G c entry ms (wholeOf G c.context entry.store node.expression)) effect codes sums).value =
+    (st : Stepped ι) (allowPoly : Bool := false) : Prop :=
+  (∃ out pre, (pc.checker.select (jOf G c node entry ms) (kOf G c entry ms (wholeOf G c.context entry.store node.expression)) effect codes sums).value =
       some out ∧
     passTreeCheck pc (kOf G c entry ms (wholeOf G c.context entry.store node.expression)) codes sums effect = some pre ∧
     st.result = (resultOf node.expression entry.names entry.store fresh).1 ∧ st.fresh = (resultOf node.expression entry.names entry.store fresh).2 ∧
@@ -160,7 +160,26 @@ def StepAccepted (G : NormalGraph ι) (images : InstanceImageCheck G) (pc : Pass
           (passBack (materialize entry c.context.length ms true).2.2 entry.names st.result) ∧
         st.stepK = (if ctxOfStep G c entry ms node.expression == c.context then kOf G c entry ms true
           else PromiseCalls.withInts (kOf G c entry ms true) (kOf G c entry ms (wholeOf G c.context entry.store node.expression))) ∧
-        st.stepOut = out')
+        st.stepOut = out')) ∨
+  (allowPoly = true ∧
+    ((∃ p, pc.selectChecks = false ∧
+        ProgramCertificates.claim p = jOf G c node entry ms ∧
+        PolyCalls.polyTree G images (kOf G c entry ms true) codes sums p = true ∧
+        st.result = (resultOf node.expression entry.names entry.store fresh).1 ∧
+        st.fresh = (resultOf node.expression entry.names entry.store fresh).2 ∧
+        st.copied = false ∧ st.stepEffect = some effect ∧ st.stepDeriv = some p ∧
+        st.store = applyDelta (entry.store.dropHeap (handedSet (materialize entry c.context.length ms true).2.1).contains)
+          (materialize entry c.context.length ms true).2.1 (HeapExpressionRules.ordinaryOutput (kOf G c entry ms true)) true
+          (passBack (materialize entry c.context.length ms true).2.2 entry.names st.result) ∧
+        st.stepK = (if ctxOfStep G c entry ms node.expression == c.context then kOf G c entry ms true
+          else PromiseCalls.withInts (kOf G c entry ms true) (kOf G c entry ms (wholeOf G c.context entry.store node.expression))) ∧
+        st.stepOut = HeapExpressionRules.ordinaryOutput (kOf G c entry ms true)) ∨
+     (PolyCalls.isScopedMake G c node = true ∧
+        st.result = (resultOf node.expression entry.names entry.store fresh).1 ∧
+        st.fresh = (resultOf node.expression entry.names entry.store fresh).2 ∧
+        st.copied = false ∧ st.store = entry.store ∧
+        st.stepK = kOf G c entry ms (wholeOf G c.context entry.store node.expression) ∧
+        st.stepOut = {} ∧ st.stepDeriv = none ∧ st.stepEffect = none)))
 
 /-- The tree the pass checks, as `checkedStep` computes it (line 1273–1275). -/
 def passTreeCode (effect : HeapExpressionRules.StepEvidence ι) : Option (ProgramCertificates.Evidence ι) :=
@@ -215,26 +234,45 @@ set_option hygiene false in
 /-- The step's tail after its tree check (`SinglePass.lean` 1311–1347): the
 result's name, the preserving delta or the writing step's checks. `TREE` the
 proof of `passTreeCheck`, `WHOLE` that of `passWholeCheck`. -/
-macro "step_tail " tree:term ", " whole:term : tactic => `(tactic| (
+macro "step_tail_plain " tree:term : tactic => `(tactic| (
+  try simp only [Option.isNone_none, Bool.true_and] at h
   gen_ite h as P with hP
   rcases P with _ | _ <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h
-  · first
-      | (gen_ite h as Q with hQ
-         rcases Q with _ | _ <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h)
-      | skip
+  · close_errors
+    gen_discr h as WV with hWV
+    rcases WV with _ | out' <;> try dsimp only at h
+    close_errors
+    obtain ⟨rfl, -, rfl⟩ := h
+    subst hM hW
+    exact ⟨.inl ⟨out, _, hOV, $tree, rfl, rfl, rfl, rfl,
+      fun ht => absurd (hP.symm.trans ht) (by decide),
+      fun _ => ⟨out', wholeCheck_none, hWV, rfl, rfl, rfl⟩⟩, rfl⟩
+  · close_errors
+    obtain ⟨rfl, -, rfl⟩ := h
+    subst hM hW
+    exact ⟨.inl ⟨out, _, hOV, $tree, rfl, rfl, rfl, rfl,
+      fun _ => ⟨rfl, rfl, rfl⟩, fun hf => absurd (hP.symm.trans hf) (by decide)⟩, rfl⟩))
+
+set_option hygiene false in
+macro "step_tail_pre " tree:term : tactic => `(tactic| (
+  try simp only [Option.isNone_none, Bool.true_and] at h
+  gen_ite h as P with hP
+  rcases P with _ | _ <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h
+  · gen_ite h as Q with hQ
+    rcases Q with _ | _ <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h
     close_errors
     gen_discr h as WV with hWV
     rcases WV with _ | out' <;> try dsimp only at h
     close_errors
     obtain ⟨rfl, -, rfl⟩ := h
     subst hM hW
-    exact ⟨⟨out, _, hOV, $tree, rfl, rfl, rfl, rfl,
+    exact ⟨.inl ⟨out, _, hOV, $tree, rfl, rfl, rfl, rfl,
       fun ht => absurd (hP.symm.trans ht) (by decide),
-      fun _ => ⟨out', $whole, hWV, rfl, rfl, rfl⟩⟩, rfl⟩
+      fun _ => ⟨out', wholeCheck_some hQ, hWV, rfl, rfl, rfl⟩⟩, rfl⟩
   · close_errors
     obtain ⟨rfl, -, rfl⟩ := h
     subst hM hW
-    exact ⟨⟨out, _, hOV, $tree, rfl, rfl, rfl, rfl,
+    exact ⟨.inl ⟨out, _, hOV, $tree, rfl, rfl, rfl, rfl,
       fun _ => ⟨rfl, rfl, rfl⟩, fun hf => absurd (hP.symm.trans hf) (by decide)⟩, rfl⟩))
 
 set_option hygiene false in
@@ -243,14 +281,44 @@ tree check's three outcomes, each followed by the tail. -/
 macro "step_rest" : tactic => `(tactic| (
   gen_discr h as TV with hTV
   rcases TV with _ | p <;> try dsimp only at h
-  · step_tail (passTreeCheck_none (by rw [PassChecker.withAnswered_selectChecks]; exact hTV)), wholeCheck_none
+  · step_tail_plain (passTreeCheck_none (by rw [PassChecker.withAnswered_selectChecks]; exact hTV))
   · gen_ite h as B with hB
     rcases B with _ | _ <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h
-    · step_tail (passTreeCheck_tree (by rw [PassChecker.withAnswered_selectChecks]; exact hTV) hB), wholeCheck_none
+    · step_tail_plain (passTreeCheck_tree (by rw [PassChecker.withAnswered_selectChecks]; exact hTV) hB)
     · gen_ite h as C with hC
       rcases C with _ | _ <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h
-      · close_errors
-      · step_tail (passTreeCheck_pre (by rw [PassChecker.withAnswered_selectChecks]; exact hTV) hB hC), (wholeCheck_some hQ)))
+      · gen_ite h as AP with hAP
+        rcases AP with _ | _ <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h
+        · gen_ite h as SM with hSM
+          rcases SM with _ | _ <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h
+          · close_errors
+          · obtain ⟨rfl, -, rfl⟩ := h
+            subst hM
+            simp only [Bool.and_eq_true] at hSM
+            exact ⟨.inr ⟨hSM.1, .inr ⟨hSM.2, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩, rfl⟩
+        · simp only [Option.isNone_some, Bool.false_and, Bool.false_eq_true, ite_false] at h
+          try dsimp only at h
+          gen_ite h as PW with hPW
+          rcases PW with _ | _ <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h
+          · obtain ⟨rfl, -, rfl⟩ := h
+            subst hM hW
+            simp only [Bool.and_eq_true, decide_eq_true_eq] at hAP
+            simp only [Bool.not_eq_false'] at hPW
+            refine ⟨.inr ⟨hAP.1.1, .inl ⟨p, ?_, hAP.1.2, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩, rfl⟩
+            · first
+                | (simp [PassChecker.selectChecks] at hTV; done)
+                | (rw [PassChecker.withAnswered_selectChecks]
+                   cases hs : passChecker.selectChecks with
+                   | false => rfl
+                   | true => simp [hs] at hTV)
+            · first
+                | (simp [PassChecker.selectChecks] at hTV; done)
+                | (cases hpc : passChecker with
+                   | ordinary => simpa [PassChecker.withAnswered, kOf] using hPW
+                   | qualified _ _ => simp [hpc, PassChecker.selectChecks] at hTV
+                   | extended _ => simp [hpc, PassChecker.selectChecks] at hTV)
+          · close_errors
+      · step_tail_pre (passTreeCheck_pre (by rw [PassChecker.withAnswered_selectChecks]; exact hTV) hB hC)))
 
 variable [Hashable ι] in
 /-- A table kept over itself is itself. -/
@@ -268,9 +336,9 @@ theorem checkedStep_ok {G : NormalGraph ι} {images : InstanceImageCheck G} {poo
     {suggestions : List (Sequent ι)} {index : KnownIndex ι} {codes : CodeEntry ι → Bool}
     {aliases : List (ι × ι)} {passChecker : PassChecker G images} {undefTy : Option (Ty ι)}
     {l : Nat} {node : Node} {c : PointClaim ι} {entry : SinglePass.State} {ms : List Nat} {fresh : Nat}
-    {answers : Answered G} {st : Stepped ι} {stats : StepStats} {ans : Answered G}
+    {answers : Answered G} {allowPoly : Bool} {st : Stepped ι} {stats : StepStats} {ans : Answered G}
     (h : checkedStep G images pool fuel suggestions index codes aliases passChecker undefTy l node c entry ms fresh
-      answers = (Except.ok st, stats, ans)) :
+      answers allowPoly = (Except.ok st, stats, ans)) :
     (∃ x, copiedOf G c entry node.expression = some x ∧ st.result = x ∧ st.store = entry.store ∧
       st.fresh = fresh ∧ st.copied = true ∧ st.stepK = {} ∧ st.stepOut = {} ∧ ans = answers) ∨
     (copiedOf G c entry node.expression = none ∧
@@ -280,7 +348,7 @@ theorem checkedStep_ok {G : NormalGraph ι} {images : InstanceImageCheck G} {poo
             node.expression c.type adm undefTy answers).2) ∧
         (a1 = a0 ∨ ∃ k own adm, a1 = keepSummaries a0 (expressionEffectUsing G images pool fuel
           (jOf G c node entry ms) k suggestions index codes aliases passChecker.checker own adm a0).2) ∧
-        StepAccepted G (passChecker.withAnswered a1).1 (passChecker.withAnswered a1).2 codes c node entry ms fresh effect a1.summaries.toList st ∧
+        StepAccepted G (passChecker.withAnswered a1).1 (passChecker.withAnswered a1).2 codes c node entry ms fresh effect a1.summaries.toList st allowPoly ∧
         ans = a1) := by
   unfold checkedStep at h
   simp only [Id.run, timedKind, PassChecker.stepWhole_eq] at h
@@ -310,7 +378,19 @@ theorem checkedStep_ok {G : NormalGraph ι} {images : InstanceImageCheck G} {poo
   · generalize hR : S (keepSummaries answers a0) = R at h
     gen_discr h as RV with hRV
     rcases RV with _ | ⟨deriv, effect, searched⟩ <;> try dsimp only at h
-    · close_errors
+    · simp only [Option.isNone_none, Bool.true_and] at h
+      gen_ite h as SM with hSM
+      rcases SM with _ | _ <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h
+      · close_errors
+      · obtain ⟨rfl, -, rfl⟩ := h
+        subst hM hR
+        simp only [Bool.and_eq_true] at hSM
+        exact ⟨.ordinary (.node (jOf G c node entry ms) .var []),
+          keepSummaries answers a0,
+          keepSummaries (keepSummaries answers a0) (S (keepSummaries answers a0)).2,
+          ha0,
+          .inr ⟨_, _, _, congrArg (fun f => keepSummaries (keepSummaries answers a0) (f (keepSummaries answers a0)).2) hS.symm⟩,
+          .inr ⟨hSM.1, .inr ⟨hSM.2, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩, rfl⟩
     simp only [Option.isSome_none, Bool.false_eq_true, ite_false] at h
     gen_discr h as OV with hOV
     rcases OV with _ | out <;> try dsimp only at h
@@ -326,7 +406,8 @@ theorem checkedStep_ok {G : NormalGraph ι} {images : InstanceImageCheck G} {poo
       dsimp only at h
       gen_discr h as RV with hRV
       rcases RV with _ | ⟨deriv, effect, searched⟩ <;> try dsimp only at h
-      · close_errors
+      · simp only [Option.isNone_some, Bool.false_and, Bool.false_eq_true, ite_false] at h
+        close_errors
       simp only [CheckResult.map, Option.map_eq_some_iff, Prod.mk.injEq] at hRV
       obtain ⟨out, hOV, -, rfl, rfl⟩ := hRV
       simp only [Option.isSome_some, ite_true, keepSummaries_self] at h
@@ -334,7 +415,7 @@ theorem checkedStep_ok {G : NormalGraph ι} {images : InstanceImageCheck G} {poo
       cases hT : checkTreeUsing G ((keepSummaries answers a0).images images) e codes (keepSummaries answers a0).summaries.toList with
       | true =>
         simp only [hT, Bool.not_true, Bool.false_eq_true, ite_false, ite_true] at h
-        step_tail (passTreeCheck_tree (p := e) rfl (by simp [PassChecker.withAnswered, hT])), wholeCheck_none
+        step_tail_plain (passTreeCheck_tree (p := e) rfl (by simp [PassChecker.withAnswered, hT]))
       | false =>
         simp only [hT, Bool.false_eq_true, ite_false] at h
         gen_ite h as C with hC
@@ -345,13 +426,31 @@ theorem checkedStep_ok {G : NormalGraph ι} {images : InstanceImageCheck G} {poo
               codes (keepSummaries answers a0).summaries.toList e = true := by
             simpa using hC
           simp only [hR, ite_true] at h
-          step_tail (passTreeCheck_pre (p := e) rfl (by simp [PassChecker.withAnswered, hT]) hR), (wholeCheck_some hQ)
-        · close_errors
+          step_tail_pre (passTreeCheck_pre (p := e) rfl (by simp [PassChecker.withAnswered, hT]) hR)
+        · cases allowPoly with
+          | false =>
+            dsimp only at h
+            close_errors
+          | true =>
+            dsimp only at h
+            gen_ite h as AP with hAP
+            rcases AP with _ | _ <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h
+            · close_errors
+            · try dsimp only at h
+              gen_ite h as PW with hPW
+              rcases PW with _ | _ <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h
+              · obtain ⟨rfl, -, rfl⟩ := h
+                subst hM hW
+                simp only [Bool.and_eq_true, decide_eq_true_eq] at hAP
+                simp only [Bool.not_eq_false'] at hPW
+                exact ⟨.inr ⟨rfl, .inl ⟨e, rfl, hAP.1, hPW, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩, rfl⟩
+              · close_errors
     | qualified s o =>
       dsimp only at h
       gen_discr h as RV with hRV
       rcases RV with _ | ⟨deriv, effect, searched⟩ <;> try dsimp only at h
-      · close_errors
+      · simp only [Option.isNone_some, Bool.false_and, Bool.false_eq_true, ite_false] at h
+        close_errors
       simp only [CheckResult.map, Option.map_eq_some_iff, Prod.mk.injEq] at hRV
       obtain ⟨out, hOV, -, rfl, rfl⟩ := hRV
       simp only [Option.isSome_some, ite_true, keepSummaries_self] at h
@@ -361,7 +460,8 @@ theorem checkedStep_ok {G : NormalGraph ι} {images : InstanceImageCheck G} {poo
       dsimp only at h
       gen_discr h as RV with hRV
       rcases RV with _ | ⟨deriv, effect, searched⟩ <;> try dsimp only at h
-      · close_errors
+      · simp only [Option.isNone_some, Bool.false_and, Bool.false_eq_true, ite_false] at h
+        close_errors
       simp only [CheckResult.map, Option.map_eq_some_iff, Prod.mk.injEq] at hRV
       obtain ⟨out, hOV, -, rfl, rfl⟩ := hRV
       simp only [Option.isSome_some, ite_true, keepSummaries_self] at h

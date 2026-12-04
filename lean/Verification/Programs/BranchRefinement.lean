@@ -33,7 +33,7 @@ theorem booleanMember_sound [DecidableEq ι] {G : NormalGraph ι} {A q}
   obtain ⟨c,hc,h⟩ := List.any_eq_true.mp h
   have hrec : c.carriesInvariant = false := by cases c <;> simp_all [Clause.carriesInvariant]
   refine expand_sem_mpr ⟨c,expand_sub hc,?_,builtinInvariant_of_withoutInvariant hrec _ _ _⟩
-  cases c <;> simp_all [semWithArgs, boolT]
+  cases c <;> simp_all [semWithArgsWith, boolT]
 
 theorem onlyBoolean_sound {G : NormalGraph ι} {A n W v}
     (h : onlyBoolean G A = true) (hv : meaning G A n W v) :
@@ -42,7 +42,7 @@ theorem onlyBoolean_sound {G : NormalGraph ι} {A n W v}
   rw [expand_sem G A h.1] at hv
   obtain ⟨c,hc,hv,-⟩ := hv
   have h := List.all_eq_true.mp h.2 c hc
-  cases c <;> simp_all [semWithArgs, boolT]
+  cases c <;> simp_all [semWithArgsWith, boolT]
 
 /-- A tag set label the test answers element by element: the labels of the
 elements it does not contradict, where the graph holds a label for each
@@ -143,12 +143,12 @@ def fieldSlice (G : NormalGraph ι) (A : Ty ι) (f : PropKey) (tag : Tag) (q : B
 
 /-- The value in a record's field location is of the field's type, one level
 down: its contract says so, and a heap meeting the world holds it. -/
-theorem field_value {G : NormalGraph ι} {c : Clause (Ty ι)} {f : PropKey} {K : Ty ι}
+theorem field_value {G : NormalGraph ι} {C} {c : Clause (Ty ι)} {f : PropKey} {K : Ty ι}
     {n W h v flds code l u}
     (hK : match c with
       | .refs a _ vs _ _ _ _ => (f, K) ∈ Stored.views a ++ vs.filter (·.1 != lengthKey)
       | _ => False)
-    (hv : semWithArgs (excOf G) (meaning G) (argMeaning G) c (n+1) W v) (hh : HeapOk (n+1) W h)
+    (hv : semWithArgsWith (excOf G) (meaning G) (argMeaning G) C c (n+1) W v) (hh : HeapOk (n+1) W h)
     (hl : v = .objAt flds code oid) (hf : flds.lookup f = some l) (hu : h[l]? = some u) :
     meaning G K n (trunc n (Nat.le_succ n) W) u := by
   cases c with
@@ -329,9 +329,9 @@ def factFilterFast [DecidableEq ι] (G : NormalGraph ι) (A B : Ty ι) : Ty ι :
 
 /-- A record clause's member, with a heap meeting the world, owns each field
 the clause fixes at a location the heap holds. -/
-theorem field_located {G : NormalGraph ι} {c : Clause (Ty ι)} {f : PropKey} {K : Ty ι} {n W h v}
+theorem field_located {G : NormalGraph ι} {C} {c : Clause (Ty ι)} {f : PropKey} {K : Ty ι} {n W h v}
     (hK : (f, K) ∈ fixedFields c)
-    (hv : semWithArgs (excOf G) (meaning G) (argMeaning G) c (n+1) W v) (hh : HeapOk (n+1) W h) :
+    (hv : semWithArgsWith (excOf G) (meaning G) (argMeaning G) C c (n+1) W v) (hh : HeapOk (n+1) W h) :
     ∃ flds code oid l u, v = .objAt flds code oid ∧ flds.lookup f = some l ∧ h[l]? = some u := by
   cases c with
   | refs a bs vs os ms ks =>
@@ -444,10 +444,10 @@ def coveredBy (ts : List Tag) (c : Clause α) : Bool :=
   c.elements.all fun e => ts.any fun t => tagClause t e == some true
 
 /-- No value of a covered clause is one every tag answers `false` of. -/
-theorem coveredBy_sound {Ξ : Fam} {S : α → Fam} {P : α → ArgFam} {ts : List Tag} {c : Clause α} {n W v}
-    (hc : coveredBy ts c = true) (hv : semWithArgs Ξ S P c n W v)
+theorem coveredBy_sound {Ξ : Fam} {S : α → Fam} {P : α → ArgFam} {C} {ts : List Tag} {c : Clause α} {n W v}
+    (hc : coveredBy ts c = true) (hv : semWithArgsWith Ξ S P C c n W v)
     (hno : ∀ t ∈ ts, tagHolds t v = false ∨ protoFree t v = false) : False := by
-  obtain ⟨e, he, hev⟩ := (elements_sem Ξ S P c n W v).mpr hv
+  obtain ⟨e, he, hev⟩ := (elements_sem Ξ S P (C := C) c n W v).mpr hv
   obtain ⟨t, ht, hte⟩ := List.any_eq_true.mp (List.all_eq_true.mp hc e he)
   have hq : tagClause t e = some true := beq_iff_eq.mp hte
   rcases hno t ht with h | h
@@ -487,9 +487,9 @@ def literalClause : Clause α → Bool
   | .numLit _ | .strLit _ => true
   | _ => false
 
-theorem literal_sem {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {e : Clause α} (he : literalClause e = true)
-    {n W v m U} (hv : semWithArgs Ξ X P e n W v) : semWithArgs Ξ X P e m U v := by
-  cases e <;> simp_all [literalClause, semWithArgs]
+theorem literal_sem {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C} {e : Clause α} (he : literalClause e = true)
+    {n W v m U} (hv : semWithArgsWith Ξ X P C e n W v) : semWithArgsWith Ξ X P C e m U v := by
+  cases e <;> simp_all [literalClause, semWithArgsWith]
 
 /-- `c'` is the record clause `c` with its views of the stable key `f` at
 another type, each element of each clause of `c`'s type at `f` covered by
@@ -1258,9 +1258,9 @@ def KeyFound (k : PropKey) (v : Tm) : Prop :=
   ∀ flds code oid, v = .objAt flds code oid → flds.lookup k = none →
     (flds.lookup CallArguments.protoField).isSome = true
 
-theorem promote_sound {X : α → Fam} {P : α → ArgFam} {k : PropKey} {c : Clause α} {n W v}
-    (hc : semWithArgs Ξ X P c n W v) (hk : KeyFound k v) :
-    semWithArgs Ξ X P (promote k c) n W v := by
+theorem promote_sound {X : α → Fam} {P : α → ArgFam} {C} {k : PropKey} {c : Clause α} {n W v}
+    (hc : semWithArgsWith Ξ X P C c n W v) (hk : KeyFound k v) :
+    semWithArgsWith Ξ X P C (promote k c) n W v := by
   cases c with
   | refs a bs vs os ms ks =>
     simp only [promote]
@@ -1410,8 +1410,8 @@ theorem fewer_named [DecidableEq α] {X : α → Fam} {a a' : List (Stored α)}
   rw [he] at hm
   cases hm
 
-theorem weaker_sound [DecidableEq α] {X : α → Fam} {P : α → ArgFam} {d c : Clause α} {n W v}
-    (hw : weaker d c = true) (hc : semWithArgs Ξ X P c n W v) : semWithArgs Ξ X P d n W v := by
+theorem weaker_sound [DecidableEq α] {X : α → Fam} {P : α → ArgFam} {C} {d c : Clause α} {n W v}
+    (hw : weaker d c = true) (hc : semWithArgsWith Ξ X P C c n W v) : semWithArgsWith Ξ X P C d n W v := by
   cases d with
   | refs a bs vs os ms ks =>
     cases c with
@@ -1553,9 +1553,9 @@ of the empty type), and lacking `k` it has no prototype (`optT_no_proto`), so
       os.any fun o => decide (o.key = k) && G.plainTy o.type && (expand G o.type).isEmpty
   | _ => false
 
-theorem absentOptional_impossible {G : NormalGraph ι} {k : PropKey} {c : Clause (Ty ι)} {n W h v}
+theorem absentOptional_impossible {G : NormalGraph ι} {C} {k : PropKey} {c : Clause (Ty ι)} {n W h v}
     (ha : absentOptional G k c = true)
-    (hc : semWithArgs (excOf G) (meaning G) (argMeaning G) c (n + 1) W v)
+    (hc : semWithArgsWith (excOf G) (meaning G) (argMeaning G) C c (n + 1) W v)
     (hh : HeapOk (n + 1) W h) (hk : KeyFound k v) : False := by
   have fromOpt : ∀ (os : List (OptionalField (Ty ι))),
       (os.any fun o => decide (o.key = k) && G.plainTy o.type && (expand G o.type).isEmpty) = true →
@@ -1647,9 +1647,9 @@ def familyMember (cs : List (Clause α)) : Tag → Bool → Bool
 
 /-- A closed value a family test admits is in one of the family's clauses,
 none of them a record's. -/
-theorem familyMember_sound {X : α → Fam} {P : α → ArgFam} {cs : List (Clause α)} {t : Tag} {q : Bool}
+theorem familyMember_sound {X : α → Fam} {P : α → ArgFam} {C} {cs : List (Clause α)} {t : Tag} {q : Bool}
     (hm : familyMember cs t q = true) {n W v} (hv : isVal v = true) (hs : Scoped 0 v)
-    (ht : tagHolds t v = q) : ∃ c ∈ cs, semWithArgs Ξ X P c n W v ∧ c.carriesInvariant = false := by
+    (ht : tagHolds t v = q) : ∃ c ∈ cs, semWithArgsWith Ξ X P C c n W v ∧ c.carriesInvariant = false := by
   cases t <;> cases q <;> simp only [familyMember, Bool.false_eq_true] at hm
   case numEq.true b =>
     simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hm
@@ -1705,7 +1705,7 @@ theorem familyMember_sound {X : α → Fam} {P : α → ArgFam} {cs : List (Clau
     obtain ⟨c, hc, hk⟩ := List.any_eq_true.mp hm
     cases c <;> simp at hk
     cases v <;> simp [tagHolds, isVal] at ht hv <;>
-      exact ⟨_, hc, by simp [semWithArgs, nulT, undefT, boolT, numT, strT, bigintT, symbolT], rfl⟩
+      exact ⟨_, hc, by simp [semWithArgsWith, nulT, undefT, boolT, numT, strT, bigintT, symbolT], rfl⟩
 
 /-- Whether one clause of `B` holds every value a passed tag test admits
 (`familyMember`). -/
@@ -1920,8 +1920,8 @@ def indexedDict : Clause α → Bool
 member of a clause owning the spine key owns the prototype key
 (`arrayInvariant`), which a member of an indexed dictionary clause does not. -/
 theorem not_array_of_indexed {G : NormalGraph ι} {c : Clause (Ty ι)} (hb : G.builtins.isSome = true)
-    (hi : indexedDict c = true) {Ξ : Fam} {X : Ty ι → Fam} {P : Ty ι → ArgFam} {n W v}
-    (hcv : semWithArgs Ξ X P c n W v) (hinv : builtinInvariant G (builtinValues G) c n W v)
+    (hi : indexedDict c = true) {Ξ : Fam} {X : Ty ι → Fam} {P : Ty ι → ArgFam} {C} {n W v}
+    (hcv : semWithArgsWith Ξ X P C c n W v) (hinv : builtinInvariant G (builtinValues G) c n W v)
     (ha : tagHolds .isArray v = true) : False := by
   cases c with
   | dict a bs vs ds os ms ks cs =>
@@ -1997,8 +1997,8 @@ def litIn (e d : Clause α) : Bool :=
   | some v => !ClauseSelection.isUniverse d && ClauseSelection.admitsVal d v
   | none => false
 
-theorem litIn_sound {X : α → Fam} {P : α → ArgFam} {e d : Clause α} (h : litIn e d = true) {n W v}
-    (hv : semWithArgs Ξ X P e n W v) : semWithArgs Ξ X P d n W v ∧ d.carriesInvariant = false := by
+theorem litIn_sound {X : α → Fam} {P : α → ArgFam} {C} {e d : Clause α} (h : litIn e d = true) {n W v}
+    (hv : semWithArgsWith Ξ X P C e n W v) : semWithArgsWith Ξ X P C d n W v ∧ d.carriesInvariant = false := by
   unfold litIn at h
   split at h
   · rename_i w hw
@@ -2028,8 +2028,8 @@ theorem setSlice_sound [DecidableEq ι] {G : NormalGraph ι} {A B : Ty ι} {t : 
   have hpt : G.plainTy [a] = true := by simp [NormalGraph.plainTy, hplain]
   obtain ⟨c, hc, hcv⟩ := (expand_sem G [a] hpt n W v).mp ⟨a, by simp, hva⟩
   -- A clause the test contradicts holds no tested value.
-  have contra : ∀ d, tagClause t d = some (!q) → semWithArgs (builtinExc G (builtinValues G))
-      (meaning G) (argMeaning G) d n W v → False := by
+  have contra : ∀ d, tagClause t d = some (!q) → semWithArgsWith (builtinExc G (builtinValues G))
+      (meaning G) (argMeaning G) (cbSigOf G (meaning G)) d n W v → False := by
     intro d hd hdv
     have hpf := tagClause_protoFree hd hdv
     have hans := tagClause_sound hd hdv
@@ -2141,8 +2141,8 @@ theorem sourceSlice_sound [DecidableEq ι] {G : NormalGraph ι} {A B : Ty ι} {t
   have hpt : G.plainTy [a] = true := by simp [NormalGraph.plainTy, hplain]
   obtain ⟨c, hc, hcv⟩ := (expand_sem G [a] hpt n W v).mp ⟨a, by simp, hva⟩
   -- A clause the test contradicts holds no tested value.
-  have contra : ∀ d, tagClause t d = some (!q) → semWithArgs (builtinExc G (builtinValues G))
-      (meaning G) (argMeaning G) d n W v → False := by
+  have contra : ∀ d, tagClause t d = some (!q) → semWithArgsWith (builtinExc G (builtinValues G))
+      (meaning G) (argMeaning G) (cbSigOf G (meaning G)) d n W v → False := by
     intro d hd hdv
     have hpf := tagClause_protoFree hd hdv
     have hans := tagClause_sound hd hdv
@@ -2380,7 +2380,7 @@ theorem impossible_sound [DecidableEq ι] {G : NormalGraph ι} {A o n W v}
     change v = (if q then .tru else .fls) at ho
     subst ho
     rcases h.2 c hc with rfl | hb
-    · cases q <;> simp [semWithArgs] at hcv
+    · cases q <;> simp [semWithArgsWith] at hcv
     · have := tagClause_sound hb hcv
       cases q <;> simp [tagHolds] at this
 

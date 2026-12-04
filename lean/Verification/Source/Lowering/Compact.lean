@@ -711,7 +711,14 @@ def pruneDeadSlots (program : List Node) (claims : List (PointClaim Tree)) (sour
       have hlC : l < C.size := hC.symm ▸ hl
       if ks.size < C[l].context.length then planRemap 0 ks ren[l]! plan else plan
     else plan
-  return (newProg.toList, newClaims.toList, { source with sourceMap := newSM.toList }, remappedPlans)
+  let remappedPolyCallArgs := source.polyCallArgs.map fun (l, args) =>
+    if l < n then
+      let r := ren[l]!
+      if r.isEmpty then (l, args)
+      else (l, args.map (PolyCallArg.remap fun i => renGetD r i i))
+    else (l, args)
+  return (newProg.toList, newClaims.toList,
+    { source with sourceMap := newSM.toList, polyCallArgs := remappedPolyCallArgs }, remappedPlans)
 
 /-- The nodes the lowering leaves out (each kind its own step of the work). -/
 def compaction : Compaction := ⟨true, true, true⟩
@@ -726,7 +733,8 @@ def compactLowered (program : List Node) (claims : List (PointClaim Tree)) (sour
     source.candidates source.cuts entry
   let entry' := lab entry
   let plans' := graphPlans.map fun (l, plan) => (lab l, plan)
-  let (p, c, src, remapped) := pruneDeadSlots p c ⟨sm, a, ca, cu⟩ entry' plans'
+  let pca' := source.polyCallArgs.map fun (l, args) => (lab l, args)
+  let (p, c, src, remapped) := pruneDeadSlots p c ⟨sm, a, ca, cu, pca'⟩ entry' plans'
   (p, c, src, entry', remapped)
 
 end Verification.SourceElaboration

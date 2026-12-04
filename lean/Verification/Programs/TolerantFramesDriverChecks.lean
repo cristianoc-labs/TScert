@@ -59,7 +59,8 @@ answers after its step, its step's facts and derivation), the node meets
 `deadArr.toList`. -/
 theorem boundChecked_of_bounded {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
     {pc : SinglePass.PassChecker G images} {P : ControlFlow.Program} {w : Walk ι} {startNames : List Nat}
-    {ctx : Nat → List (Ty ι)} {l : Nat} (r : NodeChecked G images codes pc P w startNames ctx l)
+    {ctx : Nat → List (Ty ι)} {l : Nat} {allowPoly : Bool}
+    (r : NodeChecked G images codes pc P w startNames ctx l allowPoly)
     {bound : Option RunBound} {deadArr : Array Bool}
     (hb : passBounded G images codes bound deadArr l r.node r.c r.entry r.ans.summaries.toList r.st.stepK
       (passDerivOf r.c r.node r.st) = true) :
@@ -83,12 +84,13 @@ passing at the node's own values under the call's bound
 the return check at the node's values, and the yields it kept checked. -/
 theorem nodePassChecked_of {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Target.RunCall G I}
     {w : Walk ι} {ctx : Nat → List (Ty ι)} {l : Nat}
-    (r : NodeChecked G I c.codes c.passChecker c.P w (List.range c.inputs.length) ctx l) {deadArr : Array Bool}
+    (r : NodeChecked G I c.codes c.passChecker c.P w (List.range c.inputs.length) ctx l c.poly.isSome) {deadArr : Array Bool}
     (hb : passBounded G I c.codes c.bound deadArr l r.node r.c r.entry r.ans.summaries.toList r.st.stepK
       (passDerivOf r.c r.node r.st) = true)
-    (hret : c.ensures ≠ [] → ReturnChecked r c.goal c.ensures)
+    (hret : c.ensures ≠ [] → ReturnChecked r c.goal c.ensures (SinglePass.framedAt c.framed l))
     (hys : ∃ sums : List (ReadSummary ι), SummariesSound G I sums ∧
-      NodeYieldChecks G I c.codes sums w (List.range c.inputs.length) c.goal c.ensures l r.node r.c r.entry r.st r.ys) :
+      NodeYieldChecks G I c.codes sums w (List.range c.inputs.length) c.goal c.ensures l r.node r.c r.entry r.st r.ys
+        (SinglePass.framedAt c.framed l)) :
     NodePassChecked c deadArr.toList r :=
   ⟨boundChecked_of_bounded r hb, hret, hys⟩
 

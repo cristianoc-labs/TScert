@@ -467,6 +467,9 @@ inductive OperationPostF (Seq : Type) where
   /-- The spine of the array at entry slot `x` keeps its contents, or holds
   an array spine its entry list is a prefix of, at most `2^32 − 1` long. -/
   | spineExtends (x : Nat)
+  /-- The spine of the array at entry slot `x` keeps all its element locations
+  among its entry locations and freshly allocated locations (`Arr.Within`). -/
+  | spineWithin (x : Nat)
   /-- View-Write (the note *Tolerant frames*): the write of the number at
   entry slot `v` at the index at entry slot `i` of the typed array at entry
   slot `x` (`CallEffects.WriteAt`), at the format `f`, or at the typed
@@ -511,6 +514,8 @@ def OperationPostF.Holds (s : TwoState) : OperationPost → Prop
   | .spineExtends x => ∀ st v, spineOf (s.beforeEnv x) = some st → s.before.h[st]? = some v →
       s.after.h[st]? = some v ∨ ∃ ls ls', v = .arr ls ∧ s.after.h[st]? = some (.arr ls') ∧ ls <+: ls' ∧
         ls'.length ≤ maxArrayLength
+  | .spineWithin x => ∀ st ls, spineOf (s.beforeEnv x) = some st → s.before.h[st]? = some (.arr ls) →
+      ∃ ls', s.after.h[st]? = some (.arr ls') ∧ ∀ l, some l ∈ ls' → some l ∈ ls ∨ s.before.h.length ≤ l
   | .viewWrite x i v f => ∀ g, writeFormats (s.beforeEnv x) f g →
       CallEffects.WriteAt g [s.beforeEnv x, s.beforeEnv i, s.beforeEnv v] s.before.h s.after.h
   | .shallowCopy x x' => CallEffects.ShallowCopy (s.beforeEnv x) (s.afterEnv x') s.before.h s.after.h

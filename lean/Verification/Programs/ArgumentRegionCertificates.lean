@@ -111,7 +111,7 @@ theorem callStep_ok [DecidableEq ι] {G : NormalGraph ι}
       · cases hc
         have hs : HeapObservations.SafePostExc (excOf G)
             (meaning G (ProgramCertificates.claim c.expression).type)
-            (eff.callPost (ExpressionEffects.receiverOf (instantiate 0 ρ (ProgramCertificates.claim c.expression).term))
+            (eff.callPost (isConfined W) (ExpressionEffects.receiverOf (instantiate 0 ρ (ProgramCertificates.claim c.expression).term))
               (ExpressionEffects.actualsOf (instantiate 0 ρ (ProgramCertificates.claim c.expression).term)) h)
             (fun h' => thr = true → eff.callExc
               (ExpressionEffects.receiverOf (instantiate 0 ρ (ProgramCertificates.claim c.expression).term))
@@ -206,13 +206,33 @@ theorem scalarFieldStep_ok [DecidableEq ι] {G : NormalGraph ι} {c : NodeEviden
     (fun _ hq _ => by rw [hq]; exact Footprints.Post.refl _ _ _)
     (ExpressionEffects.scalarWrite_sound hc hw he hh hs)
 
-/-- A node's local effects: within the closed bound, a call's, an element
-write's, a field write's, a scalar field write's. -/
+/-- An in-bounds dense element write (`ExpressionEffects.denseWriteSlot`): its
+frame at the node's slots, `{x.spine: keep, x.cells: any}`, on normal return; a
+throw leaves the heap unchanged. -/
+def denseWriteStepEffect (i : Nat) : StepEffect :=
+  ⟨some, ExpressionEffects.elemWriteFrame i .keep, []⟩
+
+theorem denseWriteStep_ok [DecidableEq ι] {G : NormalGraph ι} {c : NodeEvidence ι} {t : Tm} {thr : Bool}
+    {i : Nat} (hc : ExpressionEffects.denseWriteSlot G (entry c) (entryFacts G c) t = some i)
+    (ht : ExpressionOk G c t) :
+    StepOk G c t (denseWriteStepEffect i) thr := by
+  intro ε n W h ρ he hi hk hw hh hr hρ
+  refine ⟨ρ, fun p s hp => by cases hp; rfl, hρ, ?_⟩
+  have hs := HeapObservations.erase (HeapObservations.consequence
+    (fun _ _ _ hu => hu.1) (fun _ _ h => h) (ht ε n W h ρ he hi hk hw hh hr hρ))
+  exact HeapObservations.SafePostExc.weaken (fun _ _ hq => hq)
+    (fun _ hq _ => by rw [hq]; exact Footprints.Post.refl _ _ _)
+    (ExpressionEffects.denseWriteSlot_sound hc he hh hk hs)
+
+/-- A node's local effects: within the closed bound, a call's, an in-bounds
+dense element write's, an element write's, a field write's, a scalar field
+write's. -/
 @[nospecialize] def stepEffects [DecidableEq ι] (G : NormalGraph ι)
     (images : InstanceImageCheck G) (sums : List (ProgramCertificates.ReadSummary ι))
     (Φ : Footprints.Closed) (c : NodeEvidence ι) (t : Tm) (thr : Bool) : List StepEffect :=
   (if checkClosedNode G images sums Φ c t thr then [closedStep Φ] else []) ++
     (callStep G images sums c t).toList ++
+    ((ExpressionEffects.denseWriteSlot G (entry c) (entryFacts G c) t).map denseWriteStepEffect).toList ++
     ((ExpressionEffects.elemWriteStep G (entry c) t).map writeStepEffect).toList ++
     ((ExpressionEffects.fieldWriteStep G (entry c) t).map fieldStepEffect).toList ++
     (if ExpressionEffects.scalarWrite G (entry c) t then
@@ -225,13 +245,15 @@ theorem stepEffects_ok [DecidableEq ι] {G : NormalGraph ι}
     (ht : ExpressionOk G c t) (hsums : ProgramCertificates.SummariesSound G images sums) :
     StepOk G c t se thr := by
   simp only [stepEffects, List.mem_append] at hm
-  rcases hm with (((hm | hm) | hm) | hm) | hm
+  rcases hm with ((((hm | hm) | hm) | hm) | hm) | hm
   · split at hm
     · rename_i hc
       cases List.mem_singleton.mp hm
       exact closedStep_ok hc ht hsums
     · cases hm
   · exact callStep_ok (Option.mem_toList.mp hm) hsums
+  · obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp (Option.mem_toList.mp hm)
+    exact denseWriteStep_ok hi ht
   · obtain ⟨w, hw, rfl⟩ := Option.map_eq_some_iff.mp (Option.mem_toList.mp hm)
     exact writeStep_ok hw ht
   · obtain ⟨w, hw, rfl⟩ := Option.map_eq_some_iff.mp (Option.mem_toList.mp hm)
@@ -370,7 +392,7 @@ theorem freshOut_sound [DecidableEq ι] {G : NormalGraph ι} {images : InstanceI
       have hboth := HeapObservations.cross_upto n (fun _ _ _ _ _ _ _ _ hu _ => hu) W W h _ hh hh
         (trivial_run hs).post hsel
       exact HeapObservations.SafePostExc.of_post (fun _ => trivial)
-        (HeapObservations.weaken (Q := fun h' v => True ∧ eff.callPost _ _ h h' v)
+        (HeapObservations.weaken (Q := fun h' v => True ∧ eff.callPost (isConfined W) _ _ h h' v)
           (fun _ _ hq => freshAt_value ((CallEffects.Effect.callPost_fresh hfr hq.2).lower hb)) hboth)
     · cases hfr
 

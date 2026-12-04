@@ -676,11 +676,24 @@ function a type of the graph promises, is one of them (`Safe`'s `Thrown`). -/
 def builtinExc (G : NormalGraph ι) (A : List ι → Fam) : Fam :=
   fun n W v => sourceT n W v ∧ builtinInvariant G A .source n W v
 
+/-- **Callback contract extraction** for a parameter type `S` in graph `G`:
+when `S` is a plain type whose clauses are all `undefined`, `null`, or
+single-signature fixed-arity callables, `(rc, acc, res)` is the receiver,
+argument, and result contract of one such callable clause under `X`. Otherwise
+the relation is empty and polymorphic promises over `S` hold vacuously. -/
+def cbSigOf (G : NormalGraph ι) (X : List ι → Fam) (S : List ι) (rc : Fam) (acc : ArgFam) (res : Fam) : Prop :=
+  (S.all fun i => G.plain i) = true ∧
+  (∀ c ∈ S.flatMap G.clauses, c = .undef ∨ c = .nul ∨
+    ∃ a, c = .arrs [a] [] ∨ ∃ p r m, c = .callable p r [a] [] m) ∧
+  ∃ c ∈ S.flatMap G.clauses, ∃ a, (c = .arrs [a] [] ∨ ∃ p r m, c = .callable p r [a] [] m) ∧
+    rc = interT undefT (X a.receiver) ∧ acc = ArgsShort (a.arguments.map X) ∧ res = X a.result
+
 /-- **A clause, read in a row**: its members that meet the built-ins' invariant.
-The operands are read by `X` and `P`; the built-in prototype type by `A`, at one
-fixed assignment (`ParameterInterpretation.builtinsAt`). -/
+The operands are read by `X` and `P` (with callback signatures extracted via
+`cbSigOf G X`); the built-in prototype type by `A`, at one fixed assignment
+(`ParameterInterpretation.builtinsAt`). -/
 def rowSem (G : NormalGraph ι) (A X : List ι → Fam) (P : List ι → ArgFam) (c : Clause (List ι)) : Fam :=
-  fun n W v => semWithArgs (builtinExc G A) X P c n W v ∧ builtinInvariant G A c n W v
+  fun n W v => semWithArgsWith (builtinExc G A) X P (cbSigOf G X) c n W v ∧ builtinInvariant G A c n W v
 
 theorem arrayInvariant_adm (P U : Fam) (N : List PropKey) : Adm (arrayInvariant P U N) := by
   constructor
@@ -787,11 +800,34 @@ theorem rowSem_adm (G : NormalGraph ι) (A X : List ι → Fam) (P : List ι →
     (c : Clause (List ι)) : Adm (rowSem G A X P c) :=
   interT_adm _ _ (semWithArgs_adm X P c) (builtinInvariant_adm G A c)
 
+theorem cbSigOf_agree (G : NormalGraph ι) (X Y : List ι → Fam) (n : Nat)
+    (h : ∀ a, Agree (X a) (Y a) n) (S : List ι) :
+    (∀ rc₁ acc₁ res₁, cbSigOf G X S rc₁ acc₁ res₁ → ∃ rc₂ acc₂ res₂, cbSigOf G Y S rc₂ acc₂ res₂ ∧ Agree rc₁ rc₂ n ∧
+      (∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args) ∧ Agree res₁ res₂ n) ∧
+    (∀ rc₂ acc₂ res₂, cbSigOf G Y S rc₂ acc₂ res₂ → ∃ rc₁ acc₁ res₁, cbSigOf G X S rc₁ acc₁ res₁ ∧ Agree rc₁ rc₂ n ∧
+      (∀ m, m < n → ∀ V args, acc₁ m V args ↔ acc₂ m V args) ∧ Agree res₁ res₂ n) := by
+  have hd : ∀ As : List (List ι), ArgsAgree n (As.map X) (As.map Y) := by
+    intro As; induction As with
+    | nil => exact .nil
+    | cons a As ih => exact .cons (h a) ih
+  constructor
+  · rintro rc₁ acc₁ res₁ ⟨hpl, hall, c, hc, a, ha, rfl, rfl, rfl⟩
+    exact ⟨interT undefT (Y a.receiver), ArgsShort (a.arguments.map Y), Y a.result,
+      ⟨hpl, hall, c, hc, a, ha, rfl, rfl, rfl⟩,
+      fun m hm W v => and_congr Iff.rfl (h a.receiver m hm W v),
+      fun m hm V args => ArgsShort_congr (hd a.arguments) hm V args, h a.result⟩
+  · rintro rc₂ acc₂ res₂ ⟨hpl, hall, c, hc, a, ha, rfl, rfl, rfl⟩
+    exact ⟨interT undefT (X a.receiver), ArgsShort (a.arguments.map X), X a.result,
+      ⟨hpl, hall, c, hc, a, ha, rfl, rfl, rfl⟩,
+      fun m hm W v => and_congr Iff.rfl (h a.receiver m hm W v),
+      fun m hm V args => ArgsShort_congr (hd a.arguments) hm V args, h a.result⟩
+
 theorem rowSem_congr (G : NormalGraph ι) (A B X Y : List ι → Fam) (P Q : List ι → ArgFam) (n : Nat)
     (hA : ∀ a, Agree (A a) (B a) n)
     (h : ∀ a, Agree (X a) (Y a) n) (hP : ∀ a, Agree (P a) (Q a) n) (c : Clause (List ι))
     (W : WorldT n) (v : Val) : rowSem G A X P c n W v ↔ rowSem G B Y Q c n W v :=
-  and_congr (semWithArgs_congr X Y P Q n (builtinExc_congr G A B n hA) h hP c W v)
+  and_congr (semWithArgs_congrWith X Y P Q (cbSigOf G X) (cbSigOf G Y) n
+      (builtinExc_congr G A B n hA) h hP (cbSigOf_agree G X Y n h) c W v)
     (builtinInvariant_congr G A B n hA c W v)
 
 /-- A clause the built-ins' invariant does not apply to asks nothing more in a row. -/
@@ -806,7 +842,7 @@ theorem builtinInvariant_of_withoutInvariant {G : NormalGraph ι} {X : List ι �
 mean alone. -/
 theorem setSem_row_plain {G : NormalGraph ι} {A X : List ι → Fam} {P : List ι → ArgFam}
     {cs : List (Clause (List ι))} (hc : ∀ c ∈ cs, c.carriesInvariant = false) (n W v) :
-    setSem (rowSem G A X P) cs n W v ↔ semList (builtinExc G A) X P cs n W v := by
+    setSem (rowSem G A X P) cs n W v ↔ semListWith (builtinExc G A) X P (cbSigOf G X) cs n W v := by
   constructor
   · rintro ⟨c, hm, hv, -⟩; exact ⟨c, hm, hv⟩
   · rintro ⟨c, hm, hv⟩; exact ⟨c, hm, hv, builtinInvariant_of_withoutInvariant (hc c hm) n W v⟩
@@ -1598,7 +1634,7 @@ theorem mixedMeaning_noValues (G : NormalGraph ι) (η : MixedAssignment ι) (S 
       have hr : c ∈ G.rows i := by simpa [NormalGraph.clauses, hplain] using hc
       simp [hp, hq, hm] at hk
       have ht := hk c hr
-      cases c <;> simp_all [rowSem, semWithArgs]
+      cases c <;> simp_all [rowSem, semWithArgsWith]
 
 /-- A type of a valued sort (a value or spine type) cannot contribute
 argument-list members. -/

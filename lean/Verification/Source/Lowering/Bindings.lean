@@ -39,7 +39,7 @@ nothing of, and is not fresh. -/
   | .alloc .. | .build .. | .arrayLit .. => pure true
   | .cast _ _ e => allocates fc e
   | .ifBody _ _ thn els => do return (← allocates fc thn) && (← allocates fc els)
-  | .construct _ callee _ _ _ | .call _ callee _ _ _ | .invoke _ callee _ _ _ => do
+  | .construct _ callee _ _ _ | .call _ callee _ _ _ _ | .invoke _ callee _ _ _ => do
     return freshResultContract (SourceTypes.graph (← table)) (← exprType fc callee)
   | _ => pure false
 

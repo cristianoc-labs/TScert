@@ -77,8 +77,8 @@ def objectEntries {k : Nat} (rs : List Role) (cs : List (Ctr k)) :
 
 /-- **An object allocation appends no view spine** where no field role is one. -/
 theorem objectEntries_plain {k : Nat} {rs : List Role} {cs : List (Ctr k)}
-    (hrs : ∀ r ∈ rs, ∀ f N buf, r ≠ .spine (.view f N buf)) :
-    ∀ e ∈ objectEntries rs cs, ∀ f N buf, e.1 ≠ .spine (.view f N buf) := by
+    (hrs : ∀ r ∈ rs, ∀ f N buf, r.base ≠ .spine (.view f N buf)) :
+    ∀ e ∈ objectEntries rs cs, ∀ f N buf, e.1.base ≠ .spine (.view f N buf) := by
   intro e he f N buf
   rcases List.mem_append.mp (List.of_mem_zip he).1 with h | h
   · exact hrs _ h f N buf
@@ -137,7 +137,8 @@ theorem makeFields_shaped {k : Nat} {W : WorldT k} {h : Heap} {c : CallCode}
     rcases List.mem_append.mp hr with hr | hr
     · simp only [objRefs, List.mem_cons, List.mem_map] at hr
       rcases hr with rfl | ⟨p, hp, rfl⟩
-      · show roleAt _ _ = _
+      · refine ⟨none, ?_⟩
+        show roleAt _ _ = _
         rw [hlen, roleAt_appendWs', hfst, List.getElem?_append_right (by omega)]
         simp [hrs, hns]
       · obtain ⟨i, hi, rfl⟩ := mem_slots hp
@@ -254,6 +255,7 @@ theorem arrAlloc_shaped {k : Nat} {W : WorldT k} {h : Heap} {vs : List Tm} (cs :
   · intro r hr
     simp only [refs, spineRefs_elemSlots, List.mem_map, List.mem_range] at hr
     obtain ⟨i, hi, rfl⟩ := hr
+    refine ⟨none, ?_⟩
     show roleAt _ _ = _
     rw [hlen, roleAt_appendWs', hfst]
     simp [hi]
@@ -296,8 +298,8 @@ theorem viewSpine_shaped {k : Nat} {W : WorldT k} {h : Heap} {f : ViewFormat} {b
     simp only [refs, List.mem_cons, List.mem_map] at hr
     rcases hr with rfl | ⟨l, hl, rfl⟩
     · simp only [RefOk, entries_appendWs, List.length_append, List.length_singleton]; omega
-    · exact WExt_roleAt hxt (hcells l hl)
-  · refine ⟨rfl, buf, ?_⟩
+    · exact ⟨none, WExt_roleAt hxt (hcells l hl)⟩
+  · refine ⟨rfl, buf, none, ?_⟩
     rw [hlen, show (entries W).length = (entries W).length + 0 from rfl, roleAt_appendWs']; rfl
 
 /-- **A typed array's allocation** (the note *Tolerant frames*, (W3)), as a
@@ -351,6 +353,7 @@ theorem thrownError_shaped {k : Nat} {W : WorldT k} {h : Heap}
     simp only [refs, thrownError, objRefs, List.map_nil, List.mem_cons, List.not_mem_nil,
       or_false] at hr
     subst hr
+    refine ⟨none, ?_⟩
     show roleAt _ _ = _
     rw [hlen, show (entries W).length = (entries W).length + 0 from rfl, roleAt_appendWs']; rfl
 
