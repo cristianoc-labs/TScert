@@ -1,0 +1,206 @@
+\begin{thebibliography}{10}
+
+\bibitem{abadi1996theory}
+Mart{\'\i}n Abadi and Luca Cardelli.
+\newblock {\em A Theory of Objects}.
+\newblock Springer, 1996.
+
+\bibitem{ahman2018recalling}
+Danel Ahman, C{\'e}dric Fournet, C{\u{a}}t{\u{a}}lin Hri{\c{t}}cu, Kenji
+  Maillard, Aseem Rastogi, and Nikhil Swamy.
+\newblock Recalling a witness: Foundations and applications of monotonic state.
+\newblock {\em Proceedings of the ACM on Programming Languages},
+  2(POPL):65:1--65:30, 2018.
+
+\bibitem{ahmed2004semantics}
+Amal~J. Ahmed.
+\newblock {\em Semantics of Types for Mutable State}.
+\newblock PhD thesis, Princeton University, 2004.
+
+\bibitem{amadio1993subtyping}
+Roberto~M. Amadio and Luca Cardelli.
+\newblock Subtyping recursive types.
+\newblock {\em ACM Transactions on Programming Languages and Systems},
+  15(4):575--631, 1993.
+
+\bibitem{appel2001indexed}
+Andrew~W. Appel and David McAllester.
+\newblock An indexed model of recursive types for foundational proof-carrying
+  code.
+\newblock {\em ACM Transactions on Programming Languages and Systems},
+  23(5):657--683, 2001.
+
+\bibitem{ball2019static}
+Thomas Ball, Peli de~Halleux, and Micha{\l} Moskal.
+\newblock Static {TypeScript}: An implementation of a static compiler for the
+  {TypeScript} language.
+\newblock In {\em Proceedings of the 16th ACM SIGPLAN International Symposium
+  on Managed Programming Languages and Runtimes (MPLR)}, pages 105--116, 2019.
+
+\bibitem{banerjee2008regional}
+Anindya Banerjee, David~A. Naumann, and Stan Rosenberg.
+\newblock Regional logic for local reasoning about global invariants.
+\newblock In {\em ECOOP 2008 --- Object-Oriented Programming}, volume 5142 of
+  {\em LNCS}, pages 387--411. Springer, 2008.
+
+\bibitem{bierman2014understanding}
+Gavin Bierman, Mart{\'\i}n Abadi, and Mads Torgersen.
+\newblock Understanding {TypeScript}.
+\newblock In {\em ECOOP 2014 --- Object-Oriented Programming}, volume 8586 of
+  {\em LNCS}, pages 257--281. Springer, 2014.
+
+\bibitem{birkedal2012first}
+Lars Birkedal, Rasmus~Ejlers M{\o}gelberg, Jan Schwinghammer, and Kristian
+  St{\o}vring.
+\newblock First steps in synthetic guarded domain theory: Step-indexing in the
+  topos of trees.
+\newblock {\em Logical Methods in Computer Science}, 8(4:1), 2012.
+
+\bibitem{bodin2014jscert}
+Martin Bodin, Arthur Chargu{\'e}raud, Daniele Filaretti, Philippa Gardner,
+  Sergio Maffeis, Daiva Naud{\v{z}}i{\=u}nien{\.e}, Alan Schmitt, and Gareth
+  Smith.
+\newblock A trusted mechanised {JavaScript} specification.
+\newblock In {\em Proceedings of the 41st ACM SIGPLAN-SIGACT Symposium on
+  Principles of Programming Languages (POPL)}, pages 87--100, 2014.
+
+\bibitem{brandt1998coinductive}
+Michael Brandt and Fritz Henglein.
+\newblock Coinductive axiomatization of recursive type equality and subtyping.
+\newblock {\em Fundamenta Informaticae}, 33(4):309--338, 1998.
+
+\bibitem{tscert-effects}
+Cristiano Calcagno.
+\newblock An effect language for {TScert}: Relational effects, bounded effect
+  polymorphism, and tolerant framing.
+\newblock TScert Working Paper, \url{https://github.com/cristianoc/TScert},
+  2026.
+
+\bibitem{tscert-tf}
+Cristiano Calcagno.
+\newblock Tolerant frames: A modal account of fact preservation without
+  ownership.
+\newblock TScert Working Note, \url{https://github.com/cristianoc/TScert},
+  2026.
+
+\bibitem{tscert-patterns}
+Cristiano Calcagno.
+\newblock Tolerant frames in practice: {Pretext}'s patterns.
+\newblock TScert Working Paper, \url{https://github.com/cristianoc/TScert},
+  2026.
+
+\bibitem{moura2021lean4}
+Leonardo de~Moura and Sebastian Ullrich.
+\newblock The {Lean 4} theorem prover and programming language.
+\newblock In {\em Automated Deduction -- CADE 28}, volume 12699 of {\em LNCS},
+  pages 625--635. Springer, 2021.
+
+\bibitem{ecma262}
+{Ecma International, TC39}.
+\newblock {ECMAScript} language specification ({ECMA-262}).
+\newblock \url{https://tc39.es/ecma262/}, 2026.
+
+\bibitem{friedman1976inclusion}
+Emily~P. Friedman.
+\newblock The inclusion problem for simple languages.
+\newblock {\em Theoretical Computer Science}, 1(4):297--316, 1976.
+
+\bibitem{frisch2008semantic}
+Alain Frisch, Giuseppe Castagna, and V{\'e}ronique Benzaken.
+\newblock Semantic subtyping: Dealing set-theoretically with function, union,
+  intersection, and negation types.
+\newblock {\em Journal of the ACM}, 55(4):19:1--19:64, 2008.
+
+\bibitem{kassios2006dynamic}
+Ioannis~T. Kassios.
+\newblock Dynamic frames: Support for framing, dependencies and sharing without
+  restrictions.
+\newblock In {\em FM 2006: Formal Methods}, volume 4085 of {\em LNCS}, pages
+  268--283. Springer, 2006.
+
+\bibitem{leino2010dafny}
+K.~Rustan~M. Leino.
+\newblock Dafny: An automatic program verifier for functional correctness.
+\newblock In {\em Logic for Programming, Artificial Intelligence, and Reasoning
+  (LPAR-16)}, volume 6355 of {\em LNCS}, pages 348--370. Springer, 2010.
+
+\bibitem{pretext}
+Cheng Lou.
+\newblock Pretext: Pure {JavaScript}/{TypeScript} text measurement and layout
+  library.
+\newblock \url{https://github.com/chenglou/pretext}, 2026.
+
+\bibitem{nakano2000modality}
+Hiroshi Nakano.
+\newblock A modality for recursion.
+\newblock In {\em Proceedings of the 15th Annual IEEE Symposium on Logic in
+  Computer Science (LICS)}, pages 255--266, 2000.
+
+\bibitem{necula1997proof}
+George~C. Necula.
+\newblock Proof-carrying code.
+\newblock In {\em Proceedings of the 24th ACM SIGPLAN-SIGACT Symposium on
+  Principles of Programming Languages (POPL)}, pages 106--119, 1997.
+
+\bibitem{park2020jiset}
+Jihyeok Park, Jihee Park, Seungmin An, and Sukyoung Ryu.
+\newblock {JISET}: {JavaScript} {IR}-based semantics extraction toolchain.
+\newblock In {\em Proceedings of the 35th IEEE/ACM International Conference on
+  Automated Software Engineering (ASE)}, pages 647--658, 2020.
+
+\bibitem{pierce1994bounded}
+Benjamin~C. Pierce.
+\newblock Bounded quantification is undecidable.
+\newblock {\em Information and Computation}, 112(1):131--165, 1994.
+
+\bibitem{rastogi2015safe}
+Aseem Rastogi, Nikhil Swamy, C{\'e}dric Fournet, Gavin Bierman, and Panagiotis
+  Vekris.
+\newblock Safe \& efficient gradual typing for {TypeScript}.
+\newblock In {\em Proceedings of the 42nd Annual ACM SIGPLAN-SIGACT Symposium
+  on Principles of Programming Languages (POPL)}, pages 167--180, 2015.
+
+\bibitem{reynolds1983types}
+John~C. Reynolds.
+\newblock Types, abstraction and parametric polymorphism.
+\newblock In {\em Information Processing 83, Proceedings of the IFIP 9th World
+  Computer Congress}, pages 513--523. North-Holland, 1983.
+
+\bibitem{richards2015concrete}
+Gregor Richards, Francesco~Zappa Nardelli, and Jan Vitek.
+\newblock Concrete types for {TypeScript}.
+\newblock In {\em 29th European Conference on Object-Oriented Programming
+  (ECOOP)}, volume~37 of {\em LIPIcs}, pages 76--100, 2015.
+
+\bibitem{santos2018javert}
+Jos{\'e}~Fragoso Santos, Petar Maksimovi{\'c}, Daiva
+  Naud{\v{z}}i{\=u}nien{\.e}, Thomas Wood, and Philippa Gardner.
+\newblock {JaVerT}: {JavaScript} verification toolchain.
+\newblock In {\em Proceedings of the ACM on Programming Languages}, volume~2,
+  pages 50:1--50:33, 2018.
+
+\bibitem{solomon1978type}
+Marvin~H. Solomon.
+\newblock Type definitions with parameters.
+\newblock In {\em Proceedings of the 5th ACM SIGACT-SIGPLAN Symposium on
+  Principles of Programming Languages (POPL)}, pages 31--38, 1978.
+
+\bibitem{vazou2014refinement}
+Niki Vazou, Eric~L. Seidel, Ranjit Jhala, Dimitrios Vytiniotis, and
+  Simon~Peyton Jones.
+\newblock Refinement types for {Haskell}.
+\newblock In {\em Proceedings of the 19th ACM SIGPLAN International Conference
+  on Functional Programming (ICFP)}, pages 269--282, 2014.
+
+\bibitem{vekris2016refinement}
+Panagiotis Vekris, Benjamin Cosman, and Ranjit Jhala.
+\newblock Refinement types for {TypeScript}.
+\newblock In {\em Proceedings of the 37th ACM SIGPLAN Conference on Programming
+  Language Design and Implementation (PLDI)}, pages 310--325, 2016.
+
+\bibitem{wright1994syntactic}
+Andrew~K. Wright and Matthias Felleisen.
+\newblock A syntactic approach to type soundness.
+\newblock {\em Information and Computation}, 115(1):38--94, 1994.
+
+\end{thebibliography}

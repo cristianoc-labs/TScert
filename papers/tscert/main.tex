@@ -1,0 +1,1609 @@
+\pdfoutput=1
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=2.55cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb,amsthm}
+\IfFileExists{newtxtext.sty}{\usepackage{newtxtext,newtxmath}}{\usepackage{txfonts}}
+\usepackage[scaled=.95]{helvet}
+\usepackage{mathpartir,microtype,booktabs,tabularx,listings,xcolor,titlesec,enumitem,needspace,placeins}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,shapes.multipart}
+\usepackage[most]{tcolorbox}
+
+% Shared TScert visual palette (matching Tolerant Frames and An Effect Language for TScert).
+\definecolor{accent}{HTML}{1F5F8B}
+\definecolor{chgc}{HTML}{0B7A68}
+\definecolor{regc}{HTML}{B45309}
+\definecolor{asrc}{HTML}{6D3FC4}
+\definecolor{rulec}{HTML}{8A1C4A}
+\definecolor{codec}{HTML}{24292F}
+\definecolor{ckc}{HTML}{0550AE}
+\definecolor{csc}{HTML}{116329}
+\definecolor{cnc}{HTML}{953800}
+\definecolor{ccmc}{HTML}{6E7781}
+\definecolor{leanc}{HTML}{2F6F5E}
+\definecolor{conjc}{HTML}{9A6700}
+\definecolor{defbg}{HTML}{EEF6F1}
+\definecolor{exbg}{HTML}{F6F4EE}
+\definecolor{warnbg}{HTML}{FDF6EC}
+
+\usepackage[colorlinks,linkcolor=accent,citecolor=accent,urlcolor=accent]{hyperref}
+
+\titleformat*{\section}{\Large\bfseries\sffamily\color{accent}}
+\titleformat*{\subsection}{\large\bfseries\sffamily\color{accent}}
+\titleformat*{\paragraph}{\bfseries\sffamily\color{accent}}
+\setlist[description]{font=\normalfont\sffamily\bfseries\color{accent}}
+
+\lstset{
+  basicstyle=\footnotesize\ttfamily,
+  columns=fullflexible,
+  keepspaces=true,
+  breaklines=true,
+  showstringspaces=false,
+  upquote=true,
+  xleftmargin=2em,
+  numbers=left,
+  numberstyle=\tiny\color{ccmc},
+  numbersep=7pt,
+  frame=l,
+  rulecolor=\color{accent},
+  framesep=6pt,
+  backgroundcolor=\color{exbg},
+  keywordstyle=\color{ckc}\bfseries,
+  commentstyle=\color{ccmc},
+  stringstyle=\color{csc}
+}
+\lstdefinelanguage{TypeScript}{
+  morekeywords={type,interface,export,import,from,function,const,let,for,while,if,else,
+    throw,try,catch,finally,new,return,readonly,number,string,void,boolean,unknown,any,
+    extends,true,false,null,undefined,async,await,class,private,static,
+    Modifies,AtMost,Effects,Join,SafeInt,Dense,Fresh,Footprint,
+    Int32Array,Uint16Array,Uint8Array,Map,WeakMap,Set,Promise,Error,RangeError},
+  sensitive=true,
+  morecomment=[l]{//},
+  morecomment=[s]{/*}{*/},
+  morestring=[b]",
+  morestring=[b]'
+}
+
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\newtheorem{example}[definition]{Example}
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\paperbox}[3]{%
+  \tcolorboxenvironment{#1}{
+    enhanced,breakable,
+    colback=#2,colframe=#2,boxrule=0pt,frame hidden,sharp corners,
+    borderline west={2.5pt}{0pt}{#3},
+    left=9pt,right=7pt,top=5pt,bottom=5pt,
+    before skip=9pt,after skip=9pt
+  }%
+}
+\paperbox{definition}{defbg}{accent}
+\paperbox{theorem}{defbg}{leanc}
+\paperbox{proposition}{defbg}{accent}
+\paperbox{example}{exbg}{accent}
+\paperbox{remark}{warnbg}{conjc}
+
+\newtcolorbox{epistemicbox}{
+  enhanced,breakable,
+  colback=defbg,colframe=defbg,boxrule=0pt,frame hidden,sharp corners,
+  borderline west={2.5pt}{0pt}{leanc},
+  left=9pt,right=7pt,top=6pt,bottom=6pt,
+  before skip=8pt,after skip=10pt
+}
+
+% Semantic macros matching the TScert palette.
+\newcommand{\ruleName}[1]{\textcolor{rulec}{\textsc{#1}}}
+\newcommand{\chg}[1]{\textcolor{chgc}{\mathsf{#1}}}
+\newcommand{\reg}[1]{\textcolor{regc}{\mathsf{#1}}}
+\newcommand{\asr}[1]{\textcolor{asrc}{\mathsf{#1}}}
+\newcommand{\status}[1]{\textcolor{leanc}{\textsf{\small[#1]}}}
+\newcommand{\statuso}[1]{\textcolor{accent}{\textsf{\small[#1]}}}
+\newcommand{\statusc}[1]{\textcolor{conjc}{\textsf{\small[#1]}}}
+\newcommand{\keep}{\chg{keep}}
+\newcommand{\init}{\chg{init}}
+\newcommand{\scalar}{\chg{scalar}}
+\newcommand{\extend}{\chg{extend}}
+\newcommand{\grow}{\chg{grow}}
+\newcommand{\any}{\chg{any}}
+\newcommand{\val}{\reg{values}}
+\newcommand{\st}{\reg{spines}}
+\newcommand{\vw}{\reg{views}}
+\newcommand{\fld}{\reg{fields}}
+\newcommand{\sep}{\mathrel{\textcolor{asrc}{\#}}}
+\newcommand{\len}[1]{|#1|}
+\newcommand{\sem}[1]{\llbracket#1\rrbracket}
+\newcommand{\kF}{\mathsf{field}}
+\newcommand{\kC}{\mathsf{cell}}
+\newcommand{\kE}{\mathsf{elem}}
+\newcommand{\kS}{\mathsf{spine}}
+\newcommand{\kI}{\mathsf{id}}
+
+\ExplSyntaxOn
+\NewDocumentCommand{\code}{m}{%
+  \textcolor{codec}{\texttt{%
+    \tl_set:Nn \l_tmpa_tl { #1 }
+    \tl_replace_all:Nnn \l_tmpa_tl { -- } { -{-} }
+    \tl_replace_all:Nnn \l_tmpa_tl { << } { <{}< }
+    \tl_replace_all:Nnn \l_tmpa_tl { >> } { >{}> }
+    \tl_replace_all:Nnn \l_tmpa_tl { / } { /\allowbreak }
+    \tl_use:N \l_tmpa_tl
+  }}%
+}
+\NewDocumentCommand{\lean}{m}{%
+  \textcolor{leanc}{\texttt{\small
+    \tl_set:Nn \l_tmpa_tl { #1 }
+    \tl_replace_all:Nnn \l_tmpa_tl { . } { .\allowbreak }
+    \tl_replace_all:Nnn \l_tmpa_tl { \_ } { \_\allowbreak }
+    \tl_use:N \l_tmpa_tl
+  }}%
+}
+\ExplSyntaxOff
+
+\frenchspacing
+\emergencystretch=3em
+
+\title{\sffamily\bfseries\color{accent}TScert: Foundational Type-Safety Verification\\for Strict TypeScript\\[4pt]
+  \large\normalfont\color{black}Architecture, Mechanized Soundness in Lean~4, Trust Boundaries,\\and Experience on 56\,kLOC of TypeScript}
+\author{Cristiano Calcagno\\[2pt]
+  \small\texttt{https://github.com/cristianoc/TScert}}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}\noindent
+TypeScript brings static typing to JavaScript at scale, yet its type
+checker intentionally admits unsound patterns---including \code{any},
+unchecked type assertions, covariant mutable arrays, bivariant methods,
+and unchecked indexed reads---allowing \code{tsc --strict}-accepted
+programs to yield \code{undefined} at a \code{string} type or throw
+\code{TypeError} at runtime. We present \textbf{TScert}, an independent,
+foundational verifier for strict TypeScript programs backed by a
+mechanized operational calculus and soundness proof in Lean~4.
+
+TScert separates untrusted proposal synthesis from proved checking: a
+front end built on TypeScript's compiler API parses and desugars strict
+TypeScript into a core AST and declaration graph; Lean synthesizes
+untrusted types, call footprints, generic instantiations, and loop-head
+invariants; and a single forward pass (\lean{SinglePass}) validates
+every control-flow node and edge against proved rules. The headline
+theorem, \lean{unitAccepted\_sound}, proves with zero \code{sorry} and
+zero project axioms (over 240\,kLOC of Lean~4) that every verification
+unit (a module initializer or strongly connected component of mutually
+recursive functions) accepted by the verifier's CLI never gets stuck
+and satisfies its declared return, footprint, and postcondition
+contracts under conforming inputs. Every remaining assumption---parsing,
+lowering, ECMA-262 correspondence, audited library specifications, and
+content-addressed cache replay---is enumerated in an explicit trust
+surface and guarded by automated adversarial tests.
+
+At release \code{v1.1.0}, we evaluate TScert on two substantial
+TypeScript codebases. First, in proved mode, TScert modularly verifies
+100\% of the verifiable code in its own front end (\code{tools/}:
+46,690~LOC across 52~modules, 1,155~top-level functions, 25,656 of
+25,656 statements) against declared module interfaces, isolating
+unmodeled runtime reflection and process hooks inside four audited
+host-boundary wrappers (504~LOC, 19~functions; 47,194~LOC total).
+Second, in an experimental effect-polymorphic mode (whose ten new rules
+are mechanized in a standalone idealized heap model and bridged to the
+checker by one explicit axiom \lean{effectKeptFactsSurvive}, kept
+strictly separate from \lean{unitAccepted\_sound}), TScert verifies all
+12 library modules (266~units, 9,669~LOC) of the Pretext text-layout
+library with every array read proved in bounds statically, zero
+per-program \code{effectAssume} escape hatches, 46 audited
+boundary/domain guards, and two genuine upstream out-of-bounds bugs
+uncovered and reproduced under Node.
+\end{abstract}
+
+% ======================================================================
+\section{Introduction}\label{sec:intro}
+% ======================================================================
+
+TypeScript has become the default statically typed language for web and
+server-side JavaScript engineering. Its rapid adoption rests in part on
+pragmatic compromises in soundness~\cite{bierman2014understanding}:
+mutable arrays are covariant, method parameters are bivariant, type
+assertions (\code{e as T}, \code{e!}) bypass static checks, \code{any}
+propagates silently through declarations, and under default
+\code{--strict} settings indexed array accesses omit bounds verification.
+Enabling \code{noUncheckedIndexedAccess} catches missing bounds checks
+at the cost of rejecting safe indexed loops unless programmers insert
+unchecked assertions or redundant runtime fallbacks.
+
+\needspace{24\baselineskip}
+\begin{example}[Three programs separating \code{tsc} from TScert]\label{ex:three}
+Consider three short strict TypeScript functions:
+\begin{lstlisting}[language=TypeScript]
+// (a) Stale length after mutation: tsc --strict accepts; Node returns undefined.
+export function stale(xs: string[]): string {
+  const n = xs.length;
+  xs.pop();
+  return xs[n - 1];
+}
+
+// (b) Safe indexed loop: noUncheckedIndexedAccess rejects; TScert verifies.
+export function total(xs: string[]): number {
+  let n = 0;
+  for (let i = 0; i < xs.length; i++) n += xs[i].length;
+  return n;
+}
+
+// (c) Covariant mutable array: tsc accepts under every flag; Node throws TypeError.
+export function shout(xs: string[]): string[] {
+  const ys: (string | number)[] = xs;
+  ys.push(1);
+  return xs.map((x) => x.toUpperCase());
+}
+\end{lstlisting}
+TypeScript's \code{--strict} mode accepts \code{stale}, even though
+\code{xs.pop()} invalidates the cached length \code{n} and \code{xs[n - 1]}
+evaluates to \code{undefined} at return type \code{string}; TScert
+rejects \code{stale} because the return obligation has inferred type
+\code{string | undefined}. Conversely, \code{noUncheckedIndexedAccess}
+rejects \code{total} at \code{xs[i].length}, whereas TScert proves
+$0 \le i < \len{\mathit{xs}}$ and element presence on every iteration.
+Finally, TypeScript accepts \code{shout} under every compiler flag,
+allowing \code{ys.push(1)} to corrupt \code{xs} and crash
+\code{x.toUpperCase()} under Node; TScert rejects the aliasing
+assignment because writable arrays have invariant element types.
+\end{example}
+
+This paper introduces \textbf{TScert}, an independent foundational
+verifier for strict TypeScript. Rather than adding runtime wrappers to
+enforce gradual soundness~\cite{rastogi2015safe,richards2015concrete} or
+redesigning TypeScript into a restricted compiled
+dialect~\cite{ball2019static}, TScert verifies existing, idiomatic
+strict TypeScript programs directly against a mechanized operational
+model in Lean~4~\cite{moura2021lean4}, erasing all specifications with
+zero verifier-inserted runtime overhead and requiring no ownership type
+system.
+
+\paragraph{Design principles.}
+Four architectural choices govern TScert:
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+\item \textbf{Soundness as absence of stuck states and wrong values.}
+  Every accepted unit satisfies a step-indexed safety property in the
+  Wright--Felleisen shape~\cite{wright1994syntactic}: from any
+  conforming input environment and kinded heap, its lowered calculus
+  program never gets stuck and any normal return inhabits its declared
+  return type. Exceptions in the exception family and divergence are
+  permitted outcomes.
+\item \textbf{Untrusted proposals, proved single-pass checking.}
+  Inspired by foundational proof-carrying code~\cite{necula1997proof,appel2001indexed},
+  TScert decouples heuristic inference from soundness. Expression types,
+  generic instantiations, function footprints, and loop-head invariants
+  are synthesized as untrusted proposals and validated by one proved
+  forward pass (\lean{SinglePass}). Acceptance depends solely on the
+  checked pass; rejection means \emph{unverified}.
+\item \textbf{Types state sound runtime invariants; framing is tolerant.}
+  Mutable arrays, records, dictionaries, \code{Set}, and \code{Map} are
+  invariant; methods are read-only and receiver-relative~\cite{abadi1996theory};
+  assertions \code{e as T} and \code{e!} generate checked proof
+  obligations; \code{any} is rejected. To preserve heap facts across
+  writes and calls without ownership types, TScert uses \emph{tolerant
+  frames}: relational change bounds over kinded heap regions.
+\item \textbf{Minimal, explicit trust.}
+  Unmodeled JavaScript corner cases are rejected at an enforced language
+  boundary rather than approximated silently. Every assumption outside
+  the Lean proof---parser correspondence, AST lowering, ECMA-262
+  agreement, audited standard-library specifications, external API models,
+  and cache replay---is documented in an explicit trust surface
+  and tested independently by adversarial tests and Node executions.
+\end{enumerate}
+
+\begin{epistemicbox}
+\noindent\textbf{\sffamily\color{leanc}Epistemic status and scope.}
+Every claim in this paper carries one of four epistemic statuses:
+\begin{itemize}[leftmargin=1.4em,itemsep=1pt,topsep=3pt]
+\item \status{Proved in Lean} --- mechanized in \lean{Verification}
+  with zero \code{sorry} and checked by \lean{Verification.Tests.AxiomCheck}
+  to depend exclusively on Lean~4's three standard axioms
+  (\lean{propext}, \lean{Classical.choice}, \lean{Quot.sound}).
+\item \statusc{Audited / TCB} --- part of the explicit trust surface
+  outside the Lean proof (Section~\ref{sec:trust}), guarded by automated
+  adversarial tests and Node differential tests.
+\item \statuso{Measured} --- empirically recorded at TScert
+  \code{v1.1.0} (commit \code{ff653a638}, December 2026) with
+  exact denominators and scopes.
+\item \statusc{Experimental mode} --- the isolated effect-polymorphic
+  prototype (\code{effect-language-prototype}, Section~\ref{sec:pretext}),
+  whose ten rules for bounded effect variables and confined module state
+  are mechanized in an idealized Lean heap model and exercised under one
+  named axiom (\lean{effectKeptFactsSurvive}) outside
+  \lean{Verification}; its verdicts remain distinct from
+  \lean{unitAccepted\_sound}.
+\end{itemize}
+\end{epistemicbox}
+
+\paragraph{Contributions.}
+This paper introduces the TScert project and makes four contributions:
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+\item \textbf{End-to-end foundational verifier architecture}
+  (Section~\ref{sec:arch}): a six-stage TypeScript-to-Lean pipeline
+  combining untrusted proposal synthesis, proved single-pass checking
+  per strongly connected component (SCC), and a content-addressed
+  verification cache with proved replay soundness
+  (\lean{replayedUnit\_sound}).
+\item \textbf{Mechanized semantic and type-theoretic foundations}
+  (Sections~\ref{sec:semantics}--\ref{sec:pass}): an untyped JavaScript
+  core calculus with stratified kinded worlds, positive recursive types
+  and parameterized recursive equations, tolerant-frame footprints,
+  safe-integer linear arithmetic, and the headline CLI soundness theorem
+  \lean{unitAccepted\_sound}, enforced exhaustively by Lean's type
+  checker over every verification unit form.
+\item \textbf{Explicit trust accounting and host-boundary engineering}
+  (Section~\ref{sec:trust}): a six-layer trust surface, audited
+  standard-library specifications, tagged external API models (instantiated
+  for TypeScript~7's compiler API), and a structured triage policy for
+  resolving verifier rejections on real codebases without weakening
+  soundness.
+\item \textbf{Empirical evaluation on over 56\,kLOC of real TypeScript}
+  (Section~\ref{sec:eval}): 100\% proved-mode modular verification of
+  TScert's own verifiable front end (46,690~LOC, 1,155~functions,
+  25,656~statements) beside four audited host-boundary wrappers
+  (504~LOC); end-to-end static bounds verification of all 12~modules
+  (266~units, 9,669~LOC) of Pretext~\cite{pretext} in the experimental
+  effect-polymorphic mode with zero per-program \code{effectAssume}
+  markers (under \lean{effectKeptFactsSurvive}) and two genuine
+  upstream bounds bugs reproduced under Node; and a 3,803-case
+  regression suite.
+\end{enumerate}
+
+% ======================================================================
+\section{Architecture and Verification Pipeline}\label{sec:arch}
+% ======================================================================
+
+TScert ships as a standalone CLI (\code{@cristianoc/tscert}) comprising
+a Node.js front end (strict TypeScript ES-module \code{.mts} files)
+and a native Lean~4 verifier binary (\code{verifier}). A file is
+admitted only when claimed by a \code{tsconfig.json} with
+\code{"strict": true}.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  node distance=9mm and 10.5mm,
+  font=\footnotesize\sffamily,
+  stage/.style={
+    draw=accent, rounded corners=2pt, thick,
+    minimum width=3.35cm, minimum height=1.08cm,
+    align=center, fill=exbg, inner sep=4pt
+  },
+  proved/.style={
+    draw=leanc, rounded corners=2pt, very thick,
+    minimum width=3.65cm, minimum height=1.08cm,
+    align=center, fill=defbg, inner sep=4pt
+  },
+  store/.style={
+    draw=regc, dashed, rounded corners=2pt, thick,
+    minimum width=12.6cm, minimum height=0.78cm,
+    align=center, fill=warnbg, inner sep=4pt
+  },
+  arr/.style={-{Stealth[length=2.2mm]}, thick, color=accent!85!black},
+  parr/.style={-{Stealth[length=2.2mm]}, thick, color=leanc}
+]
+  % Row 1: Front end & untrusted elaboration
+  \node[stage] (s1) {\textbf{1. Parse \& Decl. Graph}\\{\scriptsize TS Compiler API (\code{tools/})}};
+  \node[stage, right=of s1] (s2) {\textbf{2. Control-Flow Graph}\\{\scriptsize CFG \& Eval. Order (\code{FlowJson})}};
+  \node[stage, right=of s2] (s3) {\textbf{3. Proposal Synthesis}\\{\scriptsize Types, Effects, Insts (\code{Synthesis})}};
+
+  % Row 2: Lowering, Heads, Proved Single Pass
+  \node[stage, below=10mm of s1] (s4) {\textbf{4. Calculus Lowering}\\{\scriptsize Calculus CFG \code{Request} (\code{Lowering})}};
+  \node[stage, right=of s4] (s5) {\textbf{5. Loop-Head Proposals}\\{\scriptsize Linear Candidates (\code{HeadInference})}};
+  \node[proved, right=of s5] (s6) {\textbf{\color{leanc}6. Proved Single Pass}\\{\scriptsize \lean{SinglePass} + \lean{unitAccepted\_sound}}};
+
+  % Store bar centered under Row 2
+  \node[store, below=8mm of s5] (cache) {\textbf{\color{regc}Content-Addressed Verification Cache} --- SHA-256 over binary, libs, \code{.mts}, runtime \& inputs (\lean{replayedUnit\_sound})};
+
+  % Main pipeline arrows
+  \draw[arr] (s1) -- node[above=2pt,font=\scriptsize\ttfamily]{Fragment} (s2);
+  \draw[arr] (s2) -- node[above=2pt,font=\scriptsize\ttfamily]{FlowGraph} (s3);
+  \draw[arr] (s3.south) -- ++(0,-4.5mm) -| (s4.north);
+  \draw[arr] (s4) -- node[above=2pt,font=\scriptsize\ttfamily]{Request} (s5);
+  \draw[parr] (s5) -- node[above=2pt,font=\scriptsize\ttfamily]{Unit} (s6);
+
+  % Clean vertical dashed connections to the cache
+  \draw[arr, dashed, color=regc] (s4.south) -- (s4.south |- cache.north);
+  \draw[arr, dashed, color=regc] (s5.south) -- (cache.north);
+  \draw[parr, dashed, color=regc] (s6.south) -- (s6.south |- cache.north);
+
+  % Outcome label
+  \node[below=2.5mm of cache, font=\scriptsize\sffamily] (out)
+    {\textbf{Verdict per SCC unit:} \textcolor{leanc}{\texttt{verified}} \textbar{} \textcolor{conjc}{\texttt{unsupported}} \textbar{} \textcolor{rulec}{\texttt{unverified}} \textbar{} \textcolor{ccmc}{\texttt{exhausted}} \textbar{} \textcolor{cnc}{\texttt{error}}};
+\end{tikzpicture}
+\caption{TScert's six-stage verification pipeline. Stages~1--5 (warm
+cream) are untrusted elaboration and proposal synthesis; Stage~6 (pale
+mint) is the proved single forward pass whose acceptance implies
+unit safety (\lean{PassUnitSafe}) via \lean{unitAccepted\_sound}
+(Theorem~\ref{thm:headline}). Every stage and replay passes through the
+content-addressed verification cache.}\label{fig:pipeline}
+\end{figure}
+
+\subsection{Six-Stage Pipeline}
+
+Figure~\ref{fig:pipeline} depicts the end-to-end flow:
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+\item \textbf{Parse source and collect declarations} (\code{tools/}).
+  The front end invokes TypeScript's compiler API under the project's
+  strict \code{tsconfig.json}, verifies that TypeScript read identical
+  source bytes, desugars selected constructs (such as \code{switch} to
+  labeled blocks), rejects excluded syntax at the parser boundary,
+  parses JSDoc specification annotations (\code{@requires},
+  \code{@ensures}, \code{@invariant}, \code{@stable}) and
+  \code{Modifies} footprints, and emits a JSON core AST (called a
+  \emph{Fragment}) alongside a declaration graph of referenced types,
+  library specifications, and imports.
+\item \textbf{Construct the control-flow graph in Lean} (\lean{FlowJson}).
+  Lean decodes the Fragment with strict field-name validation (checked
+  against TypeScript by automated schema tests) and builds a
+  type-independent statement control-flow graph recording operand
+  evaluation order, parameter defaults, destructuring schedules,
+  \code{finally} duplication, and exception edges.
+\item \textbf{Synthesize untrusted proposals} (\lean{Synthesis}).
+  A forward walk over the control-flow graph proposes expression types,
+  binding storage contracts, generic call instantiations, and callee
+  footprints. Because every proposal is checked later by the proved
+  pass, bugs in synthesis can cause rejection but never unsound
+  acceptance.
+\item \textbf{Lower to the calculus graph} (\lean{Lowering}).
+  Source expressions, statements, closures, and annotations lower into
+  a calculus control-flow graph (\lean{Request}) over a shared table of
+  recursive type equations, plus a diagnostic source map that plays no
+  role in acceptance.
+\item \textbf{Propose loop-head invariants} (\lean{HeadInference}).
+  Loop heads receive candidate linear and separation invariants. Any
+  candidate that fails incoming-edge checking is dropped and the unit
+  re-runs, settling on the largest inductive subset of candidates
+  without altering the soundness argument.
+\item \textbf{Check in one proved forward pass} (\lean{SinglePass}).
+  Each module partitions into \emph{code units}: its module
+  initialization body and the strongly connected components (SCCs) of
+  its top-level functions (grouping mutually recursive functions). A
+  bounded persistent pool of Lean worker processes validates every node
+  and edge of each SCC in topological order (modulo back-edges to loop
+  heads).
+\end{enumerate}
+
+A file's outcome is the first non-accepted unit verdict among five
+distinct statuses: \code{verified} (every unit accepted by the proved
+pass), \code{unsupported} (front-end validation or lowering rejected a
+construct), \code{unverified} (the pass rejected a typing or state
+obligation), \code{exhausted} (a per-unit solver or loop-inference
+budget elapsed), or \code{error} (a tool failure, never cached).
+
+\subsection{Content-Addressed Caching and Replay Soundness}
+
+Verifying large TypeScript projects requires incremental caching without
+weakening soundness. Every pipeline stage executes through a
+content-addressed verification cache (\code{pipeline/stages.mts}) whose
+SHA-256 key binds both the stage's inputs and the exact digest of the
+verifier binary, its linked libraries, the Node runtime, and the
+front-end modules. Editing any input file, imported declaration, or
+component of the verifier produces a new key and invalidates stale
+results automatically.
+
+Two mechanisms keep cached results faithful to fresh execution. First,
+front-end parsing records every file read during compilation inside an
+isolated compiler process, ensuring that changes to transitive
+dependencies always trigger re-parsing. Second, replaying a cached
+unit verdict carries the same formal guarantee as re-running the
+checker: Lean proves (\lean{replayedUnit\_sound},
+Section~\ref{sec:theorem}) that, under SHA-256 collision resistance on
+canonical unit inputs, any cached acceptance entry establishes
+\lean{UnitAccepted} and \lean{PassUnitSafe} for the exact requesting
+unit.
+
+\subsection{Implementation Scale}
+
+Table~\ref{tab:codebase} summarizes the size of TScert's codebase at
+\code{v1.1.0}. The Lean~4 verification library and executables total
+240,065 lines across 414 files, verified with \code{warningAsError} and
+zero \code{sorry}; the strict TypeScript front end (\code{tools/})
+comprises 47,194 lines across 56 modules (zero \code{any}, every
+\code{as}/\code{!} audited by \code{tools/unchecked.mts}).
+
+\begin{table}[t]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}lrr>{\raggedright\arraybackslash}X@{}}
+\toprule
+Subsystem & Files & LOC & Role in TScert\\
+\midrule
+\lean{Verification/Semantics/} & 88 & 57,917 & Operational calculus, kinded worlds, heaps, safety, footprints, normal/exceptional exits, framing\\
+\lean{Verification/Types/} & 35 & 23,140 & Positive recursive types, clause meets, recursive equations, subtyping certificates, type-graph maps\\
+\lean{Verification/Programs/} & 158 & 93,417 & Control-flow graph machine, expression rules, \lean{SinglePass} checker and soundness proofs\\
+\lean{Verification/Source/} & 97 & 51,753 & Fragment AST, CFG construction, synthesis, lowering, head inference, \lean{unitAccepted\_sound}\\
+\lean{Verification/FramingLogic/} & 22 & 10,027 & Standalone framing-logic theories for Tolerant Frames and the Effect Language idealized model\\
+\lean{Verification/Tests/} & 11 & 1,694 & Axiom checks (\lean{AxiomCheck}) and operational execution-model tests\\
+Lean CLI entry points & 3 & 2,117 & \code{Main.lean} (\code{verifier}), isolated \code{EffectLanguagePrototype.lean}, \code{ProposalsExperiment.lean}\\
+\midrule
+\textbf{Lean~4 total} & \textbf{414} & \textbf{240,065} & \textbf{Zero \code{sorry}; zero project axioms in \lean{Verification}}\\
+\midrule
+Front end (\code{tools/*.mts}) & 56 & 47,194 & Strict TS parser, declaration graph, library specs, external API models, CLI helpers\\
+Pipeline regression cases & --- & 3,803 & 1,673 positive, 1,986 negative, 144 known incompleteness cases (valid programs currently rejected)\\
+\bottomrule
+\end{tabularx}
+\caption{TScert implementation and regression footprint at \code{v1.1.0} \statuso{measured}.}\label{tab:codebase}
+\end{table}
+
+% ======================================================================
+\section{Core Operational Model and Kinded Worlds}\label{sec:semantics}
+% ======================================================================
+
+This section summarizes the operational calculus into which TypeScript
+lowers and the step-indexed kinded-world model that defines type
+soundness.
+
+\subsection{Operational Calculus}
+
+TScert's soundness guarantees are stated over an untyped, call-by-value
+operational calculus (\lean{Verification.Semantics.Calculus.Calculus})
+modeling the supported subset of strict JavaScript. A heap
+$h : \mathrm{List}\;\mathrm{Val}$ is an append-only store mapping each
+allocated location $\ell \in \{0, \dots, |h|-1\}$ to its current
+contents; fresh allocations append new locations without deallocating or
+repurposing existing ones. Values fall into three categories:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+\item \textbf{Scalars:} \code{null}, \code{undefined}, booleans, 64-bit
+  IEEE-754 doubles \code{num(b)} (carrying bit pattern $b$), strings,
+  bigints, and symbols.
+\item \textbf{Objects:} an object value
+  $\mathsf{objAt}(\mathit{fs}, d, \ell_{\mathsf{id}})$ pairs a fixed map
+  $\mathit{fs}$ from property keys ($k ::= \mathsf{str}(s) \mid \mathsf{sym}(i)$)
+  to mutable heap locations, an optional invocation descriptor $d$ (set
+  to $\mathsf{absent}$ for plain objects, or carrying callable/typed-array
+  metadata), and a unique identity location $\ell_{\mathsf{id}}$ (allocated
+  so every object literal---including \code{\{\}}---has a distinct address
+  for reference equality \code{===}). Five reserved internal keys store
+  metadata---\code{[]} (array spine), \code{[[proto]]} (prototype link),
+  \code{[[code]]} (closure/function code), \code{[[host]]} (enclosing
+  receiver object for bound methods), and \code{[[uninitialized]]}
+  (temporal dead-zone marker for uninitialized \code{let}/\code{const}
+  bindings)---kept disjoint from JavaScript string keys via an injective
+  escaping function (\lean{escapeKey}).
+\item \textbf{Array and typed-array spines:} an array is an object whose
+  \code{[]} field points to a mutable \emph{spine} location holding
+  $\mathsf{arr}(\vec o)$, a sequence of optional element-cell locations
+  where \code{none} represents a sparse hole. Separating the spine from
+  the element cells lets the verifier distinguish shape-changing steps
+  (\code{push}, \code{pop}, truncation) from in-place element writes
+  (\code{a[i] = v}). Typed arrays (\code{Uint8Array}, \code{Int32Array},
+  \dots) likewise carry a fixed-length view spine
+  $\mathsf{viewSpine}(\mathit{fmt}, \vec\ell)$ with element format
+  $\mathit{fmt}$. Raw spines live exclusively inside spine locations and
+  never appear directly as JavaScript source values (\lean{isSourceVal}).
+\end{itemize}
+
+\paragraph{Reduction, control flow, and runtime tests.}
+Every function, closure, method, and constructor lowers to a
+control-flow graph descriptor $d = \mathsf{graph}(\dots)$ (or a
+bound-function descriptor $\mathsf{bound}(f, r, \vec p)$ storing target
+function $f$, bound \code{this} receiver $r$, and prepended arguments
+$\vec p$), so calls execute directly over the same CFG representation
+validated by the single pass. Deterministic left-to-right small-step
+reduction $h, t \to h', t'$ (\lean{Step}) evaluates expressions, walks
+\code{[[proto]]} chains on missing own keys, snapshots enumerable data
+properties on object spreads, enforces ECMA-262's $2^{32}-1$ maximum
+array length (throwing a fresh error object past it), and evaluates 18
+runtime shape predicates (\lean{Tag}, covering \code{typeof},
+\code{Array.isArray}, \code{===} under IEEE-754 \code{Number::equal},
+truthiness, and \code{in}).
+
+\subsection{Step-Indexed Kinded Worlds and Safety}
+
+Following Appel and McAllester~\cite{appel2001indexed} and
+Ahmed~\cite{ahmed2004semantics}, types denote step-indexed,
+world-monotone value predicates $X_n(W, v)$ indexed by a step budget
+$n \in \mathbb{N}$ and a \emph{kinded world} $W$.
+
+\begin{definition}[Stratified kinded world and well-formed heap]\label{def:world}
+To break the mutual circularity between worlds and storage contracts
+that quantify over future worlds~\cite{ahmed2004semantics}, worlds are
+stratified by step level $k \in \mathbb{N}$ via well-founded recursion:
+a level-$k$ \emph{kinded world} $W \in \mathrm{World}_k$ maps each
+allocated location $\ell < |W|$ to a pair $(\kappa, C)$ of a fixed
+\emph{location role} $\kappa$ and a storage contract $C$ that inspects
+worlds only at strictly smaller levels $j < k$ (uniformly in $j$, so
+truncating $W$ to a lower level merely weakens $j$'s bound while
+preserving every role):
+\[
+  \kappa \;\in\; \{\kF_k,\ \kC_k,\ \kE,\ \kS(\mathsf{array}),\ \kS(\mathsf{view}_L),\ \kI\},
+\]
+partitioning the heap into ordinary object properties ($\kF_k$,
+carrying key $k$), heap-allocated mutable variable cells ($\kC_k$,
+modeled as single-property cells under key \code{value} to box mutable
+\code{let} variables captured by closures), array element cells
+($\kE$), array spines ($\kS(\mathsf{array})$), fixed-length typed-array
+view spines ($\kS(\mathsf{view}_L)$, $L \le 2^{53}-1$), and object
+identity locations ($\kI$, holding \code{null} alone). World extension
+$W \sqsubseteq W'$ preserves the role and contract of every existing
+location while permitting fresh allocations. A heap $h$ satisfies $W$ at
+budget $n$ (\lean{HeapOk}) when $|h| = |W|$, every location holds a
+value of its role satisfying its contract at every strictly lower level
+$j < n$, and every referenced location carries the role demanded by its
+container (\lean{Shaped}, \lean{RefsOk}). \status{Proved: \lean{Worlds.lean}, \lean{Heaps.lean}}
+\end{definition}
+
+\needspace{14\baselineskip}
+\begin{example}[Heap layout of an object and a sparse array]\label{ex:heap}
+After executing \code{const o = \{ x: 1 \}; const a = [10, , 30];}, the
+heap holds six locations whose roles come from Definition~\ref{def:world}:
+\begin{center}\small
+\begin{tabular}{@{}clll@{}}
+\toprule
+Location $\ell$ & Contents $h(\ell)$ & Role & Source meaning\\
+\midrule
+$0$ & $1$ & $\kF_{\code{x}}$ & property \code{o.x}\\
+$1$ & \code{null} & $\kI$ & identity of \code{o}\\
+$2$ & $10$ & $\kE$ & element \code{a[0]}\\
+$3$ & $30$ & $\kE$ & element \code{a[2]}\\
+$4$ & $\mathsf{arr}[\mathsf{some}\;2,\ \mathsf{none},\ \mathsf{some}\;3]$ & $\kS(\mathsf{array})$ & spine of \code{a} (hole at index~1)\\
+$5$ & \code{null} & $\kI$ & identity of \code{a}\\
+\bottomrule
+\end{tabular}
+\end{center}
+Here \code{o} is $\mathsf{objAt}(\{\code{x} \mapsto 0\}, \mathsf{absent}, 1)$
+and \code{a} is $\mathsf{objAt}(\{\code{[]} \mapsto 4\}, \mathsf{absent}, 5)$.
+Reading \code{o.x} follows $\mathit{fs}(\code{x}) = 0$ to return
+$h(0) = 1$. Writing \code{a[0] = 11} updates only element cell $2$
+($h[2 := 11]$), leaving the spine at location~$4$ unchanged. Executing
+\code{a.push(40)} appends a fresh element cell $6 \mapsto 40$ and
+updates location~$4$ to
+$\mathsf{arr}[\mathsf{some}\;2,\ \mathsf{none},\ \mathsf{some}\;3,\ \mathsf{some}\;6]$,
+extending the spine while leaving all pre-existing element cells
+($2, 3$) and object properties ($0$) untouched.
+\end{example}
+
+Kinded worlds build two foundational guarantees directly into the heap
+model:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+\item \textbf{Structural separation without aliasing proofs.}
+  Because each location fixes its role and property key at allocation,
+  a boxed mutable variable ($\kC_{\code{value}}$), an ordinary object
+  property ($\kF_k$), an array element cell ($\kE$), and an array spine
+  ($\kS$) occupy disjoint locations across all admissible transitions
+  (for example, writing \code{o.value = 1} can never alter a
+  closure-captured local \code{let} variable). Two object properties
+  with distinct keys $f \neq g$ are likewise disjoint even on aliased
+  receivers.
+\item \textbf{Invariant storage contracts.}
+  Every well-typed write respects its target location's contract,
+  preserving all existing typing judgments regardless of aliasing.
+  Mutable arrays and writable fields are invariant because their
+  storage contracts constrain both reads and writes: in \code{shout}
+  (Example~\ref{ex:three}c), \code{xs}'s spine commits its element
+  cells ($\kE$) to the contract \code{string}, whereas
+  \code{ys: (string | number)[]} demands cells admitting
+  \code{string | number}, so invariance rejects the aliasing assignment
+  \code{const ys = xs} before \code{ys.push(1)} can violate \code{xs}'s
+  contract. A field annotated \code{@stable} on a \code{readonly}
+  property carries a singleton contract admitting only its initial
+  value, making it immutable across every admissible transition.
+\end{itemize}
+
+\begin{definition}[Step-indexed safety]\label{def:safety}
+A closed term $t$ is \emph{safe at type $A$ for $n$ steps} under world
+$W$ and heap $h$, written $\mathrm{Safe}_{n,W}(A; h, t)$ (\lean{Safe}),
+when for every $j < n$ and reachable configuration $h, t \to^j h', t'$:
+either $t'$ is a value inhabiting $A$ in a future world $W' \sqsupseteq W$
+at budget $n - j$ with $\mathrm{HeapOk}_{n-j}(W', h')$; or $t'$ raises an
+exception inhabiting the \emph{built-in exception family}
+(\lean{builtinExc}: any JavaScript source value obeying the built-in
+prototype invariants, matching JavaScript's ability to \code{throw}
+arbitrary values while keeping \code{catch} handlers well-typed at
+\code{unknown}); or $t'$ takes another step. Graph safety
+$\mathrm{SafeGraph}_{n,W}(P, R; h, s)$ lifts this property to a
+control-flow graph $P$, expected return type $R$, and machine state $s$.
+\status{Proved: \lean{Safety.lean}, \lean{ControlFlow.lean}}
+\end{definition}
+
+% ======================================================================
+\section{Positive Recursive Types and Parameterized Equations}\label{sec:types}
+% ======================================================================
+
+TypeScript's structural type system combines unions, intersections,
+literal singletons, discriminated objects, optional properties, index
+signatures, tuples, rest parameters, classes, and non-regular generic
+interfaces. TScert models these through a \emph{positive} type language
+over parameterized recursive equations.
+
+\subsection{Positive Formulas and Value-Shape Clauses}
+
+In TScert's core type representation, a \emph{type graph} $G : i \mapsto P_i$
+maps each finite node label $i$ to a \emph{positive body} $P_i$---a
+formula built from union ($\lor$) and intersection ($\land$), without
+negation, over atomic \emph{value-shape clauses} $c$ whose nested
+positions (field types, element types, arrow domains and codomains)
+hold types $A$. A \emph{type} $A$ is a finite union of labels, and
+normalization reduces every positive body $P$ to a \emph{normal body}
+$N$, a flat union of clauses with all intersections eliminated:
+\[
+  A ::= \bot \mid i \mid A \lor A,
+  \qquad
+  P ::= \bot \mid c(A,\dots) \mid P \lor P \mid P \land P,
+  \qquad
+  N ::= \bot \mid c(A,\dots) \mid N \lor N.
+\]
+Every clause $c$ other than \code{top} (all machine values) and
+\code{source} (all JavaScript source values) inhabits a unique outer
+runtime shape $\mathsf{shape}(c)$:
+\begin{itemize}[leftmargin=1.5em,itemsep=1pt]
+\item \textbf{Primitives, singletons, tag sets, and safe integers:}
+  \code{nul}, \code{undef}, \code{bool}/\code{boolLit},
+  \code{num}/\code{numLit}, \code{int} (IEEE-754 safe integers
+  $|z| \le 2^{53}-1$, surface type \code{SafeInt}),
+  \code{str}/\code{strLit}, \code{bigint}/\code{bigintLit},
+  \code{symbol}/\code{symbolLit}, and finite tag sets
+  $\mathsf{numIn}(S)$, $\mathsf{strIn}(S)$ for compact representation
+  of large tagged unions such as compiler AST node kinds.
+\item \textbf{Records, dictionaries, and methods:}
+  A record clause $\mathsf{Rec}(\vec\varphi; \psi; \omega; \mu; \beta; \theta)$
+  (\lean{Ref}) combines invariant writable storage positions
+  $\vec\varphi$ (each annotated with a storage role $\mathsf{field}$,
+  $\mathsf{cell}$, or $\mathsf{arraySpine}$), covariant readonly views
+  $\psi$, optional fields $\omega$, receiver-relative methods $\mu$ (in
+  the self-application semantics of Abadi and
+  Cardelli~\cite{abadi1996theory}, where reading \code{o.m} and calling
+  with receiver \code{o} is typed without promising anything for an
+  unrelated receiver), own-key bounds $\beta$ (for exact object literals
+  and key exclusion), and \code{@stable} keys $\theta$. Dictionary
+  clauses \code{dict} add readonly and writable index signatures over
+  string, numeric, or symbol key classes.
+\item \textbf{Collections, callables, constructors, and packs:}
+  Array spines (\code{list}) carrying tuple/element contracts, typed
+  arrays (\code{view}), fixed/variadic function arrows (\code{arrs}),
+  callable objects carrying both call signatures and properties
+  (\code{callable}), class constructors (\code{ctors}), and
+  argument-list families (\code{pack}) for rest/spread calls.
+\end{itemize}
+
+Clause normalization reduces every positive body $P$ to a normal body
+$N$ by distributing $\land$ over $\lor$ and computing pairwise clause
+intersections via a meet operation proved both sound and complete
+(\lean{meet\_sound}, an equivalence $\leftrightarrow$): clauses with
+distinct outer shapes meet at $\bot$, while clauses of the same shape
+combine their constraints (for example, intersecting two record clauses
+merges their fields and views). Unlike set-theoretic semantic
+subtyping~\cite{frisch2008semantic}, TScert deliberately omits negation
+and rejects the arrow-intersection distribution law
+$(A \to B) \land (A \to C) \le A \to (B \land C)$: in a stateful model
+with allocation, a function that allocates a fresh cell can satisfy both
+arrows separately by choosing different cell contracts without
+satisfying their intersection simultaneously. Subtyping between normal
+bodies $N$ therefore uses clause-to-clause rules (\lean{Covers.sound})
+validated via finite coinductive certificates (\lean{checkUsing\_sound})
+over a pair table $\Gamma_{\mathrm{co}}$~\cite{amadio1993subtyping,brandt1998coinductive},
+with structure-directed candidate pruning by outer shape and literal
+discriminants.
+
+\begin{example}[Normalization and stateful arrow intersection]\label{ex:norm}\leavevmode
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt,topsep=2pt]
+\item \textbf{Positive normalization.}
+  Intersecting \code{\{ a: number \}} with
+  \code{\{ a: number; b: string \} | null} distributes $\land$ over
+  $\lor$: the \code{null} arm collapses to $\bot$ (distinct outer
+  shapes: record versus \code{nul}), and the two record clauses meet
+  into a single record clause \code{\{ a: number; b: string \}}.
+\item \textbf{Why $(A \to B) \land (A \to C) \not\le A \to (B \land C)$.}
+  Consider \code{const f = () => (\{ x: 0 \});}. To witness
+  \code{() => \{ x: number | string \}}, the proof assigns the fresh
+  cell \code{x} the invariant world contract \code{number | string}; to
+  witness \code{() => \{ x: number | boolean \}}, the proof assigns it
+  the contract \code{number | boolean}. No single world contract can
+  satisfy both invariant requirements at once---indeed, the intersection
+  \code{\{ x: number | string \} \& \{ x: number | boolean \}} is
+  uninhabited---so \code{f} satisfies both arrows separately without
+  inhabiting their distributed intersection.
+\end{enumerate}
+\end{example}
+
+\subsection{Non-Regular Generic Types and Flattened Promises}
+
+Generic interfaces such as \code{Promise<T>} are \emph{non-regular}:
+unfolding \code{Promise<number>} via \code{catch<R>} produces
+\code{Promise<number | R>}, whose own \code{catch<R'>} yields
+\code{Promise<number | R | R'>}, expanding infinitely many distinct
+subtrees~\cite{solomon1978type} so no finite unfolded graph presents
+them. TScert generalizes Section~\ref{sec:types}'s finite label graphs
+by representing each declaration as a contractive \emph{parameterized
+type equation} $D\langle\alpha_1,\dots,\alpha_n\rangle = \tau_D$
+(finite regular types are the nullary case $n = 0$, while generic
+declarations unfold on demand):
+\[
+  \tau \;::=\; \alpha \;\mid\; D\langle\tau_1,\dots,\tau_n\rangle \;\mid\;
+  c(\tau_1,\dots,\tau_k) \;\mid\; \tau\lor\tau \;\mid\; \tau\land\tau \;\mid\; \bot.
+\]
+Contractiveness places every recursive application beneath a
+step-indexed constructor, guaranteeing a unique fixed point via Banach's
+contraction principle~\cite{nakano2000modality,birkedal2012first}.
+Lean mechanizes the core metatheory---free-variable support, congruence,
+and capture-avoiding substitution
+($\sem{\tau}^{\eta[\vec\alpha\mapsto\sem{\vec\sigma}^\eta]} = \sem{\tau[\vec\sigma/\vec\alpha]}^\eta$
+under type-parameter environment $\eta$)---and validates subtyping via
+decidable kernel $F_{<:}$ comparison for quantified
+signatures~\cite{pierce1994bounded} and finite parametric coinductive
+assumptions
+$\forall\vec\alpha\vec\beta.\,\Pi_a \Rightarrow D\langle\vec\alpha\rangle \le D'\langle\vec\beta\rangle$
+under subtyping premises $\Pi_a$ (since general inclusion for expanding
+definitions is undecidable by reduction from simple-language
+inclusion~\cite{friedman1976inclusion}). For instance, a readonly linked
+list equation
+$\mathsf{RList}\langle\alpha\rangle = \{\code{readonly head}: \alpha;\ \code{readonly tail}: \mathsf{RList}\langle\alpha\rangle \lor \code{null}\}$
+is shown covariant via the single parametric assumption
+$\forall\alpha\,\beta.\; (\alpha \le \beta) \Rightarrow \mathsf{RList}\langle\alpha\rangle \le \mathsf{RList}\langle\beta\rangle$.
+Generic function and class bodies are verified once polymorphically over
+all admissible type-parameter instantiations, following Reynolds's
+parametricity principle~\cite{reynolds1983types}.
+
+\paragraph{Soundness of flattened promises.}
+In JavaScript (ECMA-262~\cite{ecma262}), \code{Promise.resolve} and
+\code{await} unwrap \emph{thenables} (objects with a \code{.then}
+method) recursively, so a native \code{Promise<Promise<T>>} cannot
+exist at runtime: instantiating a generic \code{Promise<T>} at a
+thenable breaks parametricity. For example,
+\code{function wrap<T>(x: T): Promise<T> \{ return Promise.resolve(x); \}}
+returns a \code{Promise<number>} resolving to \code{1}---not a nested
+promise---when \code{T} is instantiated to \code{Promise<number>}.
+TScert enforces two erased bounds on type parameters used with promises:
+\code{Awaitable} requires a well-defined \code{await} observation type,
+and \code{Resolvable} additionally excludes thenables so
+\code{Promise<T>} never flattens; \code{await} on non-promise objects
+is rejected.
+
+% ======================================================================
+\section{Single-Pass Checking, Tolerant Frames, and Soundness}\label{sec:pass}
+% ======================================================================
+
+\subsection{Tolerant Frames: Heap-Fact Preservation Without Ownership}
+
+Storage contracts in a world persist automatically, whereas auxiliary
+heap facts---such as array lengths ($i < \len{\mathit{xs}}$), array
+density ($\mathsf{Dense}$), read links ($o.f \mapsto v$), and quantified
+element bounds---can be invalidated by mutation. Because TypeScript has
+no ownership type system, TScert frames heap facts using \emph{tolerant
+frames}~\cite{tscert-tf} (\lean{Verification.Semantics.Footprints},
+\lean{Verification.Semantics.Framing}).
+
+A \textbf{change} $\delta \in \Delta$ is a reflexive, transitive binary
+relation on a location's contents parameterized by the entry heap length
+$b$ (so newly allocated cells are identified by $\ell \ge b$). Changes
+form a cumulative six-element chain ordered by relation inclusion---each
+level permits every transition of the levels below it
+(\lean{Change.Holds.refl}, \lean{.mono}, \lean{.trans}):
+\[
+  \keep \;\sqsubseteq\; \init \;\sqsubseteq\; \scalar \;\sqsubseteq\;
+  \extend \;\sqsubseteq\; \grow \;\sqsubseteq\; \any.
+\]
+Specifically: $\keep$ permits no change ($v' = v$); $\init$ adds
+initializing a \code{null}/\code{undefined} location to any non-spine
+value; $\scalar$ adds overwriting any scalar (non-object, non-spine)
+value with any non-spine value; $\extend$ adds appending fresh element
+cells ($\ell \ge b$) to the end of an array spine (\code{push}); $\grow$
+adds any non-shrinking, dense-prefix-preserving spine update whose newly
+added cells are fresh ($\ell \ge b$, such as filling holes or extending,
+Example~\ref{ex:frame}(2)); and $\any$ permits arbitrary
+contract-respecting writes.
+
+A \textbf{region} $r$ selects a set of heap locations relative to the
+current local environment $\rho$ and heap $h$:
+\begin{itemize}[leftmargin=1.5em,itemsep=1pt]
+\item \emph{Class regions} select locations by kind: $\val$ (all value
+  locations: object fields, boxed cells, and array elements), $\st$ (all
+  array spines), $\vw$ (all typed-array view spines), and $\reg{all}$
+  (every allocated location).
+\item \emph{Path regions} follow a field path $\pi$ rooted at a local
+  variable: $\pi.f$ (field $f$ of $\pi$), $\pi.\fld$ (all fields of
+  $\pi$), $\pi.\reg{spine}$ (the array or view spine of $\pi$),
+  $\pi.\reg{cells}$ (the element cells of $\pi$), and
+  $\pi.\reg{elemSpines}$ (the spines of nested arrays stored inside
+  $\pi$).
+\end{itemize}
+A \textbf{footprint} $\Phi$ pairs regions with changes. In TypeScript, a
+function's footprint is written using the erased return wrapper
+\code{Modifies<P, T>} (which TypeScript reads as \code{T}), mapping
+surface keys \code{values} $\to \val$, \code{spines} $\to \st$,
+\code{views} $\to \vw$, and \code{"xs[*]"} $\to \mathit{xs}.\reg{spine}$
+(uncovered locations default to $\keep$, or to an explicit \code{else:}
+change in the effect-polymorphic mode of Section~\ref{sec:pretext}).
+Dually, an assertion's \textbf{support} $S$ pairs the regions it reads
+with the maximum change each tolerates (for example,
+$i < \len{\mathit{xs}}$ tolerates $\mathit{xs}.\reg{spine} : \grow$,
+whereas $\len{\mathit{xs}} \le n$ requires
+$\mathit{xs}.\reg{spine} : \keep$).
+
+\begin{theorem}[Tolerant Frame Theorem]\label{thm:frame}
+Let $S$ support assertion $P$ (\lean{Footprints.Supports}), let $q$ be a
+sound separation query at local environment $\rho$ and heap $h$
+(\lean{SepQuery.Sound}), and let $\Phi$ respect $S$ under $q$:
+\[
+  \forall (r : \delta) \in S.\; \forall (r' : \gamma) \in \Phi.\quad
+  \gamma \sqsubseteq \delta \;\lor\; q(r, r').
+\]
+Then every admissible transition $h \to h'$ satisfying $\Phi$ preserves
+$P$: $P(h) \implies P(h')$.
+\status{Proved: \lean{respect\_sound}, \lean{frame\_step}, \lean{frame\_box}}
+\end{theorem}
+
+The separation query $q$ (\lean{SepEvidence.query\_sound}) combines
+three sound mechanisms: location-kind disjointness (from kinded worlds),
+allocation freshness (locations allocated at or above a heap mark are
+disjoint from pre-existing typed fields), and tracked separation facts
+(disjoint array spines, object fields, and nested element spines).
+On normal return, a footprint without the optional \code{onThrow: true}
+flag frames only the normal edge; on an exceptional edge, handler states
+retain only heap-free facts unless the callee's exceptional footprint is
+certified.
+
+\begin{example}[Tolerant framing on \code{stale} versus a potentially aliased append]\label{ex:frame}\leavevmode
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt,topsep=2pt]
+\item \textbf{Dropping a stale length (\code{stale}, Example~\ref{ex:three}a).}
+  \code{const n = xs.length} records $n = \len{\mathit{xs}}$ with support
+  $\{\mathit{xs}.\reg{spine} : \keep\}$. The call \code{xs.pop()} has
+  footprint $\{\mathit{xs}.\reg{spine} : \any\}$. Because
+  $\any \not\sqsubseteq \keep$ and $\mathit{xs}.\reg{spine}$ is not
+  disjoint from itself, Theorem~\ref{thm:frame} drops $n = \len{\mathit{xs}}$,
+  so \code{xs[n - 1]} has type \code{string | undefined} and fails the
+  \code{string} return obligation.
+\item \textbf{Preserving a lower bound under possible aliasing.}
+  Given \code{xs: string[]}, \code{out: string[]}, and
+  $n \le \len{\mathit{xs}}$, consider copying into \code{out} when
+  \code{out} may alias \code{xs}:
+  \code{for (let j = 0; j < n; j++) out.push(xs[j]);}.
+  Each \code{out.push(...)} has spine change
+  $\{\mathit{out}.\reg{spine} : \extend\}$ (appending one fresh cell).
+  Because $n \le \len{\mathit{xs}}$ has support
+  $\{\mathit{xs}.\reg{spine} : \grow\}$ and $\extend \sqsubseteq \grow$,
+  Theorem~\ref{thm:frame} preserves $n \le \len{\mathit{xs}}$ (and hence
+  $j < \len{\mathit{xs}}$) even when \code{out === xs}, requiring no
+  aliasing proof.
+\end{enumerate}
+\end{example}
+
+\subsection{Safe-Integer Linear Arithmetic and Bounds}
+
+JavaScript numbers are IEEE-754 binary64 doubles, where integer
+arithmetic is exact inside $[-M, M]$ ($M = 2^{53}-1$, clause
+\code{int} / \code{SafeInt}). TScert carries an integer fact store
+(\lean{IndexFact}) over linear terms naming safe-integer values, array
+lengths ($\le 2^{32}-1$), typed-array view lengths ($< 2^{53}$), UTF-16
+string lengths ($\le 2^{53}-1$), 32-bit bitmask projections, and
+\code{old(t)} entry-state terms.
+
+Linear entailment is validated by checked linear certificates
+(\lean{Linear.check\_sound}: positive combinations with integer floor
+division, disequality tightening, and absurdity) produced by
+Fourier--Motzkin elimination. Binary arithmetic and bitwise rules
+(\code{+}, \code{-}, \code{*}, \code{>>}, \code{<<}, \code{\&},
+\code{|}, \code{\^}) are defined as proved data tables
+(\lean{ArithmeticRules.rules\_sound}). Beyond plain linear inequalities,
+\lean{IndexFact} supports guarded disjunctions, quantified interval
+facts (\code{forall i in xs: ...}), term-indexed element facts
+(\code{fits[c.segment].length}), read links tying locals to field
+reads, and two-state \code{@ensures} postconditions with \code{old(...)}.
+An indexed read \code{xs[i]} or \code{xs[i]!} verifies in bounds when
+the pass derives $i : \code{SafeInt}$, $0 \le i < \len{\mathit{xs}}$,
+and density/presence at $i$.
+
+\begin{example}[Linear bounds and safe-integer checking on \code{total}]\label{ex:total}
+In \code{total} (Example~\ref{ex:three}b), initializing \code{let i = 0}
+establishes $i : \code{SafeInt}$ and $0 \le i$. The loop guard
+\code{i < xs.length} adds $i \le \len{\mathit{xs}} - 1$, where every
+array spine satisfies $\len{\mathit{xs}} \le 2^{32}-1$. Because
+\code{string} excludes \code{undefined}, the source type \code{string[]}
+forbids holes (every index below $\len{\mathit{xs}}$ holds a present
+element cell), so \code{xs[i]} has type \code{string} and
+\code{xs[i].length} verifies with no runtime guard. The accumulator
+\code{n += xs[i].length} only requires \code{n : number} (IEEE-754
+addition never gets stuck even past $2^{53}$), while \code{i++}
+preserves $i : \code{SafeInt}$ because Fourier--Motzkin certifies
+$0 \le i + 1 \le \len{\mathit{xs}} \le 2^{32}-1 < 2^{53}-1$.
+\end{example}
+
+\subsection{The Single Forward Pass}
+
+\lean{SinglePass.lean} validates each control-flow graph in a single
+topological walk modulo loop-head cuts. At every program point, the
+pass maintains an abstract state consisting of (i)~a map from local CFG
+slots to immutable \emph{stable value names} (assigned once where a
+binding is introduced) and (ii)~a finite fact store of six atom
+kinds---storage-cell types, value types, field read links
+($o.f \mapsto v$), array-element facts, linear index facts, and
+separation facts---indexed by the value names each atom mentions.
+
+At each CFG node, \lean{SinglePass} consumes the untrusted Stage~3
+proposals (expression types, generic instantiations, and callee
+footprints) and validates the step against the proved expression rules
+using only the facts touching the step's operands, applying
+Theorem~\ref{thm:frame} to drop facts invalidated by writes or calls.
+Field reads whose live read link already maps $o.f \mapsto v$ reuse the
+existing name $v$ (proved deterministic in \lean{link\_read\_value}),
+and facts over field paths are canonicalized through active read links
+so path-level and local-level assertions stay synchronized. At
+control-flow merges, incoming states are joined by keeping facts common
+to all predecessors (allocating fresh names for slots whose incoming
+names differ); unreachable branches collapse to $0 \le -1$. At each
+loop head (cut), the pass checks that every entry edge and back-edge
+entails the Stage~5 proposed loop-head invariant, while the loop body
+proceeds from that invariant alone. To keep fact-store sizes bounded on
+large functions, once a value name passes its last live read, any linear
+inequalities mentioning it are restated through live read links and
+projected out via Fourier--Motzkin variable elimination before dropping
+the name (\lean{Store.drop}). Graph-level soundness
+(\lean{run\_sound\_single\_pass}) proves that passing every node and
+edge guarantees \lean{SafeGraph}, declared footprints, postconditions,
+framing and separation bounds, and stated assertions.
+
+\begin{example}[Read links and loop-head checking in \lean{SinglePass}]\label{ex:singlepass}
+Consider summing through a cached field reference:
+\begin{lstlisting}[language=TypeScript]
+export function sumWidths(p: { widths: number[] }): number {
+  const w = p.widths;
+  let s = 0;
+  for (let i = 0; i < w.length; i++) s += p.widths[i];
+  return s;
+}
+\end{lstlisting}
+Reading \code{const w = p.widths} assigns a fresh stable name $v_w$ to
+slot \code{w} and inserts the read link $p.\code{widths} \mapsto v_w$.
+Stage~5 proposes the loop-head invariant
+$i : \code{SafeInt} \land 0 \le i \land (p.\code{widths} \mapsto v_w)$,
+which \lean{SinglePass} verifies on the entry edge. Inside the loop,
+\code{i < w.length} adds $i < \len{v_w}$; because the read link is live,
+evaluating \code{p.widths} reuses $v_w$ directly, so \code{p.widths[i]}
+discharges in bounds without re-checking \code{p.widths.length}. No step
+writes to $p.\code{widths}$, so the back-edge re-establishes the
+invariant and the loop verifies in one pass.
+\end{example}
+
+\subsection{The Headline Soundness Theorem}\label{sec:theorem}
+
+Acceptance along the verifier CLI's per-SCC checking path
+(\lean{UnitCheck.unitResult}) is captured directly by the inductive
+predicate \lean{UnitAccepted}. Every elaborated verification unit
+(\lean{FunctionPlan}) passes through a single exhaustive certifying
+conversion (\lean{FunctionPlan.certify}) into \lean{CertifiedPlan}, so
+adding any new unit form fails Lean compilation until both its checker
+and soundness proof are supplied.
+
+\begin{theorem}[CLI Unit Soundness and Replay]\label{thm:headline}\leavevmode
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+\item \textbf{Per-SCC unit soundness} (\lean{SourceClaimJson.PassUnit.unitAccepted\_sound}):
+  for any file $f$ and SCC unit index $i$,
+  \[
+    \mathrm{UnitAccepted}(f, i) \;\Longrightarrow\; \mathrm{PassUnitSafe}(f, i).
+  \]
+  Every member function and nested closure in the accepted SCC satisfies
+  \lean{RequestSafe}: for every admissible type-parameter assignment,
+  conforming input environment and root references, and well-formed
+  kinded heap under an admissible world, execution
+  satisfies \lean{SafeGraph} together with its declared footprint,
+  freshness, two-state postcondition, framing and separation bounds,
+  and program-point assertions.
+\item \textbf{Cache replay soundness} (\lean{replayedUnit\_sound}):
+  under SHA-256 collision resistance on canonical serialized inputs
+  (\lean{UnitInput.wire}), a replayed accepted \lean{UnitOutput}
+  establishes \lean{UnitAccepted} and \lean{PassUnitSafe} for the exact
+  requesting unit.
+\item \textbf{Cross-SCC DAG composition} (\lean{sccDag\_safe},
+  \lean{sccDag\_units\_safe}):
+  composing certified SCC units whose module interfaces match across an
+  acyclic dependency graph preserves safety across every import edge.
+\end{enumerate}
+\status{Proved in Lean; \lean{Verification.Tests.AxiomCheck} confirms standard axioms only}
+\end{theorem}
+
+% ======================================================================
+\section{Trust Surface and Source/Host Boundaries}\label{sec:trust}
+% ======================================================================
+
+A foundational theorem is only as trustworthy as the boundary between
+its formal premises and real JavaScript execution. TScert makes its
+entire trusted computing base (TCB) explicit across six layers
+\statusc{Audited / TCB}:
+
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+\item \textbf{Front-end parsing and TypeScript resolution.}
+  The front end (\code{tools/}) is trusted to parse strict TypeScript
+  faithfully, enforce the supported-language boundary, resolve symbols
+  via TypeScript's checker, evaluate type-level computations
+  (\code{keyof}, mapped/conditional types), and analyze regex literal
+  capture shapes (differential-tested against Node).
+\item \textbf{AST-to-calculus lowering and JSON decoding.}
+  Lean's lowering (\lean{Lowering.lean}) and strict JSON decoders are
+  trusted to preserve JavaScript evaluation order, lexical scoping,
+  separation between boxed mutable variable cells and ordinary object
+  properties, annotation semantics, and the untrusted definite-assignment
+  and capture flow analyses used during lowering. Automated schema tests
+  check field-name equality across TypeScript and Lean, and adversarial
+  controls (\code{tests/single-pass-controls.mts}) verify that malformed
+  or tampered AST inputs are rejected.
+\item \textbf{Operational calculus agreement with ECMA-262.}
+  The calculus's IEEE-754 arithmetic, bitwise ops, string/prototype
+  rules, and exception semantics are trusted to match JavaScript
+  (ECMA-262~\cite{ecma262}), checked by Lean execution tests
+  (\lean{ExecutionModelTests}) and 701 Node executions
+  (\code{tests/node-runs.mts}) verifying that runtime-unsound negative
+  cases and native-contract counterexamples fail as modeled under Node.
+\item \textbf{Lean~4 kernel, compiler, and binary.}
+  TScert trusts Lean~4's kernel, compiler (\code{@[csimp]} runtime
+  replacements are proved equal and checked by \lean{AxiomCheck}), and
+  the compiled verifier binary.
+\item \textbf{External, library, async-intrinsic, and host contracts.}
+  Callers and unverified imports are assumed to inhabit their declared
+  contracts; standard-library prototypes (\code{Object}, \code{Array},
+  \code{Function}, \code{String}, \code{Promise}) are assumed unmodified;
+  three internal async-lowering intrinsics (\code{\%Await\%},
+  \code{\%AsyncReturn\%}, \code{\%AsyncComplete\%}) model \code{await}
+  resumption and \code{async}-function promise settlement at declared
+  signatures until a proved asynchronous entry judgment replaces them;
+  and built-in, Node, and DOM APIs enter exclusively through
+  \emph{audited library specifications}---hand-reviewed contracts
+  tightening TypeScript's shipped \code{.d.ts} declarations (replacing
+  \code{any} and adding mutation footprints and length postconditions),
+  pinned by text hash to the upstream declarations and collecting only
+  the exact intrinsics a file uses. For example, \code{Array.prototype}
+  specifications model \code{push} with footprint
+  $\{\mathit{this}.\reg{spine} : \extend\}$ and postcondition
+  $\len{\mathit{this}} \ge \code{old}(\len{\mathit{this}})$, while
+  \code{pop} carries $\{\mathit{this}.\reg{spine} : \any\}$ (directly
+  powering Example~\ref{ex:frame}).
+\item \textbf{Cache replay integrity.}
+  Cached verification results assume sound content-key completeness for
+  declared executable modules and sandboxed dependency tracking (tested
+  by \code{tests/stage-store.mts} and \code{tests/observed-stages.mts}).
+\end{enumerate}
+
+\paragraph{Tagged external API models.}
+Real-world TypeScript programs---including TScert's own front end---call
+rich external libraries with hundreds of discriminated object types
+(such as TypeScript's AST \code{Node} hierarchy). TScert models such
+APIs as \emph{host-object families}: audited package descriptors pairing
+compact tag-set unions (\code{numIn}/\code{strIn}), generated type-guard
+tables, and \code{@stable} immutable-member invariants. For
+TypeScript~7's compiler API, automated runtime audit suites check the
+pinned package against its model: package digest, enum values,
+guard-to-tag equivalence, AST node property presence across a real
+corpus, member stability, and absence of hidden accessors on open
+property reads.
+
+\paragraph{Enforced language boundary.}
+Rather than silently erasing unsupported constructs to \code{unknown} or
+\code{any}, TScert enforces an explicit rejection table at parse and
+lowering time. Excluded constructs include \code{any},
+\code{eval}/\code{with}, arbitrary \code{Object.getPrototypeOf},
+proxies/getters on plain data records, and unmodeled exotic
+metaprogramming. Adversarial controls
+(\code{tests/single-pass-controls.mts}) independently verify that
+corrupted inference proposals are rejected, and mutation-testing builds
+(\code{tests/single-pass-mutations.mts}) inject opt-in faults into
+individual checker rules to confirm that the control suite catches
+weakened checks.
+
+% ======================================================================
+\section{Empirical Evaluation and Verification Experience}\label{sec:eval}
+% ======================================================================
+
+We evaluate TScert at \code{v1.1.0} on two real, non-trivial TypeScript
+codebases totaling over 56\,kLOC: TScert's own compiler-API front end
+in proved mode (Section~\ref{sec:census}) and the Pretext text-layout
+library in the experimental effect-polymorphic mode
+(Section~\ref{sec:pretext}), alongside its regression suite
+(Section~\ref{sec:suite}).
+
+\subsection{Self-Verification of TScert's Front End (\texorpdfstring{\code{tools/}}{tools/}, Proved Mode)}\label{sec:census}
+
+TScert's headline benchmark is verifying its own TypeScript front end
+(\code{tools/}, 56 modules, 47,194~LOC total), a complex real-world
+codebase performing AST traversal, declaration-graph resolution, type
+computation, JSON encoding/decoding, compiler-process IPC, and regex
+shape analysis.
+
+\paragraph{Coverage methodology.}
+TScert's coverage harness (\code{dev/census.mts}) verifies every module
+in a directory through the proved verification pipeline and reports two
+explicitly separated metrics:
+\begin{itemize}[leftmargin=1.5em,itemsep=1pt]
+\item \textbf{Per-function modular coverage:} the fraction of named
+  top-level function declarations whose own SCC unit is accepted by
+  \lean{unitAccepted\_sound} against declared/certified module
+  interfaces.
+\item \textbf{Statement coverage:} the fraction of executable source
+  statements (weight~1 per statement before lowering) owned by verified
+  units.
+\end{itemize}
+Transitive whole-closure coverage (requiring every transitive dependency
+and module initializer to verify) is structurally blocked for any
+function depending transitively on the four audited host-boundary
+wrappers (Table~\ref{tab:wrappers}), so TScert's release benchmark
+metric is per-function modular coverage over verifiable code.
+
+\paragraph{Results at \code{v1.1.0}.}
+At release \code{v1.1.0} (commit \code{ff653a638}, 2026-12-03,
+\statuso{measured}):
+\begin{itemize}[leftmargin=1.5em,itemsep=1pt]
+\item \textbf{100\% of verifiable code passes proved modular verification:}
+  all \textbf{46,690 lines} across \textbf{52 verifiable modules},
+  comprising \textbf{1,155 top-level functions} and \textbf{25,656 of
+  25,656 verifiable statements}. CI enforces 100\% coverage on
+  \code{main}.
+\item \textbf{Four audited host-boundary wrappers} account for the
+  remaining \textbf{504 lines} and \textbf{19 of 1,174 top-level
+  functions} (1.07\% of \code{tools/}'s 47,194~LOC total).
+\end{itemize}
+
+\paragraph{Annotation overhead and verification cost.}
+Verifying type safety across the 46,690~LOC front end requires light
+specification overhead (\statuso{measured}): only \textbf{25 JSDoc
+specification tags} across all 56 modules (10 \code{@requires},
+1 \code{@ensures}, 7 \code{@invariant}, 5 \code{@representation},
+2 \code{@stable}) and \textbf{484 \code{Modifies} footprint annotations}
+($\approx 0.42$ per function, or 1 per 96~LOC), with zero
+\code{SafeInt}, \code{Dense}, or \code{Fresh} annotations. Each unit
+runs under a 60\,s per-stage timeout: single-file checks finish in
+seconds, warm cache replays complete in seconds, the 3,803-case
+regression suite runs across parallel CI workers in minutes, and a full
+cold census over all 56 front-end modules completes in CI within sharded
+90-minute jobs (systematic single-machine wall-clock benchmarking is
+left to future work).
+
+\begin{table}[t]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}lr>{\raggedright\arraybackslash}X@{}}
+\toprule
+Host-boundary wrapper & LOC & Unmodeled runtime operation confined \& audited contract\\
+\midrule
+\code{tools/client-prototype.mts} & 235 & Prototype method wrapping (\code{Object.getPrototypeOf}), private client inspection, \code{new API(...)}, and namespace export snapshots on TypeScript~7's synchronous IPC compiler client.\\
+\code{tools/module-hooks.mts} & 150 & Node \code{node:module} \code{registerHooks} resolution/load hooks (exposed to arbitrary third-party hooks and tracing channels).\\
+\code{tools/child-output.mts} & 73 & \code{child\_process.spawn} stdout collection (defending against diagnostics-channel tampering and returning plain \code{Promise<ChildOutput>}).\\
+\code{tools/extern-runtime.mts} & 46 & V8 lazy \code{Error.stack}/\code{cause} accessors and \code{Object.getOwnPropertyDescriptor} / \code{Reflect.ownKeys} reflection.\\
+\midrule
+\textbf{Total host boundaries} & \textbf{504} & \textbf{19 functions (callers verify mechanically against minimal signatures)}\\
+\bottomrule
+\end{tabularx}
+\caption{The four audited host-boundary wrappers in \code{tools/} at \code{v1.1.0} \statuso{measured} \statusc{Audited / TCB}.}\label{tab:wrappers}
+\end{table}
+
+\paragraph{Triage policy for verifier rejections.}
+Achieving 100\% verifiable coverage without weakening soundness required
+a strict engineering policy. Every rejection of TScert's own code is
+resolved by the first applicable option: (1)~\emph{Language support}
+(add a general proved rule or reviewed contract), (2)~\emph{Runtime
+check} (validate the property dynamically where sound under mutation),
+(3)~\emph{Bug fix} (repair a genuine latent defect exposed by the
+rejection), (4)~\emph{Equivalent refactor} (replace a rare costly idiom
+with an observationally equivalent form, recorded explicitly),
+(5)~\emph{Audited host-boundary wrapper} (confine an unmodeled host
+operation to a minimal audited module, Table~\ref{tab:wrappers}),
+(6)~\emph{Local trusted exemption} (unused in \code{tools/}), or
+(7)~\emph{Dedicated Lean proof}.
+
+\paragraph{Defects surfaced in TScert's own code.}
+Self-verification exposed real latent type-safety bugs inside
+\code{tools/} that \code{tsc --strict} accepted silently, including:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+\item \textbf{Sparse arrays from unrestricted \code{Array.prototype.map} callbacks:}
+  helpers such as \code{t.args.map(a => go(a))} assumed a dense result
+  while accepting arbitrary callbacks \code{go}; a callback invoking
+  \code{t.args.pop()} leaves a hole in the returned array and crashes
+  subsequent property reads with \code{TypeError} under Node. Annotating
+  \code{go} with \code{Modifies<\{ values: "any"; spines: "grow" \}, T>}
+  discharges the obligation statically without runtime overhead.
+\item \textbf{Unsafe \code{instanceof Error} / subclass assumptions:}
+  in \code{tools/thrown.mts}, \code{thrown instanceof Error} does not
+  guarantee a string \code{message} (an object inheriting from
+  \code{Error.prototype} may carry a non-string field or getter), nor
+  does \code{instanceof} on a custom error subclass guarantee
+  initialized own fields on an object created via
+  \code{Object.create(Sub.prototype)}. Repairing the error-extraction
+  helper replaced these assumptions with safe property checks and an
+  internal \code{WeakMap} registry.
+\end{itemize}
+
+\subsection{Static Bounds Verification on Pretext (Experimental Effect-Polymorphic Mode)}\label{sec:pretext}
+
+To stress-test TScert's framing and arithmetic rules on performance-critical,
+mutation-heavy third-party code, we applied TScert to
+\textbf{Pretext}~\cite{pretext}, a pure TypeScript text-measurement and
+line-layout engine (9,669~LOC across 12 library modules plus 2 generated
+Unicode/break-table data files) characterized by parallel arrays, packed
+\code{Uint8Array}/\code{Int32Array} tables, stateful cursors, lazy
+module-private caches, and higher-order line walkers invoking user
+callbacks.
+
+\paragraph{Why Pretext motivated an experimental extension mode.}
+An empirical audit of Pretext's baseline corpus identified 22 recurring
+bound-proof patterns~\cite{tscert-patterns}. While core patterns
+(closed-effect visitors, two-state growth counts, dense appends,
+location-kind framing, guarded parallel-array quantification,
+term-indexed paths, and bitwise table indexing) verify directly in
+proved \lean{SinglePass}, Pretext's higher-order line walkers
+(\code{walkPreparedLinesRaw}, \code{walkLineRanges},
+\code{walkRichInlineLineRanges}) expose a fundamental expressiveness
+limit of monomorphic footprints: a walker allocates a local cursor and
+holds an invariant-bearing prepared handle, yet must allow arbitrary
+callers' callbacks to mutate their own captured arrays or lazy
+module-private caches.
+
+To validate the needed extensions rapidly before refactoring
+\lean{SinglePass}'s normal and exceptional effect summaries, TScert
+provides an isolated \textbf{experimental effect-polymorphic mode}
+(\code{tscert --effects}, implemented by
+\code{effect-language-prototype})~\cite{tscert-effects}. It adds ten
+rules grouped into four mechanisms:
+\begin{itemize}[leftmargin=1.5em,itemsep=1pt]
+\item \emph{Bounded effect variables} (\ruleName{Bound}, \ruleName{Anch},
+  \ruleName{Meet}, \ruleName{Inst}): quantify a callback's footprint via
+  \code{E extends AtMost<P>}, anchor \code{E} to locations allocated
+  before the call, intersect both constraints, and instantiate or
+  forward \code{E} at call sites (via \code{Join<E, P>}).
+\item \emph{Confined module state} (\ruleName{Confined}): isolate
+  unexported module-private caches under the region \code{"@state"}
+  (declared via \code{Effects<P, T>}), proving disjointness from
+  external parameters and declared object-graph reach (\code{p.**}).
+\item \emph{Scoped callbacks} (\ruleName{Callback-Inv},
+  \ruleName{Callback-Pre}): propagate handle invariants and
+  \code{@callbackRequires} preconditions into non-escaping callbacks.
+\item \emph{Structural disjointness and extension} (\ruleName{Fields-Disj},
+  \ruleName{Plain-Cells-Disj}, \ruleName{Elem-Len-Extend}): separate
+  named object fields (\code{"fields"}) and plain element cells from
+  spines and typed-array views (\code{"views"}), and preserve lengths of
+  nested element arrays across outer spine extensions.
+\end{itemize}
+All ten rules are mechanized in Lean over an idealized heap model
+(\lean{Verification.FramingLogic.EffectLanguage.Model.model\_rules});
+full calculus soundness in \lean{SinglePass} remains open work. By
+design, \code{tests/prototype-isolation.mts} enforces that neither
+\lean{Verification} nor \lean{unitAccepted\_sound} imports the
+prototype, whose verdicts explicitly name its single soundness-bridge
+axiom \lean{effectKeptFactsSurvive}: that every heap fact retained by
+the prototype's effect-polymorphic call rule at a bounded callback
+invocation holds after the call returns, bridging the idealized-model
+proof to full CFG execution \statusc{Experimental mode}.
+
+\needspace{16\baselineskip}
+\begin{example}[Bounded effect-polymorphic walker]\label{ex:walker}
+Modeling Pretext's heap-allocated streaming cursors, consider a walker
+that allocates a local cursor object \code{c} and invokes an arbitrary
+caller callback \code{visit}:
+\begin{lstlisting}[language=TypeScript]
+function walk<E extends AtMost<{ "xs[*]": "keep"; else: "any" }>>(
+  xs: number[],
+  visit: (i: number) => Modifies<E, void>,
+): Modifies<E, number> {
+  const c = { i: 0 };
+  let sum = 0;
+  /** @invariant safeInteger(c.i) && 0 <= c.i */
+  while (c.i < xs.length) { visit(c.i); sum += xs[c.i]!; c.i++; }
+  return sum;
+}
+\end{lstlisting}
+A monomorphic callback footprint \code{Modifies<\{ values: "any"; spines: "grow" \}, void>}
+would overwrite \code{c.i} (via \code{values: "any"}) and drop
+$c.\code{i} < \len{\mathit{xs}}$. With effect polymorphism, at
+\code{visit(c.i)} rule \ruleName{Bound} keeps \code{xs}'s spine via
+\code{E}'s bound (\code{"xs[*]": "keep"}, while \code{else: "any"}
+permits arbitrary writes elsewhere), rule \ruleName{Anch} confines
+\code{E} to locations that existed before \code{walk} began (so
+\code{visit} cannot touch the freshly allocated cursor \code{c.i}), and
+\ruleName{Meet} combines both to preserve $c.\code{i} < \len{\mathit{xs}}$
+(together with \code{safeInteger(c.i)}, the JSDoc predicate asserting
+integrality of the \code{number}-typed field) and discharge
+\code{xs[c.i]!} statically rather than trusting \code{!}. A caller
+pushing into its own fresh array \code{visited} instantiates
+\code{E = \{ "visited[*]": "extend" \}} via \ruleName{Inst} (since
+\code{visited} is separate from \code{xs}), whereas passing a callback
+that mutates \code{xs} is rejected.
+\end{example}
+
+\begin{table}[t]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}lrrr>{\raggedright\arraybackslash}X@{}}
+\toprule
+Pretext module & Units & Assm. & Guards & Guard breakdown \& key obligations\\
+\midrule
+\code{src/line-break.ts} & 18 & 0 & 1 & Unguarded walker/stepper reads; 1 float domain guard (\code{Math.ceil}/\code{Math.min})\\
+\code{src/layout.ts} & 19 & 0 & 3 & Polymorphic forwarding, callback invariants, API cursor validation\\
+\code{src/rich-inline.ts} & 36 & 0 & 11 & Container writes, parallel-array handle invariants, API cursor check\\
+\code{src/prepare.ts} & 26 & 0 & 4 & Full handle invariants, field/cell disjointness, nested-array length preservation\\
+\code{src/measurement.ts} & 49 & 0 & 6 & Confined module caches (\code{"@state"}), host/DOM checks, 1 bug fixed\\
+\code{src/line-breaks.ts} & 39 & 0 & 11 & Packed DFA table guards, Unicode break decoding\\
+\code{src/gecko-line-breaks.ts} & 29 & 0 & 2 & Packed Gecko break-table guards\\
+\code{src/analysis.ts} & 23 & 0 & 3 & Segment analysis, regex/packed-table guards\\
+\code{src/han-kerning.ts} & 13 & 0 & 0 & Zero runtime guards; field-disjoint kerning helpers\\
+\code{src/line-text.ts} & 6 & 0 & 0 & Zero runtime guards; 1 upstream bounds bug fixed\\
+\code{src/graphemes.ts} & 4 & 0 & 5 & Packed grapheme-table decoding guards\\
+\code{src/checked.ts} & 4 & 0 & --- & Centralized checked throw helpers (verified in proved mode)\\
+\midrule
+\textbf{Total (12 modules)} & \textbf{266} & \textbf{0} & \textbf{46} & \textbf{0 \code{effectAssume} markers, 0 raw \code{throw}s outside \code{checked.ts}, 0 workarounds}\\
+\bottomrule
+\end{tabularx}
+\caption{End-to-end Pretext verification in the experimental
+effect-polymorphic mode (9,669~LOC across 12 modules; all verdicts
+depend on \lean{effectKeptFactsSurvive}) \statuso{measured} \statusc{Experimental mode}.}\label{tab:pretext}
+\end{table}
+
+\paragraph{Pretext results, guard audit, annotations, and bugs found.}
+Table~\ref{tab:pretext} summarizes the end-to-end result across all 12
+Pretext library modules (\statuso{measured}, audited mechanically by
+\code{dev/pretext-guard-audit.mts}):
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+\item \textbf{Complete acceptance with unguarded array reads:} all 266
+  code units verify within the default 60\,s per-stage timeout with
+  \textbf{0 per-program \code{effectAssume} markers} (under the
+  experimental mode's axiom \lean{effectKeptFactsSurvive}) and every
+  array read (\code{a[i]}) proved in bounds statically without
+  per-access runtime bounds checks. Proving full arithmetic bounds
+  across Pretext's 9,669~LOC uses 649 JSDoc specification tags
+  (147 \code{@requires}, 129 \code{@ensures}, 341 \code{@invariant},
+  20 \code{@stable}, 12 \code{@callbackRequires}) and 350 effect/type
+  annotations (158 \code{Effects}, 137 \code{Dense}, 27 \code{Modifies},
+  19 \code{SafeInt}, 4 \code{AtMost}, 4 \code{Fresh}, 1 \code{Join}).
+\item \textbf{Audited boundary/domain guards and behavior-preserving refactors:}
+  all 4 raw \code{throw} statements are centralized in
+  \code{src/checked.ts} (which passes proved mode). Across the 11
+  implementation files, every checked helper call is classified and
+  audited mechanically: \textbf{46 throwing calls} (15 public-API
+  boundary checks, 2 host/DOM boundary checks, 20 packed-table domain
+  guards, 1 regex domain guard, 1 floating-point domain guard, and
+  7 throwing internal invariant checks), plus \textbf{1 non-throwing}
+  internal invariant check, with \textbf{0 verification workarounds}
+  (no defensive runtime checks added solely for verifier incompleteness)
+  and \textbf{0 unmarked guards}. Behavior-preserving structural
+  refactors (such as copying a field into a local variable or splitting
+  a deeply nested loop to stay within the 60\,s timeout) are tracked by
+  43 \code{// REFACTOR} markers across seven predefined categories:
+  \code{local-binding}~(11), \code{loop-shape}~(8),
+  \code{effect-framing}~(8), \code{cfg-scaling}~(5),
+  \code{map-materialization}~(4), \code{dense-write}~(4), and
+  \code{branch-split}~(3).
+\item \textbf{Two genuine upstream out-of-bounds bugs discovered}
+  (reproduced directly under Node in \code{dev/pretext-bug-repros.mts}):
+  \begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
+  \item \emph{\code{getGraphemeStart} (\code{src/line-text.ts}):}
+    reading \code{ends[graphemeIndex - 1]!} returns \code{undefined}
+    typed as \code{number} when a line range from a longer text is
+    materialized against a shorter segment past its final grapheme,
+    silently producing full-segment slices and \code{NaN} source
+    offsets.
+  \item \emph{\code{getCanvasFont} (\code{src/measurement.ts}):}
+    indexing \code{families[...]} past a shorter generic-family list
+    reads \code{undefined} and interpolates \code{"undefined"} into CSS
+    font family strings.
+  \end{enumerate}
+  Separately, verification motivated two explicit public-API cursor
+  boundary checks (\code{stepNextLine} in \code{layout.ts} and
+  \code{layoutNextRichInlineLineRange} in \code{rich-inline.ts}) that
+  reject malformed caller-supplied streaming cursors with
+  \code{RangeError} instead of propagating \code{NaN} widths.
+\end{itemize}
+
+\subsection{Regression Suite and Adversarial Tests}\label{sec:suite}
+
+Continuous verification relies on 3,803 pipeline cases
+(\code{pipeline/cases.mts}: 1,673 positive, 1,986 negative, and 144
+known incompleteness cases---valid programs currently rejected, tracked
+so newly verified or regressed behavior is detected) covering storage
+contracts, control flow, generics, classes, async/await, footprints,
+arithmetic, and host-object families. These are backed by specialized
+test suites: \code{node-runs.mts} (701 Node executions confirming that
+runtime-unsound negative cases and native-contract counterexamples fail
+under Node), \code{single-pass-controls.mts} and
+\code{single-pass-mutations.mts} (forged AST inputs, corrupted inference
+proposals, and mutation-testing builds of individual checker rules),
+\code{compiler-api*.mts} (runtime compiler-API contract audits),
+\code{stage-store.mts} and \code{observed-stages.mts} (cache replay and
+sandbox confinement), \code{prototype-isolation.mts}, and
+\lean{Verification.Tests.AxiomCheck}.
+
+% ======================================================================
+\section{Related Work}\label{sec:related}
+% ======================================================================
+
+\paragraph{Sound TypeScript and JavaScript type systems.}
+Bierman, Abadi, and Torgersen~\cite{bierman2014understanding} formalized
+TypeScript's structural type system and highlighted its intentional
+unsoundnesses. Safe TypeScript~\cite{rastogi2015safe} and
+StrongScript~\cite{richards2015concrete} recover soundness through
+gradual typing and runtime tag/RTTI checks with compiler support. Static
+TypeScript~\cite{ball2019static} compiles a restricted nominal subset
+directly for microcontrollers. Refinement Types for
+TypeScript~\cite{vekris2016refinement} applies SMT-based Liquid
+typing~\cite{vazou2014refinement} to a TypeScript subset. TScert differs
+along two axes: it incurs zero verifier-inserted runtime overhead
+(erasing all types and annotations with no runtime wrappers), and its
+core checker is proved sound inside Lean~4 against a mechanized
+operational semantics rather than trusting an SMT-backed type checker.
+
+\paragraph{Mechanized JavaScript semantics and verification.}
+JSCert~\cite{bodin2014jscert} mechanized ECMAScript~5 in Coq with a
+certified interpreter; JaVerT~\cite{santos2018javert} builds a
+separation-logic symbolic execution toolchain over JavaScript; and
+JISET/ESMeta~\cite{park2020jiset} extracts executable semantics directly
+from the ECMA-262 specification text. TScert targets automated static
+verification of strict TypeScript programs rather than full ES
+specification extraction; connecting TScert's reviewed host contracts
+and core calculus to an extracted specification such as ESMeta is
+explicit future work.
+
+\paragraph{Foundational soundness, subtyping, and framing.}
+TScert's semantic model builds directly on step-indexed recursive
+types~\cite{appel2001indexed,nakano2000modality,birkedal2012first} and
+step-indexed worlds for higher-order mutable state~\cite{ahmed2004semantics},
+with Wright--Felleisen safety~\cite{wright1994syntactic} and
+receiver-relative methods inspired by Abadi and
+Cardelli~\cite{abadi1996theory}.
+Its coinductive subtyping certificates follow Amadio--Cardelli~\cite{amadio1993subtyping}
+and Brandt--Henglein~\cite{brandt1998coinductive}, contrasting with
+set-theoretic semantic subtyping~\cite{frisch2008semantic} because of
+mutable allocation; non-regular generic interfaces follow
+Solomon~\cite{solomon1978type} and kernel $F_{<:}$~\cite{pierce1994bounded}.
+Its tolerant-frame footprints relate to Dynamic Frames~\cite{kassios2006dynamic},
+Region Logic~\cite{banerjee2008regional}, Dafny's frame
+conditions~\cite{leino2010dafny}, and monotonic state~\cite{ahman2018recalling},
+while expressing per-step relational change bounds over kinded regions
+without attaching permanent preorders to references or requiring
+ownership types. Detailed comparisons of the modal framing logic and
+polymorphic effect language appear in the companion working
+notes~\cite{tscert-tf,tscert-effects}.
+
+% ======================================================================
+\section{Limitations, Open Work, and Conclusion}\label{sec:conclusion}
+% ======================================================================
+
+\paragraph{Open work.}
+Six concrete engineering and theoretical directions guide TScert's
+evolution beyond \code{v1.1.0}:
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+\item \textbf{Unifying the effect language into proved \lean{SinglePass}:}
+  folding the ten rules of \code{effect-language-prototype} (effect
+  variables, declared reach, confined module state, and scoped callback
+  invariants/preconditions) into \lean{Verification} so that Pretext
+  verifies under \lean{unitAccepted\_sound} with zero prototype axioms.
+\item \textbf{Per-instance confined regions:}
+  extending module-private confinement (\code{"@state"}) to
+  per-instance representation regions (\code{x.@rep}) for encapsulated
+  classes and user-defined collections.
+\item \textbf{Whole-module and exceptional composition:}
+  lifting per-SCC DAG theorems (\lean{sccDag\_safe}) to whole-module
+  initialization/execution soundness, and carrying checked footprints
+  through \code{try}/\code{catch} exception handlers.
+\item \textbf{Eliminating remaining lowering analyses and async intrinsics:}
+  moving remaining lowering flow analyses into proved Lean, and
+  replacing the three trusted async intrinsics (\code{\%Await\%},
+  \code{\%AsyncReturn\%}, \code{\%AsyncComplete\%}) with a proved
+  asynchronous entry judgment.
+\item \textbf{Narrowing the operational TCB:}
+  proving lowering simulation against an independent core-AST semantics
+  and connecting audited library specifications to a mechanized ECMA-262
+  specification.
+\item \textbf{Broader arithmetic and invariant expressiveness:}
+  supporting non-linear variable products, internal module/map
+  representation invariants, and richer string-method length contracts
+  catalogued in Pretext's patterns~\cite{tscert-patterns}.
+\end{enumerate}
+
+\paragraph{Conclusion.}
+TScert demonstrates that foundational, mechanically verified type
+safety for strict TypeScript is practical on real, mutable,
+idiomatic codebases without ownership types or verifier-inserted
+runtime overhead. By combining a stratified kinded step-indexed
+operational model, positive recursive type equations, tolerant frames,
+safe-integer linear bounds, and a strict separation between untrusted
+synthesis and a proved single forward pass, TScert achieves 100\% proved
+modular verification across its own 46.7\,kLOC verifiable front end
+(with only 504~LOC confined to four audited host-boundary wrappers) and
+demonstrates static bounds verification across all 12 modules
+(9,669~LOC) of Pretext while surfacing genuine upstream bugs.
+
+{\small
+\bibliographystyle{plain}
+\bibliography{references}
+}
+
+\end{document}
