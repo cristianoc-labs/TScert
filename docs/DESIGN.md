@@ -67,7 +67,7 @@ Stages 2–4 constitute [elaboration](SOURCE-ELABORATION.md#elaboration-synthesi
    TypeScript source into a **Fragment** AST (with semantics-preserving
    desugarings such as `switch` to labeled blocks) and collects a declaration
    graph of referenced types and external values.
-2. **Build execution plans in Lean.**
+2. **Construct control-flow graphs in Lean.**
    ([`FlowJson.lean`](../lean/Verification/Source/FlowJson.lean)) constructs a
    type-independent statement graph and evaluation/binding schedules recording
    operand order, defaults, destructuring, `finally`, and exception edges.
@@ -172,9 +172,10 @@ and assertion promises). Generic units satisfy this guarantee for every
 admissible assignment of their type parameters.
 
 **Acceptance/soundness invariant by construction.** Every elaborated
-`FunctionPlan` crosses one exhaustive conversion (`FunctionPlan.certify`,
-referenced by `PassUnit.MemberSafe`) to `CertifiedPlan`. Adding a new plan
-constructor fails compilation until its checker and soundness theorem exist.
+verification unit variant (`FunctionPlan`) crosses one exhaustive conversion
+(`FunctionPlan.certify`, referenced by `PassUnit.MemberSafe`) to
+`CertifiedPlan`. Adding a new verification unit variant (`FunctionPlan`
+constructor) fails compilation until its checker and soundness theorem exist.
 The proofs are checked by [Lean 4](REFERENCES.md#lean-4) with zero `sorry` and
 zero project axioms (`Verification.Tests.AxiomCheck`,
 `Verification.Paper.TolerantFrames.Tests.AxiomCheck`). See

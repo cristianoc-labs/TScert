@@ -35,7 +35,7 @@ and cross-module interfaces inside or between verifier invocations.
 
 | Language | Lean definition / codec | Other readers | Producer |
 | --- | --- | --- | --- |
-| **Source execution plans** — type-independent statement graphs and expression/binding schedules | [FlowJson.lean](../lean/Verification/Source/FlowJson.lean), [FlowGraph.lean](../lean/Verification/Source/FlowGraph.lean), [ExpressionPlan.lean](../lean/Verification/Source/ExpressionPlan.lean), [BindingPlan.lean](../lean/Verification/Source/BindingPlan.lean), [ExecutionRoots.lean](../lean/Verification/Source/ExecutionRoots.lean) | [source-flow.mts](../tools/source-flow.mts), [lowering-dump.mts](../dev/lowering-dump.mts) (`make lowering`) | Lean lowering (`--lower-control-flow`) |
+| **Source control-flow graphs (CFGs)** — type-independent statement graphs and expression/binding schedules | [FlowJson.lean](../lean/Verification/Source/FlowJson.lean), [FlowGraph.lean](../lean/Verification/Source/FlowGraph.lean), [ExpressionPlan.lean](../lean/Verification/Source/ExpressionPlan.lean), [BindingPlan.lean](../lean/Verification/Source/BindingPlan.lean), [ExecutionRoots.lean](../lean/Verification/Source/ExecutionRoots.lean) | [source-flow.mts](../tools/source-flow.mts), [lowering-dump.mts](../dev/lowering-dump.mts) (`make lowering`) | Lean lowering (`--lower-control-flow`) |
 | **TypeGraph** — normalized positive types as labelled rows | [PositiveNormalization.lean](../lean/Verification/Types/PositiveNormalization.lean) (`Clause`), [PositiveGraphs.lean](../lean/Verification/Types/PositiveGraphs.lean) (`NormalGraph`) | [type-graph.mts](../tools/type-graph.mts) | Equation lowering |
 | **Request** — a unit's lowered program and obligations in memory | [RequestJson.lean](../lean/Verification/Source/RequestJson.lean) | — | Lean elaboration |
 | **Unit input & interface** — canonical self-relative per-SCC unit payload and published function/binding interfaces hashed and replayed by the stage store | [UnitCheck.lean](../lean/Verification/Source/UnitCheck.lean), [GroupProjection.lean](../lean/Verification/Source/GroupProjection.lean) | [unit-scheduler.mts](../pipeline/unit-scheduler.mts) ([STAGE-STORE.md](STAGE-STORE.md#single-pass-module-interfaces)) | `--unit-worker`, `--check-unit` |
@@ -58,7 +58,7 @@ across both sides.
 
 Documented exceptions to 1:1 file correspondence:
 
-- **Source execution plans** combine three Lean modules (`FlowGraph`,
+- **Source control-flow graphs** combine three Lean modules (`FlowGraph`,
   `ExpressionPlan`, `BindingPlan`) into one wire document serialized by
   `FlowJson.lean` and validated by `source-flow.mts`.
 - **TypeGraph** splits `Clause` (`PositiveNormalization.lean`, colocated with

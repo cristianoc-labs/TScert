@@ -129,7 +129,7 @@ its elements, which only a variadic signature taking no more fixed
 parameters than the actuals before it admits; into an ordinary call of no
 variadic signature, no actual after the first spread runs code. Constructors
 admit later actuals that run code, with tuple spreads saved by their
-execution plan. A slice rest of an array pattern is the call of its
+control-flow graph. A slice rest of an array pattern is the call of its
 `%RestFrom:k%` at the value, its binder the union of the value's elements
 from position `k` on, an optional one's with `undefined`, any other rest the
 tuple of the positions after it. An object pattern's rest is a fresh

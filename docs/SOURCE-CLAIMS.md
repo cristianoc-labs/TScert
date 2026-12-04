@@ -402,7 +402,7 @@ schedule object has `kind`; saved operands use the descriptors above.
 | `objectRest` | `source`, `receiver`, `drop`, `value`, `next` |
 | `arrayRest` | `source`, `array`, `start`, `slice`, `value`, `next` |
 
-`plan` and `fallback` are expression execution plans. `next` is a binding
+`plan` and `fallback` are expression evaluation schedules (CFG sub-plans). `next` is a binding
 schedule. `defaultValue` saves the defined input or the fallback result in
 `result`, then runs `next`. `name` and
 `field` are strings, `origin` and `source` are spans, `drop` is a string list,

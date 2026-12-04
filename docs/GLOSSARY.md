@@ -14,13 +14,13 @@ Areas follow the pipeline's order; entries are alphabetical within each.
 - **checker** / **verifier**: the Lean binary (`verifier`) whose single forward pass validates each lowered unit against proved rules ([stages](DESIGN.md#stages), [the CLI](REQUEST-PROTOCOL.md#run-the-verifier)).
 - **claim**: a proposed type or state description attached to a program point, discharged as an obligation during checking ([source claims](SOURCE-CLAIMS.md)).
 - **code unit** / **unit**: a top-level function, a mutually recursive function SCC, or a module-initialization body checked together for one verdict ([modules and code units](DESIGN.md#modules-and-code-units)).
+- **control-flow graph** (**CFG**): the type-independent statement graph and evaluation/binding schedules constructed from a Fragment ([stages](DESIGN.md#stages)).
 - **declaration graph** / **declaration document**: the source type equations and external value bindings collected by the front end ([stages](DESIGN.md#stages)).
 - **declaration reader**: the front-end component collecting declarations reachable from a source file ([source contracts](SOURCE-CONTRACTS.md)).
-- **elaboration**: Lean's translation of a unit's Fragment into a calculus program and obligations via execution planning, synthesis, and lowering ([elaboration, synthesis and lowering](SOURCE-ELABORATION.md#elaboration-synthesis-and-lowering)).
+- **elaboration**: Lean's translation of a unit's Fragment into a calculus program and obligations via CFG construction, synthesis, and lowering ([elaboration, synthesis and lowering](SOURCE-ELABORATION.md#elaboration-synthesis-and-lowering)).
 - **environment**: the mapping of lexical bindings to values at runtime (`Env`) or to types/facts at a program point ([stages](DESIGN.md#stages)).
 - **equation lowering**: Lean's translation of source declarations and annotations into recursive type equations ([implementation map](DESIGN.md#implementation-map)).
 - **evidence**: step derivations and fact justifications checked by the pass ([REQUEST-PROTOCOL.md](REQUEST-PROTOCOL.md)).
-- **execution plans**: the type-independent statement graph and evaluation/binding schedules derived from a Fragment ([stages](DESIGN.md#stages)).
 - **execution point** / **program point**: a node in a body's statement graph where entry types and facts attach ([types at program points](DESIGN.md#types-at-program-points)).
 - **Fragment**: the parser's AST for the supported TypeScript subset ([stages](DESIGN.md#stages), [FRAGMENT-FORMAT.md](FRAGMENT-FORMAT.md)).
 - **front end**: the TypeScript program (`tools/`) on TypeScript's compiler API that parses source and collects declarations ([stages](DESIGN.md#stages)).
@@ -36,7 +36,7 @@ Areas follow the pipeline's order; entries are alphabetical within each.
 - **synthesis**: Lean's untrusted forward walk proposing expression types, binding types, generic instances, and footprints ([stages](DESIGN.md#stages)).
 - **type label**: an identifier naming a row in a recursive type graph ([types at program points](DESIGN.md#types-at-program-points)).
 - **type reader**: translation of source annotations, declarations, and library contracts into type-graph equations ([SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md)).
-- **wire**: JSON documents exchanged across processes (Fragment, module interfaces, slices, execution plans, diagnostics) ([LANGUAGES.md](LANGUAGES.md)).
+- **wire**: JSON documents exchanged across processes (Fragment, module interfaces, slices, control-flow graphs, diagnostics) ([LANGUAGES.md](LANGUAGES.md)).
 
 ## Outcomes and acceptance
 

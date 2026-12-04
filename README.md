@@ -82,7 +82,7 @@ Pipeline cases:
 
 1. A front end on TypeScript's compiler API parses strict TypeScript into a
    Fragment AST and collects referenced declarations.
-2. Lean builds execution plans, synthesizes untrusted proposals (expression and
+2. Lean constructs control-flow graphs (CFGs), synthesizes untrusted proposals (expression and
    binding types, footprints, generic instantiations, loop-head invariants),
    and lowers each unit to a calculus control-flow graph.
 3. A single forward pass (`SinglePass.lean`) checks every node and edge against
@@ -119,7 +119,7 @@ Exact statement and complete TCB:
 - **Headline soundness theorem:**
   [`PassUnitRun.lean`](lean/Verification/Source/Claims/PassUnitRun.lean)
   (`unitAccepted_sound`, `UnitAccepted`,
-  `replayedSliceVerdict_sound`) and
+  `replayedUnit_sound`) and
   [docs/SINGLE-PASS-THEOREM.md](docs/SINGLE-PASS-THEOREM.md).
 - **Type system & single pass:** [docs/POSITIVE-TYPES.md](docs/POSITIVE-TYPES.md),
   [docs/RECURSIVE-EQUATIONS.md](docs/RECURSIVE-EQUATIONS.md),

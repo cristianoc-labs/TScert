@@ -129,7 +129,7 @@ Its `receiver` is `null` for an arrow or
 
 The call constructors (`apply`, `invoke`, `new`, `callWithReceiver`,
 `bindWithReceiver`, `applyWithReceiver`) keep their operands distinct in the
-tree. Lean's execution plans save their values in source evaluation order
+tree. Lean's control-flow graphs save their values in source evaluation order
 before performing the invocation. Closure bodies have their own checked graphs
 and capture interfaces. `applyWithReceiver` carries `callee`, `receiver`,
 `list` (an expression or `null`) and the Boolean `requiredList`.
@@ -157,7 +157,7 @@ Comparison and guard expressions retain their operands and source spans:
 equality (`bin`), `typeofTest`, `arrayTest`, `inTest`, `instanceTest`, and
 `tagMember`, a family guard's call
 ([a guard on any argument](HOST-FAMILIES.md#a-guard-on-any-argument)). The
-execution plan evaluates their operands and selects the control-flow edge.
+control-flow graph evaluates their operands and selects the control-flow edge.
 The test's type and each destination's entry types are checked independently.
 An observation justifies only the refinements supported by the corresponding
 rule; a computed type cannot establish a test result.

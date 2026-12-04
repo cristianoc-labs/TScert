@@ -180,9 +180,9 @@ A unit's accepted verdict from the verifier's CLI implies the modeled
 safety property for every function of that unit, by construction: one
 headline theorem, `SourceClaimJson.PassUnit.unitAccepted_sound`, whose
 premise is the exact CLI condition for an accepted verdict at either print
-site, and one exhaustive conversion of every plan to `CertifiedPlan`, which
-a new plan constructor fails to compile until its checker and theorem
-exist. The rules that keep it, and the premise and conclusion to review
+site, and one exhaustive conversion of every verification unit variant
+(`FunctionPlan`) to `CertifiedPlan`, so adding a new verification unit variant
+fails to compile until its checker and theorem exist. The rules that keep it, and the premise and conclusion to review
 when the plan type or CLI path changes:
 [what "verified" means](docs/DESIGN.md#what-verified-means).
 

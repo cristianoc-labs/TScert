@@ -11,7 +11,7 @@ inferred call effects and parameter initialization.
 
 **Elaboration** is Lean's translation of a code unit's Fragment into a
 calculus program with the obligations it must meet, the request the pass
-checks. It has two parts, over the execution plans Lean derives from the
+checks. It has two parts, over the control-flow graphs Lean derives from the
 syntax:
 
 - **Synthesis** computes types: one forward walk over each function's body
@@ -2789,7 +2789,7 @@ it established it since the last write. A cell's point claim states only its
 current-content predicates, primitive refinements and nullish exclusions, so
 a test of the object a cell holds does not narrow it.
 
-A condition's outcomes are proposed along its execution plan, in
+A condition's outcomes are proposed along its control-flow graph, in
 evaluation order: each test refines the state where it runs, each later step
 acts on that state, and the paths reaching one answer are joined. So a
 field's contents a left operand of `&&` found are forgotten past a call in
