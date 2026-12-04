@@ -15,7 +15,7 @@ Implements the additive per-SCC verification unit (`UnitInput`, `UnitInterface`,
 `MemberInterface`, `FunctionInterface`, `BindingInterface`, `CalleeAssumption`,
 `UnitOutput`), the pure unit checker (`checkUnit`, `unitResult`), module
 inspection and relative unit projection (`inspectModule`, `projectUnit`), and
-the CLI entry points (`--check-unit 8` and `--unit-worker 8`). -/
+the CLI entry points (`--check-unit` and `--unit-worker`). -/
 
 namespace Verification.UnitCheck
 open Lean SourceClaimJson GroupProjection
@@ -91,7 +91,6 @@ structure UnitInput where
   bindings : List (String × BindingInterface) := []
   unbound : List (String × List (String × String)) := []
   missing : MissingReads := default
-  mode : Nat := 8
   fuel : Nat := 64
   budget : PositiveCertificates.SearchBudget := {}
   force : List String := []
@@ -148,7 +147,7 @@ theorem UnitInput.decodeWire_wire (u : UnitInput) : UnitInput.decodeWire u.wire 
 theorem UnitInput.wire_injective {u v : UnitInput} (h : u.wire = v.wire) : u = v :=
   Except.ok.inj (u.decodeWire_wire.symm.trans ((congrArg UnitInput.decodeWire h).trans v.decodeWire_wire))
 
-/-! ## JSON codecs for `--check-unit 8` and `--unit-worker 8` -/
+/-! ## JSON codecs for `--check-unit` and `--unit-worker` -/
 
 def encodeQualifiedEffect (q : QualifiedEffect) : Json :=
   Json.mkObj [
@@ -334,7 +333,6 @@ def encodeUnitInput (u : UnitInput) : Json :=
     ("bindings", Json.arr (u.bindings.map fun (n, b) => toJson (n, encodeBindingInterface b)).toArray),
     ("unbound", toJson u.unbound),
     ("missing", toJson u.missing),
-    ("mode", toJson u.mode),
     ("fuel", toJson u.fuel),
     ("budget", encodeBudget u.budget),
     ("force", toJson u.force),
@@ -345,7 +343,7 @@ def encodeUnitInput (u : UnitInput) : Json :=
 def decodeUnitInput (j : Json) : Except String UnitInput := do
   fieldsExactly j [
     "members", "ast", "initOrder", "ownedCells", "callees", "bindings",
-    "unbound", "missing", "mode", "fuel", "budget", "force", "counting", "familySelection"
+    "unbound", "missing", "fuel", "budget", "force", "counting", "familySelection"
   ]
   let members : List UnitRef ← fromJson? (← jField j "members")
   let ast ← jField j "ast"
@@ -357,7 +355,6 @@ def decodeUnitInput (j : Json) : Except String UnitInput := do
   let bindings ← rawBindings.mapM fun (n, bj) => return (n, ← decodeBindingInterface bj)
   let unbound : List (String × List (String × String)) ← fromJson? (← jField j "unbound")
   let missing ← decodeMissingReads (← jField j "missing")
-  let mode ← j.getObjValAs? Nat "mode"
   let fuel ← j.getObjValAs? Nat "fuel"
   let budget ← decodeBudget (← jField j "budget")
   let force : List String ← fromJson? (← jField j "force")
@@ -365,7 +362,7 @@ def decodeUnitInput (j : Json) : Except String UnitInput := do
   let familySelection ← j.getObjValAs? String "familySelection"
   return {
     members, ast, initOrder, ownedCells, callees, bindings,
-    unbound, missing, mode, fuel, budget, force, counting, familySelection
+    unbound, missing, fuel, budget, force, counting, familySelection
   }
 
 def encodeUnitVerdict : UnitVerdict → Json
@@ -577,14 +574,13 @@ def unitImports (u : UnitInput) (fr : Front) (memberIndices : List Nat) : UnitIm
   }
 
 /-- The exact soundness premise established when `checkUnit` accepts `u`:
-`u.mode = 8`, `unitFront u` lowers to `(claims, raw)`, `u.members` maps via
+`unitFront u` lowers to `(claims, raw)`, `u.members` maps via
 `UnitNames.ofFront` to leader `i` and `membersIdx`, `unitImports u fr membersIdx`
 supplies the unit's callee assumptions and row-table checks, `unitPlan` succeeds
-with `(f₀, updated)`, `i` is selected, and `passGroupMode8` accepts `f.fr.group i`. -/
+with `(f₀, updated)`, `i` is selected, and `passGroupUnit` accepts `f.fr.group i`. -/
 @[expose] def UnitPremise (u : UnitInput) : Prop :=
   ∃ (claims : Json) (raw : Front) (leader : UnitRef) (i : Nat) (membersIdx : List Nat)
     (updated : Option (PlanningFront u.force)) (f₀ : FilePlans) (deps : List String),
-    u.mode = 8 ∧
     unitFront u = .ok (claims, raw) ∧
     u.members.head? = some leader ∧
     let hasInit := u.members.contains .initialization
@@ -604,9 +600,9 @@ with `(f₀, updated)`, `i` is selected, and `passGroupMode8` accepts `f.fr.grou
     }
     let names := some [memberName (fr.unitId i)]
     unitPlan u imp.imports imp.est imp.tables imp.sameFileChecks names front imp.known = .ok (f₀, updated) ∧
-    i ∈ (PassUnit.preparedMode8 u.force {} true f₀).fr.selected names ∧
-    (let f := PassUnit.preparedMode8 u.force {} true f₀
-     (f.passGroupMode8 true u.force (f.givenAt {}) u.fuel (f.fr.group i)
+    i ∈ (PassUnit.preparedUnit u.force {} true f₀).fr.selected names ∧
+    (let f := PassUnit.preparedUnit u.force {} true f₀
+     (f.passGroupUnit true u.force (f.givenAt {}) u.fuel (f.fr.group i)
        (counting := u.counting) (located := true)).2.1) = .ok deps
 
 private abbrev UnitAcceptance (u : UnitInput) := { ok : Bool // ok = true → UnitPremise u }
@@ -725,75 +721,72 @@ private def computeUnit (u : UnitInput) : UnitOutput × UnitAcceptance u :=
   let leader := u.members.headD .initialization
   let fallback := ordinaryFallbackInterface u.members
   let run : Except String (UnitOutput × UnitAcceptance u) := do
-    if hmode : u.mode = 8 then
-      let ⟨(claims, raw), hfront⟩ ← success (unitFront u)
-      let hasInit := u.members.contains .initialization
-      let owned := (u.ownedCells ++ (u.bindings.filter (·.2.ownedCell)).map (·.1)).eraseDups
-      let initOrd := if hasInit then u.initOrder <|> raw.initOrder else u.initOrder
-      let fr₀ := { raw with moduleOwned := owned, initOrder := initOrd }
-      let refs := (UnitNames.ofFront fr₀).references
-      let some ⟨leaderRef, hleader⟩ := u.members.head?.attach | throw "empty unit member list"
-      let some ⟨idx, hidx⟩ := (refs.finIdxOf? leaderRef).attach | throw "missing unit leader"
-      let i := idx.val
-      let indices := Std.HashMap.ofList refs.toList.zipIdx
-      let indexOf := fun (id : UnitRef) => match indices.get? id with
-        | some j => Except.ok j
-        | none => .error s!"missing unit member {repr id}"
-      let ⟨membersIdx, hmembers⟩ ← success (u.members.mapM indexOf)
-      unless (fr₀.group i).mergeSort (· ≤ ·) == membersIdx.mergeSort (· ≤ ·) do
-        throw "unit input changes group membership"
-      let groups := membersIdx.foldl (fun gs j => gs.setIfInBounds j membersIdx) fr₀.groupTable
-      let fr := { fr₀ with groupTable := groups }
-      let imp := unitImports u fr membersIdx
-      let order := (PassProposals.calleesFirst fr membersIdx).filter (!fr.isInitialization ·)
-      let front : PlanningFront u.force := {
-        claims, raw := fr, qualified := imp.imports.qualified,
-        proposalInputs := some ⟨order, fr.init.flatMap SourceElaboration.stmtNames, imp.known, false⟩
-      }
-      let names := some [memberName (fr.unitId i)]
-      let ⟨(f₀, updated), hp⟩ ← success (unitPlan u imp.imports imp.est imp.tables imp.sameFileChecks names front imp.known)
-      let f := PassUnit.preparedMode8 u.force {} true f₀
-      let contracts := f.contractReads (f.fr.group i)
-      if hsel : i ∈ f.fr.selected names then
-        let printed := (f.passGroupMode8 true u.force (f.givenAt {}) u.fuel (f.fr.group i)
-          (counting := u.counting) (located := true) (print := encodeUnitFailure)).2.1
-        match hprint : printed with
-        | .ok deps =>
-          let assumed ← buildAssumedTables f i imp.statedNames
-          let iface := publishUnitInterface f i
-          have hacc : (f.passGroupMode8 true u.force (f.givenAt {}) u.fuel (f.fr.group i)
-              (counting := u.counting) (located := true)).2.1 = .ok deps := by
-            have same := f.passGroupMode8_print u.force (f.givenAt {}) u.fuel (f.fr.group i)
-              none u.counting encodeUnitFailure
-            change printed.toOption = _ at same
-            rw [hprint] at same
-            cases hreal : (f.passGroupMode8 true u.force (f.givenAt {}) u.fuel (f.fr.group i)
-                (counting := u.counting) (located := true)).2.1 with
-            | error _ => simp [hreal, Except.toOption] at same
-            | ok ds =>
-              simp only [hreal, Except.toOption, Option.some.injEq] at same
-              rw [same]
-          let permit : UnitAcceptance u := ⟨true, fun _ =>
-            ⟨claims, raw, leaderRef, i, membersIdx, updated, f₀, deps,
-              hmode, hfront, hleader, congrArg (Option.map Fin.val) hidx, hmembers, hp, hsel, hacc⟩⟩
-          let uNames := UnitNames.ofFront f.fr
-          let mut extDeps : List String := []
-          let mut locDeps : List UnitRef := []
-          for d in deps do
-            match uNames.fromWire.get? d with
-            | some ref => locDeps := locDeps ++ [ref]
-            | none => extDeps := extDeps ++ [d]
-          return (⟨.accepted leader u.members extDeps.eraseDups locDeps.eraseDups contracts, iface, assumed⟩, permit)
-        | .error rawFail =>
-          let failure : StoredFailure := match Json.parse rawFail >>= fromJson? with
-            | .ok sf => sf
-            | .error _ => .text rawFail
-          let elaboration := f.elaborationRefusal (some [memberName (f.fr.unitId i)])
-          return (⟨.refused leader u.members failure elaboration contracts, fallback, []⟩, noUnitAcceptance u)
-      else
-        throw "unit leader is not selected"
+    let ⟨(claims, raw), hfront⟩ ← success (unitFront u)
+    let hasInit := u.members.contains .initialization
+    let owned := (u.ownedCells ++ (u.bindings.filter (·.2.ownedCell)).map (·.1)).eraseDups
+    let initOrd := if hasInit then u.initOrder <|> raw.initOrder else u.initOrder
+    let fr₀ := { raw with moduleOwned := owned, initOrder := initOrd }
+    let refs := (UnitNames.ofFront fr₀).references
+    let some ⟨leaderRef, hleader⟩ := u.members.head?.attach | throw "empty unit member list"
+    let some ⟨idx, hidx⟩ := (refs.finIdxOf? leaderRef).attach | throw "missing unit leader"
+    let i := idx.val
+    let indices := Std.HashMap.ofList refs.toList.zipIdx
+    let indexOf := fun (id : UnitRef) => match indices.get? id with
+      | some j => Except.ok j
+      | none => .error s!"missing unit member {repr id}"
+    let ⟨membersIdx, hmembers⟩ ← success (u.members.mapM indexOf)
+    unless (fr₀.group i).mergeSort (· ≤ ·) == membersIdx.mergeSort (· ≤ ·) do
+      throw "unit input changes group membership"
+    let groups := membersIdx.foldl (fun gs j => gs.setIfInBounds j membersIdx) fr₀.groupTable
+    let fr := { fr₀ with groupTable := groups }
+    let imp := unitImports u fr membersIdx
+    let order := (PassProposals.calleesFirst fr membersIdx).filter (!fr.isInitialization ·)
+    let front : PlanningFront u.force := {
+      claims, raw := fr, qualified := imp.imports.qualified,
+      proposalInputs := some ⟨order, fr.init.flatMap SourceElaboration.stmtNames, imp.known, false⟩
+    }
+    let names := some [memberName (fr.unitId i)]
+    let ⟨(f₀, updated), hp⟩ ← success (unitPlan u imp.imports imp.est imp.tables imp.sameFileChecks names front imp.known)
+    let f := PassUnit.preparedUnit u.force {} true f₀
+    let contracts := f.contractReads (f.fr.group i)
+    if hsel : i ∈ f.fr.selected names then
+      let printed := (f.passGroupUnit true u.force (f.givenAt {}) u.fuel (f.fr.group i)
+        (counting := u.counting) (located := true) (print := encodeUnitFailure)).2.1
+      match hprint : printed with
+      | .ok deps =>
+        let assumed ← buildAssumedTables f i imp.statedNames
+        let iface := publishUnitInterface f i
+        have hacc : (f.passGroupUnit true u.force (f.givenAt {}) u.fuel (f.fr.group i)
+            (counting := u.counting) (located := true)).2.1 = .ok deps := by
+          have same := f.passGroupUnit_print u.force (f.givenAt {}) u.fuel (f.fr.group i)
+            none u.counting encodeUnitFailure
+          change printed.toOption = _ at same
+          rw [hprint] at same
+          cases hreal : (f.passGroupUnit true u.force (f.givenAt {}) u.fuel (f.fr.group i)
+              (counting := u.counting) (located := true)).2.1 with
+          | error _ => simp [hreal, Except.toOption] at same
+          | ok ds =>
+            simp only [hreal, Except.toOption, Option.some.injEq] at same
+            rw [same]
+        let permit : UnitAcceptance u := ⟨true, fun _ =>
+          ⟨claims, raw, leaderRef, i, membersIdx, updated, f₀, deps,
+            hfront, hleader, congrArg (Option.map Fin.val) hidx, hmembers, hp, hsel, hacc⟩⟩
+        let uNames := UnitNames.ofFront f.fr
+        let mut extDeps : List String := []
+        let mut locDeps : List UnitRef := []
+        for d in deps do
+          match uNames.fromWire.get? d with
+          | some ref => locDeps := locDeps ++ [ref]
+          | none => extDeps := extDeps ++ [d]
+        return (⟨.accepted leader u.members extDeps.eraseDups locDeps.eraseDups contracts, iface, assumed⟩, permit)
+      | .error rawFail =>
+        let failure : StoredFailure := match Json.parse rawFail >>= fromJson? with
+          | .ok sf => sf
+          | .error _ => .text rawFail
+        let elaboration := f.elaborationRefusal (some [memberName (f.fr.unitId i)])
+        return (⟨.refused leader u.members failure elaboration contracts, fallback, []⟩, noUnitAcceptance u)
     else
-      throw "unit mode must be 8"
+      throw "unit leader is not selected"
   match run with
   | .ok res => res
   | .error reason =>
@@ -851,7 +844,7 @@ private partial def isNonCallableReturn (j : Json) : Bool :=
     | .error _ => false
   | _ => false
 
-/-- Pre-parsed and indexed per-module data cached inside `--unit-worker 8`
+/-- Pre-parsed and indexed per-module data cached inside `--unit-worker`
 by `moduleId` so `inspect-module`, `check-applications`, `project-unit`, and
 `render-refusal` parse and index each module once per worker rather than once
 per SCC. -/
@@ -1172,7 +1165,7 @@ private def projectUnitRaw (pm : PreparedModule) (req : Json) (extraOptional : L
   let unitInput : UnitInput := {
     members, ast := normAst, initOrder, ownedCells := owned,
     callees, bindings := effectiveBindings, unbound, missing := normMissing,
-    mode := 8, fuel, budget, force := normForce, counting, familySelection
+    fuel, budget, force := normForce, counting, familySelection
   }
   let physicalBindings := effectiveBindings.map fun (n, bi) =>
     (n, { bi with bindingEnv := { bi.bindingEnv with
@@ -1180,7 +1173,7 @@ private def projectUnitRaw (pm : PreparedModule) (req : Json) (extraOptional : L
   let physicalInput : UnitInput := {
     members, ast := sliced, initOrder, ownedCells := owned,
     callees, bindings := physicalBindings, unbound, missing,
-    mode := 8, fuel, budget, force, counting, familySelection
+    fuel, budget, force, counting, familySelection
   }
   return { input := unitInput, physicalInput, sites, unitIds }
 
@@ -1210,7 +1203,6 @@ def projectUnit (req : Json) : Except String Json := do
 refusals so diagnostic messages, `NodeRecord`s, and obligation failures print
 in physical file coordinates). -/
 private def planPhysicalUnit (u : UnitInput) : Except String (FilePlans × Nat) := do
-  unless u.mode == 8 do throw "unit mode must be 8"
   let (claims, raw) ← unitFront u
   let hasInit := u.members.contains .initialization
   let owned := (u.ownedCells ++ (u.bindings.filter (·.2.ownedCell)).map (·.1)).eraseDups
@@ -1235,7 +1227,7 @@ private def planPhysicalUnit (u : UnitInput) : Except String (FilePlans × Nat) 
   }
   let names := some [memberName (fr.unitId i)]
   let (f₀, _) ← unitPlan u imp.imports imp.est imp.tables imp.sameFileChecks names front imp.known
-  return (PassUnit.preparedMode8 u.force {} true f₀, i)
+  return (PassUnit.preparedUnit u.force {} true f₀, i)
 
 /-- Render a refused `UnitOutput.verdict` back into physical file coordinates
 using `RequestCli.failureMessage`, `RequestCli.memberError`, and
@@ -1273,9 +1265,9 @@ def renderRefusal (req : Json) : Except String Json := do
   let pm ← prepareModule (← jField req "ast")
   renderRefusalWith pm req
 
-/-! ## CLI entry points: `--check-unit 8` and `--unit-worker 8` -/
+/-! ## CLI entry points: `--check-unit` and `--unit-worker` -/
 
-/-- One-shot CLI command `--check-unit 8 <unit-input.json>`: reads a `UnitInput`
+/-- One-shot CLI command `--check-unit <unit-input.json>`: reads a `UnitInput`
 JSON document, runs `unitResult`, prints the `UnitOutput` JSON line to stdout,
 and exits 0 on an accepted verdict or 1 on a refusal. -/
 def checkUnitFile (path : String) (budgetOverride : Option PositiveCertificates.SearchBudget := none)
@@ -1294,7 +1286,7 @@ def checkUnitFile (path : String) (budgetOverride : Option PositiveCertificates.
       | .accepted .. => return 0
       | .refused .. => return 1
 
-/-- Handle one JSON-line request of `--unit-worker 8`:
+/-- Handle one JSON-line request of `--unit-worker`:
 - `{"op": "check-unit", "input": <UnitInput>}`
 - `{"op": "match-rows", "callee": <RowTable>, "calleeName": <String>, "caller": <RowTable>, "callerName": <String>}`
 - `{"op": "inspect-module", "ast": <Fragment>, "location": <String>}`
@@ -1373,7 +1365,7 @@ private def handleWorkerRequestCached (cache : Std.HashMap String PreparedModule
 def handleWorkerRequest (line : String) : Except String String :=
   Prod.fst <$> handleWorkerRequestCached {} line
 
-/-- Persistent stdin/stdout JSON-line worker (`--unit-worker 8`). Each input
+/-- Persistent stdin/stdout JSON-line worker (`--unit-worker`). Each input
 line yields one flushed JSON line on stdout (`{"error": ...}` on malformed
 requests) until stdin closes. Caches `PreparedModule` by `moduleId` in memory
 across requests in the same worker. -/

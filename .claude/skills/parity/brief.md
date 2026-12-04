@@ -45,7 +45,7 @@ forces is listed in your handover.
 
 `<work>`
 
-The headline theorems (`PassUnit.mode8Accepted_sound`,
+The headline theorems (`PassUnit.unitAccepted_sound`,
 `passUnitVerdict_sound`, `run_sound_single_pass`) keep their statements, and
 `lean/Verification/Tests/AxiomCheck.lean` stays clean. Documents that
 describe what you change are updated in the same commit. A change of what is

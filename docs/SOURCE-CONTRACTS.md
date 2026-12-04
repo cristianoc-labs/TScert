@@ -671,7 +671,7 @@ fresh. The roles are the entry world's because a role assignment chosen only
 to fit the entry heap may give an array's spine the role of a view
 spine, and so let the write change it (from `[arr [some 1], null]` to
 `[arr [some 2], null, null]`, location 0). The meaning of callable and
-constructor types carries these contracts, so `mode8Accepted_sound` is
+constructor types carries these contracts, so `unitAccepted_sound` is
 relative to the model's accuracy through the entry conditions of its
 conclusion; graph code meets the same condition by proof (`goto_safe`),
 establishing every postcondition its signature exports
@@ -968,15 +968,15 @@ parameters is expected.
 **The run.** The pipeline discovers every reachable SCC across the checked file
 and its imported modules and schedules them through one uniform `unit` stage
 ([the stage store](STAGE-STORE.md#single-pass-module-interfaces);
-`scheduleUnits`, `pipeline/unit-scheduler.mts`, driving `--unit-worker 8`).
+`scheduleUnits`, `pipeline/unit-scheduler.mts`, driving `--unit-worker`).
 An entry not established leaves its import at the ordinary signature; parallel
 `stated` edges are link-checked via `match-rows` with deterministic fallback
 and topological downstream re-checking on mismatch or callee refusal. Dense
 `map` needs a callback footprint that keeps dense prefixes
 ([FOOTPRINTS](FOOTPRINTS.md#the-stable-set-for-density)).
 
-**What the theorems state.** `SourceClaimJson.PassUnit.mode8Accepted_sound`
-(`PassUnitRun.lean`) states, for each group a mode 8 check accepts, the
+**What the theorems state.** `SourceClaimJson.PassUnit.unitAccepted_sound`
+(`PassUnitRun.lean`) states, for each group a the single pass check accepts, the
 importer's and each module step's alike, that every member's plan crosses
 the exhaustive certification and its request is safe (`PassUnitSafe`):
 safety, its footprint and its stated assertions, from every entry meeting
@@ -6809,7 +6809,7 @@ for every $`A`$. The argument:
 - a class's base is a class of the same file (`invalid-tag-ambient-base`
   refuses a declared one), so the chain holds only such prototypes.
 
-`mode8Accepted_sound` does not depend on it: the theorem gives the modeled safety
+`unitAccepted_sound` does not depend on it: the theorem gives the modeled safety
 of every accepted unit under its premises, and the exclusion is part of the
 correspondence between that model and JavaScript, beside the native-promise
 invariant on the [trust surface](DESIGN.md#trust-surface). Promises come from

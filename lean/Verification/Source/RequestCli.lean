@@ -4,7 +4,7 @@ public import Verification.Source.GroupProjection
 public import Verification.Source.FlowJson
 -- FlowJson.lean supplies the execution graphs `--lower-control-flow` prints.
 public import Verification.Source.Claims.Json
--- Claims/ModuleInterfaces.lean computes and reads the module interfaces of mode 8.
+-- Claims/ModuleInterfaces.lean computes and reads the module interfaces of the single pass.
 public import Verification.Source.Claims.ModuleInterfaces
 public import Verification.Source.WorkerWire
 import all Verification.Source.Claims.FragmentFront
@@ -354,9 +354,9 @@ def GroupContext.groupVerdict (p : GroupContext) (i : Nat) (planned : Except Str
   | .ok f =>
     let (lines, verdict, dropped, runs) := SinglePass.work "check: group" (f.fr.workItem i) fun _ =>
       if counting then
-        f.passGroupMode8 true p.force (f.givenAt p.givenLines) p.fuel (f.fr.group i) (counting := true) (located := true) (print := p.printFailure)
+        f.passGroupUnit true p.force (f.givenAt p.givenLines) p.fuel (f.fr.group i) (counting := true) (located := true) (print := p.printFailure)
       else
-        f.passGroupMode8Short true p.force (f.givenAt p.givenLines) p.fuel (f.fr.group i) (counting := false) (located := true) (print := p.printFailure)
+        f.passGroupUnitShort true p.force (f.givenAt p.givenLines) p.fuel (f.fr.group i) (counting := false) (located := true) (print := p.printFailure)
     let diagnostics := lines ++ (if dropped > 0 then [s!"inferred heads: {dropped} proposals dropped, {runs} runs"] else [])
     let line := WorkerWire.verdictLine unit members verdict (f.elaborationRefusal (some [SourceClaimJson.memberName unit]))
       (f.contractReads (p.fr.group i))
@@ -416,15 +416,15 @@ def CheckedGroup (ast : Json) (key : String) (budget : PositiveCertificates.Sear
     (counting : Bool) : Prop :=
   ∃ names front known f₀ updated deps,
     imports.plan ast key budget names {} force est tables (some front) known = .ok (f₀, updated) ∧
-    (let f := SourceClaimJson.PassUnit.preparedMode8 force lines true f₀
-     (f.passGroupMode8 true force (f.givenAt lines) fuel (f.fr.group i)
+    (let f := SourceClaimJson.PassUnit.preparedUnit force lines true f₀
+     (f.passGroupUnit true force (f.givenAt lines) fuel (f.fr.group i)
        (counting := counting) (located := true)).2.1) = .ok deps
 
 private theorem groupVerdict_checked (p : GroupContext) (i : Nat) (f : SourceClaimJson.FilePlans)
     (counting : Bool) (h : (p.groupVerdict i (.ok f) counting).refusal = none) :
-    ∃ deps, (f.passGroupMode8 true p.force (f.givenAt p.givenLines) p.fuel (f.fr.group i)
+    ∃ deps, (f.passGroupUnit true p.force (f.givenAt p.givenLines) p.fuel (f.fr.group i)
       (counting := counting) (located := true)).2.1 = .ok deps := by
-  let printed := (f.passGroupMode8 true p.force (f.givenAt p.givenLines) p.fuel (f.fr.group i)
+  let printed := (f.passGroupUnit true p.force (f.givenAt p.givenLines) p.fuel (f.fr.group i)
       (counting := counting) (located := true) (print := p.printFailure)).2.1
   have hmatch : (match printed with | .ok _ => none | .error why => some why) = none := by
     unfold GroupContext.groupVerdict at h
@@ -433,15 +433,15 @@ private theorem groupVerdict_checked (p : GroupContext) (i : Nat) (f : SourceCla
     | true => exact h
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at h
-      rwa [SourceClaimJson.FilePlans.passGroupMode8Short_verdict_eq (located := true) (print := p.printFailure)] at h
-  have same := f.passGroupMode8_print p.force (f.givenAt p.givenLines) p.fuel (f.fr.group i)
+      rwa [SourceClaimJson.FilePlans.passGroupUnitShort_verdict_eq (located := true) (print := p.printFailure)] at h
+  have same := f.passGroupUnit_print p.force (f.givenAt p.givenLines) p.fuel (f.fr.group i)
     none counting p.printFailure
   change printed.toOption = _ at same
   cases he : printed with
   | error _ => simp [he] at hmatch
   | ok ds =>
     refine ⟨ds, ?_⟩
-    cases he' : (f.passGroupMode8 true p.force (f.givenAt p.givenLines) p.fuel (f.fr.group i)
+    cases he' : (f.passGroupUnit true p.force (f.givenAt p.givenLines) p.fuel (f.fr.group i)
         (counting := counting) (located := true)).2.1 <;> simp_all [Except.toOption]
 
 theorem GroupContext.groupOperation_checked (p : GroupContext) (i : Nat) (demand : Bool)
@@ -465,7 +465,7 @@ theorem GroupContext.groupOperation_checked (p : GroupContext) (i : Nat) (demand
       rw [herr] at h; contradiction
     | ok pair =>
       obtain ⟨f₀, updated⟩ := pair
-      let f := SourceClaimJson.PassUnit.preparedMode8 p.force p.givenLines true f₀
+      let f := SourceClaimJson.PassUnit.preparedUnit p.force p.givenLines true f₀
       have hplan : (p.groupOperation i demand below (.ok (imports, mkFront imports))).1.planned = .ok f := by
         unfold groupOperation
         dsimp only [SinglePass.work, Bind.bind, Except.bind]

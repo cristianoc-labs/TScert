@@ -92,7 +92,7 @@ Pipeline cases:
 ## What acceptance means
 
 The headline theorem
-[`SourceClaimJson.PassUnit.mode8Accepted_sound`](lean/Verification/Source/Claims/PassUnitRun.lean)
+[`SourceClaimJson.PassUnit.unitAccepted_sound`](lean/Verification/Source/Claims/PassUnitRun.lean)
 proves that every function in an accepted unit is safe (`PassUnitSafe` →
 `SafeGraph` / `Safe`): for inputs and a heap satisfying their declared types
 and kinded-world invariants, the lowered calculus program never gets stuck and
@@ -118,7 +118,7 @@ Exact statement and complete TCB:
   `Safe`/`SafeGraph`, `Promise`/`PromiseWith`, and exact TCB module list).
 - **Headline soundness theorem:**
   [`PassUnitRun.lean`](lean/Verification/Source/Claims/PassUnitRun.lean)
-  (`mode8Accepted_sound`, `Mode8Accepted.{main,slice,freshModule}`,
+  (`unitAccepted_sound`, `UnitAccepted`,
   `replayedSliceVerdict_sound`) and
   [docs/SINGLE-PASS-THEOREM.md](docs/SINGLE-PASS-THEOREM.md).
 - **Type system & single pass:** [docs/POSITIVE-TYPES.md](docs/POSITIVE-TYPES.md),
@@ -203,7 +203,7 @@ npx tscert-paper --batch src/a.ts src/b.ts --project . --json
 ```
 
 Paper-mode verdicts stay separate from ordinary `tscert`'s proved
-`mode8Accepted_sound` verdict and name the prototype's `paperKeptFactsSurvive`
+`unitAccepted_sound` verdict and name the prototype's `paperKeptFactsSurvive`
 axiom. Full CLI and `--contracts` / `--contracts=ts` output documentation lives
 in [REQUEST-PROTOCOL.md](docs/REQUEST-PROTOCOL.md) and
 [AGENT-GUIDE.md](docs/AGENT-GUIDE.md).

@@ -3,7 +3,7 @@
 TScert's check: one forward pass over each unit's graph, which computes the
 types and facts at every program point and checks every step, edge and
 return against the calculus's proved rules; a unit it accepts is safe
-(`mode8Accepted_sound`, [the theorems](#9-the-theorems)). The pass reads a
+(`unitAccepted_sound`, [the theorems](#9-the-theorems)). The pass reads a
 file's fragment and the module interfaces its imports read: every type is
 computed by its front ([the claims-free front](#8-the-claims-free-front))
 and every proposal checked where it is used.
@@ -433,10 +433,10 @@ declaration (`source refusal at [a,b)`). `TSCERT_PASS_REFUSALS=raw` prints
 the pass's own text on standard error. A unit refused for a dependency also prints the
 refusal that dependency rests on.
 
-`verifier --check-unit 8 <unit-input.json>` and the persistent
-`verifier --unit-worker 8` check one per-SCC unit (`UnitCheck.unitResult`):
+`verifier --check-unit <unit-input.json>` and the persistent
+`verifier --unit-worker` check one per-SCC unit (`UnitCheck.unitResult`):
 the unit's group is planned via `UnitCheck.unitPlan` and checked by
-`FilePlans.passGroupMode8`, emitting its `UnitOutput` verdict, member
+`FilePlans.passGroupUnit`, emitting its `UnitOutput` verdict, member
 interfaces, and link-time `assumed` row tables
 ([per-SCC units](STAGE-STORE.md#single-pass-module-interfaces)).
 
@@ -521,7 +521,7 @@ repeats.
 fixed set of units: pretext's `measureAnalysis`, `prepareRichInline` and
 `buildEngineProfile`, and ten pipeline case units of different shapes. Each
 unit's fragment is captured through the pipeline, and the pass
-(`--verify-interface-stage 8`) run three times. Each unit
+(`--check-unit`) run three times. Each unit
 is compared with `dev/perf-baseline.json`:
 
 - its verdict equals the baseline's;
@@ -585,7 +585,7 @@ the runs are bounded by how deep such facts depend on each other, not by
 how many are refused. At most `4·h + 4` runs for `h` statement entries
 holding candidates (`FilePlans.passGroupInferred`); each run is the pass
 over the facts it states, so an accepted run's verdict needs no other
-(`passGroupMode8_safe`, [the unit theorem](SINGLE-PASS-THEOREM.md#the-headline)).
+(`passGroupUnit_safe`, [the unit theorem](SINGLE-PASS-THEOREM.md#the-headline)).
 A fact left out at a head is left out, over the same bindings (each
 slot's descriptor), at the heads that read that head's facts too: those
 nested in its loop, and those after it inside the loop holding it (the
@@ -876,19 +876,19 @@ theorem](SINGLE-PASS-THEOREM.md) states each with its hypotheses.
   and fresh result, its postcondition, its regional bound and its stated
   assertions. Beside it, `runKeepsSummaries` (proved): a call keeps the
   read summaries it was given.
-- **A group** (`passGroupMode8_safe`, proved under `RunSound` and
-  `RunKeepsSummaries`). A group mode 8's check accepts is safe, by the
+- **A group** (`passGroupUnit_safe`, proved under `RunSound` and
+  `RunKeepsSummaries`). A group the single pass's check accepts is safe, by the
   given lines or by the inferred route, whose runs differ only in their
   candidates (`Recandidated`), which no request's safety reads
   ([the headline](SINGLE-PASS-THEOREM.md#the-headline)). `passUnit_safe` is
   it over `fragmentPlans`.
 - **A unit at the command's verdict** (`unitVerdict_sound`, proved, with
   `RunSound` and `RunKeepsSummaries` discharged by `run_sound_single_pass` and
-  `runKeepsSummaries`). Where `--check-unit 8` or `--unit-worker 8` prints a
+  `runKeepsSummaries`). Where `--check-unit` or `--unit-worker` prints a
   unit accepted, every member of its SCC is safe
   ([the final statement](SINGLE-PASS-THEOREM.md#the-final-statement)).
-- **The acceptance theorem** (`mode8Accepted_sound`, proved; and
-  `replayedUnit_sound` for stage-store hits). A unit accepted at mode 8's
+- **The acceptance theorem** (`unitAccepted_sound`, proved; and
+  `replayedUnit_sound` for stage-store hits). A unit accepted at the single pass's
   per-SCC print site has every member of its group safe.
 - **A file** (`passFile_safe_kinds`, proved under its hypotheses). Every
   closed unit's laid-out function's value meets its interface
@@ -901,7 +901,7 @@ The hypotheses, by level ([their statements](SINGLE-PASS-THEOREM.md#the-hypothes
 | Level | Theorem | Hypotheses |
 | --- | --- | --- |
 | Graph | `run_sound_single_pass`, `runKeepsSummaries` | none |
-| Unit | `mode8Accepted_sound`, `unitVerdict_sound`, `replayedUnit_sound` | none (collision resistance for replay) |
+| Unit | `unitAccepted_sound`, `unitVerdict_sound`, `replayedUnit_sound` | none (collision resistance for replay) |
 | File | `passFile_safe_kinds` | the layout (`ModuleLayout`); the established slots (`EstablishedSlots`); the four outside kinds met (`KindMet` for `declared`, `standIn`, `host`, `moduleCell`), all at one base world (`Above`) |
 | Cross-module | `crossModule_safe` | the importer's layout; the publication order (`ReadsEarlier`); each published entry's step (`EstablishedStep`) and layout (`StepLayouts`); the chosen slots (`ChosenSlots`); each established slot reading an entry of the order; the other three outside kinds. With `established_of_provenance` the steps follow from `InterfaceProvenance` and `EstablishProvenance`. |
 

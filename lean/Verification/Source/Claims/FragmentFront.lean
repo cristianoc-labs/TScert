@@ -10,7 +10,7 @@ public import Verification.Source.Claims.PassProposals
 
 public section
 
-/-! The claims-free front of the single pass (mode 8): a file's units
+/-! The claims-free front of the single pass (the single pass): a file's units
 lowered from its fragment alone. The store holds the fragment's declarations
 and annotations; each function's signature is its declaration's, at the
 footprint it writes (`Modifies<…>`, else the ordinary effect); every
@@ -43,7 +43,7 @@ partial def nestedSchemeAnnotation : Json → Bool
       kvs.toList.any (fun (_, v) => nestedSchemeAnnotation v)
   | _ => false
 
-/-- **A generic closure's scheme claim from its annotations** (mode 8): its
+/-- **A generic closure's scheme claim from its annotations** (the single pass): its
 binders its own, each bound its written one (an earlier binder by name); its
 receiver its written `this` (an arrow's, every value); its parameters and
 result as written or proposed by the body walk, a defaulted parameter with `undefined`, an array rest its
@@ -232,7 +232,7 @@ def lengthKindIn (T : EquationStore.State) (j : Json) : Option HeapKnowledge.Ter
     | some k :: ks => if ks.all (· == some k) then some k else none
     | _ => none
 
-/-- **A unit's claims from its fragment** (mode 8): the walk's types
+/-- **A unit's claims from its fragment** (the single pass): the walk's types
 (`retypeByWalk`) at each execution point (`SourceFlow.pointId`) of its flow
 graphs, each point holding its node's sites' expressions and its statement
 entry's bindings, where `checkPointSites` places a producer's; its
@@ -483,7 +483,7 @@ def retypeFromFragment (force : List String := []) : Retype Synthesis.Walk := fu
   let ((((params, ret), T), _)) ← runCompiler T [] action
   return (T, { fc with params, ret }, reads)
 
-/-- **A unit's calls' type arguments from its walk** (mode 8): each call of a
+/-- **A unit's calls' type arguments from its walk** (the single pass): each call of a
 generic module value at the type each binder takes there
 (`Synthesis.Walk.instances`), a binder a resolution qualifies with the
 certificate its type's form gives (`Synthesis.Walk.resolutions`). -/
@@ -758,7 +758,7 @@ def plansOnFront (ast claims : Json) (fr : Front) (frInit : Thunk Front)
     ((fromJson? (toJson A) : Except String (Ty (EquationStore.CheckedLabel F.equations F.primitive))).toOption).map (n, ·)
   return (⟨⟨ast, claims, qualified, [], depends⟩, fr, F, plans, slots, refused, dropped⟩, { rounds with planning := cached, result := computed })
 
-/-- **A selected unit's plans from the fragment alone** (mode 8): the front
+/-- **A selected unit's plans from the fragment alone** (the single pass): the front
 of `fragmentClaims`, no import planned, each import read at its declared
 type, at its stand-in's footprint, or at the footprint `qualified` gives it
 (an import whose module's units establish it, `fragmentPlansWithModules`),

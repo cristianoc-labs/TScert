@@ -8,7 +8,7 @@ import all Verification.Source.Claims.FragmentFront
 
 /-! # The single pass's unit theorem: the file-level theorem
 
-Mode 8's verdicts of a file, closed (`closedUnits`), with the module's
+The single pass's verdicts of a file, closed (`closedUnits`), with the module's
 layout (`ModuleLayout`: each closed unit's code, interface and slots, and
 each signature of its interface realized by a member of its group) and the
 contracts of the slots no unit of the file fills (`OutsideContracts`) above
@@ -149,7 +149,7 @@ theorem layout_realizes {f : FilePlans} {selection : Option (List String)}
   obtain ⟨j, hj, hrow⟩ := hall i hi hid
   exact rowRealized_spec hover hrow (hunit j hj)
 
-/-- Every closed unit of mode 8's verdicts is a selected unit whose group
+/-- Every closed unit of the single pass's verdicts is a selected unit whose group
 `passGroup` accepts (proved, under H1–H4, as `closedUnits_safe`), selection
 included. -/
 theorem closedUnits_selected_safe
@@ -173,7 +173,7 @@ theorem closedUnits_selected_safe
     have hm := lookup_mem hl
     simp only [fileVerdicts, List.mem_map, Prod.mk.injEq] at hm
     obtain ⟨i, hi, hid, hv⟩ := hm
-    cases hp : ((f.withHeadFacts givenLines false infer).passGroupMode8 infer force keep fuel (f.fr.group i) compare
+    cases hp : ((f.withHeadFacts givenLines false infer).passGroupUnit infer force keep fuel (f.fr.group i) compare
         debugNode repeats given observe counting located).2.1 with
     | error e => rw [hp] at hv; cases hv
     | ok d => exact ⟨i, hi, hid, passUnit_safe hrun hkeep hplans hi hp⟩
@@ -181,7 +181,7 @@ theorem closedUnits_selected_safe
 /-- **The file-level theorem** (proved, under the graph-level hypotheses
 H1 `RunSound` and H2 `RunKeepsSummaries`, the module's layout H5a and the
 outside contracts H5b at a base world `W₀`): for every unit of the closure
-of mode 8's verdicts of a file, every member of its group is safe
+of the single pass's verdicts of a file, every member of its group is safe
 (`PassUnitSafe`); and for every function the layout lays out (each closed
 unit's members), its value in the module's environment, unfolded `n` times,
 meets its interface at every budget up to `n` in every world above `W₀`,

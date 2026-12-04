@@ -8,15 +8,15 @@ import all Verification.Source.Claims.Json
 
 @[expose] public section
 
-/-! # The single pass's unit theorem: mode 8's inferred route
+/-! # The single pass's unit theorem: the single pass's inferred route
 
-Mode 8 checks a group by `FilePlans.passGroupMode8`, with no given lines:
+The single pass checks a group by `FilePlans.passGroupUnit`, with no given lines:
 the loop heads' proposals inference computes, each member run until
 accepted or its refusal stands, a refused proposal dropped between runs
 (`passGroupInferred`). Inference changes only the candidates the pass
 reads (`Recandidated`), and the verdict is accepted only where each
 member's last run is the pass's accepted run over its plans at that run's
-candidates: `passGroupMode8_safe`, every member of an accepted group is
+candidates: `passGroupUnit_safe`, every member of an accepted group is
 safe at the plans the route started from. -/
 
 namespace Verification.SourceClaimJson.PassUnit
@@ -344,20 +344,20 @@ theorem passGroupInferred_members {f : FilePlans} {fuel : Nat} {group : List Nat
   obtain ⟨f', g', hr, m, hm, hacc⟩ := hall j hj
   exact ⟨f', hr, passMember_sound f' fuel compare debugNode repeats g' observe' counting j m hm hacc⟩
 
-/-- **A group mode 8 accepts is safe** (proved, under `RunSound` and
+/-- **A group the single pass accepts is safe** (proved, under `RunSound` and
 `RunKeepsSummaries`, its plans over the file's store): by the given lines
 (`passGroup`), or by the inferred route, each member's accepted run over
 plans with other candidates, whose safety is the member's. -/
-theorem passGroupMode8_safe
+theorem passGroupUnit_safe
     (hrun : ∀ (ι : Type) [Labels ι], RunSound ι) (hkeep : ∀ (ι : Type) [Labels ι], RunKeepsSummaries ι)
     {f : FilePlans} (hover : OverStore f) {infer : Bool} {force : List String}
     {keep : Nat → List (Nat × List HeapKnowledge.Candidate)} {i fuel : Nat} {compare : Bool}
     {debugNode repeats : Nat} {given : Option (Std.HashMap String Json)} {observe : Option String}
     {counting located : Bool} {deps : List String}
-    (haccepted : (f.passGroupMode8 infer force keep fuel (f.fr.group i) compare debugNode repeats given observe
+    (haccepted : (f.passGroupUnit infer force keep fuel (f.fr.group i) compare debugNode repeats given observe
       counting located).2.1 = .ok deps) :
     PassUnitSafe f i := by
-  unfold FilePlans.passGroupMode8 at haccepted
+  unfold FilePlans.passGroupUnit at haccepted
   cases infer with
   | false =>
     exact fun j hj => member_safe (hrun _) (hkeep _) hover (passGroupChecks _ _ _ _ _ _ _ _ _ _ _ haccepted j hj)
@@ -376,10 +376,10 @@ theorem passGroupMode8_safe
     exact hr'.memberSafe (member_safe (hrun _) (hkeep _) (hr'.overStore hover) hm)
 
 /-- **The headline** (proved, under the graph-level hypotheses `RunSound`
-and `RunKeepsSummaries`): when mode 8 prints a unit accepted, its plans are
+and `RunKeepsSummaries`): when the single pass prints a unit accepted, its plans are
 those `fragmentPlans` gives with the given head facts (and, with `infer`,
-the proposals inference recorded), the unit is selected and mode 8's check
-(`passGroupMode8`) accepts its group, then every member of its group is
+the proposals inference recorded), the unit is selected and the single pass's check
+(`passGroupUnit`) accepts its group, then every member of its group is
 safe (`PassUnitSafe`). -/
 theorem passUnit_safe
     (hrun : ∀ (ι : Type) [Labels ι], RunSound ι) (hkeep : ∀ (ι : Type) [Labels ι], RunKeepsSummaries ι)
@@ -390,9 +390,9 @@ theorem passUnit_safe
     {given : Option (Std.HashMap String Json)} {observe : Option String} {counting located : Bool} {deps : List String}
     (hplans : fragmentPlans ast fileKey budget selection standIns force = .ok f)
     (_hselected : i ∈ f.fr.selected selection)
-    (haccepted : ((f.withHeadFacts givenLines false infer).passGroupMode8 infer force keep fuel (f.fr.group i) compare
+    (haccepted : ((f.withHeadFacts givenLines false infer).passGroupUnit infer force keep fuel (f.fr.group i) compare
       debugNode repeats given observe counting located).2.1 = .ok deps) :
     PassUnitSafe (f.withHeadFacts givenLines false infer) i :=
-  passGroupMode8_safe hrun hkeep (withHeadFacts_overStore (fragmentPlans_overStore hplans)) haccepted
+  passGroupUnit_safe hrun hkeep (withHeadFacts_overStore (fragmentPlans_overStore hplans)) haccepted
 
 end Verification.SourceClaimJson.PassUnit

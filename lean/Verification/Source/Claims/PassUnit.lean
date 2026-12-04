@@ -8,7 +8,7 @@ public import Verification.Semantics.Safety.SafeRet
 
 /-! # The single pass's unit theorem: definitions
 
-What an accepted unit of mode 8 (`FilePlans.passGroup`) means, stated
+What an accepted unit of the single pass (`FilePlans.passGroup`) means, stated
 without certificates (`RequestSafe`, `PassUnitSafe`), and the interface the
 graph-level proof of `SinglePass.run` supplies (`RunSound`). The statements
 and the theorems built on them are presented in

@@ -211,7 +211,7 @@ A callable signature's precondition `pre` ([ANNOTATIONS.md](ANNOTATIONS.md#requi
 f\in⟦(\vec A)\Rightarrow_{\phi}^{P}R⟧\iff\forall r,\vec a,h.\;\vec a\in⟦\vec A⟧\land P[0\mapsto r,\ i+1\mapsto a_i](h)\Rightarrow f(r,\vec a)\ \text{safe at}\ R\ \text{within}\ \phi.
 ```
 
-- **Code and unit entry:** graph code of arity $`n`$ assumes `pre` at entry (`GraphCode.codeEntryIndices`, `TypingBasics.PreAt`, `Effect.pre_frame`); module units assume `Request.entryIndices` in `mode8Accepted_sound` (`EntryHolds`).
+- **Code and unit entry:** graph code of arity $`n`$ assumes `pre` at entry (`GraphCode.codeEntryIndices`, `TypingBasics.PreAt`, `Effect.pre_frame`); module units assume `Request.entryIndices` in `unitAccepted_sound` (`EntryHolds`).
 - **Call sites:** every call establishes `pre` renamed to call slots (`call-requires`, `PromiseCalls.preconditionHolds_sound`).
 - **Restrictions:** preconditions are rejected on async functions, rest/pattern parameters, closures with optional/defaulted parameters, and `this` references without an explicit `this` parameter. Exported preconditions are matched between provider and importer (`writtenImport`, `importedArrow`).
 

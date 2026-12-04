@@ -178,7 +178,7 @@ rules: [which tests to keep](tests/README.md#which-tests-to-keep) and
 
 A unit's accepted verdict from the verifier's CLI implies the modeled
 safety property for every function of that unit, by construction: one
-headline theorem, `SourceClaimJson.PassUnit.mode8Accepted_sound`, whose
+headline theorem, `SourceClaimJson.PassUnit.unitAccepted_sound`, whose
 premise is the exact CLI condition for an accepted verdict at either print
 site, and one exhaustive conversion of every plan to `CertifiedPlan`, which
 a new plan constructor fails to compile until its checker and theorem
@@ -292,7 +292,7 @@ mode reads, and the tests the change touches.
   recent changes against the paper's rules for drift.
 - **The mode's verdict stays its own.** It never prints the ordinary
   accepted verdict, its soundness theorem takes the rules as a premise,
-  and no change to the mode changes `mode8Accepted_sound` or its premise.
+  and no change to the mode changes `unitAccepted_sound` or its premise.
   Work that reaches the ordinary verdict follows the process above.
 - **A rule changed by a pattern is a result**, recorded in the commit's
   record with the program that showed the need.

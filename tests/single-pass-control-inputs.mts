@@ -176,15 +176,15 @@ function parsed(path: string): Record<string, unknown> {
   return record(v);
 }
 
-/** Run a sequence of JSON-line requests against `--unit-worker 8`. */
+/** Run a sequence of JSON-line requests against `--unit-worker`. */
 export function runUnitWorker(requests: readonly unknown[]): Record<string, unknown>[] {
   const input = requests.map((r) => JSON.stringify(r)).join("\n") + "\n";
-  const p = spawnSync(verifierBuild, ["--unit-worker", "8"], {
+  const p = spawnSync(verifierBuild, ["--unit-worker"], {
     input,
     encoding: "utf8",
     maxBuffer: 1 << 28,
   });
-  assert.equal(p.status, 0, `--unit-worker 8 failed: ${p.stderr}`);
+  assert.equal(p.status, 0, `--unit-worker failed: ${p.stderr}`);
   return p.stdout.trimEnd().split("\n").map((line) => record(JSON.parse(line)));
 }
 
@@ -280,7 +280,7 @@ export function checkCalleeWithRowTable(
  * with implementation imports: a forged stored unit entry is recomputed, an
  * edited module misses, forced proposals and selected roots key apart,
  * reordered modules reach the same keys, forced executions produce identical
- * verdicts, a timed-out or malformed `--check-unit 8` publishes nothing, and a
+ * verdicts, a timed-out or malformed `--check-unit` publishes nothing, and a
  * forged callee `RowTable` is refused by the importer's store-map check. */
 export function interfaceControls(fragment: string, scratch: string, log: (line: string) => void,
     ran: (invoked: Invoked) => void = () => {}, onRecord: (record: AttemptRecord) => void = () => {}): void {
@@ -383,7 +383,7 @@ export function interfaceControls(fragment: string, scratch: string, log: (line:
 
     const malformed = join(work, "malformed-unit.json");
     writeFileSync(malformed, "{}");
-    const failed = invokeProcess(verifierCall(verifierBuild, ["--check-unit", "8", malformed]),
+    const failed = invokeProcess(verifierCall(verifierBuild, ["--check-unit", malformed]),
       { limitMs: 60_000, force: false, recorder: null });
     ran(failed);
     assert.equal(failed.record.execution, "executed");
@@ -409,7 +409,7 @@ export function interfaceControls(fragment: string, scratch: string, log: (line:
     const timeoutEncoded = JSON.stringify(projUnit.input);
     if (typeof timeoutEncoded !== "string") throw Error("timeout unit input did not serialize");
     writeFileSync(timeoutUnit, timeoutEncoded);
-    const timed = invokeProcess(verifierCall(verifierBuild, ["--check-unit", "8", timeoutUnit]),
+    const timed = invokeProcess(verifierCall(verifierBuild, ["--check-unit", timeoutUnit]),
       { limitMs: 1, force: false, recorder: null });
     assert.equal(timed.record.execution, "timed-out");
     assert(timed.record.key);

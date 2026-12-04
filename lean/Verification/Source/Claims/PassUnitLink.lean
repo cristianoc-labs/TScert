@@ -71,17 +71,17 @@ theorem closedUnits_closed (vs : Verdicts) : ClosedIn vs (closedUnits vs) := by
   · rename_i h; exact closedCheck_sound h
   · intro u hu; cases hu
 
-/-! ## The closure of mode 8's verdicts -/
+/-! ## The closure of the single pass's verdicts -/
 
-/-- **Mode 8's verdicts of a file**, as its CLI loop prints them: per
-selected unit, its identity and, where mode 8's check (`passGroupMode8`)
+/-- **The single pass's verdicts of a file**, as its CLI loop prints them: per
+selected unit, its identity and, where the single pass's check (`passGroupUnit`)
 accepts its group, the dependencies it prints. -/
 def fileVerdicts (f : FilePlans) (selection : Option (List String)) (givenLines : Std.HashMap String Json)
     (infer : Bool) (force : List String) (keep : Nat → List (Nat × List HeapKnowledge.Candidate))
     (fuel : Nat) (compare : Bool) (debugNode repeats : Nat) («given» : Option (Std.HashMap String Json))
     (observe : Option String) (counting located : Bool) : Verdicts :=
   (f.fr.selected selection).map fun i => (f.fr.unitId i,
-    ((f.withHeadFacts givenLines false infer).passGroupMode8 infer force keep fuel (f.fr.group i) compare debugNode
+    ((f.withHeadFacts givenLines false infer).passGroupUnit infer force keep fuel (f.fr.group i) compare debugNode
       repeats given observe counting located).2.1.toOption)
 
 theorem lookup_mem {vs : Verdicts} {u : String} {v : Option (List String)} (h : vs.lookup u = some v) :
@@ -99,7 +99,7 @@ theorem lookup_mem {vs : Verdicts} {u : String} {v : Option (List String)} (h : 
       simp only [List.lookup, hne] at h
       exact List.mem_cons_of_mem _ (ih h)
 
-/-- **Every closed unit of mode 8's verdicts is safe** (proved, under H1–H4
+/-- **Every closed unit of the single pass's verdicts is safe** (proved, under H1–H4
 as `passUnit_safe`): a unit of `closedUnits (fileVerdicts …)` is a selected
 unit whose group `passGroup` accepts, so every member of its group is safe;
 and every unit its group depends on is closed too (`closedUnits_closed`). -/
@@ -124,7 +124,7 @@ theorem closedUnits_safe
     have hm := lookup_mem hl
     simp only [fileVerdicts, List.mem_map, Prod.mk.injEq] at hm
     obtain ⟨i, hi, hid, hv⟩ := hm
-    cases hp : ((f.withHeadFacts givenLines false infer).passGroupMode8 infer force keep fuel (f.fr.group i) compare
+    cases hp : ((f.withHeadFacts givenLines false infer).passGroupUnit infer force keep fuel (f.fr.group i) compare
         debugNode repeats given observe counting located).2.1 with
     | error e => rw [hp] at hv; cases hv
     | ok d => exact ⟨i, hid, passUnit_safe hrun hkeep hplans hi hp⟩

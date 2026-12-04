@@ -635,7 +635,7 @@ therefore require explicit cross-world result compatibility.
 ### Operational TCB
 
 The trusted definitions required to state the operational semantics and the
-conclusion of `mode8Accepted_sound`
+conclusion of `unitAccepted_sound`
 ([PassUnitRun.lean](../lean/Verification/Source/Claims/PassUnitRun.lean)):
 
 | Module | Role in the operational TCB |

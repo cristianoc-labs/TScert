@@ -366,7 +366,7 @@ def unitOf (fr : Front) (name : String) : Option Nat :=
     | some (f, _, none) => f.name == name
     | _ => false
 
-/-- Member `i`'s settled run (`passGroupMode8`'s inference of heads, as one
+/-- Member `i`'s settled run (`passGroupUnit`'s inference of heads, as one
 member): its plans and given lines after the dropped candidates. -/
 def settle (f : FilePlans) (fuel : Nat) (i : Nat) : FilePlans × Option (Std.HashMap String Json) × String :=
   let group := f.fr.group i
@@ -524,7 +524,7 @@ def main (args : List String) : IO UInt32 := do
     let base := prepare base
     let verdicts := fun (f : SourceClaimJson.FilePlans) (tag : String) =>
       (f.fr.leaders).map fun i =>
-        let (_, v, _, _) := f.passGroupMode8 true [] (fun _ => []) fuel (f.fr.group i)
+        let (_, v, _, _) := f.passGroupUnit true [] (fun _ => []) fuel (f.fr.group i)
         s!"{tag} {f.fr.unitId i} {match v with | .ok _ => "accepted" | .error w => s!"refused {w.take 240}"}"
     let baseLines := if mode == "compare" then [] else verdicts base "BASE"
     let (found, lines) := ProposalsExperiment.inferAll a key budget fuel est tables base (mode != "use")

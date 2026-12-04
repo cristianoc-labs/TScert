@@ -11,7 +11,7 @@ fields live in [REQUEST-PROTOCOL.md](REQUEST-PROTOCOL.md) and
 ### TCB semantic languages
 
 These Lean representations define the formal calculus and program machine over
-which `mode8Accepted_sound` is stated ([SEMANTICS.md](SEMANTICS.md#lean-files)).
+which `unitAccepted_sound` is stated ([SEMANTICS.md](SEMANTICS.md#lean-files)).
 
 | Language | Lean definition | TypeScript mirror | Producer |
 | --- | --- | --- | --- |
@@ -38,7 +38,7 @@ and cross-module interfaces inside or between verifier invocations.
 | **Source execution plans** — type-independent statement graphs and expression/binding schedules | [FlowJson.lean](../lean/Verification/Source/FlowJson.lean), [FlowGraph.lean](../lean/Verification/Source/FlowGraph.lean), [ExpressionPlan.lean](../lean/Verification/Source/ExpressionPlan.lean), [BindingPlan.lean](../lean/Verification/Source/BindingPlan.lean), [ExecutionRoots.lean](../lean/Verification/Source/ExecutionRoots.lean) | [source-flow.mts](../tools/source-flow.mts), [lowering-dump.mts](../dev/lowering-dump.mts) (`make lowering`) | Lean lowering (`--lower-control-flow`) |
 | **TypeGraph** — normalized positive types as labelled rows | [PositiveNormalization.lean](../lean/Verification/Types/PositiveNormalization.lean) (`Clause`), [PositiveGraphs.lean](../lean/Verification/Types/PositiveGraphs.lean) (`NormalGraph`) | [type-graph.mts](../tools/type-graph.mts) | Equation lowering |
 | **Request** — a unit's lowered program and obligations in memory | [RequestJson.lean](../lean/Verification/Source/RequestJson.lean) | — | Lean elaboration |
-| **Unit input & interface** — canonical self-relative per-SCC unit payload and published function/binding interfaces hashed and replayed by the stage store | [UnitCheck.lean](../lean/Verification/Source/UnitCheck.lean), [GroupProjection.lean](../lean/Verification/Source/GroupProjection.lean) | [unit-scheduler.mts](../pipeline/unit-scheduler.mts) ([STAGE-STORE.md](STAGE-STORE.md#single-pass-module-interfaces)) | `--unit-worker 8`, `--check-unit 8` |
+| **Unit input & interface** — canonical self-relative per-SCC unit payload and published function/binding interfaces hashed and replayed by the stage store | [UnitCheck.lean](../lean/Verification/Source/UnitCheck.lean), [GroupProjection.lean](../lean/Verification/Source/GroupProjection.lean) | [unit-scheduler.mts](../pipeline/unit-scheduler.mts) ([STAGE-STORE.md](STAGE-STORE.md#single-pass-module-interfaces)) | `--unit-worker`, `--check-unit` |
 
 ### Diagnostic-only languages
 

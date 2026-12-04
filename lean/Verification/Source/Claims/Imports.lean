@@ -29,7 +29,7 @@ structure ImportPlan where
   qualified : List (String × QualifiedEffect)
   modules : List ModuleRun
   /-- The module units each qualified read's footprint rests on, by the
-  read's local name: the units mode 8 checks in the same invocation
+  read's local name: the units the single pass checks in the same invocation
   (`fragmentPlansWithModules`). -/
   depends : List (String × List String)
 
@@ -104,7 +104,7 @@ structure FragmentRead where
   name : String
   deriving Repr, BEq
 
-/-- **The fragment's reads of one document** (mode 8): each imported value
+/-- **The fragment's reads of one document** (the single pass): each imported value
 of its declarations whose declaration identity names a module the fragment
 lists, of the local names `wanted` holds, resolved by that identity alone
 (`resolveRead`) to a function of that module. An import of a module the
@@ -209,7 +209,7 @@ def ImporterCode.mentions (code : ImporterCode) (start : Option (List String)) (
     init := reachesInit
   return mentions
 
-/-- **What the importer's units read of the modules** (mode 8): the reads of
+/-- **What the importer's units read of the modules** (the single pass): the reads of
 the importer's document the code `start` names reaches mentions (every
 function's where none is given, `ImporterCode.mentions`). The importer's reads of
 the names `given` are left out (a stand-in states them). Of the importer's

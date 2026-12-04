@@ -256,7 +256,7 @@ An uncaught throw terminates in `raised(v)`; a node with a handler binds the thr
      {\mathrm{HandlerOk}_G(C,\Gamma,K,\ell)}\ \textsf{handler}.
 ```
 
-**Primary verifier (`SinglePass`).** Production verification checks every function and graph-backed closure in one forward topological pass ([SINGLE-PASS.md](SINGLE-PASS.md), [SINGLE-PASS-PROOF.md](SINGLE-PASS-PROOF.md); `run_sound_single_pass`, `mode8Accepted_sound`). `ControlFlow.checkGraphUsing` / `checkEntryUsing` (`accepted_inputs_safe`, `accepted_entry_safe`) provide the certificate-based graph checker used by `GraphCode` and regional graph lemmas, proving `SafeGraph` by step-budget induction over arbitrary cycles.
+**Primary verifier (`SinglePass`).** Production verification checks every function and graph-backed closure in one forward topological pass ([SINGLE-PASS.md](SINGLE-PASS.md), [SINGLE-PASS-PROOF.md](SINGLE-PASS-PROOF.md); `run_sound_single_pass`, `unitAccepted_sound`). `ControlFlow.checkGraphUsing` / `checkEntryUsing` (`accepted_inputs_safe`, `accepted_entry_safe`) provide the certificate-based graph checker used by `GraphCode` and regional graph lemmas, proving `SafeGraph` by step-budget induction over arbitrary cycles.
 
 ### Statement forms as graphs
 

@@ -8,7 +8,7 @@ rules. Acceptance depends only on the checked pass, never on how proposals were
 synthesized.
 
 This document owns TScert's design principles, pipeline architecture, soundness
-statement (`mode8Accepted_sound`), trust surface, general mechanisms, and
+statement (`unitAccepted_sound`), trust surface, general mechanisms, and
 documentation/implementation maps. Companion documents own the census
 methodology ([CENSUS.md](CENSUS.md)), the calculus ([SEMANTICS.md](SEMANTICS.md)),
 the type system ([POSITIVE-TYPES.md](POSITIVE-TYPES.md),
@@ -48,7 +48,7 @@ pass ([SINGLE-PASS.md](SINGLE-PASS.md)), and the source boundary
   mechanism ([General mechanisms](#general-mechanisms)); new source forms
   compile into existing calculus rules.
 - **Minimal, explicit trust.** Every assumption outside the Lean proof is
-  listed in the [Trust surface](#trust-surface) and enters `mode8Accepted_sound`
+  listed in the [Trust surface](#trust-surface) and enters `unitAccepted_sound`
   as an explicit input premise or trusted tool boundary. Library contracts are
   TypeScript declarations filtered through audited, text-pinned library specifications.
 - **Wire formats have one strict shape.** Internal and boundary JSON documents
@@ -118,7 +118,7 @@ owned by [OBLIGATION-DIAGNOSTICS.md](OBLIGATION-DIAGNOSTICS.md).
 ### The pipeline entry point
 
 `pipeline/verify-source.mts` orchestrates parsing and per-SCC unit verification
-(`pipeline/unit-scheduler.mts` driving a bounded persistent `--unit-worker 8`
+(`pipeline/unit-scheduler.mts` driving a bounded persistent `--unit-worker`
 pool) under a strict `--project` `tsconfig.json`, with per-unit logs, memory
 isolation, and time limits. Each unit receives its own verdict; the file outcome
 is the first non-accepted unit verdict:
@@ -142,22 +142,22 @@ recorded at their limit and storage is LRU-bounded. Replayed results enter the
 
 ### What "verified" means
 
-The headline soundness theorem is `SourceClaimJson.PassUnit.mode8Accepted_sound`
+The headline soundness theorem is `SourceClaimJson.PassUnit.unitAccepted_sound`
 ([PassUnitRun.lean](../lean/Verification/Source/Claims/PassUnitRun.lean)):
 
 ```text
-Mode8Accepted f i  ⟹  PassUnitSafe f i
+UnitAccepted f i  ⟹  PassUnitSafe f i
 ```
 
-Its premise `Mode8Accepted` is an inductive predicate with one constructor
-matching mode 8's single per-SCC acceptance print site (`UnitCheck.unitResult`,
-used by `--check-unit 8` and `--unit-worker 8`):
+Its premise `UnitAccepted` is an inductive predicate with one constructor
+matching the single pass's single per-SCC acceptance print site (`UnitCheck.unitResult`,
+used by `--check-unit` and `--unit-worker`):
 
-- `Mode8Accepted.unit` — per-SCC planning via `UnitCheck.unitPlan` and
-  `passGroupMode8` acceptance (`unitVerdict_sound`).
+- `UnitAccepted.unit` — per-SCC planning via `UnitCheck.unitPlan` and
+  `passGroupUnit` acceptance (`unitVerdict_sound`).
 
 For stage-store unit hits, `replayedUnit_sound` (`PassUnitRun.lean`) proves
-`Mode8Accepted` and `PassUnitSafe` under SHA-256 collision resistance and store
+`UnitAccepted` and `PassUnitSafe` under SHA-256 collision resistance and store
 integrity from the canonical `UnitInput.wire` and published `UnitOutput` bytes.
 Cross-SCC DAG composition across certified and link-checked `Stated` edges is
 proved by `sccDag_safe` and `sccDag_units_safe` (`PassUnitCross.lean`).
@@ -224,7 +224,7 @@ Owned by [CENSUS.md](CENSUS.md#statement-coverage).
 ## Trust surface
 
 Everything outside the Lean proof enters as a trusted tool, an input-slot
-contract (`EnvOk` / `RootsOk` in `mode8Accepted_sound`), or a host-environment
+contract (`EnvOk` / `RootsOk` in `unitAccepted_sound`), or a host-environment
 invariant. Core TCB layers: (1) front-end parsing and TypeScript resolution,
 (2) AST-to-calculus lowering and JSON decoding, (3) operational-model
 faithfulness to [ECMA-262](REFERENCES.md#ecma-262), (4) Lean 4 kernel and
@@ -245,7 +245,7 @@ contracts, and (6) stage-store replay integrity.
 | The calculus operational model agrees with JavaScript on supported operations (IEEE-754 floats, `jsPow`, bitwise/remainder ops, string/prototype rules). | `Semantics/Calculus/Calculus.lean`, [ExecutionModelTests.lean](../lean/Verification/Tests/ExecutionModelTests.lean), `tests/node-runs.mts` |
 | Lean 4's kernel, compiler (`@[csimp]` replacements proved equal), and verifier binary (custom runtime init) are sound. | `lean/lakefile.toml`, [runtime_init.c](../lean/c/runtime_init.c) |
 | Unit dependency mention scans and census import-edge resolution accurately report transitive-status dependency closures (affecting census reporting only, never unit acceptance). | `Front.dependencies` (`Claims/Elaboration.lean`), `censusEdges` (`dev/census.mts`) |
-| Census aggregation maps per-SCC `--unit-worker 8` unit verdicts and omitted-unit refusals accurately to modular and transitive counts (reporting only). | `unitRound` (`pipeline/verify-source.mts`), `dev/census.mts` |
+| Census aggregation maps per-SCC `--unit-worker` unit verdicts and omitted-unit refusals accurately to modular and transitive counts (reporting only). | `unitRound` (`pipeline/verify-source.mts`), `dev/census.mts` |
 | Replayed verifier checks match fresh execution for the exact inputs bound by their content key (documents, arguments, binary, keyed pipeline code, runtime, clean `DYLD_`/`LD_` environment). | [STAGE-STORE.md](STAGE-STORE.md), `pipeline/stage-{execution,store}.mts`, `pipeline/stages.mts`, `RequestCli.lean` |
 | Replayed control operations match fresh execution under the same content-key validation (including `TSCERT_TEST_MUTATIONS` for mutation tests). | [STAGE-STORE.md](STAGE-STORE.md#controls), `pipeline/stages.mts` (`tested`), `tests/single-pass-mutations.mts` |
 | Replayed parses and module stages match fresh execution: front-end reads go solely through `tools/files.mts`, compiler reads are sandboxed, Node resolution/loader observations are validated, and isolated module lowering agrees with in-importer lowering (conjectured). | [STAGE-STORE.md](STAGE-STORE.md#observed-stages), `tools/{files,compiler-channel}.mts`, `pipeline/{in-process-execution,stages}.mts`, `tests/observed-stages.mts` |
@@ -273,14 +273,14 @@ value outside their contract.
 | `Function.prototype.toString` meets `FunctionProto` (pure string return on callables, `TypeError` otherwise). | `functionSpec` in [`tools/array-prototype.mts`](../tools/array-prototype.mts), [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#functionprototypetostring) |
 | `Set.prototype`, `Map.prototype` and `Date.prototype` hold the listed natives unmodified with audited read/internal-slot footprints. | `interfaceSpec` in [`tools/array-prototype.mts`](../tools/array-prototype.mts), [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#native-footprints) |
 | The intrinsics meet their signatures (`%Await%`, `%AsyncReturn%`, `%Promise*%`, `%Iterate*%`, `%Spread:*%`, `%RestFrom:*%`, `%ForIn%`, `%HasProperty%`, `%ElementAt%`, `%ByteAt%`/`%ByteLength%`/`%ByteSet%`, `%Freeze:*%`, `%Enum:*%`, `%InstanceOf:*%`, `%NewPrivateBuffer%`/`%NewPrivateDataView%`, `%RegExp:*%`, `%Dispatch:*%`; job queue and non-settling promises unmodeled). | [`tools/intrinsics.mts`](../tools/intrinsics.mts), [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#async-functions-and-await) |
-| Initial-environment callables and host-object methods satisfy their signatures over kinded worlds (`Safe`, `HeapOk`/`Shaped`, `RefsOk`, view-write confinement); initial states inhabit admissible kinded worlds. | `Promise`/`PromiseWith`/`ConstructPromise`, `EntryHolds`/`RootsOk` in `mode8Accepted_sound`, [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#native-contracts-over-kinded-worlds) |
+| Initial-environment callables and host-object methods satisfy their signatures over kinded worlds (`Safe`, `HeapOk`/`Shaped`, `RefsOk`, view-write confinement); initial states inhabit admissible kinded worlds. | `Promise`/`PromiseWith`/`ConstructPromise`, `EntryHolds`/`RootsOk` in `unitAccepted_sound`, [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#native-contracts-over-kinded-worlds) |
 | Values thrown by external or input functions belong to `builtinExc` (source values meeting the array invariant). | `Thrown` in `Safe` (`builtinExc`), [SEMANTICS.md](SEMANTICS.md#computations-and-recursive-types) |
 
 **Assumed of the host.** Invariants on every runtime value a unit receives.
 
 | Assumption | Where it is stated |
 | --- | --- |
-| Caller contract: values conforming to structural annotations are plain data objects (no proxies or accessors) with distinct owned field locations, matching `exactOptionalPropertyTypes` and key-exclusion bounds; class instances own private slots; `Error` instances hold string `message`/`name` non-enumerably and preserve `Error.prototype`. | `EnvOk` in `mode8Accepted_sound`, [SOURCE-ELABORATION.md](SOURCE-ELABORATION.md#a-class-extending-error), [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#json-and-error) |
+| Caller contract: values conforming to structural annotations are plain data objects (no proxies or accessors) with distinct owned field locations, matching `exactOptionalPropertyTypes` and key-exclusion bounds; class instances own private slots; `Error` instances hold string `message`/`name` non-enumerably and preserve `Error.prototype`. | `EnvOk` in `unitAccepted_sound`, [SOURCE-ELABORATION.md](SOURCE-ELABORATION.md#a-class-extending-error), [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#json-and-error) |
 | External code preserves effect-bearing contracts (`Modifies`), class prototypes/methods, standard `Symbol.hasInstance` lookup, native `Set`/`Map` internal slots and iterators (`%InstanceOf:Map%`/`%InstanceOf:Set%`), and `Function` callability. | `EnvOk`, `tools/fragment-classes.mts`, `tools/intrinsics.mts`, [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#collections-passing-instanceof) |
 | Array and prototype invariants: objects owning `[]` are genuine built-in arrays with standard `Array.prototype` and `Array[Symbol.species]`, owning none of `constructor`, `then`, `toJSON`, or `ArrayProto` keys, and holding elements at canonical numeric own keys (`numericOwn`); built-in prototypes (`Object`, `Array`, `Function`, `String`) are unmodified and own no extra keys or proxies; string keys follow `escapeKey`. | `builtinInvariant` (`POSITIVE-TYPES.md`), `RequestJson.arrayExcludedKeys`, `inKeyRefusal` (`Source/Fragment.lean`), `escapeKey` (`Calculus.lean`) |
 | Open-read allowlist keys (`auditedOpenReadKeys`, `receiverOpenReadKeys`) are absent or transparent across all admitted host families and prototypes. | `tools/host-operations.mts`, `tests/compiler-api.mts` (C5), [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#open-reads) |
@@ -315,7 +315,7 @@ Each verification concern extends one shared mechanism:
 | --- | --- |
 | [README.md](../README.md) | Overview, examples, CLI installation, and reader entry paths |
 | [AGENTS.md](../AGENTS.md) | Contributor rules, commands, test tiers, and conventions |
-| [DESIGN.md](DESIGN.md) | Principles, architecture, `mode8Accepted_sound`, trust surface, and doc/code maps |
+| [DESIGN.md](DESIGN.md) | Principles, architecture, `unitAccepted_sound`, trust surface, and doc/code maps |
 | [SEMANTICS.md](SEMANTICS.md) | Operational calculus, kinded worlds, heaps, safety, callable promises, and operational TCB |
 | [POSITIVE-TYPES.md](POSITIVE-TYPES.md) | Positive recursive types, clause meet, candidate selection, subtyping, and certificates |
 | [RECURSIVE-EQUATIONS.md](RECURSIVE-EQUATIONS.md) | Parameterized recursive equations, unfolding, variance, and instantiation |

@@ -13,7 +13,7 @@ public section
 /-! A member's runs until accepted or its refusal stands: the loop heads'
 given facts and the computed given lines (`withHeadFacts`,
 `computedGiven`), a refusal's next state (`inferredNext`), the settle loop
-(`inferredSettle`), and mode 8's check of a group (`passGroupMode8`). -/
+(`inferredSettle`), and the single pass's check of a group (`passGroupUnit`). -/
 namespace Verification.SourceClaimJson
 open Lean ProgramTyping SourceElaboration
 open EquationGraphs (Tree)
@@ -984,14 +984,14 @@ def FilePlans.withoutProposalImplications (f : FilePlans) («given» : Std.HashM
       | none => g
     | _ => g
 
-/-- **Mode 8's check of a group**: with `infer` (no given file, or a forced
+/-- **The single pass's check of a group**: with `infer` (no given file, or a forced
 head proposal), the given lines inference computes (`computedGiven`) and the
 region separations allocations state at the group's loop heads
 (`withFreshApart`), the pass run with proposed facts dropped where an edge
 refuses them (`passGroupInferred`, the given file's facts `keep` kept);
 else the pass at the given lines (`passGroup`). Beside the lines and the
 verdict, the facts dropped and the runs made. -/
-def FilePlans.passGroupMode8 (f : FilePlans) (infer : Bool) (force : List String)
+def FilePlans.passGroupUnit (f : FilePlans) (infer : Bool) (force : List String)
     (keep : Nat → List (Nat × List HeapKnowledge.Candidate)) (fuel : Nat) (group : List Nat)
     (compare : Bool := false) (debugNode : Nat := 1000000000) (repeats : Nat := 1)
     («given» : Option (Std.HashMap String Json) := none) (observe : Option String := none)
@@ -1012,14 +1012,14 @@ def FilePlans.passGroupMode8 (f : FilePlans) (infer : Bool) (force : List String
     (r.1, r.2, 0, 0)
 
 /-- Rendering the failure cannot change the accepted dependencies. -/
-theorem FilePlans.passGroupMode8_print (f : FilePlans) (force : List String)
+theorem FilePlans.passGroupUnit_print (f : FilePlans) (force : List String)
     (keep : Nat → List (Nat × List HeapKnowledge.Candidate)) (fuel : Nat) (group : List Nat)
     («given» : Option (Std.HashMap String Json)) (counting : Bool) (print : PassDiagnostic → String) :
-    (f.passGroupMode8 true force keep fuel group («given» := given) (counting := counting)
+    (f.passGroupUnit true force keep fuel group («given» := given) (counting := counting)
       (located := true) (print := print)).2.1.toOption =
-    (f.passGroupMode8 true force keep fuel group («given» := given) (counting := counting)
+    (f.passGroupUnit true force keep fuel group («given» := given) (counting := counting)
       (located := true)).2.1.toOption := by
-  simp only [passGroupMode8, ite_true, passGroupInferred]
+  simp only [passGroupUnit, ite_true, passGroupInferred]
   split <;> rfl
 
 /-- Fold `inferredStep` over `group`, stopping once an earlier member fails.
@@ -1107,9 +1107,9 @@ theorem FilePlans.passGroupInferredShort_verdict_eq (f : FilePlans) (fuel : Nat)
         ⟨f, given, [], none, 0, 0⟩).failed = none := hf.symm.trans hs
     rw [hfull, hp hs]
 
-/-- Short-circuiting variant of `passGroupMode8`: identical verdict to
-`passGroupMode8` (`passGroupMode8Short_verdict_eq`). -/
-def FilePlans.passGroupMode8Short (f : FilePlans) (infer : Bool) (force : List String)
+/-- Short-circuiting variant of `passGroupUnit`: identical verdict to
+`passGroupUnit` (`passGroupUnitShort_verdict_eq`). -/
+def FilePlans.passGroupUnitShort (f : FilePlans) (infer : Bool) (force : List String)
     (keep : Nat → List (Nat × List HeapKnowledge.Candidate)) (fuel : Nat) (group : List Nat)
     (compare : Bool := false) (debugNode : Nat := 1000000000) (repeats : Nat := 1)
     («given» : Option (Std.HashMap String Json) := none) (observe : Option String := none)
@@ -1129,15 +1129,15 @@ def FilePlans.passGroupMode8Short (f : FilePlans) (infer : Bool) (force : List S
     let r := f.passGroup fuel group compare debugNode repeats given observe counting located
     (r.1, r.2, 0, 0)
 
-theorem FilePlans.passGroupMode8Short_verdict_eq (f : FilePlans) (infer : Bool) (force : List String)
+theorem FilePlans.passGroupUnitShort_verdict_eq (f : FilePlans) (infer : Bool) (force : List String)
     (keep : Nat → List (Nat × List HeapKnowledge.Candidate)) (fuel : Nat) (group : List Nat)
     (compare : Bool := false) (debugNode : Nat := 1000000000) (repeats : Nat := 1)
     («given» : Option (Std.HashMap String Json) := none) (observe : Option String := none)
     (counting : Bool := false) (located : Bool := false) (layer : Option SinglePass.PassLayer := none)
     (print : PassDiagnostic → String := PassDiagnostic.render) :
-    (f.passGroupMode8Short infer force keep fuel group compare debugNode repeats given observe counting located layer print).2.1 =
-    (f.passGroupMode8 infer force keep fuel group compare debugNode repeats given observe counting located layer print).2.1 := by
-  unfold FilePlans.passGroupMode8Short FilePlans.passGroupMode8
+    (f.passGroupUnitShort infer force keep fuel group compare debugNode repeats given observe counting located layer print).2.1 =
+    (f.passGroupUnit infer force keep fuel group compare debugNode repeats given observe counting located layer print).2.1 := by
+  unfold FilePlans.passGroupUnitShort FilePlans.passGroupUnit
   split
   · exact FilePlans.passGroupInferredShort_verdict_eq ..
   · rfl
@@ -1162,10 +1162,10 @@ def FilePlans.withFalseStartFact (f : FilePlans) : FilePlans :=
 
 namespace PassUnit
 
-/-- Mode 8's preparation of the planned file (`verifyUnitsFile`): its given
+/-- The single pass's preparation of the planned file (`verifyUnitsFile`): its given
 head facts, with `infer` beside the proposals inference recorded, then the
 false start fact where `--force-proposals` names `start-facts`. -/
-def preparedMode8 (force : List String) (givenLines : Std.HashMap String Json) (infer : Bool) (f : FilePlans) :
+def preparedUnit (force : List String) (givenLines : Std.HashMap String Json) (infer : Bool) (f : FilePlans) :
     FilePlans :=
   if force.contains "start-facts" then (f.withHeadFacts givenLines false infer).withFalseStartFact
   else f.withHeadFacts givenLines false infer

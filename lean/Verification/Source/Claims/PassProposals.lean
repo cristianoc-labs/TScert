@@ -525,7 +525,7 @@ private def settledDropsOf (orig settled : FilePlans) (origGiven settledGiven : 
   (candDrops, implDrops)
 
 /-- Member `i`'s plans and given lines settled with its footprint open, as
-`passGroupMode8` settles them (`inferredSettle`'s runs and next states),
+`passGroupUnit` settles them (`inferredSettle`'s runs and next states),
 each run reporting its visits' records (`passMember`'s `grading`),
 then its interface from its steps there: from the last run's, where that
 run walked its graph with no bound. Also returns the proposals dropped

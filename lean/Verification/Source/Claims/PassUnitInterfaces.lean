@@ -92,7 +92,7 @@ selected unit whose group is safe, a layout of `S` and its outside
 contracts at a base world, each unit's value in the module's environment
 meets its interface and its captures meet their types, in every world above
 the base world. `passFile_safe` is this at
-mode 8's closed units; a module's interface check is this at its own. -/
+the single pass's closed units; a module's interface check is this at its own. -/
 theorem passPlans_safe {f : FilePlans} {selection : Option (List String)}
     {S : List String} (hover : OverStore f)
     (hsafe : ∀ u ∈ S, ∃ i ∈ f.fr.selected selection, f.fr.unitId i = u ∧ PassUnitSafe f i)
@@ -106,7 +106,7 @@ theorem passPlans_safe {f : FilePlans} {selection : Option (List String)}
     fun u hu n W hW => approx_captures_envOk hreal layout.values n hu W hW⟩
 
 /-- **A group the pass accepts, over any plans over their store** (proved,
-under H1 and H2): every member is safe. `passUnit_safe` is this at mode 8's
+under H1 and H2): every member is safe. `passUnit_safe` is this at the single pass's
 plans; the interface computation's `check` is `passGroup` at a module's. -/
 theorem passGroupOver_safe
     (hrun : ∀ (ι : Type) [Labels ι], RunSound ι) (hkeep : ∀ (ι : Type) [Labels ι], RunKeepsSummaries ι)
@@ -254,9 +254,9 @@ def EstablishProvenance : Prop :=
 
 /-- **The interface replay boundary** (trusted, the stage store): every
 entry the importer decodes (`decodeInterfaces`) from the interface file it
-reads was published by the interface computation of mode 8
+reads was published by the interface computation of the single pass
 (`RequestCli.interfaceFile`): `establishModules` over a component of the
-importer's modules, from entries of the components before it, with mode 8's
+importer's modules, from entries of the components before it, with the single pass's
 prepare (each module's plans with its given head facts) and check (the
 pass over each group). The forged-interface control exercises it. -/
 def InterfaceProvenance (budget : PositiveCertificates.SearchBudget) (force : List String) (fuel : Nat)
@@ -265,13 +265,13 @@ def InterfaceProvenance (budget : PositiveCertificates.SearchBudget) (force : Li
     establishModules needs budget force incoming
       (fun location f => f.withHeadFacts (RequestCli.forModule location given) false given.isEmpty)
       (fun f group =>
-        let r := f.passGroupMode8 given.isEmpty force (fun _ => []) fuel group
+        let r := f.passGroupUnit given.isEmpty force (fun _ => []) fuel group
           (given := some (RequestCli.moduleGiven f.fr.ast given))
         (r.1, r.2.1)) tables
       = .ok (est', vs, ns, ts) ∧ e ∈ est' ∧ e ∉ incoming
 
 /-- **A step's units are safe** (proved, under H1 and H2): every unit of the
-set `ok` a step of mode 8's interface computation establishes is a leader
+set `ok` a step of the single pass's interface computation establishes is a leader
 of the module's prepared plans whose group is safe. -/
 theorem step_units_safe
     (hrun : ∀ (ι : Type) [Labels ι], RunSound ι) (hkeep : ∀ (ι : Type) [Labels ι], RunKeepsSummaries ι)
@@ -287,7 +287,7 @@ theorem step_units_safe
           ((stepPlans (fun location f => f.withHeadFacts (RequestCli.forModule location given) false given.isEmpty) m.module.location fm₀
           reads incoming tables).fr.unitId l) = u ∧
         ∃ lines deps, (fun (f : FilePlans) group =>
-            let r := f.passGroupMode8 given.isEmpty force (fun _ => []) fuel group
+            let r := f.passGroupUnit given.isEmpty force (fun _ => []) fuel group
               (given := some (RequestCli.moduleGiven f.fr.ast given))
             (r.1, r.2.1))
           (stepPlans (fun location f => f.withHeadFacts (RequestCli.forModule location given) false given.isEmpty) m.module.location fm₀
@@ -313,7 +313,7 @@ theorem step_units_safe
   · simp only [Front.selected]; exact hl
   · have h2 := congrArg Prod.snd hcheck
     dsimp only at h2
-    exact passGroupMode8_safe hrun hkeep hover h2
+    exact passGroupUnit_safe hrun hkeep hover h2
 
 /-- **The file-level theorem, its outside slots by kind** (proved, under
 H1 and H2, the layout H5a and, per kind of outside slot, its contract at a
@@ -344,7 +344,7 @@ theorem passFile_safe_kinds
   passFile_safe hrun hkeep hplans layout W₀
     (outsideContracts_of_kinds (established_met hest) hdecl hstand hhost hcell)
 
-/-! ## Mode 8's plans as the command line computes them -/
+/-! ## The single pass's plans as the command line computes them -/
 
 /-- A plan over a supplied front and explicit import answers belongs to the
 store frozen by that plan. This also applies when the front is a slice. -/
@@ -407,9 +407,9 @@ theorem withFalseStartFact_overStore {f : FilePlans} (h : OverStore f) : OverSto
     simp only [Except.map, Except.ok.injEq] at he
     exact ⟨q, _, hp, he.symm, rfl⟩
 
-/-- **The plans mode 8 checks are over the file's store** (proved): either
-planning route's plans, prepared for mode 8. -/
-theorem preparedMode8_overStore
+/-- **The plans the single pass checks are over the file's store** (proved): either
+planning route's plans, prepared for the single pass. -/
+theorem preparedUnit_overStore
     {ast : Json} {fileKey : String} {budget : PositiveCertificates.SearchBudget}
     {selection : Option (List String)} {standIns : StandIns} {force : List String} {f₀ : FilePlans}
     {prepare : String → FilePlans → FilePlans}
@@ -418,21 +418,21 @@ theorem preparedMode8_overStore
     (hplanned : (∃ est tables front known, fragmentPlansFromInterfaces ast fileKey budget selection standIns force est tables front known = .ok f₀) ∨
       (∃ ms notes, fragmentPlansWithModules ast fileKey budget selection standIns force prepare check =
         .ok (f₀, ms, notes))) :
-    OverStore (preparedMode8 force givenLines infer f₀) := by
+    OverStore (preparedUnit force givenLines infer f₀) := by
   have h0 : OverStore f₀ := by
     rcases hplanned with ⟨est, tables, front, known, h⟩ | ⟨ms, notes, h⟩
     · exact fragmentPlansFromInterfaces_overStore h
     · exact fragmentPlansWithModules_overStore h
-  unfold preparedMode8
+  unfold preparedUnit
   split
   · exact withFalseStartFact_overStore (withHeadFacts_overStore h0)
   · exact withHeadFacts_overStore h0
 
 /-- **The headline at the command line's exact condition** (proved, under
-H1 and H2): mode 8 plans the file from the interfaces it reads
+H1 and H2): the single pass plans the file from the interfaces it reads
 (`fragmentPlansFromInterfaces`) or with its modules checked in the
 invocation (`fragmentPlansWithModules`), prepares it, and prints a selected
-unit accepted where its check (`passGroupMode8`) accepts its group; every
+unit accepted where its check (`passGroupUnit`) accepts its group; every
 member of that group is safe. -/
 theorem passUnitCli_safe
     (hrun : ∀ (ι : Type) [Labels ι], RunSound ι) (hkeep : ∀ (ι : Type) [Labels ι], RunKeepsSummaries ι)
@@ -446,10 +446,10 @@ theorem passUnitCli_safe
     (hplanned : (∃ est tables front known, fragmentPlansFromInterfaces ast fileKey budget selection standIns force est tables front known = .ok f₀) ∨
       (∃ ms notes, fragmentPlansWithModules ast fileKey budget selection standIns force prepare check =
         .ok (f₀, ms, notes)))
-    (haccepted : ((preparedMode8 force givenLines infer f₀).passGroupMode8 infer force keep fuel
-      ((preparedMode8 force givenLines infer f₀).fr.group i) compare debugNode repeats given observe counting
+    (haccepted : ((preparedUnit force givenLines infer f₀).passGroupUnit infer force keep fuel
+      ((preparedUnit force givenLines infer f₀).fr.group i) compare debugNode repeats given observe counting
       located).2.1 = .ok deps) :
-    PassUnitSafe (preparedMode8 force givenLines infer f₀) i :=
-  passGroupMode8_safe hrun hkeep (preparedMode8_overStore hplanned) haccepted
+    PassUnitSafe (preparedUnit force givenLines infer f₀) i :=
+  passGroupUnit_safe hrun hkeep (preparedUnit_overStore hplanned) haccepted
 
 end Verification.SourceClaimJson.PassUnit

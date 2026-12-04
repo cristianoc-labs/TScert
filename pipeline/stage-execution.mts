@@ -688,7 +688,7 @@ export function profileDirectory(): string | null {
 export const workRole = "work.jsonl";
 
 /** A verifier invocation, its command line read by its modes:
- * `[--subtype-rounds n] [--force-proposals …] --check-unit <mode> <unit.json>`
+ * `[--subtype-rounds n] [--force-proposals …] --check-unit <unit.json>`
  * or `--lower-control-flow <fragment>`. */
 export function verifierCall(program: string, args: readonly string[],
     environment: Readonly<Record<string, string>> = {}): ProcessCall {
@@ -704,8 +704,8 @@ export function verifierCall(program: string, args: readonly string[],
   const call = (stage: StageName, list: Argument[]): ProcessCall =>
     ({ stage, program, arguments: [...budget, ...controls, { text: mode }, ...list, ...(profiled ? [{ written: workRole }] : [])],
       environment: settings, protocol: verifierProtocol });
-  if (mode === "--check-unit" && rest.length === 2)
-    return call("unit", [{ text: rest[0] }, { input: "unit.json", path: rest[1] }]);
+  if (mode === "--check-unit" && rest.length === 1)
+    return call("unit", [{ input: "unit.json", path: rest[0] }]);
   if (mode === "--lower-control-flow" && rest.length === 1)
     return call("lower", [{ input: "fragment.json", path: rest[0] }]);
   throw Error(`not a verifier stage: ${args.join(" ")}`);
@@ -937,7 +937,7 @@ export type ContractRead =
   | { member: { declaration: { module: string; name: string; span: [number, number] };
       key: string | { symbol: number } } }
   | { value: { module: string; name: string; specifier: string; imported: string; local: string } };
-/** A unit's verdict line (`WorkerWire.verdictLine`), as mode 8 prints it,
+/** A unit's verdict line (`WorkerWire.verdictLine`), as the single pass prints it,
  * with the first elaboration refusal among its group's members, or null, and
  * the contracts its group's check read: its group accepted or refused. */
 export type VerdictLine =

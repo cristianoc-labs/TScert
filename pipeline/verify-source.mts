@@ -347,7 +347,7 @@ function checkUnowned(artifacts: string, source: string, tsconfigPath?: string, 
     };
   }
 }
-/** The single pass over a parsed file (`scheduleUnits`, using `--unit-worker 8`
+/** The single pass over a parsed file (`scheduleUnits`, using `--unit-worker`
  * and content-addressed `"unit"` stage entries), and its outcome. Each
  * unit's verdict is a line `{unit, members, accepted, depends}` or `{unit,
  * members, refusal}`; a unit counts as verified only with every unit it

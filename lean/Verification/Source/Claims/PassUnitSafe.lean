@@ -9,7 +9,7 @@ public import Verification.Source.Claims.PassUnitMemberRun
 `member_safe`: a member `passGroup` accepts (`MemberAccepted`) is safe
 (`MemberSafe`), under `RunSound` and `RunKeepsSummaries`, its plans over the
 file's frozen store. Then the headline
-(`passUnit_safe`) from mode 8's exact acceptance condition. -/
+(`passUnit_safe`) from the single pass's exact acceptance condition. -/
 
 namespace Verification.SourceClaimJson.PassUnit
 open Lean ProgramTyping RequestJson SourceElaboration ControlFlow PositiveGraphs PositiveRules LabelStore

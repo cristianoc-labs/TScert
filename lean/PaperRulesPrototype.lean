@@ -1232,7 +1232,7 @@ def checkFile (units : Std.HashMap String HeapExpressionRules.PaperRules.Unit) (
       let localIndex := ((List.range f.fr.units.length).find? (f.fr.unitId · == unit)).getD i
       -- The verifier's own route (`PreparedFile.check`): the pass over the
       -- group with inferred loop-head facts, here with the layer.
-      f.passGroupMode8 true p.force (f.givenAt p.givenLines) fuel (f.fr.group localIndex)
+      f.passGroupUnit true p.force (f.givenAt p.givenLines) fuel (f.fr.group localIndex)
         (located := true) (layer := some (layerOf units))
     let emitVerdict (unit : String) (assumes : List HeapExpressionRules.PaperRules.Assume)
         (diagLines : List String) (verdict : Except String (List String)) : IO Unit := do
@@ -1422,7 +1422,7 @@ def interfaceFile (sideMap : Std.HashMap String (Std.HashMap String HeapExpressi
         |>.getD ((f.fr.ast.getObjValAs? String "location").toOption.getD
           ((f.fr.ast.getObjValAs? String "file").toOption.getD ""))
       let units := (sideMap.get? loc).getD {}
-      let r := f.passGroupMode8 infer force (fun _ => []) fuel group
+      let r := f.passGroupUnit infer force (fun _ => []) fuel group
         (given := some (RequestCli.moduleGiven f.fr.ast given))
         (layer := some (layerOf units))
       (r.1, r.2.1)

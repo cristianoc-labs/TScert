@@ -277,7 +277,7 @@ Argument-path spine regions extend closed footprints with exceptions naming arra
 
 Rebasing maps `field`/`path`/`fields`/`pathFields`/`spine` through entry paths, erases fresh-spine regions (`rebase_erases_spine_only`), preserves class regions (`Admissible.cls_mem`), and widens untracked regions by `Region.cats` (`intrinsicClasses_ok`).
 
-**Mechanization and acceptance.** Regional checking is part of CLI acceptance (`RegionalClause` of `mode8Accepted_sound`):
+**Mechanization and acceptance.** Regional checking is part of CLI acceptance (`RegionalClause` of `unitAccepted_sound`):
 - [`Semantics/Framing/ArgumentSpineRegions.lean`](../lean/Verification/Semantics/Framing/ArgumentSpineRegions.lean): `ArgumentSpineRegionsWithin`, `SpineApart`, `StablePath`, `.trans`, `.nested`, `.frame_length`, `.frame_densePrefix`.
 - [`Programs/ArgumentPathTracking.lean`](../lean/Verification/Programs/ArgumentPathTracking.lean): entry/edge/handler provenance checks (`checkEntry_sound`, `checkEdges_sound`, `stableField_path`).
 - [`Programs/ArgumentRegionGraph.lean`](../lean/Verification/Programs/ArgumentRegionGraph.lean) & [`Programs/ArgumentRegionCertificates.lean`](../lean/Verification/Programs/ArgumentRegionCertificates.lean): node obligations (`nodeWithin_of_step`, `checkNodes_sound`, `checkEntry_sound`, `checkEntry_reassign`, `goto_bounded`), handling copies, `@stable` reads, closed steps, calls, element writes, field writes, and freshness (`ArgumentRegionFresh.lean`).
@@ -287,7 +287,7 @@ Rebasing maps `field`/`path`/`fields`/`pathFields`/`spine` through entry paths, 
 
 ## Acceptance and Lean files
 
-`SourceClaimJson.PassUnit.mode8Accepted_sound` (`Source/Claims/PassUnitRun.lean`) concludes `PassUnitSafe`, including `FootprintClause` (closed footprint, `onThrow`, fresh result) and `RegionalClause` (argument-path spine regions) for every accepted unit, discharging code tables via `PassUnitCodes.codesAccepted_sound`.
+`SourceClaimJson.PassUnit.unitAccepted_sound` (`Source/Claims/PassUnitRun.lean`) concludes `PassUnitSafe`, including `FootprintClause` (closed footprint, `onThrow`, fresh result) and `RegionalClause` (argument-path spine regions) for every accepted unit, discharging code tables via `PassUnitCodes.codesAccepted_sound`.
 
 Core modules under `lean/Verification/`:
 - `Semantics/Footprints/`: `Footprints.lean`, `ClosedFootprints.lean`, `FootprintRebase.lean`, `FootprintProvenance.lean`, `RegionBounds.lean`, `SpineRegions.lean`, `ElementWrites.lean`, `Support.lean`.

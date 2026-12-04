@@ -180,7 +180,7 @@ A check (`pipeline/verify-source.mts`, the case runner, and `dev/census.mts`)
 runs the parse stage and then schedules every reachable strongly connected
 component across the checked file and its imported modules through one uniform
 `unit` stage (`pipeline/unit-scheduler.mts`, driving a bounded persistent pool
-of `verifier --unit-worker 8` processes under `stage-runner` with an 8 GiB
+of `verifier --unit-worker` processes under `stage-runner` with an 8 GiB
 memory limit and per-unit timeout isolation).
 
 Discovery (`inspect-module`) inspects each reachable module once, builds the
@@ -701,7 +701,7 @@ identity otherwise. The request line is outside `W`: it chooses which
 pieces a process computes, never what a piece is.
 
 *Why the key determines the result.* The file worker
-(`--file-worker 8`, `RequestCli.fileWorker`) computes its preparation `P`
+(`--unit-worker`, `RequestCli.fileWorker`) computes its preparation `P`
 (`prepareUnitsFile`) from its inputs alone: the fragment, the interfaces,
 the file key, the depth, the selection and the environment, all in `W`.
 `P` holds what every unit's check reads and nothing computed for one unit:
@@ -889,7 +889,7 @@ shared among that user's cooperating processes. Digests detect accidental
 corruption; they do not authenticate results supplied by an untrusted
 writer.
 
-`SourceClaimJson.PassUnit.mode8Accepted_sound` establishes safety from the
+`SourceClaimJson.PassUnit.unitAccepted_sound` establishes safety from the
 corresponding accepted verdict of the pass. The memoizer must preserve that
 premise when replaying a pass stage. This is an additional implementation obligation,
 outside that theorem.

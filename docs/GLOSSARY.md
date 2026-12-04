@@ -43,8 +43,8 @@ Areas follow the pipeline's order; entries are alphabetical within each.
 - **binding-annotation** (obligation): refusal kind for a binding whose initializer fails to meet its annotation ([OBLIGATION-DIAGNOSTICS.md](OBLIGATION-DIAGNOSTICS.md#node-and-expression-obligations)).
 - **error** / **tool failure**: infrastructure failure (crash, timeout, file-system or compiler failure) certifying nothing ([OBLIGATION-DIAGNOSTICS.md](OBLIGATION-DIAGNOSTICS.md#tool-failures)).
 - **exhausted**: verification budget reached before deciding an obligation ([the entry point](DESIGN.md#the-pipeline-entry-point)).
-- **mode8Accepted_sound**: the headline soundness theorem (`PassUnitRun.lean`), connecting all three `Mode8Accepted` cases (`main`, `slice`, `freshModule`) to `PassUnitSafe` ([what "verified" means](DESIGN.md#what-verified-means)).
 - **safety**: partial correctness with exceptions — no stuck states and every normal return satisfies the return contract ([computations and recursive types](SEMANTICS.md#computations-and-recursive-types)).
+- **unitAccepted_sound**: the headline soundness theorem (`PassUnitRun.lean`), connecting single-pass unit acceptance (`UnitAccepted`) to `PassUnitSafe` ([what "verified" means](DESIGN.md#what-verified-means)).
 - **unsupported**: refusal at source parsing or front elaboration (`unsupported/source`, `unsupported/proposal`) ([the entry point](DESIGN.md#the-pipeline-entry-point)).
 - **unverified**: refusal by the single pass for lack of a derivation (`unverified/search`) ([the entry point](DESIGN.md#the-pipeline-entry-point)).
 - **verified**: every unit in the input accepted by the single pass ([the entry point](DESIGN.md#the-pipeline-entry-point)).

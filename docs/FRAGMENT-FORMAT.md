@@ -170,7 +170,7 @@ plans, the types at their points and the elaborated requests from the syntax.
 Source identity, declaration dependencies, inputs, outputs and required
 obligations are checked before acceptance.
 
-The acceptance theorem (`mode8Accepted_sound`) proves each member of an
+The acceptance theorem (`unitAccepted_sound`) proves each member of an
 accepted unit safe: its lowered calculus program is safe from every entry
 meeting its input contracts and meets its stated footprint, result and
 assertions. Faithful parsing, source evaluation order and the

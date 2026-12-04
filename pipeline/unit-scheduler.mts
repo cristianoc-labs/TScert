@@ -1,4 +1,4 @@
-// Cross-file per-SCC unit scheduler, persistent `--unit-worker 8` pool,
+// Cross-file per-SCC unit scheduler, persistent `--unit-worker` pool,
 // content-addressed `"unit"` stage-store integration, and link-time row-table
 // verification (docs/drafts/per-scc-interfaces.md).
 import { randomUUID } from "node:crypto";
@@ -195,7 +195,7 @@ function asSpan(value: Canonical | undefined, what: string): [number, number] {
 }
 
 // ---------------------------------------------------------------------------
-// Wire types & decoders for `--unit-worker 8`
+// Wire types & decoders for `--unit-worker`
 
 export type ModuleImportRef = {
   local: string;
@@ -553,7 +553,7 @@ function decodeUnitOutput(rawLine: string, keepContracts: boolean): UnitOutputWi
 }
 
 // ---------------------------------------------------------------------------
-// Persistent `--unit-worker 8` pool (synchronous poll loop, per-request timeout & OOM isolation)
+// Persistent `--unit-worker` pool (synchronous poll loop, per-request timeout & OOM isolation)
 
 const pauseArray = new Int32Array(new SharedArrayBuffer(4));
 const workerPollMs = 2;
@@ -607,7 +607,7 @@ function defaultConcurrency(): number {
   return Math.max(1, availableParallelism());
 }
 
-/** Bounded pool of persistent Lean `--unit-worker 8` processes running under
+/** Bounded pool of persistent Lean `--unit-worker` processes running under
  * `stage-runner` (8 GiB memory limit + watchdog cleanup). Workers are spawned
  * lazily up to `maxWorkers`; a timed-out, OOM, or crashed worker is killed and
  * discarded while all other workers continue unaffected. */
@@ -695,7 +695,7 @@ export class UnitWorkerPool implements Disposable {
 
   private spawnWorker(): WorkerSlot {
     const directory = executionDirectory("unit");
-    const proc = startPersistentProcess(this.program, ["--unit-worker", "8"], this.environment, directory, workerBackstopMs);
+    const proc = startPersistentProcess(this.program, ["--unit-worker"], this.environment, directory, workerBackstopMs);
     const slot: WorkerSlot = {
       directory,
       proc,
@@ -1152,7 +1152,7 @@ function decodeFileFastPath(raw: string): { lines: ScheduledUnitLine[]; log: str
 }
 
 /** Discover cross-file SCCs, execute them in parallel through the persistent
- * `--unit-worker 8` pool and content-addressed `"unit"` stage store, link-check
+ * `--unit-worker` pool and content-addressed `"unit"` stage store, link-check
  * parallel `stated` edges (with single-step `Ordinary` refusal fallback), and
  * return verdict lines matching `verify-source.mts`. */
 export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult {
@@ -1166,7 +1166,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
 
   // Lightweight file-level fast-path: on an exact repeat of `(unitImpl, fragmentJson, options)`
   // with no edits, replay the complete verdict list in one store lookup without parsing
-  // `fragment.json`, spawning `--unit-worker 8`, or projecting individual SCCs.
+  // `fragment.json`, spawning `--unit-worker`, or projecting individual SCCs.
   const fastPathEnabled = !options.counting && process.env["TSCERT_NO_FILE_FAST_PATH"] !== "1";
   const fileIneligible = unitImpl.ineligible ?? codeFailure(processCode);
   const fileManifest: Canonical = {
@@ -1607,7 +1607,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     for (const dep of waitTargets) dep.dependents.push(node);
   }
 
-  // Compute unbound imports via `--unit-worker 8` (`SourceClaimJson.unboundImports`)
+  // Compute unbound imports via `--unit-worker` (`SourceClaimJson.unboundImports`)
   // when the fragment carries imported program modules. Fail closed on worker
   // timeout or error so `FilePlans.refuseUnbound` is never silently bypassed.
   const unboundByModule = new Map<string, Buffer>();

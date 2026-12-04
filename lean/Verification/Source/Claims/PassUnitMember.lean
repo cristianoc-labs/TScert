@@ -11,7 +11,7 @@ What `FilePlans.passGroup` establishes of a member it accepts, stated as
 `MemberAccepted` (the wrapper's checks, each the exact call or condition
 the wrapper makes), the theorem that such a member is safe
 (`member_safe`, under `RunSound` and `RunKeepsSummaries`), and the
-headline from mode 8's exact acceptance condition (`passUnit_safe`). -/
+headline from the single pass's exact acceptance condition (`passUnit_safe`). -/
 
 namespace Verification.SourceClaimJson.PassUnit
 open Lean ProgramTyping RequestJson SourceElaboration ControlFlow PositiveGraphs PositiveRules LabelStore

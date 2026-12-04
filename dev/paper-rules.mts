@@ -750,7 +750,7 @@ export async function runPaperCli(rawArgs: readonly string[]): Promise<void> {
       "  --check <file>    Verify every file in an expectations JSON manifest\n\n" +
       "Exit codes: 0 = all units accepted under the paper's rules, 1 = refused/error, 2 = usage.\n" +
       "Trust boundary: paper-mode acceptance rests on the `paperKeptFactsSurvive` axiom\n" +
-      "(separate from ordinary `tscert`'s proved `mode8Accepted_sound` verdict).\n" +
+      "(separate from ordinary `tscert`'s proved `unitAccepted_sound` verdict).\n" +
       "Add `\"@cristianoc/tscert/paper\"` to `compilerOptions.types` for paper-mode declarations.\n",
     );
     return;

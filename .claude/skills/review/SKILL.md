@@ -131,7 +131,7 @@ Co-Authored-By: <attribution>
   defined in words or written in the standard notation (`ρ, h ⊨ K`). A commit that changes what a theorem states, its premise or
   its conclusion, directly or through a definition the statement goes
   through, records `Theorem modified (<name>)` with the statement before and
-  after; a change to what `mode8Accepted_sound` states always does, since it
+  after; a change to what `unitAccepted_sound` states always does, since it
   is what acceptance means. A proof changed under the same statement is no
   theorem change, and a new theorem that is the conclusion of the commit's
   argument is `Theorem added`.

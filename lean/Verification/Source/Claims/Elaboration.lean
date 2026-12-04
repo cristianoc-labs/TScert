@@ -390,7 +390,7 @@ def readValues (values : List SourceElaboration.ContractRead) (names : List Stri
 
 /-- The front of a source's units. A qualified import, by its name, is read
 at its certified unit's footprint and on-throw flag (`importedArrow`); every
-other at its declared type. With `lenient` (mode 8), a qualified import
+other at its declared type. With `lenient` (the single pass), a qualified import
 whose declared type `importedArrow` does not read is at its declared type. -/
 def fileFrontFrom (ast : Json) (prepared : Thunk (Except String Prepared))
     (qualified : List (String × QualifiedEffect) := []) (lenient : Bool := false) :
@@ -527,7 +527,7 @@ def fileFront (ast claims : Json) (fileKey : String)
   fileFrontFrom ast (Thunk.mk fun _ => equationFront ast claims fileKey budget) qualified lenient
 
 /-- The front `fileFront` gives with the qualified reads `qualified`, of a
-front it gave with none (`lenient`, mode 8): each imported value the reads
+front it gave with none (`lenient`): each imported value the reads
 name at its certified unit's footprint and on-throw flag
 (`importedArrow`), else at its declared type. -/
 def Front.withQualified (fr : Front)

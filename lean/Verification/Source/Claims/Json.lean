@@ -165,7 +165,7 @@ structure FilePlans where
   refused at an open plan (`none`), with no forced proposals or stand-ins. -/
   proposalRefused : List String := []
   /-- Proposals dropped while settling during `PassProposals`, by function name,
-  applied before mode 8's inferred settling so a member already settled during
+  applied before the single pass's inferred settling so a member already settled during
   proposal does not re-drop the same facts. -/
   proposalDropped : Std.HashMap String SettledDrops := {}
 
@@ -607,7 +607,7 @@ argument, returning `(l_mk, l_call, argIndex, captureSlotsAtCall)`. -/
 
 /-- Extra entry facts for a closure code request from a supplied layer
 (`PassLayer.closureFacts`), reducing definitionally to `base` when `layer` is
-`none` (so the ordinary verifier and `mode8Accepted_sound` are unchanged). -/
+`none` (so the ordinary verifier and `unitAccepted_sound` are unchanged). -/
 @[nospecialize] def codeEntryWithLayer {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
     (layer : Option SinglePass.PassLayer) (G : NormalGraph ι) (I : PositiveCertificates.InstanceImageCheck G)
     (pool : List (Ty ι)) (fuel : Nat) (name : String) (r : SourceElaboration.SourceRequest σ ι)

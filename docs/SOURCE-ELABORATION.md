@@ -182,7 +182,7 @@ premises consumed by the environment-transport and refinement soundness proofs.
 continuation checks. The pass checks a code's definition and its effect
 (`PassUnitCodes.codeSpec_of_guarantee`).
 
-`SourceClaimJson.PassUnit.mode8Accepted_sound`
+`SourceClaimJson.PassUnit.unitAccepted_sound`
 ([PassUnitRun.lean](../lean/Verification/Source/Claims/PassUnitRun.lean)) is
 the safety implication of an accepted unit
 ([what "verified" means](DESIGN.md#what-verified-means)), from the graph
@@ -1379,7 +1379,7 @@ reads checked facts and no TypeScript type or narrowing.
   proto-free clause owns `[[proto]]`, at every interpretation of the
   clause's operands (any `Ξ`, `X`, `P` of `semWithArgs`), and
   `ProtoFree.list_sound` lifts it to a union of clauses. Refusing more keeps
-  `mode8Accepted_sound`; it does not by itself establish that a source write
+  `unitAccepted_sound`; it does not by itself establish that a source write
   corresponds to the model's, which is what the next item argues.
 - **Why the premise excludes an instance of the family.** In the model an
   instance owns `[[proto]]` where the fragment builds it: an instance a
@@ -3977,7 +3977,7 @@ fixed and variadic binding: saving a receiver and prefix changes the admitted
 arguments, not the forwarded call's heap guarantee.
 
 Source acceptance runs this checker, and
-`SourceClaimJson.PassUnit.mode8Accepted_sound` states its conclusion. One
+`SourceClaimJson.PassUnit.unitAccepted_sound` states its conclusion. One
 contract record carries receiver, arguments, result and required effect
 through graphs and the walk's types; subtyping checks effect implication and
 substitution preserves it. Ordinary source annotations remain unrestricted;
@@ -4049,7 +4049,7 @@ inputs and $`B`$ its result,
      {\vdash P:\Gamma\to B\;!\;\Phi}\ \textsf{declaration-effect}
 ```
 
-and `SourceClaimJson.PassUnit.mode8Accepted_sound` states, for each such
+and `SourceClaimJson.PassUnit.unitAccepted_sound` states, for each such
 unit, that its graph run as code from inputs it admits returns with a heap
 its footprint relates to its entry heap, and a value meeting its goal
 (`FootprintClause` of `PassUnit.RequestSafe`).
@@ -4096,7 +4096,7 @@ certified import at its unit's stated type (`importedArrow`):
 ```
 
 The premise is the unit's ordinary check at the stronger result, so
-`SourceClaimJson.PassUnit.mode8Accepted_sound` covers it unchanged; that each
+`SourceClaimJson.PassUnit.unitAccepted_sound` covers it unchanged; that each
 declaration meets the signature the others read it at is
 [module composition](../WORK.md#module-composition), as for its own
 footprint. The front proposes $`\Phi_r`$ with the declaration's own
@@ -4213,7 +4213,7 @@ domain:
 ```
 
 (`RequestJson.statedWithin`, which the pass checks first,
-`PassUnit.declaredEffect`; `mode8Accepted_sound` gives the unit's footprint
+`PassUnit.declaredEffect`; `unitAccepted_sound` gives the unit's footprint
 $`\Phi`$, `FootprintClause` of `PassUnit.RequestSafe`, and
 $`\Phi\le\epsilon.\mathsf{footprint}`$ gives the stated one by
 `Closed.Holds.mono`). The premise $`\vdash P:\Gamma\to B\;!\;\Phi`$ is
@@ -4490,15 +4490,15 @@ prefix (`CallEffects.prefix_safe_exc`). A node whose entry has a slot of a
 type no value meets is never entered, so it is within any bound
 (`GraphCode.unreachableEntry`; `never-parameter-calls`).
 
-#### What `mode8Accepted_sound` states
+#### What `unitAccepted_sound` states
 
-`SourceClaimJson.PassUnit.mode8Accepted_sound : Mode8Accepted f i →
+`SourceClaimJson.PassUnit.unitAccepted_sound : UnitAccepted f i →
 PassUnitSafe f i`
 ([PassUnitRun.lean](../lean/Verification/Source/Claims/PassUnitRun.lean)).
-Its premise, `Mode8Accepted`, is the success condition of either of the
+Its premise, `UnitAccepted`, is the success condition of either of the
 pass's print sites for a unit: the file's plans computed, the unit selected
-and its group's verdict accepted (`passGroupMode8 … = .ok deps`), in the main
-file's check (`--verify-interface-stage 8`) or in a fresh module's check.
+and its group's verdict accepted (`passGroupUnit … = .ok deps`), in the main
+file's check (`--check-unit`) or in a fresh module's check.
 Its conclusion, `PassUnitSafe`
 ([PassUnit.lean](../lean/Verification/Source/Claims/PassUnit.lean)), gives
 every member of the unit's group a plan crossing the exhaustive conversion
@@ -4577,7 +4577,7 @@ independently checks its region. Implementation:
 `GraphCode.NodeWithin` (its `thr` flag), `GraphCode.throwsWithin`,
 `GraphCode.handlerFresh`, `GraphCode.BoundState` (its `exc` flag) and
 `FootprintClause` of `PassUnit.RequestSafe`, a conjunct of
-`mode8Accepted_sound`'s conclusion.
+`unitAccepted_sound`'s conclusion.
 
 ## Parameter initialization order
 

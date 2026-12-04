@@ -401,7 +401,7 @@ declares). This module imports every such module, which
 own check, `Verification.Paper.TolerantFrames.Tests.AxiomCheck`.
 
 These declarations include the acceptance theorem
-`SourceClaimJson.PassUnit.mode8Accepted_sound` and every theorem it rests on,
+`SourceClaimJson.PassUnit.unitAccepted_sound` and every theorem it rests on,
 and each `@[csimp]` lemma, whose right-hand side the compiled verifier runs in
 place of the definition the proofs reason about. An unsafe declaration (the
 runtime implementation an `@[implemented_by]` attribute names) is outside the

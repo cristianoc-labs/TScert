@@ -469,7 +469,7 @@ marked value with the tag $`t`$ meets $`S_t`$. It is an external obligation
 of the import rule's assumption that a separately verified function meets
 its importer's reading. It is no premise of any checker proof, no conjunct of
 `WorldAdm`, and no subtyping between the units' residuals;
-`mode8Accepted_sound` keeps its statement.
+`unitAccepted_sound` keeps its statement.
 
 ### Host objects
 
@@ -712,8 +712,8 @@ checker's rules for those steps and parameters require
 $`\mathrm{excludesHost}`$ of the operands' claimed types, proved sound
 against the families. An operation without a certified rule fails
 its plan's certification, so no recognizer's completeness is assumed. The
-headline theorem is `SourceClaimJson.PassUnit.mode8Accepted_sound`, its
-premise `Mode8Accepted f i`, the verifier's mode 8 acceptance of unit
+headline theorem is `SourceClaimJson.PassUnit.unitAccepted_sound`, its
+premise `UnitAccepted f i`, the verifier's the single pass acceptance of unit
 $`i`$'s group over the file's plans $`f`$; its conclusion `PassUnitSafe f i`,
 over the classified semantics, gives every member of the group, at every
 admitted assignment of its type parameters and from every entry meeting

@@ -24,7 +24,7 @@ from the source's declarations. A list of labels denotes their union;
 
 This document owns the claims' shape and meaning and the execution graph
 document (`verifier --lower-control-flow`, [below](#execution-graph)).
-`SourceClaimJson.PassUnit.mode8Accepted_sound` proves calculus safety for
+`SourceClaimJson.PassUnit.unitAccepted_sound` proves calculus safety for
 every function of a unit the pass accepts, at every permitted
 interpretation of its type parameters. The theorem concerns the lowered
 calculus graph; correspondence with the source is a separate boundary,

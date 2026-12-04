@@ -23,17 +23,17 @@ Build from `lean` with `lake build`; the executable is
 `.lake/build/bin/verifier`. Its modes (`lean/Main.lean`):
 
 ```sh
-verifier --check-unit 8             <unit-input.json>
-verifier --unit-worker 8
+verifier --check-unit             <unit-input.json>
+verifier --unit-worker
 verifier --lower-control-flow       <ast.json>
 ```
 
-- `--check-unit 8 <unit-input.json>` checks one canonical self-relative SCC
+- `--check-unit <unit-input.json>` checks one canonical self-relative SCC
   `UnitInput` by the single pass (`UnitCheck.checkUnitFile`,
-  `FilePlans.passGroupMode8`), printing its `UnitOutput` JSON line (verdict,
+  `FilePlans.passGroupUnit`), printing its `UnitOutput` JSON line (verdict,
   published `UnitInterface`, and caller-side `assumed` row tables) and exiting
   0 on an accepted verdict or 1 on a refusal.
-- `--unit-worker 8` is a persistent JSON-line worker (`UnitCheck.unitWorker`)
+- `--unit-worker` is a persistent JSON-line worker (`UnitCheck.unitWorker`)
   serving `inspect-module`, `unbound-imports`, `project-unit`, `check-unit`,
   `match-rows`, and `render-refusal` over standard input/output for
   `pipeline/unit-scheduler.mts`
@@ -51,7 +51,7 @@ verifier --lower-control-flow       <ast.json>
   execution budget and is not part of the request or the safety theorem. With
   `TSCERT_PASS_REFUSALS=raw` the pass also writes its raw refusal to standard
   error. Controls supply adversarial proposals in `UnitInput.force` (or
-  `--force-proposals name[,name…]` before `--check-unit 8`). `TSCERT_COUNTS`,
+  `--force-proposals name[,name…]` before `--check-unit`). `TSCERT_COUNTS`,
   `TSCERT_OBSERVE`, `TSCERT_PROFILE`, and `TSCERT_DUMP` print diagnostic
   counts, point states, timings (`work.jsonl`), and walk traces.
 - `--lower-control-flow` prints the execution graphs Lean builds from the
@@ -74,7 +74,7 @@ any exception), with a first line `error: `.
 
 ### The file worker
 
-`--file-worker 8` prepares the file as `--verify-interface-stage 8` does
+`--unit-worker` prepares the file as `--check-unit` does
 (`RequestCli.prepareUnitsFile`: the fragment and interfaces decoded, the
 file's claims and front lowered), or refuses as it does, before any line.
 With `TSCERT_TRACE_PROPOSALS` set, each checked group emits its unit identity
@@ -85,7 +85,7 @@ the returned footprint and the return alias.
 It then prints its preparation line, and reads
 request lines from standard input until it ends; for each it checks the
 units it names, one after another, each by the check
-`--verify-interface-stage 8` makes of it (`PreparedFile.check`: the unit's
+`--check-unit` makes of it (`PreparedFile.check`: the unit's
 group planned, then checked), and prints
 each unit's verdict line as its check ends, flushed. It exits 0 at the end
 of its input. The lines (`lean/Verification/Source/WorkerWire.lean`; the
@@ -98,10 +98,10 @@ same types in `pipeline/stage-execution.mts`, `WorkerPrepared`,
 - a request line `{"units"}`: the identities of the units to check, each one
   the preparation line names, or `null` for every one in order;
 - a verdict line, `{"unit","members","accepted","depends","elaboration","contracts"}` or
-  `{"unit","members","refusal","elaboration","contracts"}`, as `--verify-interface-stage 8`
+  `{"unit","members","refusal","elaboration","contracts"}`, as `--check-unit`
   prints it; `elaboration` the first elaboration refusal among the unit's
   group, or `null`. The first non-null one in the order the checks run is
-  the file's refusal, which `--verify-interface-stage 8` reports as its
+  the file's refusal, which `--check-unit` reports as its
   refusal. `contracts` lists the contracts the group's check read, each
   once (`SourceElaboration.ContractRead`), which no verdict reads: a member,
   `{"member":{"declaration","key"}}`, the key of the declaration whose row
@@ -163,7 +163,7 @@ operational failure (exit 3). A unit's verdict line is a function of the
 command's arguments, its input files and environment, and the unit: the
 units checked before it in the process do not change it
 ([worker stages](STAGE-STORE.md#worker-stages)). Its acceptance is
-`mode8Accepted_sound`'s, case `main`
+`unitAccepted_sound`'s, case `main`
 ([the single pass's theorem](SINGLE-PASS-THEOREM.md)).
 
 ## Wire text
@@ -1007,14 +1007,14 @@ depth, with names for applications
 
 ## Proved boundary and validation
 
-`SourceClaimJson.PassUnit.mode8Accepted_sound` (`PassUnitRun.lean`) proves
-that a unit `--verify-interface-stage 8` prints accepted (`Mode8Accepted`)
+`SourceClaimJson.PassUnit.unitAccepted_sound` (`PassUnitRun.lean`) proves
+that a unit `--check-unit` prints accepted (`UnitAccepted`)
 is safe (`PassUnitSafe`): every member's plan crosses the exhaustive
 conversion to `CertifiedPlan` (`FunctionPlan.certify`), and its request
 is safe (`RequestSafe`): at every admitted assignment of the parameter rows,
 for **any** argument environment satisfying `inputs`, admissible world and
 satisfying heap, its graph is safe, and it meets its footprint, fresh
-result, postcondition, regional bound and stated assertions ([its statement](SOURCE-ELABORATION.md#what-mode8acceptedsound-states)).
+result, postcondition, regional bound and stated assertions ([its statement](SOURCE-ELABORATION.md#what-unitacceptedsound-states)).
 It rests on the graph theorem `run_sound_single_pass`
 (`TolerantFramesSinglePassSound.lean`), which reuses graph safety,
 including cycles, heap changes and explicit slot maps. The pass is

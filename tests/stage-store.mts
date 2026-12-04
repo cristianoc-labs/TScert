@@ -575,7 +575,7 @@ if (eligible) {
   // digest, including the refusal status and the stored measurement.
   const store = freshStore("manifest-integrity");
   const program = script("refusal.sh", 'echo "reject: control"; echo "end of refusal"; exit 1');
-  const call = verifierCall(program, ["--check-unit", "8", file("integrity-unit.json", "unit")]);
+  const call = verifierCall(program, ["--check-unit", file("integrity-unit.json", "unit")]);
   const first = invoke(call);
   assert.equal(first.status, 1);
   assert.ok(first.record.key !== null);

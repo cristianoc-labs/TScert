@@ -6,7 +6,7 @@ public import Verification.Semantics.Calculus.SafeIntegers
 
 public section
 
-/-! Loop-head proposals of the claims-free front (mode 8): facts a loop's
+/-! Loop-head proposals of the claims-free front (the single pass): facts a loop's
 head is proposed to hold, computed from the fragment's statements alone,
 over source names (docs/SINGLE-PASS.md, "The claims-free front").
 They reach the pass as the producer's facts reach it: as entry claims at the

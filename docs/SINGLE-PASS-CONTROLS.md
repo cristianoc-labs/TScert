@@ -125,7 +125,7 @@ its proposals.
 
 The edge search's evidence, the step's derivations and the facts at a
 point are computed by the pass and checked by it; no input states them.
-Whatever they are, a unit mode 8 accepts is safe (`mode8Accepted_sound`,
+Whatever they are, a unit the single pass accepts is safe (`unitAccepted_sound`,
 [the unit theorem](SINGLE-PASS-THEOREM.md#the-final-statement)). A forged
 reading of a native at a call or a read, which no source states since
 TypeScript rejects the program, is a proposal of the type computation,

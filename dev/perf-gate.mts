@@ -1,7 +1,7 @@
 // The single pass's performance gate (docs/SINGLE-PASS.md, "The
 // performance gate"): a fixed set of units, each captured through the
 // single-pass route (its fragment kept), then checked through the per-SCC
-// scheduler (`scheduleUnits` over `--unit-worker 8`) with counts enabled,
+// scheduler (`scheduleUnits` over `--unit-worker`) with counts enabled,
 // compared with dev/perf-baseline.json.
 //   node dev/perf-gate.mts <pretext checkout at ba09794f> [--update | --add]
 // `--add` writes the baseline of the units it lacks, keeping the others'.

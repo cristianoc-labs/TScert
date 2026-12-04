@@ -5083,7 +5083,7 @@ arbitrary objects are refused on host objects under R8
   non-Proxy objects), `ownDataProperty` and `ownKeysOf` invoke no accessors;
   `errorStack` guarantees a `string` even if a custom
   `Error.prepareStackTrace` returns another value. All four signatures are
-  external contracts outside `mode8Accepted_sound`; the wrapper's own
+  external contracts outside `unitAccepted_sound`; the wrapper's own
   implementation remains refused.
 - **What depends on it:** `tools/thrown.mts#fieldOf`, `#toolFailureOf`, and
   `#passToolFailure`; `tools/family-activation.mts#enumObjectMatches` and

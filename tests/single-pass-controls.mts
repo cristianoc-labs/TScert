@@ -2,7 +2,7 @@
 // this file run by a pool of control processes, one per core, every
 // operation replayed from the stage store (STAGE-STORE.md, "Controls"). A
 // case is checked through the pipeline (the parse, then per-SCC unit checking
-// via `scheduleUnits` / `verifier --unit-worker 8`); a
+// via `scheduleUnits` / `verifier --unit-worker`); a
 // control then runs the pass over its fragment under a forced proposal
 // (`--force-proposals`), or over a forged fragment, and requires the unit it
 // names refused. Other controls read what the parser's document states or
@@ -368,7 +368,7 @@ control("probe settings leave the production verdict intact", async (): Promise<
   const encodedUnit = JSON.stringify(proj.input);
   if (typeof encodedUnit !== "string") throw Error("probe unit input did not serialize");
   writeFileSync(unitPath, encodedUnit);
-  const args = ["--check-unit", "8", unitPath];
+  const args = ["--check-unit", unitPath];
   const plain = spawnSync(verifierBuild, args, { encoding: "utf8", env: {} });
   assert.equal(plain.status, 0, plain.stderr);
   const observed = spawnSync(verifierBuild, args, { encoding: "utf8", env: {
@@ -1120,7 +1120,7 @@ control("forged fragment: overload units at another function's code", async (): 
 control("forged fragment: a module's document leaving out a function an import reaches", async (): Promise<void> => {
   // The module document is the front's: a source cannot leave a function
   // out of it. An import whose module's document binds no name a read of it
-  // reaches refuses each unit reading the import (`--unit-worker 8`):
+  // reaches refuses each unit reading the import (`--unit-worker`):
   // a function the import's code calls (`describe`, which `label` reads),
   // and the imported function itself (`label`).
   const certified = run("certified-value-import");
@@ -2259,7 +2259,7 @@ function refusedAtRead(fragment: string, unit: string, what: string, at: RegExp)
 control("forged effect: a key stated twice, once escaped", async (): Promise<void> => {
   // An effect's `pre` stated a second time as `"\u0070re"`: a reader of
   // objects into maps would keep one of the two. The document's text is
-  // refused by Lean's strict reader (`--check-unit 8` / `RequestCli.readJson`)
+  // refused by Lean's strict reader (`--check-unit` / `RequestCli.readJson`)
   // before it is read into maps, the keys compared as the strings they state.
   const file = "typed-array-element-writes";
   const artifacts = run(file);
@@ -2268,7 +2268,7 @@ control("forged effect: a key stated twice, once escaped", async (): Promise<voi
   assert.ok(at >= 0, "an effect's preconditions");
   const path = join(artifacts, "escaped-duplicate-key.json");
   writeFileSync(path, `${text.slice(0, at)}"\\u0070re":[],${text.slice(at)}`);
-  const checked = invokeProcess(verifierCall(verifierBuild, ["--check-unit", "8", path]),
+  const checked = invokeProcess(verifierCall(verifierBuild, ["--check-unit", path]),
     { limitMs: 60_000, force: false, recorder: null });
   counted(checked);
   assert.equal(checked.status, 1, "escaped duplicate key refused");
@@ -2583,7 +2583,7 @@ control("forged fragment: a guard's undefined behaviour", async (): Promise<void
 
 control("forged fragment: a lone surrogate and bytes that are no UTF-8", async (): Promise<void> => {
   // A lone surrogate, which JSON writes as an escape, and bytes that are not UTF-8,
-  // refused by Lean (`--check-unit 8` / `RequestCli.readJson`) before it reads a value,
+  // refused by Lean (`--check-unit` / `RequestCli.readJson`) before it reads a value,
   // and by TypeScript's reader.
   const artifacts = run("tag-set-code-points");
   const text = readFileSync(fragmentOf(artifacts), "utf8");
@@ -2591,7 +2591,7 @@ control("forged fragment: a lone surrogate and bytes that are no UTF-8", async (
   const lone = join(artifacts, "forged-lone-surrogate-fragment.json");
   writeFileSync(lone, text.replace("", "\\ud800"));
   assert.throws(() => readFragmentFile(lone), /not well-formed Unicode/);
-  const loneCheck = invokeProcess(verifierCall(verifierBuild, ["--check-unit", "8", lone]),
+  const loneCheck = invokeProcess(verifierCall(verifierBuild, ["--check-unit", lone]),
     { limitMs: 60_000, force: false, recorder: null });
   counted(loneCheck);
   assert.equal(loneCheck.status, 1, "a lone surrogate refused by Lean");
@@ -2603,7 +2603,7 @@ control("forged fragment: a lone surrogate and bytes that are no UTF-8", async (
   const raw = join(artifacts, "forged-invalid-utf8-fragment.json");
   writeFileSync(raw, bytes);
   assert.throws(() => readFragmentFile(raw), /not valid UTF-8/);
-  const rawCheck = invokeProcess(verifierCall(verifierBuild, ["--check-unit", "8", raw]),
+  const rawCheck = invokeProcess(verifierCall(verifierBuild, ["--check-unit", raw]),
     { limitMs: 60_000, force: false, recorder: null });
   counted(rawCheck);
   assert.equal(rawCheck.status, 1, "invalid UTF-8 refused by Lean");
@@ -2645,7 +2645,7 @@ control("step failures: the pass's exit without a complete refusal is a tool fai
       `tool failure: verifier --unit-worker inspect-module failed: exited with status 1: ${text || "no output"}`);
   }
   // An operational failure of the verifier is its own exit status, 3.
-  const unread = spawnSync(real, ["--check-unit", "8", join(dir, "absent.json")], { encoding: "utf8" });
+  const unread = spawnSync(real, ["--check-unit", join(dir, "absent.json")], { encoding: "utf8" });
   assert.equal(unread.status, 3, unread.stderr);
   assert.match(unread.stderr, /^error: /);
   say("step failures: the pass's exit without a complete refusal is a tool failure; an unreadable input is the verifier's status 3");

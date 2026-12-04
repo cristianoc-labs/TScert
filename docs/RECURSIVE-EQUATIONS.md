@@ -204,7 +204,7 @@ Compaction merges structurally identical lifted literal templates, retaining one
 - **Untrusted search:** in-Lean candidate instance proposals and table discovery (`CertificateProducer`, `PositiveCertificates`).
 - **Checked in Lean:** equation well-formedness (scoping, arity, contractiveness), variance computation (§4.3), substitution image equality, bound satisfaction, signature coverage, and parametric table validity (Theorem 1).
 
-`mode8Accepted_sound` (`Source/Claims/PassUnitRun.lean`) states unit safety directly over the unit's checked equation store (a finite type graph is the zero-parameter special case).
+`unitAccepted_sound` (`Source/Claims/PassUnitRun.lean`) states unit safety directly over the unit's checked equation store (a finite type graph is the zero-parameter special case).
 
 ## 7. Related work
 

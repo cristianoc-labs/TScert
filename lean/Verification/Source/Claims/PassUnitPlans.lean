@@ -7,12 +7,12 @@ import all Verification.Source.Claims.MemberSettle
 
 @[expose] public section
 
-/-! # The single pass's unit theorem: what mode 8's plans are built with
+/-! # The single pass's unit theorem: what the single pass's plans are built with
 
 Construction facts of `fragmentPlans` and `FilePlans.withHeadFacts` the
 unit theorem reads: every plan is over the file's frozen store
 (`fragmentPlans_overStore`), so the pass's graph and image check are each
-request's own; mode 8 plans no module run (`fragmentPlans_modules`), so a
+request's own; the single pass plans no module run (`fragmentPlans_modules`), so a
 unit's dependencies name units of its file alone. -/
 
 namespace Verification.SourceClaimJson.PassUnit
@@ -135,7 +135,7 @@ theorem fragmentPlansCore_overStore {ast : Json} {fileKey : String} {budget : Po
   obtain ⟨e, -, he⟩ := hi
   exact planOver_types he
 
-/-- **Mode 8's plans are over its frozen store** (proved). -/
+/-- **The single pass's plans are over its frozen store** (proved). -/
 theorem fragmentPlans_overStore {ast : Json} {fileKey : String} {budget : PositiveCertificates.SearchBudget}
     {names : Option (List String)} {standIns : StandIns} {force : List String} {f : FilePlans}
     (h : fragmentPlans ast fileKey budget names standIns force = .ok f) : OverStore f :=
@@ -153,7 +153,7 @@ theorem fragmentPlansCore_modules {ast : Json} {fileKey : String} {budget : Posi
     f.p.modules = [] :=
   (fragmentPlansCore_shape h).1
 
-/-- **Mode 8 plans no module run** (proved): its import plan's module runs
+/-- **The single pass plans no module run** (proved): its import plan's module runs
 are empty, so `FilePlans.dependencies` names the file's units alone. -/
 theorem fragmentPlans_modules {ast : Json} {fileKey : String} {budget : PositiveCertificates.SearchBudget}
     {names : Option (List String)} {standIns : StandIns} {force : List String} {f : FilePlans}

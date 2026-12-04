@@ -1,4 +1,4 @@
-/- Check a source file's units by the single pass (mode 8), and the module
+/- Check a source file's units by the single pass, and the module
 interfaces its imports read. -/
 module
 
@@ -24,9 +24,9 @@ def command (args : List String) : IO UInt32 := do
     | "--force-proposals" :: controls :: rest => (controls.splitOn "," |>.filter (!·.isEmpty), rest)
     | _ => ([], args)
   match args with
-  | ["--check-unit", "8", unitPath] =>
+  | ["--check-unit", unitPath] =>
       Verification.UnitCheck.checkUnitFile unitPath budgetOverride force
-  | ["--unit-worker", "8"] =>
+  | ["--unit-worker"] =>
       Verification.UnitCheck.unitWorker
   | ["--lower-control-flow", astPath] =>
       Verification.RequestCli.flowFile astPath
@@ -36,8 +36,8 @@ def command (args : List String) : IO UInt32 := do
   | _ => usage
 where
   usage : IO UInt32 := do
-    IO.eprintln "usage: verifier --check-unit 8 <unit-input.json>"
-    IO.eprintln "       verifier --unit-worker 8   (JSON-line requests on standard input)"
+    IO.eprintln "usage: verifier --check-unit <unit-input.json>"
+    IO.eprintln "       verifier --unit-worker   (JSON-line requests on standard input)"
     IO.eprintln "       verifier --lower-control-flow <ast.json>"
     IO.eprintln "       verifier --export rules arithmetic   (the arithmetic rules as Markdown)"
     IO.eprintln "       (any mode may be preceded by --subtype-rounds <rounds>)"

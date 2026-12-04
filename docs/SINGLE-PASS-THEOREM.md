@@ -1,6 +1,6 @@
 # The single pass's unit theorem
 
-What mode 8 (`verifier --verify-interface-stage 8`, [the single
+What the single pass (`verifier --check-unit`, [the single
 pass](SINGLE-PASS.md)) proves of a unit it prints accepted, above the graph:
 from the pass accepting each request of the unit's group to the safety of
 every function of the unit. The graph-level part, that an accepted call of
@@ -47,7 +47,7 @@ The Lean modules are
 [PassUnitCross](../lean/Verification/Source/Claims/PassUnitCross.lean) (the cross-module theorem) and
 [PassUnitWrapper](../lean/Verification/Source/Claims/PassUnitWrapper.lean) (the wrapper's lemmas) and
 [PassUnitMemberRun](../lean/Verification/Source/Claims/PassUnitMemberRun.lean) (what an accepted member run establishes) and
-[PassUnitVerdict](../lean/Verification/Source/Claims/PassUnitVerdict.lean) (the headline at mode 8's verdict) and
+[PassUnitVerdict](../lean/Verification/Source/Claims/PassUnitVerdict.lean) (the headline at the single pass's verdict) and
 [PassUnitInferred](../lean/Verification/Source/Claims/PassUnitInferred.lean) (the inferred route) and
 [PassUnitRun](../lean/Verification/Source/Claims/PassUnitRun.lean) (the headline over the graph theorem, both print sites) and
 [PassUnitInit](../lean/Verification/Source/Claims/PassUnitInit.lean) (the initialization's assertions), over
@@ -142,18 +142,18 @@ $`f' = f.\mathrm{withHeadFacts}(\mathit{givenLines}, \mathrm{false}, \mathit{inf
 \begin{aligned}
 &\mathrm{fragmentPlans}(\mathit{ast}, \mathit{key}, \mathit{budget}, \mathit{sel}, \mathit{standIns}, \mathit{force}) = \mathrm{ok}\ f
   \;\wedge\; i \in f.\mathrm{selected}(\mathit{sel}) \\
-&\wedge\; (f'.\mathrm{passGroupMode8}(\mathit{infer}, \mathit{force}, \mathit{keep}, \mathit{fuel}, f.\mathrm{group}(i), \ldots)).2.1 = \mathrm{ok}\ \mathit{deps}
+&\wedge\; (f'.\mathrm{passGroupUnit}(\mathit{infer}, \mathit{force}, \mathit{keep}, \mathit{fuel}, f.\mathrm{group}(i), \ldots)).2.1 = \mathrm{ok}\ \mathit{deps}
   \;\Longrightarrow\; \mathrm{PassUnitSafe}(f', i)
 \end{aligned}
 ```
 
-The premise is the condition under which mode 8 prints the unit's line
-`"accepted": true` (`Source/RequestCli.lean`, the mode 8 branch), every
-argument of `passGroupMode8` free: the inference flag, the given lines'
+The premise is the condition under which the single pass prints the unit's line
+`"accepted": true` (`Source/RequestCli.lean`, the the single pass branch), every
+argument of `passGroupUnit` free: the inference flag, the given lines'
 facts kept, the CLI's comparison, observation, repetition, counting and
-given-file inputs range over all their values. Mode 8 runs it with
+given-file inputs range over all their values. The single pass runs it with
 $`\mathit{infer}`$ set and no given lines: every loop head's facts are
-the walk's proposals ([loop heads' proposals](SINGLE-PASS.md#loop-heads-proposals)). `passGroupMode8` is
+the walk's proposals ([loop heads' proposals](SINGLE-PASS.md#loop-heads-proposals)). `passGroupUnit` is
 `passGroup` at the given lines, or, with $`\mathit{infer}`$, the inferred
 route: the region separations proposed (`withFreshApart`), then each member
 run until accepted or its refusal stands, a refused proposal left out
@@ -162,13 +162,13 @@ between runs (`passGroupInferred`). Inference changes only candidates
 (`requestSafe_recandidated`), and the route accepts a group only where
 each member's last run is `passMember`'s accepted run over plans with other
 candidates (`passGroupInferred_members`), so `member_safe` applies to that
-run's plans (`passGroupMode8_safe`).
+run's plans (`passGroupUnit_safe`).
 
 ### The final statement
 
 **Theorem** `passUnitVerdict_safe` (proved, its hypotheses H1 and H2,
 [PassUnitVerdict](../lean/Verification/Source/Claims/PassUnitVerdict.lean)). With
-$`f = \mathrm{preparedMode8}(\mathit{force}, \mathit{givenLines}, \mathit{infer}, f_0)`$, the
+$`f = \mathrm{preparedUnit}(\mathit{force}, \mathit{givenLines}, \mathit{infer}, f_0)`$, the
 plans with the given head facts (with $`\mathit{infer}`$, beside the
 proposals inference recorded), and the false start fact where
 `--force-proposals` names `start-facts`:
@@ -177,7 +177,7 @@ proposals inference recorded), and the false start fact where
 \begin{aligned}
 &\big(\exists\, \mathit{est}\, \mathit{rows}.\; \mathrm{fragmentPlansFromInterfaces}(\mathit{ast}, \ldots, \mathit{est}, \mathit{rows}) = \mathrm{ok}\ f_0
  \;\vee\; \exists\, \mathit{ms}\, \mathit{ns}.\; \mathrm{fragmentPlansWithModules}(\mathit{ast}, \ldots) = \mathrm{ok}\ (f_0, \mathit{ms}, \mathit{ns})\big) \\
-&\wedge\; (f.\mathrm{passGroupMode8}(\mathit{infer}, \mathit{force}, \mathit{keep}, \mathit{fuel}, f.\mathrm{group}(i), \ldots)).2.1 = \mathrm{ok}\ \mathit{deps}
+&\wedge\; (f.\mathrm{passGroupUnit}(\mathit{infer}, \mathit{force}, \mathit{keep}, \mathit{fuel}, f.\mathrm{group}(i), \ldots)).2.1 = \mathrm{ok}\ \mathit{deps}
  \;\Longrightarrow\; \forall j \in f.\mathrm{group}(i).\; \mathrm{MemberSafe}(f, j)
 \end{aligned}
 ```
@@ -186,7 +186,7 @@ H3 is proved (`passGroupChecks`, section 3), so `passUnitVerdict_safe`
 has H1 and H2 as its only hypotheses; it is `passUnitCli_safe`.
 
 The premise is the condition under which `PreparedFile.check` gives unit
-$`i`$'s line `"accepted": true` in mode 8, which `verifyUnitsFile`
+$`i`$'s line `"accepted": true` in the single pass, which `verifyUnitsFile`
 (`--verify-interface-stage`) and the file worker (`--file-worker`) print
 for a unit the selection checks, with an interface file (its entries and
 rows decoded) or with its
@@ -199,23 +199,23 @@ member's plan crosses the exhaustive certification and its request is safe
 
 **Theorem** `unitVerdict_sound` (proved,
 [PassUnitRun](../lean/Verification/Source/Claims/PassUnitRun.lean)).
-Per-SCC unit planning (`UnitCheck.unitPlan`) and `passGroupMode8` acceptance
+Per-SCC unit planning (`UnitCheck.unitPlan`) and `passGroupUnit` acceptance
 with `RunSound` discharged by `run_sound_single_pass` and `RunKeepsSummaries`
 by `runKeepsSummaries` (both proved, [the graph proof](SINGLE-PASS-PROOF.md)):
 its only premises are the unit's plan and accepted verdict.
 
-**Theorem** `mode8Accepted_sound` (proved, PassUnitRun, the
-acceptance theorem). `Mode8Accepted f i` holds at mode 8's single per-SCC
-print site (`UnitCheck.unitResult`, invoked by `--check-unit 8` and
-`--unit-worker 8`, constructor `Mode8Accepted.unit`). Then
+**Theorem** `unitAccepted_sound` (proved, PassUnitRun, the
+acceptance theorem). `UnitAccepted f i` holds at the single pass's single per-SCC
+print site (`UnitCheck.unitResult`, invoked by `--check-unit` and
+`--unit-worker`, constructor `UnitAccepted.unit`). Then
 $`\mathrm{PassUnitSafe}(f, i)`$:
 
 ```math
-\mathrm{Mode8Accepted}(f, i) \;\Longrightarrow\; \forall j \in f.\mathrm{group}(i).\; \mathrm{MemberSafe}(f, j)
+\mathrm{UnitAccepted}(f, i) \;\Longrightarrow\; \forall j \in f.\mathrm{group}(i).\; \mathrm{MemberSafe}(f, j)
 ```
 
 For replayed unit outputs, `replayedUnit_sound` (proved, PassUnitRun) derives
-`Mode8Accepted` and `PassUnitSafe` for the exact front, leader, member indices,
+`UnitAccepted` and `PassUnitSafe` for the exact front, leader, member indices,
 and callee imports of `u` from SHA-256 collision resistance on `UnitInput.wire`.
 
 **What an accepted verdict guarantees.** An accepted unit certifies every
@@ -239,8 +239,8 @@ each level's; their statements follow.
 
 **Which front check each theorem needs.**
 
-- *The pass is sound per unit* (`mode8Accepted_sound`, every accepted
-  verdict line of mode 8): no hypothesis. It needs the observation guard
+- *The pass is sound per unit* (`unitAccepted_sound`, every accepted
+  verdict line of the single pass): no hypothesis. It needs the observation guard
   (an observed refusal never turns into an acceptance, section 3) and no
   other front check. Its entry condition assumes every slot's type, imports'
   and host values' included, and its bindings' reference validity.
@@ -452,9 +452,9 @@ those values meet those types.
 
 ### The closure
 
-A verdict line of mode 8 names a unit, its group's members and, accepted,
+A verdict line of the single pass names a unit, its group's members and, accepted,
 its dependencies (`FilePlans.dependencies`): the groups its members reach
-outside the group. Mode 8 plans no module run (`fragmentPlans_modules`,
+outside the group. The single pass plans no module run (`fragmentPlans_modules`,
 proved), so every dependency is a unit of the file. The closure of a file's
 verdicts $`V`$ (unit $`\mapsto`$ accepted dependencies, or refused) is
 
@@ -465,7 +465,7 @@ verdicts $`V`$ (unit $`\mapsto`$ accepted dependencies, or refused) is
 `closedUnits` computes it: the accepted units, shrunk while a remaining unit
 has a dependency outside, kept where the result is closed; a dependency
 with no verdict refuses its dependents. `closedUnits_closed` (proved): its
-result is closed. `fileVerdicts` is the verdicts mode 8's loop prints, and
+result is closed. `fileVerdicts` is the verdicts the single pass's loop prints, and
 `closedUnits_safe` (proved, under H1 and H2): every closed unit is a selected
 unit whose group `passGroup` accepts, so every member of its group is safe.
 
@@ -756,7 +756,7 @@ gives `OutsideContracts` at $`W_0`$ from the five kinds met at $`W_0`$
   check has not established. A trusted boundary
   ([`import`, `import-body`](SOURCE-CONTRACTS.md#imported-ambient-and-global-values)).
 - **An import stand-in** (`standIn`): its contract is the written
-  footprint. Mode 8 plans with no stand-in, and `standIns_vacuous` (proved)
+  footprint. The single pass plans with no stand-in, and `standIns_vacuous` (proved)
   gives the kind met with no stand-in slot.
 - **A host value** (`host`): its host contract, a trusted boundary.
 - **A module constant or cell** (`moduleCell`): the initialization's
@@ -893,7 +893,7 @@ each item names what a theorem about it would need.
   run-time check at the boundary.
 - **Stand-ins**: a function stand-in fixes the footprint its callers read;
   its own unit checks it, so it is discharged by H5 for a closed unit. An
-  import stand-in is an assumed contract, as above. Mode 8 plans with none.
+  import stand-in is an assumed contract, as above. The single pass plans with none.
 - **Proposals of the walk**: the candidates, given implications, arguments
   and inputs, known evidence and cached answers are arguments H1 quantifies
   over; no proposal is trusted.
@@ -910,7 +910,7 @@ each item names what a theorem about it would need.
   then checks), or the replacement removed.
 - **Replayed module lines and interfaces** (`InterfaceProvenance`): the
   accepted line of a module unit read from a cached interface is the stage
-  store's replay of the computation `mode8Accepted_sound` covers, and an
+  store's replay of the computation `unitAccepted_sound` covers, and an
   importer reads an interface file another process wrote. The store's key
   holds the verifier executable, the module documents with their source
   hashes and the dependency interfaces
@@ -927,7 +927,7 @@ The hypotheses are listed by level in section 1.
 
 **Theorem** `passFile_safe` (proved under H1, H2, H5a, H5b). Let
 $`f' = f.\mathrm{withHeadFacts}(\mathit{givenLines}, \mathrm{false})`$,
-$`V = \mathrm{fileVerdicts}(f, \ldots)`$ the verdicts mode 8's loop prints
+$`V = \mathrm{fileVerdicts}(f, \ldots)`$ the verdicts the single pass's loop prints
 and $`S = \mathrm{closedUnits}(V)`$. Then
 
 ```math
@@ -1002,7 +1002,7 @@ the store's guarantee (`pipeline/module-interfaces.mts`), exercised by the
 forged-interface control. The theorem takes it as one hypothesis.
 
 **`InterfaceProvenance`** (trusted boundary, the stage store). Every entry
-$`e`$ the importer decodes was published by `establishModules` at mode 8's
+$`e`$ the importer decodes was published by `establishModules` at the single pass's
 prepare and check: for some modules, incoming entries $`\mathit{inc}`$ with
 $`e \notin \mathit{inc}`$ and result $`\mathit{est}'`$ with $`e \in \mathit{est}'`$.
 
@@ -1022,7 +1022,7 @@ the statement is one lemma per field of the step (conjectured).
 
 ### The theorems
 
-**Theorem** `step_units_safe` (proved under H1 and H2). For a step of mode 8's
+**Theorem** `step_units_safe` (proved under H1 and H2). For a step of the single pass's
 interface computation, every unit of its `ok` is a selected unit of the
 module's prepared plans whose group is safe (`PassUnitSafe`): the check is
 `passGroup`, the plans are over their store (`fragmentPlansCore_overStore`,
@@ -1054,7 +1054,7 @@ since a world above $`W_0`$ is above $`W_m`$ (`Above.base_trans`).
 
 **Theorem** `entryRealized_of_step` (proved under H1 and H2). A step of mode
 8's interface computation (`fragmentPlansCore` over the module's document,
-mode 8's prepare `mode8Prepare` and check `mode8Check`, its accepted set
+the single pass's prepare `interfacePrepare` and check `interfaceCheck`, its accepted set
 $`\mathit{ok}`$) and a layout of the module at units of $`\mathit{ok}`$
 (`StepLayout`: a set $`S_m`$ of units whose wire identities are in
 $`\mathit{ok}`$, holding the entry's unit, a `ModuleLayout` of $`S_m`$ and
@@ -1068,14 +1068,14 @@ importers' slots read).
 
 **Theorem** `established_of_provenance` (proved under
 `InterfaceProvenance` and `EstablishProvenance`). Every entry of the
-interface file an importer reads is published by a step of mode 8's
+interface file an importer reads is published by a step of the single pass's
 interface computation: `establishModules` returned it and it was not among
 the incoming entries.
 
 **Theorem** `entries_realized` (proved under H1 and H2). Over an order of
 modules in which each reads only entries published before it
 (`ReadsEarlier`), where each module's entries are published by steps of
-mode 8's interface computation and laid out (`StepLayouts`) once the
+the single pass's interface computation and laid out (`StepLayouts`) once the
 entries it reads are realized, every published entry has a realization
 $`\mathit{Chosen}`$ names. By `linkModules`, `Holds`$`(e)`$ being
 $`\exists\, \mathit{src}.\; \mathit{Chosen}(e, \mathit{src})`$.

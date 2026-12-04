@@ -150,7 +150,7 @@ const equationReaders = [
   expectSubset("Tree fields Lean does not read", documented, reads, {});
 }
 
-// The file worker's lines: mode 8's verdict lines, its preparation line and
+// The file worker's lines: the single pass's verdict lines, its preparation line and
 // its request lines.
 {
   const tsText = read("pipeline/stage-execution.mts");
