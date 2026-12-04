@@ -105,13 +105,13 @@ and name the failing rule.
 | Receiver-form guard incoming edge | `fragment-expressions.mts`'s `expr` and `binary` are refused at the edge into the `.call`/`.bind` receiver-form guard. | The edge has a cause and a derivation or a documented rewrite. |
 | Client diagnostic record allocation | `declaration-graph.mts#clientErrors` is refused at its returned diagnostic record. | The record has a cause and a derivation or a documented rewrite. |
 | Queued declaration-value record | `declaration-graph.mts#closeDeclarations` is refused at `({ node, span: at })` in the `map` passed to `collectFrom`. | The record has a cause and a derivation or a documented rewrite. |
-| Prototype overlay entry allocation | `array-prototype.mts#reviewedEntries` is refused at its first `forEach` entry record; `prototype` at its type-scope record. | Both have causes and derivations or documented rewrites. |
+| Prototype spec entry allocation | `array-prototype.mts#reviewedEntries` is refused at its first `forEach` entry record; `prototype` at its type-scope record. | Both have causes and derivations or documented rewrites. |
 | Merge scope record | `array-prototype.mts#mergeRefusal` is refused at `scopeOf`'s `TermScope` record. | The refusal has a cause and a reproducer. |
 | Renamed-module expression claim | `fragment-parse.mts`'s `renamedModule` and `lowerFile` are refused at `mapDocument(module.declarations, …)`. | The expression has a cause and a reproducer. |
 | Computed-type slice expression claim | `computed-types.mts#computedType` is refused with no type for one expression. | The expression has a cause and a derivation or a documented rewrite. |
 | Mapped type result record | `type-term.mts`'s `typeTerm` and `constructorForms` are refused at `mapped`'s result record. | The record has a cause and a derivation or a documented rewrite. |
 | Computed reference result claim | `type-probe.mts#makeProbe` is refused at `readReference(name, args, span)`. | The call has a cause and a derivation or a documented rewrite. |
-| Flow node result record claim | `source-flow.mts#decodeFlowDocument` is refused at its constructed node record; its caller `checkUnowned` at a `Math.round` overlay. | The record has a cause and a derivation or a documented rewrite. |
+| Flow node result record claim | `source-flow.mts#decodeFlowDocument` is refused at its constructed node record; its caller `checkUnowned` at a `Math.round` library spec. | The record has a cause and a derivation or a documented rewrite. |
 | refusalStatus completion claim | `pipeline/verify-source.mts#refusalStatus` is refused at its completion. | The completion has a cause and a derivation or a documented rewrite. |
 | Unchecked worker file-map closure claim | `unchecked.mts#check` is refused at `[...roots].map((file) => path.relative(".", file))`. | The closure has a checked derivation. |
 | Decoded finding allocation claim | `unchecked.mts#decodeResult` is refused at its finding record. | The record has a checked derivation. |
@@ -771,7 +771,7 @@ every relation `any` satisfies.
 
 `JSON.stringify` of a function, or of an object whose `toJSON` returns
 `undefined`, is `undefined` under Node, and the check types it `string`
-(`gaps.mts`). Read at the overlay's `JsonValue` (primitives, read-only
+(`gaps.mts`). Read at the library spec's `JsonValue` (primitives, read-only
 arrays and string-indexed records of them, library-globals.mts), 56 calls of
 the sources stringify a value that is no `JsonValue` (2026-10-19; 84 before
 `JsonValue` held arrays): a value typed `unknown` (`claim-text.mts`,

@@ -16,7 +16,7 @@
  * a destructuring target) are refused at the mention.
  *
  * A default import of a module that exports a function merged with a
- * namespace, whose members the overlay of library modules reviews
+ * namespace, whose members the library-modules spec reviews
  * (`import assert from "node:assert/strict"`), is read the same way: each
  * member read `assert.m` is the binding `assert.m`, of the export
  * `default.m`, and a call `assert(…)` stays a call of the import's own
@@ -55,7 +55,7 @@ export function namespaceMembers(file: SourceFile, checker: Checker,
   const members = new Map<string, NamespaceMember>();
   const imports = file.statements.filter((s): s is ImportDeclaration =>
     isImport(s) && !!s.importClause?.namedBindings && ts.isNamespaceImport(s.importClause.namedBindings));
-  // Default imports of a function merged with a namespace the overlay reviews.
+  // Default imports of a function merged with a namespace the library spec reviews.
   const functions = file.statements.filter((s): s is ImportDeclaration =>
     isImport(s) && !!s.importClause?.name &&
     (!s.importClause.namedBindings || ts.isNamedImports(s.importClause.namedBindings)) &&

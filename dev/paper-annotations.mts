@@ -19,7 +19,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { close as closeParser, openText } from "../tools/fragment-parse.mts";
 import { syntax as ts } from "../tools/syntax.mts";
-import { globalsOverlay } from "../tools/library-globals.mts";
+import { globalsSpec } from "../tools/library-globals.mts";
 import { elaborateRequires, indexFactPositions, parameterKept, type ClauseParameter, type Excluded, type PathType } from "../tools/bound-annotations.mts";
 import type { BodyFact, BodyVariable, CallEffect, ElemTarget, GuardTag, IndexBound, IndexFact, IndexShift, LinearFact, LinearTerm } from "../tools/declaration-types.mts";
 
@@ -2399,10 +2399,10 @@ function closureEffect(
     else if (ts.isNewExpression(n)) {
       // A construction of a library global (`new RangeError(…)`, `new Map()`,
       // `new Int32Array(n)`): a fresh object, and the reviewed construct effect
-      // of the overlay (rule Native); only an empty one is read here.
+      // of the library spec (rule Native); only an empty one is read here.
       const c = unwrapExpr(n.expression);
       const name = ts.isIdentifier(c) && declOf(c.text, c) === null && importedDecl(c.text, c) === undefined ? c.text : null;
-      const gEntries = name === null ? [] : globalsOverlay.filter((g) => g.global === name && g.member === undefined &&
+      const gEntries = name === null ? [] : globalsSpec.filter((g) => g.global === name && g.member === undefined &&
         (g.constructs === true || g.signature.startsWith("new ")));
       const okCollection = name !== null && COLLECTION_NAMES.has(name) && (n.arguments === undefined || n.arguments.length === 0);
       const okArray = name === "Array" && n.arguments !== undefined && n.arguments.length === 1;
@@ -2584,13 +2584,13 @@ function closureEffect(
           }
         } else {
           const decl = d?.kind === "function" ? d.node : d === null ? importedDecl(callee.text, callee) : undefined;
-          // Bare global library function (e.g. `atob`, `getComputedStyle`): checked against reviewed `globalsOverlay`.
+          // Bare global library function (e.g. `atob`, `getComputedStyle`): checked against audited `globalsSpec`.
           if (d === null && decl === undefined) {
             if (callee.text === "getComputedStyle") {
               n.forEachChild(visit);
               return undefined;
             }
-            const gEntries = globalsOverlay.filter((g) => g.global === callee.text && g.member === undefined &&
+            const gEntries = globalsSpec.filter((g) => g.global === callee.text && g.member === undefined &&
               g.constructs !== true && !g.signature.startsWith("new "));
             if (gEntries.length > 0 && gEntries.every((g) => g.effect !== undefined && keepsHeap(g.effect))) {
               n.forEachChild(visit);
@@ -2730,11 +2730,11 @@ function closureEffect(
       } else if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) &&
           declOf(callee.expression.text, callee) === null && importedDecl(callee.expression.text, callee) === undefined) {
         // A member of a library global (`Math.max`): its effect is the
-        // reviewed one of the library-globals overlay (rule Native); a
+        // reviewed one of the library-globals spec (rule Native); a
         // member whose reviewed effect keeps the heap changes nothing.
         const global = callee.expression.text;
         const member = callee.name.text;
-        const gEntries = globalsOverlay.filter((g) => g.global === global && g.member === member);
+        const gEntries = globalsSpec.filter((g) => g.global === global && g.member === member);
         if (gEntries.length === 0 || !gEntries.every((g) => g.effect !== undefined && keepsHeap(g.effect)))
           return fail(n, "calls a library member whose reviewed effect may change old storage");
       } else return fail(n, "calls a method whose effect is not stated");

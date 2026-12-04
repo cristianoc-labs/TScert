@@ -1,14 +1,14 @@
 // The trusted inputs of the front end, checked without a build: the Node the
 // host contracts are audited against, the pinned Node declarations, the file
 // TypeScript resolves, imports as TypeScript binds them, and the array
-// prototype overlay read from TypeScript's declarations.
+// prototype spec read from TypeScript's declarations.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { close as closeParser, parseFile } from "../tools/fragment-parse.mts";
 import { collectDeclarations, declarationSpanOf, tsconfigOf } from "../tools/declaration-graph.mts";
-import { overlay as arrayOverlay } from "../tools/array-prototype.mts";
+import { arraySpec } from "../tools/array-prototype.mts";
 import { withinB } from "../tools/builtin-trust.mts";
 import { runDirectory } from "../pipeline/run-directory.mts";
 import type { DeclarationDocument } from "../tools/declaration-types.mts";
@@ -142,7 +142,7 @@ function fixtureProject(files: Record<string, string>, lib?: string[]): { graphO
 }
 
 {
-  // An import the overlay of library modules lists is read through it only
+  // An import the library-modules spec lists is read through it only
   // where TypeScript binds it to Node's declarations: a module the project
   // maps to its own file under Node's name is refused.
   const dir = runDirectory("tscert-fixture-node-name-");
@@ -162,7 +162,7 @@ function fixtureProject(files: Record<string, string>, lib?: string[]): { graphO
       assert.equal(declarationSpanOf(new Error(error.message)), undefined);
       return true;
     });
-  process.stdout.write("library modules: an import read through the overlay only from Node's declarations\n");
+  process.stdout.write("library modules: an import read through the library spec only from Node's declarations\n");
 }
 
 {
@@ -197,13 +197,13 @@ function fixtureProject(files: Record<string, string>, lib?: string[]): { graphO
   const keyText = (name: string | { symbol: number }) =>
     typeof name === "string" ? name : `[Symbol.${doc.symbols[name.symbol]?.name}]`;
   const methods = proto.expression.fields.filter(f => !f.optional);
-  assert.deepEqual(methods.map(f => keyText(f.name)), arrayOverlay.map(e => e.name));
+  assert.deepEqual(methods.map(f => keyText(f.name)), arraySpec.map(e => e.name));
   const absentHooks = proto.expression.fields.filter(f => f.optional);
   assert.equal(absentHooks.length, 1);
   assert.equal(keyText(must(absentHooks[0], "conversion hook absence").name), "[Symbol.toPrimitive]");
   assert(absentHooks.every(f => f.readonly && f.type.k === "atom" && f.type.name === "undefined"));
   for (const field of methods) {
-    const entry = arrayOverlay.find(e => e.name === keyText(field.name));
+    const entry = arraySpec.find(e => e.name === keyText(field.name));
     // The member's own binders lead; the element binder `T` is last.
     assert(field.readonly && field.type.k === "scheme" && field.type.binders.at(-1)?.name === "T");
     const first = field.type.signatures[0];
@@ -214,28 +214,28 @@ function fixtureProject(files: Record<string, string>, lib?: string[]): { graphO
     assert(receiver?.k === "array" && element?.k === "binder");
     assert.equal(receiver.readonly, entry?.from === "ReadonlyArray", `${String(field.name)} receiver`);
   }
-  const changed = arrayOverlay.map(e => e.name === "reduce"
+  const changed = arraySpec.map(e => e.name === "reduce"
     ? { ...e, signature: e.signature.replace("initialValue: U", "initialValue?: U") } : e);
-  assert.throws(() => collectDeclarations(arrays, { arrays: [0, 0], arrayOverlay: changed }),
+  assert.throws(() => collectDeclarations(arrays, { arrays: [0, 0], arraySpec: changed }),
     /is not declared as reviewed/);
   const unsound = [{ name: "reduce", from: "ReadonlyArray" as const, trust: withinB("ECMA-262 sec-array.prototype.reduce", "top"),
     signature: "reduce(callbackfn: (previousValue: T, currentValue: T, currentIndex: number, array: readonly T[]) => T): T;" }];
-  assert.doesNotThrow(() => collectDeclarations(arrays, { arrays: [0, 0], arrayOverlay: unsound }),
-    "the overlay, not the declaration reader, decides which overloads are trusted");
+  assert.doesNotThrow(() => collectDeclarations(arrays, { arrays: [0, 0], arraySpec: unsound }),
+    "the library spec, not the declaration reader, decides which overloads are trusted");
   // A member the project's library does not declare is absent, not refused.
-  const absent = collectDeclarations(arrays, { arrays: [0, 0], arrayOverlay: [
+  const absent = collectDeclarations(arrays, { arrays: [0, 0], arraySpec: [
     { name: "notDeclared", from: "ReadonlyArray", trust: withinB("none", "top"), signature: "notDeclared(): T;" }] });
-  // A built-in's contract missing a trust field is refused when the overlay
+  // A built-in's contract missing a trust field is refused when the library spec
   // is loaded (SOURCE-CONTRACTS.md, "A built-in's trust fields").
   const { callsArgs: _, ...missing } = withinB("ECMA-262 sec-array.prototype.reduce", "top");
-  assert.throws(() => collectDeclarations(arrays, { arrays: [0, 0], arrayOverlay: [{ name: "reduce", from: "ReadonlyArray",
+  assert.throws(() => collectDeclarations(arrays, { arrays: [0, 0], arraySpec: [{ name: "reduce", from: "ReadonlyArray",
     trust: missing as ReturnType<typeof withinB>, // asserted: the forged contract this control refuses
     signature: "reduce(callbackfn: (previousValue: T, currentValue: T, currentIndex: number, array: readonly T[]) => T): T;" }] }),
     /the built-in ReadonlyArray\.prototype\.reduce's contract states no callsArgs/);
   const absentProto = absent.definitions.find(d => d.declaration.module === "tscert/array-prototype");
   assert(absentProto?.expression?.k === "object" && absentProto.expression.fields.length === 0);
   closeParser();
-  process.stdout.write("array prototype: overlay members read from TypeScript's declarations\n");
+  process.stdout.write("array prototype: library-spec members read from TypeScript's declarations\n");
 }
 
 {

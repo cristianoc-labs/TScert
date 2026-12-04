@@ -378,7 +378,7 @@ description, `tools/declaration-graph.mts` writes the readings) the marker is
 the optional `host` field of an object type term, which only a family's
 reading writes and which Lean lowers to the required readonly view of
 `hostKey` at the marker's string (`objectClause`); a declared member's key is
-never a reserved key. A typed array is no host family: the overlay states its
+never a reserved key. A typed array is no host family: the library spec states its
 type by the object term's `view` field, its format, which Lean lowers to the
 typed arrays of that format (`Clause.view`, [stated library types](SOURCE-CONTRACTS.md#stated-library-types)). A shape is a definition whose bases are one per
 method it states required, a definition of that method alone, so that every
@@ -612,7 +612,7 @@ proceeds by induction on the index as for the dictionary arm.
 #### Operations and their obligations
 
 Each source form the fragment admits and each entry of the reviewed library
-overlays (`library-globals.mts`, `array-prototype.mts`) has one
+library specs (`library-globals.mts`, `array-prototype.mts`) has one
 classification: **transparent**, its model holding of a restricted value as
 of any value of its operand's type (a callback the operation calls keeps its
 own callable contract and effect); **obligated**, a step stuck on a host
@@ -632,7 +632,7 @@ model does not describe, and an `unknown` result does not stop its later
 refinement and reflection.
 
 The classifications are recorded in `host-operations.mts` and in each
-overlay entry's required `host` field (`library-globals.mts`). The tables
+library-spec entry's required `host` field (`library-globals.mts`). The tables
 of source forms are keyed by the parser's unions of expression, statement
 and pattern kinds, so a form added to the fragment is a type error there
 until it is classified; the table of intrinsics is keyed by name, and its
@@ -649,7 +649,7 @@ each obligated step by its own rule.
 | `new Set(x)`; `new Map(x)` with `x` an array of pairs; either of a host collection                                             | the spine's elements; a pair's `0` and `1`; the collection's                           | transparent; a node list is no array of pairs and no host collection            |
 | `Promise.all(x)`                                                                                                               | elements at `Promise` types                                                            | transparent: realm promises by the [await assumption](SOURCE-CONTRACTS.md#async-functions-and-await), never host objects |
 | `String(x)`, a template, `+` with a string, `join`, `toString`                                                                 | the complete [conversion contract](SOURCE-CONTRACTS.md#prototype-contracts)            | transparent where the operand meets the complete contract: a node list owns no `toString`, `join` or `Symbol.toPrimitive`, its prototypes provide none but `Array.prototype`'s, and its elements, nodes, meet the contract nowhere, so only an empty list can |
-| every member of the array overlay on a readonly receiver, `at` included                                                        | its contract                                                                           | transparent: a node list inherits each but `at`, whose override gives `undefined` where `Array.prototype.at` gives an element, within the contract `T \| undefined` |
+| every member of the array library spec on a readonly receiver, `at` included                                                        | its contract                                                                           | transparent: a node list inherits each but `at`, whose override gives `undefined` where `Array.prototype.at` gives an element, within the contract `T \| undefined` |
 | `Object.keys`, `for…in` (`%ForIn%`)                                                                                            | a fresh array of strings; strings                                                      | transparent                                                                     |
 | an [open read](SOURCE-CONTRACTS.md#open-reads) `o.k` (`%Read:k%`) of an object TypeScript types by `in` tests alone          | the value the lookup finds, at `unknown`                                               | transparent by the open-read restriction; a receiver a family's type describes states its keys, and a key it does not state is an open read only at an audited key, in a read an `in` test makes eligible |
 | `Object.values`, `Object.entries` at `{}`, `Object.getOwnPropertyDescriptor`                                                   | the values of the operand's own fields                                                 | obligated: $`\mathrm{excludesHost}`$ of the operand                             |
@@ -693,7 +693,7 @@ bound without the key, `NoHost`), the merge step, which `Object.assign`
 lowers to, is stuck on it (`ownAll`, `ownData`) and its rule requires
 `hostFree` of every operand clause (`MergeOk`, `hostFree_sound`). The
 family of non-host values is the type term `nonHost`, which only the library
-overlay states, lowered to the primitives, the callables and the record
+library spec states, lowered to the primitives, the callables and the record
 clause whose own-key bound excludes `[[host]]`; a source record clause meets
 that bound when it names an invariant field or an index (`CoversBounds`,
 `refs_noHost`, `dict_noHost`), and the stated parameter of the

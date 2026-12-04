@@ -24,7 +24,7 @@ export type Entity = {
   /** A value the language defines, `undefined` or `globalThis`, which no
    * declaration states. */
   intrinsic?: true;
-  /** A type name the overlay of library types states (`library-types.mts`),
+  /** A type name the library-types spec states (`library-types.mts`),
    * whose declarations are not read. */
   stated?: true;
 };

@@ -25,16 +25,16 @@
  *   `keyof any` is `string | number | symbol`. These constrain types; no
  *   value has them.
  * - A member of a standard library file that no review below states and
- *   the reviewed overlay of library globals states (library-globals.mts) is
- *   read at the overlay's own contract: its `stated` signature where it has one, and
+ *   the audited library-globals spec states (library-globals.mts) is
+ *   read at the spec's own contract: its `stated` signature where it has one, and
  *   otherwise its declaration with `any` read as `unknown`, as the front end
- *   reads a declaration's `any` (type-term.mts). The overlays of array and
+ *   reads a declaration's `any` (type-term.mts). The specs of array and
  *   interface members state no `any` but a dropped `thisArg`, which stays
  *   `TScertAny`: calls omit it.
  * - A member a review below states is read at that contract, whether or not
- *   the overlay states it. A review states what the host does at every value
+ *   the library spec states it. A review states what the host does at every value
  *   of the member's parameters (`String` of any value is a string), which is
- *   what this check asks of an `any`; the overlay states the narrower
+ *   what this check asks of an `any`; the library spec states the narrower
  *   contract TScert checks a call against (`String` at the primitives, whose
  *   conversion runs no code of the program's), and TScert refuses a call
  *   outside it. So `JSON.stringify`, `String`, `Number` and `console.log`
@@ -49,7 +49,7 @@
 import path from "node:path";
 import * as ts from "typescript/unstable/ast";
 import type { Node, SourceFile } from "typescript/unstable/ast";
-import { globalsOverlay, type GlobalEntry, type Stated } from "./library-globals.mts";
+import { globalsSpec, type GlobalEntry, type Stated } from "./library-globals.mts";
 import type { TypeDefinition, TypeTerm } from "./declaration-types.mts";
 import { readsAsOptionalUnknown } from "./compiler-api.mts";
 import { childOf, childrenOf } from "./syntax.mts";
@@ -100,7 +100,7 @@ export const reviewed: readonly Reviewed[] = [
     ["lib.es2015.core.d.ts", "find(predicate: (value: T, index: number, obj: readonly T[]) => unknown, thisArg?: any): T | undefined;"],
     ["lib.es2015.core.d.ts", "findIndex(predicate: (value: T, index: number, obj: readonly T[]) => unknown, thisArg?: any): number;"]]
     .map(([file, text]): Reviewed => ({ file: file ?? "", text: text ?? "",
-      why: "the callback's receiver is any value: the member calls it with thisArg as this (TScert's overlay drops it)" })),
+      why: "the callback's receiver is any value: the member calls it with thisArg as this (TScert's library spec drops it)" })),
   { file: "lib.es5.d.ts", text: "(value?: any): number;", why: `Number(v) ${coercion}` },
   { file: "lib.es2015.symbol.wellknown.d.ts", text: "[Symbol.hasInstance](value: any): boolean;",
     why: "`instanceof` takes any left operand: OrdinaryHasInstance returns false for a non-object" },
@@ -113,10 +113,10 @@ export const reviewed: readonly Reviewed[] = [
   { file: "process.d.ts", text: "send?( message: any, callback: (error: Error | null) => void, ): boolean;", why: sending },
 ];
 
-/* ------------------------------------------------- the overlay's contracts -- */
+/* ------------------------------------------- the library spec's contracts -- */
 
-/** The definitions the overlay's contracts name, as global type aliases. */
-const definitions: Map<string, TypeDefinition> = new Map(globalsOverlay
+/** The definitions the library spec's contracts name, as global type aliases. */
+const definitions: Map<string, TypeDefinition> = new Map(globalsSpec
   .flatMap((entry) => entry.definitions ?? []).map((definition) => [definition.declaration.name, definition]));
 
 /** The TypeScript a type term writes, or `null` for a term TypeScript has no
@@ -208,7 +208,7 @@ function printSignature(stated: Stated): string | null {
   return `${binders}(${written.join(", ")}): ${result}`;
 }
 
-/** The signatures an overlay entry states, as TypeScript writes them, or
+/** The signatures a library-spec entry states, as TypeScript writes them, or
  * `null` where one has no spelling here; `undefined` where it states none. */
 function statedSignatures(entry: GlobalEntry): string[] | null | undefined {
   if (entry.stated === undefined) {
@@ -223,12 +223,12 @@ function statedSignatures(entry: GlobalEntry): string[] | null | undefined {
   return spelled.length === printed.length ? spelled : null;
 }
 
-/** The overlay's entries by their declarations' text. */
-const overlaid: ReadonlyMap<string, GlobalEntry[]> = globalsOverlay.reduce((map, entry) =>
+/** The library spec's entries by their declarations' text. */
+const specified: ReadonlyMap<string, GlobalEntry[]> = globalsSpec.reduce((map, entry) =>
   map.set(entry.signature, [...(map.get(entry.signature) ?? []), entry]), new Map<string, GlobalEntry[]>());
 
 /** Declarations the shadowed standard library adds, as a global script:
- * the opaque type, and the definitions the overlay's contracts name. */
+ * the opaque type, and the definitions the library spec's contracts name. */
 export function prelude(): string {
   const aliases = [...definitions.values()].flatMap((definition) => {
     const expression = definition.expression === null ? null : print(definition.expression);
@@ -285,17 +285,17 @@ export function shadowText(source: SourceFile, text: string, host: boolean): { t
         inputs.push({ file: source.fileName, member: written, contract: review.contract ?? "unknown, by a review here" });
         return;
       }
-      const entries = library && holdsAny(node) ? overlaid.get(written) : undefined;
+      const entries = library && holdsAny(node) ? specified.get(written) : undefined;
       if (entries) {
         const signatures = entries.flatMap((entry) => statedSignatures(entry) ?? []);
         const stated = entries.map(statedSignatures);
         if (stated.every((s) => s === undefined)) {
           asUnknown(node);
-          inputs.push({ file: source.fileName, member: written, contract: "unknown, by the overlay" });
+          inputs.push({ file: source.fileName, member: written, contract: "unknown, by the library spec" });
           return;
         }
         if (stated.every((s) => s !== null) && signatures.length && rewriteSignature(node, signatures, source, edits)) {
-          inputs.push({ file: source.fileName, member: written, contract: `the overlay's ${signatures.join("; ")}` });
+          inputs.push({ file: source.fileName, member: written, contract: `the library spec's ${signatures.join("; ")}` });
           return;
         }
       }
@@ -349,7 +349,7 @@ export function shadowText(source: SourceFile, text: string, host: boolean): { t
 }
 
 /** Whether a declaration writes `any`: only such a member is read at the
- * overlay's contract. */
+ * library spec's contract. */
 function holdsAny(node: Node): boolean {
   let found = false;
   const look = (child: Node): void => {

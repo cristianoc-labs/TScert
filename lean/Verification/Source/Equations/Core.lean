@@ -266,7 +266,7 @@ partial def objectClause (ctx : Ctx) (term : Json) : M (Clause (List Tree)) := d
   -- A typed array's format (parity-interfaces I3, the explicit
   -- representation boundary): the declaration states the typed arrays of
   -- that format, values carrying a view descriptor, by this field alone,
-  -- which only the library overlay's typed-array and `Buffer` readings state.
+  -- which only the library spec's typed-array and `Buffer` readings state.
   let view : Option ViewFormat ← match term.getObjVal? "view" with
     | .ok v => do let f : ViewFormat ← (fromJson? v : Except String ViewFormat); pure (some f)
     | .error _ => pure none

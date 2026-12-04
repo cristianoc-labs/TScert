@@ -1,5 +1,5 @@
 /** Node's module functions, such as `node:fs`'s `writeFileSync`, as a client
- * may import and call them: through a reviewed overlay (SOURCE-CONTRACTS.md,
+ * may import and call them: through an audited library spec (SOURCE-CONTRACTS.md,
  * "Library modules"), as `library-globals.mts` reads the standard library's
  * globals. An entry names one overload of the function's declaration in
  * `@types/node`, with exactly the text it was reviewed against, so a changed
@@ -7,7 +7,7 @@
  * host meets at the arguments it admits: what the host does there, stated as
  * a type. The value is the statements' intersection; the declaration's types
  * are not read, so the types they name (`Buffer`, `URL`, streams) are not
- * collected. A value of a built-in module the overlay lists none of is
+ * collected. A value of a built-in module the library spec lists none of is
  * refused where it is imported (`declaration-graph.mts`). */
 import type { Stated } from "./library-globals.mts";
 import type { CallEffect, DeclarationIdentity, TypeDefinition, TypeTerm } from "./declaration-types.mts";
@@ -18,7 +18,7 @@ import { checkStatedTrust, checkTrust, storesOther, withinB, type BuiltinTrust }
 
 export type ModuleEntry = {
   /** The trust fields of the call (`builtin-trust.mts`), checked when the
-   * overlay is loaded. */
+   * library spec is loaded. */
   trust: BuiltinTrust;
   /** The module, as `node:` names it without the prefix: `child_process`. */
   module: string;
@@ -75,7 +75,7 @@ const field = (name: string, type: TypeTerm, optional: boolean): Field =>
 const pathEffect: CallEffect = footprintEffect(emptyFootprint, { onThrow: true });
 
 /** What `createHash("sha256")` returns, a `Hash` at the members the
- * overlay states (SOURCE-CONTRACTS.md, "Library modules"),
+ * library spec states (SOURCE-CONTRACTS.md, "Library modules"),
  *
  *     type Hash = { update(data: string | Uint8Array): this; digest(encoding: "hex"): string };
  *
@@ -184,7 +184,7 @@ const assertEntries: ModuleEntry[] = [
     { trust: withinB("Node.js assert.fail", "top"), stated: { binders: [], params: [message], result: atom("never") } }),
 ];
 
-export const modulesOverlay: readonly ModuleEntry[] = [
+export const modulesSpec: readonly ModuleEntry[] = [
   ...assertEntries,
   // Node validates the string, strips annotations and returns source text.
   // The warning and error paths may run user code: the effect is unrestricted.
@@ -589,12 +589,12 @@ export const modulesOverlay: readonly ModuleEntry[] = [
     stated: { binders: [], params: [], result: union(text("\\"), text("/")) } },
 ];
 
-/** **The overlay's trust fields, checked when it is loaded**
+/** **The library spec's trust fields, checked when it is loaded**
  * (`checkTrust`): every entry, at the effect it states, and the methods of
  * the types it states (`checkStatedTrust`). `stripTypeScriptTypes` queues
  * the warning it allocates on the realm's tick queue, storage that existed
  * before its call: `stores: "other"`. */
-const modulesTrust: void = modulesOverlay.forEach(entry =>
+const modulesTrust: void = modulesSpec.forEach(entry =>
   checkTrust(`${entry.module}.${entry.member ?? entry.name}`, entry.trust, [entry.effect]));
 export const hashMemberTrust: ReadonlyMap<string, BuiltinTrust> = new Map<string, BuiltinTrust>([
   ["Hash.update", withinB("Node.js hash.update", "footprint")],
@@ -619,12 +619,12 @@ const moduleOf = (specifier: string): string =>
 /** The entries of an import from `specifier` of `name`: `node:fs` and `fs` name one module. */
 export function moduleEntries(specifier: string, name: string): readonly ModuleEntry[] {
   const module = moduleOf(specifier);
-  return modulesOverlay.filter(e => e.module === module && e.name === name);
+  return modulesSpec.filter(e => e.module === module && e.name === name);
 }
 
 /** Whether the default import of `specifier` is the module's object, read
  * through its members as a namespace import is (`namespace-members.mts`):
- * a Node module the overlay lists, whose `default` it reviews no entry of.
+ * a Node module the library spec lists, whose `default` it reviews no entry of.
  * Node's default export of a built-in module is its `module.exports`, the
  * object whose own properties the named exports are bound from when Node
  * loads the module (Node 26.13.0, `lib/internal/bootstrap/realm.js`,
@@ -633,8 +633,8 @@ export function moduleEntries(specifier: string, name: string): readonly ModuleE
  * with), its member `x` holds the named export `x`. */
 export function moduleObjectDefault(specifier: string): boolean {
   const module = moduleOf(specifier);
-  return modulesOverlay.some(e => e.module === module) &&
-    !modulesOverlay.some(e => e.module === module && e.name === "default");
+  return modulesSpec.some(e => e.module === module) &&
+    !modulesSpec.some(e => e.module === module && e.name === "default");
 }
 
 /** A named export of a Node built-in module that is another built-in module's

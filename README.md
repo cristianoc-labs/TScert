@@ -102,7 +102,7 @@ the exception family are permitted.
 Trusted boundaries outside the Lean proof:
 
 - faithfulness of TypeScript parsing and AST-to-calculus lowering;
-- agreement of reviewed library/host overlays and the operational calculus with
+- agreement of audited library/host specifications and the operational calculus with
   JavaScript;
 - conformance of callers and external imports to their declared contracts;
 - the Lean 4 kernel, compiler, and stage-store replay integrity.

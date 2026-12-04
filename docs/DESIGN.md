@@ -50,7 +50,7 @@ pass ([SINGLE-PASS.md](SINGLE-PASS.md)), and the source boundary
 - **Minimal, explicit trust.** Every assumption outside the Lean proof is
   listed in the [Trust surface](#trust-surface) and enters `mode8Accepted_sound`
   as an explicit input premise or trusted tool boundary. Library contracts are
-  TypeScript declarations filtered through reviewed, text-pinned overlays.
+  TypeScript declarations filtered through audited, text-pinned library specifications.
 - **Wire formats have one strict shape.** Internal and boundary JSON documents
   carry no version or schema tags; decoders reject unknown fields and
   `tests/json-field-names.mts` enforces Lean/TypeScript agreement.
@@ -228,7 +228,7 @@ contract (`EnvOk` / `RootsOk` in `mode8Accepted_sound`), or a host-environment
 invariant. Core TCB layers: (1) front-end parsing and TypeScript resolution,
 (2) AST-to-calculus lowering and JSON decoding, (3) operational-model
 faithfulness to [ECMA-262](REFERENCES.md#ecma-262), (4) Lean 4 kernel and
-verifier binary, (5) caller, import, library-overlay, and host-family
+verifier binary, (5) caller, import, library-spec, and host-family
 contracts, and (6) stage-store replay integrity.
 
 **Trusted tools.**
@@ -251,27 +251,27 @@ contracts, and (6) stage-store replay integrity.
 | Replayed parses and module stages match fresh execution: front-end reads go solely through `tools/files.mts`, compiler reads are sandboxed, Node resolution/loader observations are validated, and isolated module lowering agrees with in-importer lowering (conjectured). | [STAGE-STORE.md](STAGE-STORE.md#observed-stages), `tools/{files,compiler-channel}.mts`, `pipeline/{in-process-execution,stages}.mts`, `tests/observed-stages.mts` |
 | Retained declaration sessions with shared work agree byte-for-byte with fresh compilers (conjectured; differential-tested across reuse orders and invalidations). | [STAGE-STORE.md](STAGE-STORE.md#retained-declaration-sessions), `tools/declaration-session.mts`, `tests/{session-reuse,shared-work}.mts` |
 
-**Assumed values.** Each entry is an input slot contract (`EnvOk`) or reviewed
-library overlay; external implementations may throw but must never return a
+**Assumed values.** Each entry is an input slot contract (`EnvOk`) or audited
+library specification; external implementations may throw but must never return a
 value outside their contract.
 
 | Assumption | Where it is stated |
 | --- | --- |
 | An imported value meets its declaration (overloads, guards, postconditions, `Modifies` effects on bodyless declarations, enum emit objects, imported class `Symbol.hasInstance`, canonical `unique symbol` identities). | `IMPORT`, `OVERLOADS` in [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#imported-ambient-and-global-values) |
 | External callers satisfy exported functions' `@requires` preconditions, parameter `@invariant` clauses, `Modifies` callback-effect parameters, and `@representation` handle invariants. | `tools/fragment-statements.mts`, `tools/type-term.mts`, `tools/declaration-graph.mts`, [ARITHMETIC.md](ARITHMETIC.md) |
-| An ambient declaration of the checked file (`declare function`/`const`/`class`/`enum`) holds of the supplied runtime value; non-local globals enter only via reviewed overlays. | `AMBIENT`; `collectDeclarations` |
+| An ambient declaration of the checked file (`declare function`/`const`/`class`/`enum`) holds of the supplied runtime value; non-local globals enter only via audited library specs. | `AMBIENT`; `collectDeclarations` |
 | A host family's stable members read immutable values for object lifetime (F2) and realize as prototype-free host objects (F1′); compiler-API audited JSDoc node shapes (kinds 345, 346), node methods/callbacks (T3), sync API request footprints (T6), host enums, and `RemoteNodeList` views match audited package behavior. | [HOST-FAMILIES.md#trust-rows](HOST-FAMILIES.md#trust-rows), [COMPILER-API.md](COMPILER-API.md), `tools/compiler-api.mts`, `tests/compiler-api{,-shapes}.mts` |
 | Module-function bindings retain their values (reassignment refused; in scripts, global-object access preserves bindings and standard `call`/`apply`/`bind`). | `moduleFunction`, `confined` (`tools/fragment-expressions.mts`), [SOURCE-ELABORATION.md](SOURCE-ELABORATION.md#module-functions) |
-| Each Node module function the overlay of library modules lists meets its entry (`node:fs`, `node:child_process`, `node:crypto`, `node:url`, `node:path`, `node:os`, `node:module`, `node:assert/strict`, audited prototype chains and default-import bindings, without `--experimental-vfs`). | `modulesOverlay` in [`tools/library-modules.mts`](../tools/library-modules.mts), [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#library-modules) |
-| The host's values of each type the overlay of library types states meet its statement (`Uint8Array`/`Uint16Array`/`Int32Array`/`Float64Array`/`Buffer` fixed-length non-detached view spines and prototypes, `ArrayBuffer`/`DataView`/`PrivateDataView`, `TextDecoder`, `Intl.Segmenter`/`Segments`, `URL`). | `typesOverlay` in [`tools/library-types.mts`](../tools/library-types.mts), `globalsOverlay` (`tools/library-globals.mts`), `tools/intrinsics.mts`, [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#stated-library-types) |
-| The DOM's host objects a text-measurement client uses meet their entries (`CanvasRenderingContext2D`, `OffscreenCanvas*`, `TextMetrics`, `Element`/`HTMLElement`, `document`, `navigator`, `getComputedStyle`, `Intl.DateTimeFormat`, assuming no synchronous custom-element or mutation-event callback mutates modeled state). | `typesOverlay` in [`tools/library-types.mts`](../tools/library-types.mts), `tools/library-globals.mts`, `tools/intrinsics.mts`, [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#the-doms-canvas-document-and-navigator) |
-| Node's `process` and `console` meet their reviewed entries (`argv`, `env`, `execPath`, `pid`, `platform`, `arch`, `exit`, `kill`, `console.log`/`error`, `setTimeout`, `structuredClone`, EventEmitter delivery). | `globalsOverlay` in [`tools/library-globals.mts`](../tools/library-globals.mts), [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#nodes-process) |
+| Each Node module function the library-modules spec lists meets its entry (`node:fs`, `node:child_process`, `node:crypto`, `node:url`, `node:path`, `node:os`, `node:module`, `node:assert/strict`, audited prototype chains and default-import bindings, without `--experimental-vfs`). | `modulesSpec` in [`tools/library-modules.mts`](../tools/library-modules.mts), [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#library-modules) |
+| The host's values of each type the library-types spec states meet its statement (`Uint8Array`/`Uint16Array`/`Int32Array`/`Float64Array`/`Buffer` fixed-length non-detached view spines and prototypes, `ArrayBuffer`/`DataView`/`PrivateDataView`, `TextDecoder`, `Intl.Segmenter`/`Segments`, `URL`). | `typesSpec` in [`tools/library-types.mts`](../tools/library-types.mts), `globalsSpec` (`tools/library-globals.mts`), `tools/intrinsics.mts`, [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#stated-library-types) |
+| The DOM's host objects a text-measurement client uses meet their entries (`CanvasRenderingContext2D`, `OffscreenCanvas*`, `TextMetrics`, `Element`/`HTMLElement`, `document`, `navigator`, `getComputedStyle`, `Intl.DateTimeFormat`, assuming no synchronous custom-element or mutation-event callback mutates modeled state). | `typesSpec` in [`tools/library-types.mts`](../tools/library-types.mts), `tools/library-globals.mts`, `tools/intrinsics.mts`, [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#the-doms-canvas-document-and-navigator) |
+| Node's `process` and `console` meet their reviewed entries (`argv`, `env`, `execPath`, `pid`, `platform`, `arch`, `exit`, `kill`, `console.log`/`error`, `setTimeout`, `structuredClone`, EventEmitter delivery). | `globalsSpec` in [`tools/library-globals.mts`](../tools/library-globals.mts), [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#nodes-process) |
 | A global variable's binding holds the value its reviewed entries describe throughout execution (no unobserved reassignment; hoisted spread collection reads standard data properties). | `GLOBAL`; `selectGlobal`, [SOURCE-ELABORATION.md](SOURCE-ELABORATION.md#the-iterator-protocol) |
-| Each standard library global meets its reviewed overlay entry (`BigInt`, `Symbol`, `String`, `Number`, `Boolean`, `Math`, `Object`, `Array`, `RegExp`, `Error` hierarchy, `Reflect`, `Map`/`Set`/`WeakMap`, `Date`, `Promise`, `JSON`, `parseInt`/`parseFloat`, `atob`). | `globalsOverlay` in [`tools/library-globals.mts`](../tools/library-globals.mts), [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#library-globals) |
-| `Array.prototype` meets `ArrayProto` (reviewed native signatures, footprints, ordinary array construction, `push` append relation, `map`/`indexOf`/`slice` length and presence postconditions). | `overlay` in [`tools/array-prototype.mts`](../tools/array-prototype.mts), [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#prototype-contracts) |
-| `String.prototype`, `Number.prototype`, `BigInt.prototype` and `Boolean.prototype` meet `StringProto`, `NumberProto`, `BigIntProto`, and `BooleanProto` (own non-mutating methods, including `codePointAt` and string integer/length postconditions). | `primitiveOverlay` in [`tools/array-prototype.mts`](../tools/array-prototype.mts), `Semantics/Footprints/StringPostconditions.lean` |
-| `Function.prototype.toString` meets `FunctionProto` (pure string return on callables, `TypeError` otherwise). | `functionOverlay` in [`tools/array-prototype.mts`](../tools/array-prototype.mts), [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#functionprototypetostring) |
-| `Set.prototype`, `Map.prototype` and `Date.prototype` hold the listed natives unmodified with audited read/internal-slot footprints. | `interfaceOverlay` in [`tools/array-prototype.mts`](../tools/array-prototype.mts), [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#native-footprints) |
+| Each standard library global meets its audited library-spec entry (`BigInt`, `Symbol`, `String`, `Number`, `Boolean`, `Math`, `Object`, `Array`, `RegExp`, `Error` hierarchy, `Reflect`, `Map`/`Set`/`WeakMap`, `Date`, `Promise`, `JSON`, `parseInt`/`parseFloat`, `atob`). | `globalsSpec` in [`tools/library-globals.mts`](../tools/library-globals.mts), [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#library-globals) |
+| `Array.prototype` meets `ArrayProto` (reviewed native signatures, footprints, ordinary array construction, `push` append relation, `map`/`indexOf`/`slice` length and presence postconditions). | `arraySpec` in [`tools/array-prototype.mts`](../tools/array-prototype.mts), [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#prototype-contracts) |
+| `String.prototype`, `Number.prototype`, `BigInt.prototype` and `Boolean.prototype` meet `StringProto`, `NumberProto`, `BigIntProto`, and `BooleanProto` (own non-mutating methods, including `codePointAt` and string integer/length postconditions). | `primitiveSpec` in [`tools/array-prototype.mts`](../tools/array-prototype.mts), `Semantics/Footprints/StringPostconditions.lean` |
+| `Function.prototype.toString` meets `FunctionProto` (pure string return on callables, `TypeError` otherwise). | `functionSpec` in [`tools/array-prototype.mts`](../tools/array-prototype.mts), [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#functionprototypetostring) |
+| `Set.prototype`, `Map.prototype` and `Date.prototype` hold the listed natives unmodified with audited read/internal-slot footprints. | `interfaceSpec` in [`tools/array-prototype.mts`](../tools/array-prototype.mts), [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#native-footprints) |
 | The intrinsics meet their signatures (`%Await%`, `%AsyncReturn%`, `%Promise*%`, `%Iterate*%`, `%Spread:*%`, `%RestFrom:*%`, `%ForIn%`, `%HasProperty%`, `%ElementAt%`, `%ByteAt%`/`%ByteLength%`/`%ByteSet%`, `%Freeze:*%`, `%Enum:*%`, `%InstanceOf:*%`, `%NewPrivateBuffer%`/`%NewPrivateDataView%`, `%RegExp:*%`, `%Dispatch:*%`; job queue and non-settling promises unmodeled). | [`tools/intrinsics.mts`](../tools/intrinsics.mts), [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#async-functions-and-await) |
 | Initial-environment callables and host-object methods satisfy their signatures over kinded worlds (`Safe`, `HeapOk`/`Shaped`, `RefsOk`, view-write confinement); initial states inhabit admissible kinded worlds. | `Promise`/`PromiseWith`/`ConstructPromise`, `EntryHolds`/`RootsOk` in `mode8Accepted_sound`, [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#native-contracts-over-kinded-worlds) |
 | Values thrown by external or input functions belong to `builtinExc` (source values meeting the array invariant). | `Thrown` in `Safe` (`builtinExc`), [SEMANTICS.md](SEMANTICS.md#computations-and-recursive-types) |
@@ -302,7 +302,7 @@ Each verification concern extends one shared mechanism:
 | Union subtyping and candidate pruning | Positive formulas, clause meet, and structure-directed selection | [POSITIVE-TYPES.md](POSITIVE-TYPES.md) |
 | Generic and recursive declarations | Parameterized recursive type equations | [RECURSIVE-EQUATIONS.md](RECURSIVE-EQUATIONS.md) |
 | Tagged library object families | Host families (tag sets, guard tables, stable members) | [HOST-FAMILIES.md](HOST-FAMILIES.md) |
-| External and built-in contracts | Text-pinned overlays and audited prototype contracts | [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md) |
+| External and built-in contracts | Text-pinned library specifications and audited prototype contracts | [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md) |
 | Cross-module imports | Certified module interfaces | [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#certified-imports) |
 | Excluded constructs | Enforced fragment restrictions and controls | [SOURCE-FRAGMENT.md](SOURCE-FRAGMENT.md) |
 | Refusals in TScert's own source | Seven-route refusal policy and recorded rewrites | [SOURCE-REWRITES.md](SOURCE-REWRITES.md#deciding-what-a-refusal-of-tscerts-code-calls-for) |
@@ -326,7 +326,7 @@ Each verification concern extends one shared mechanism:
 | [SINGLE-PASS.md](SINGLE-PASS.md) | Single-pass verifier overview, owning [SINGLE-PASS-FRONT.md](SINGLE-PASS-FRONT.md), [SINGLE-PASS-THEOREM.md](SINGLE-PASS-THEOREM.md), [SINGLE-PASS-PROOF.md](SINGLE-PASS-PROOF.md), and [SINGLE-PASS-CONTROLS.md](SINGLE-PASS-CONTROLS.md) |
 | [SOURCE-MODEL.md](SOURCE-MODEL.md) | TypeScript value, heap, and prototype mapping to the calculus |
 | [SOURCE-ELABORATION.md](SOURCE-ELABORATION.md) | Synthesis, lowering of every source form, and inferred call effects |
-| [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md) | Reading declarations/annotations, library overlays, and certified imports |
+| [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md) | Reading declarations/annotations, library specifications, and certified imports |
 | [SOURCE-FRAGMENT.md](SOURCE-FRAGMENT.md) | Refusal index of excluded TypeScript constructs |
 | [SOURCE-REWRITES.md](SOURCE-REWRITES.md) | Refusal-resolution policy and recorded rewrites of TScert's own code |
 | [ANNOTATIONS.md](ANNOTATIONS.md) | Surface syntax and semantics of every annotation TScert reads |

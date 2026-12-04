@@ -24,9 +24,9 @@ import { indexFact } from "../tools/fact-text.mts";
 import { initOmission } from "../tools/fragment-parse.mts";
 import { requireWellFormed, wireText } from "../tools/wire-strings.mts";
 import { intrinsicModule, resolvableDeclaration } from "../tools/intrinsics.mts";
-import { interfaceOverlay, primitiveKinds } from "../tools/array-prototype.mts";
+import { interfaceSpec, primitiveKinds } from "../tools/array-prototype.mts";
 import { hostPackage } from "../tools/compiler-api.mts";
-import { globalOrigins, globalsOverlay } from "../tools/library-globals.mts";
+import { globalOrigins, globalsSpec } from "../tools/library-globals.mts";
 import { moduleEntries } from "../tools/library-modules.mts";
 import { libraryRegExpNames } from "../tools/regexp.mts";
 import { currentStore, invokeInProcess, invokeProcess, Recorder, readInvocationLog, type AttemptRecord, type Execution, type ProgressEvent, type UnitVerdict } from "./stages.mts";
@@ -758,34 +758,34 @@ export function checkApart(source: string, project?: string, typescriptErrors: b
  * and the opening words of its assumption. */
 export type TrustRow = { table: "Trusted tools" | "Assumed values" | "Assumed of the host"; row: string };
 /** The reviewed texts a check's declarations are read through, each with
- * the trust row stating its trust: where the overlay or rule is stated, as
+ * the trust row stating its trust: where the library spec or rule is stated, as
  * the row's last cell names it (its code names, and the file or section
  * holding them), and that row. */
-export type ContractOverlay = "intrinsics" | "arrayPrototype" | "primitivePrototypes" | "functionPrototype" |
+export type ContractSpec = "intrinsics" | "arrayPrototype" | "primitivePrototypes" | "functionPrototype" |
   "collectionPrototypes" | "libraryGlobals" | "nodeGlobals" | "globalBinding" | "libraryModules" | "libraryTypes" |
   "dom" | "regexp" | "hostFamily" | "ambient" | "imported";
-export const contractOverlays: Readonly<Record<ContractOverlay, { stated: { names: readonly string[]; in: string | null }; trust: TrustRow }>> = {
+export const contractSpecs: Readonly<Record<ContractSpec, { stated: { names: readonly string[]; in: string | null }; trust: TrustRow }>> = {
   intrinsics: { stated: { names: [], in: "tools/intrinsics.mts" },
     trust: { table: "Assumed values", row: "The intrinsics meet their signatures" } },
-  arrayPrototype: { stated: { names: ["overlay"], in: "tools/array-prototype.mts" },
+  arrayPrototype: { stated: { names: ["arraySpec"], in: "tools/array-prototype.mts" },
     trust: { table: "Assumed values", row: "`Array.prototype` meets `ArrayProto`" } },
-  primitivePrototypes: { stated: { names: ["primitiveOverlay"], in: "tools/array-prototype.mts" },
+  primitivePrototypes: { stated: { names: ["primitiveSpec"], in: "tools/array-prototype.mts" },
     trust: { table: "Assumed values", row: "`String.prototype`, `Number.prototype`, `BigInt.prototype` and `Boolean.prototype` meet" } },
-  functionPrototype: { stated: { names: ["functionOverlay"], in: "tools/array-prototype.mts" },
+  functionPrototype: { stated: { names: ["functionSpec"], in: "tools/array-prototype.mts" },
     trust: { table: "Assumed values", row: "`Function.prototype.toString` meets `FunctionProto`" } },
-  collectionPrototypes: { stated: { names: ["interfaceOverlay"], in: "tools/array-prototype.mts" },
+  collectionPrototypes: { stated: { names: ["interfaceSpec"], in: "tools/array-prototype.mts" },
     trust: { table: "Assumed values", row: "`Set.prototype`, `Map.prototype` and `Date.prototype` hold the listed natives" } },
-  libraryGlobals: { stated: { names: ["globalsOverlay"], in: "tools/library-globals.mts" },
-    trust: { table: "Assumed values", row: "Each standard library global meets its reviewed overlay entry" } },
-  nodeGlobals: { stated: { names: ["globalsOverlay"], in: "tools/library-globals.mts" },
+  libraryGlobals: { stated: { names: ["globalsSpec"], in: "tools/library-globals.mts" },
+    trust: { table: "Assumed values", row: "Each standard library global meets its audited library-spec entry" } },
+  nodeGlobals: { stated: { names: ["globalsSpec"], in: "tools/library-globals.mts" },
     trust: { table: "Assumed values", row: "Node's `process` and `console` meet their reviewed entries" } },
   globalBinding: { stated: { names: ["GLOBAL", "selectGlobal"], in: null },
     trust: { table: "Assumed values", row: "A global variable's binding holds the value its reviewed entries describe" } },
-  libraryModules: { stated: { names: ["modulesOverlay"], in: "tools/library-modules.mts" },
-    trust: { table: "Assumed values", row: "Each Node module function the overlay of library modules lists meets its entry" } },
-  libraryTypes: { stated: { names: ["typesOverlay"], in: "tools/library-types.mts" },
-    trust: { table: "Assumed values", row: "The host's values of each type the overlay of library types states meet its statement" } },
-  dom: { stated: { names: ["typesOverlay"], in: "tools/library-types.mts" },
+  libraryModules: { stated: { names: ["modulesSpec"], in: "tools/library-modules.mts" },
+    trust: { table: "Assumed values", row: "Each Node module function the library-modules spec lists meets its entry" } },
+  libraryTypes: { stated: { names: ["typesSpec"], in: "tools/library-types.mts" },
+    trust: { table: "Assumed values", row: "The host's values of each type the library-types spec states meet its statement" } },
+  dom: { stated: { names: ["typesSpec"], in: "tools/library-types.mts" },
     trust: { table: "Assumed values", row: "The DOM's host objects a text-measurement client uses meet" } },
   regexp: { stated: { names: [], in: "tools/regexp.mts" },
     trust: { table: "Assumed of the host", row: "A native regex (what a regex literal evaluates to) keeps" } },
@@ -796,11 +796,11 @@ export const contractOverlays: Readonly<Record<ContractOverlay, { stated: { name
   imported: { stated: { names: ["IMPORT", "OVERLOADS"], in: "SOURCE-CONTRACTS.md" },
     trust: { table: "Assumed values", row: "An imported value meets its declaration" } },
 };
-/** The overlay owning each namespace of the declaration identities the
+/** The library spec owning each namespace of the declaration identities the
  * reader states (`tscert/<namespace>/…`), which no source declares. */
-export const contractNamespaces: ReadonlyMap<string, ContractOverlay | "instance"> = new Map<string, ContractOverlay | "instance">([
+export const contractNamespaces: ReadonlyMap<string, ContractSpec | "instance"> = new Map<string, ContractSpec | "instance">([
   ["intrinsics", "intrinsics"], ["array-prototype", "arrayPrototype"], ["array-conversion", "arrayPrototype"],
-  ...primitiveKinds.map((kind): [string, ContractOverlay] => [`${kind}-prototype`, "primitivePrototypes"]),
+  ...primitiveKinds.map((kind): [string, ContractSpec] => [`${kind}-prototype`, "primitivePrototypes"]),
   ["function-prototype", "functionPrototype"], ["collections", "collectionPrototypes"], ["json", "libraryGlobals"],
   ["crypto", "libraryModules"], ["node", "libraryTypes"], ["intl", "libraryTypes"], ["dom", "dom"],
   ["regexp", "regexp"], ["family", "hostFamily"],
@@ -815,11 +815,11 @@ export type ContractOrigin = "checked file" | "project" | "standard library" | "
 /** One contract a check read (`ContractRead`, recorded by the verifier where
  * it reads it): a value of the declaration document by its binding, or a
  * member by the declaration whose row states it; where it comes from, and the
- * overlay and trust row its reading rests on, or null where none states one:
+ * library spec and trust row its reading rests on, or null where none states one:
  * a member of a type of TypeScript's standard library or of a package, read
  * as its declaration states, or of a type of the project's own sources. */
 export type ContractEntry = { kind: "value" | "member"; module: string; name: string; key: string | null;
-  specifier: string | null; origin: ContractOrigin; overlay: ContractOverlay | null; trust: TrustRow | null;
+  specifier: string | null; origin: ContractOrigin; spec: ContractSpec | null; trust: TrustRow | null;
   /** The type the declaration document states for it, the document the
    * check read (`statedType`): one line per signature of an overloaded
    * callable, else one. */
@@ -846,39 +846,39 @@ function originOf(module: string): ContractOrigin {
   if (module.startsWith("tscert/")) return module === intrinsicModule ? "intrinsic" : "reader";
   return packageOf(module) === null ? "project" : "package";
 }
-/** The overlay owning a declaration the reader states, by its namespace. */
-function namespaceOverlay(module: string): ContractOverlay | null {
+/** The library spec owning a declaration the reader states, by its namespace. */
+function namespaceSpec(module: string): ContractSpec | null {
   const [, namespace, ...rest] = module.split("/");
   const owner = contractNamespaces.get(namespace ?? "");
   if (owner !== "instance") return owner ?? null;
-  return typeOverlay({ module: rest.slice(1).join("/"), name: "" });
+  return typeSpec({ module: rest.slice(1).join("/"), name: "" });
 }
-/** The overlay a type is read through: its namespace's, for one the reader
+/** The library spec a type is read through: its namespace's, for one the reader
  * states; the host family's, for its package's; the standard library's
- * interface overlays, for a library interface they list. */
-function typeOverlay(id: Identity): ContractOverlay | null {
-  if (id.module.startsWith("tscert/")) return namespaceOverlay(id.module);
+ * interface specs, for a library interface they list. */
+function typeSpec(id: Identity): ContractSpec | null {
+  if (id.module.startsWith("tscert/")) return namespaceSpec(id.module);
   if (packageOf(id.module) === hostPackage.name) return "hostFamily";
   if (id.module.startsWith("typescript/lib/")) {
-    if (interfaceOverlay.has(id.name)) return "collectionPrototypes";
+    if (interfaceSpec.has(id.name)) return "collectionPrototypes";
     if (libraryRegExpNames.includes(id.name)) return "regexp";
   }
   return null;
 }
-/** The origin a global's declaration has as `globalsOverlay`'s entries name
+/** The origin a global's declaration has as `globalsSpec`'s entries name
  * it: `library`, or the package declaring it. */
 const globalOrigin = (module: string): string => module.startsWith("typescript/lib/") ? "library" : packageOf(module) ?? module;
-/** The overlay a value is read through, by the specifier its binding names
+/** The library spec a value is read through, by the specifier its binding names
  * and its declaration. */
-function valueOverlay(specifier: string, imported: string, local: string, id: Identity): ContractOverlay {
+function valueSpec(specifier: string, imported: string, local: string, id: Identity): ContractSpec {
   if (specifier === intrinsicModule) return "intrinsics";
   if (specifier === "ambient") return "ambient";
   if (specifier === "global") {
     const origin = globalOrigin(id.module);
-    if (!globalOrigins(globalsOverlay, local).has(origin)) return "globalBinding";
+    if (!globalOrigins(globalsSpec, local).has(origin)) return "globalBinding";
     return origin === "library" ? "libraryGlobals" : "nodeGlobals";
   }
-  if (id.module.startsWith("tscert/")) return namespaceOverlay(id.module) ?? "imported";
+  if (id.module.startsWith("tscert/")) return namespaceSpec(id.module) ?? "imported";
   if (packageOf(id.module) === hostPackage.name) return "hostFamily";
   if (moduleEntries(specifier, imported).length > 0) return "libraryModules";
   return "imported";
@@ -1257,10 +1257,10 @@ function regionText(r: Region): string {
 /** A contract placed by `contractsOf`, with the read it is of. */
 type Placed = { entry: ContractEntry; read: ContractRead };
 /** The contracts the verdict lines of a check recorded (`Outcome.contracts`),
- * each placed by its overlay: a value by its binding (`valueOverlay`); a
+ * each placed by its library spec: a value by its binding (`valueSpec`); a
  * member of a value's declaration, the type the value is read at, by that
- * value's, as its overlay states the value's members; any other member by
- * its declaration (`typeOverlay`). Each with the type `document`, the
+ * value's, as its library spec states the value's members; any other member by
+ * its declaration (`typeSpec`). Each with the type `document`, the
  * declaration document the check read, states for it (`statedType`). */
 export function contractsOf(units: readonly UnitContracts[], document: DeclarationDocument): Contracts {
   const { placed, ownMembers } = placedContracts(units, document);
@@ -1270,39 +1270,39 @@ function placedContracts(units: readonly UnitContracts[], document: DeclarationD
   const reads = units.flatMap((u) => u.reads);
   const key = (r: ContractRead): string => JSON.stringify(r);
   const once = reads.filter((r, i) => reads.findIndex((q) => key(q) === key(r)) === i);
-  const valueOverlays = new Map<string, ContractOverlay>();
+  const valueSpecs = new Map<string, ContractSpec>();
   const placed: Placed[] = [];
   for (const r of once) {
     if (!("value" in r)) continue;
     const { module, name, specifier, imported, local } = r.value;
-    const overlay = valueOverlay(specifier, imported, local, { module, name });
-    valueOverlays.set(`${module}\n${name}`, overlay);
+    const spec = valueSpec(specifier, imported, local, { module, name });
+    valueSpecs.set(`${module}\n${name}`, spec);
     placed.push({ read: r, entry: { kind: "value", module, name: local, key: null, specifier,
-      origin: specifier === "ambient" ? "ambient" : originOf(module), overlay, trust: contractOverlays[overlay].trust,
+      origin: specifier === "ambient" ? "ambient" : originOf(module), spec, trust: contractSpecs[spec].trust,
       type: statedType(document, r) } });
   }
   let ownMembers = 0;
   for (const r of once) {
     if (!("member" in r)) continue;
     const { declaration: { module, name }, key: member } = r.member;
-    const overlay = valueOverlays.get(`${module}\n${name}`) ?? typeOverlay({ module, name });
-    if (overlay === null && originOf(module) === "checked file") { ownMembers++; continue; }
+    const spec = valueSpecs.get(`${module}\n${name}`) ?? typeSpec({ module, name });
+    if (spec === null && originOf(module) === "checked file") { ownMembers++; continue; }
     placed.push({ read: r, entry: { kind: "member", module, name, key: keyText(document, member), specifier: null,
-      origin: originOf(module), overlay, trust: overlay === null ? null : contractOverlays[overlay].trust,
+      origin: originOf(module), spec, trust: spec === null ? null : contractSpecs[spec].trust,
       type: statedType(document, r) } });
   }
   return { placed, ownMembers };
 }
 /** Contracts in the order they are reported: by trust row, in the order of
- * `contractOverlays`, each row with where its overlay is stated; then those
+ * `contractSpecs`, each row with where its library spec is stated; then those
  * no row states, by origin and module. */
 type ContractGroup<T> = { items: T[] } & ({ trust: TrustRow; stated: string } | { origin: ContractOrigin; module: string });
 function contractGroups<T>(items: readonly T[], entry: (t: T) => ContractEntry): ContractGroup<T>[] {
   const groups: ContractGroup<T>[] = [];
-  for (const overlay of Object.keys(contractOverlays).filter((o): o is ContractOverlay => o in contractOverlays)) {
-    const read = items.filter((t) => entry(t).overlay === overlay);
+  for (const spec of Object.keys(contractSpecs).filter((o): o is ContractSpec => o in contractSpecs)) {
+    const read = items.filter((t) => entry(t).spec === spec);
     if (read.length === 0) continue;
-    const { stated, trust } = contractOverlays[overlay];
+    const { stated, trust } = contractSpecs[spec];
     const at = [stated.names.map((n) => `\`${n}\``).join(", "), stated.in ?? ""].filter((t) => t !== "").join(" in ");
     groups.push({ items: read, trust, stated: at });
   }
@@ -1317,7 +1317,7 @@ function contractGroups<T>(items: readonly T[], entry: (t: T) => ContractEntry):
 /** The module a value is imported from, where its binding names one. */
 const importedFrom = (e: ContractEntry): string | null => e.specifier !== null && e.specifier !== "global" &&
   e.specifier !== intrinsicModule && e.specifier !== "ambient" && e.specifier !== "prototype" ? e.specifier : null;
-/** The contracts as text: by trust row, each with its overlay and the
+/** The contracts as text: by trust row, each with its library spec and the
  * values and members read through it, each with its stated type, then the
  * members no row states. */
 export function contractsText(contracts: Contracts): string {
@@ -1379,7 +1379,7 @@ const identifierOf = (name: string): string => {
 /** The contracts as a TypeScript declaration file, of the same records and
  * the same types as `contractsOf` (`statedTerms`): by trust row, as
  * `contractGroups` orders them, each opened by a comment naming the row and
- * where its overlay is stated; in each, a value as `declare function`, one
+ * where its library spec is stated; in each, a value as `declare function`, one
  * signature per overload, or `declare const` at its type, its name made an
  * identifier with the original in a comment; the members of one declaration
  * as one `interface` at that declaration's parameters, a callable member as
@@ -1512,7 +1512,7 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
   const units = { omitted, select: null };
   const typescriptErrors = all.includes("--typescript-errors");
   // `--contracts` adds the contracts the verdict relies on, as its units'
-  // verdict lines record them, each with its overlay and trust row
+  // verdict lines record them, each with its library spec and trust row
   // (`contractsOf`), to the outcome, and writes them by trust row to
   // standard error: as text, or with `--contracts=ts` as a TypeScript
   // declaration file (`contractsDeclarations`).

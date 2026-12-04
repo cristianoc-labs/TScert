@@ -6,10 +6,10 @@ import { stripTypeScriptTypes } from "node:module";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkStatedTrust, checkTrust, outsideCode, withinB, type BuiltinTrust } from "../tools/builtin-trust.mts";
-import { globalsOverlay } from "../tools/library-globals.mts";
+import { globalsSpec } from "../tools/library-globals.mts";
 import { intrinsicTrust, iterationIntrinsic } from "../tools/intrinsics.mts";
 import { typeMemberTrust } from "../tools/library-types.mts";
-import { hashMemberTrust, modulesOverlay } from "../tools/library-modules.mts";
+import { hashMemberTrust, modulesSpec } from "../tools/library-modules.mts";
 import { compilerApiFamily } from "../tools/compiler-api.mts";
 import { close as closeParser, openText } from "../tools/fragment-parse.mts";
 import { runDirectory } from "../pipeline/run-directory.mts";
@@ -206,9 +206,9 @@ const notInNode: Readonly<Record<string, string>> = {
 const named = <T,>(entries: readonly T[], name: (e: T) => string, trust: (e: T) => BuiltinTrust): [string, BuiltinTrust][] =>
   entries.map((e): [string, BuiltinTrust] => [name(e), trust(e)]);
 const outside: [string, BuiltinTrust][] = [
-  ...named(globalsOverlay, e => `${e.global}${e.member === undefined ? "" : `.${e.member}`}`, e => e.trust),
+  ...named(globalsSpec, e => `${e.global}${e.member === undefined ? "" : `.${e.member}`}`, e => e.trust),
   ...intrinsicTrust.entries(), ...typeMemberTrust.entries(), ...hashMemberTrust.entries(),
-  ...named(modulesOverlay, e => `${e.module}.${e.member ?? e.name}`, e => e.trust),
+  ...named(modulesSpec, e => `${e.module}.${e.member ?? e.name}`, e => e.trust),
   ...named(compilerApiFamily.footprints, e => `${e.owner}.${e.member}`, e => e.trust),
 ].filter(([, trust]) => outsideCode(trust));
 // The first call of `stripTypeScriptTypes` in the process is the one that

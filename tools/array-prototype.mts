@@ -4,7 +4,7 @@
  * primitive's members are read from (`"a".toUpperCase()`, `n.toString(16)`).
  * Each is TypeScript's own declarations, as the project's standard library
  * states them (`ReadonlyArray<T>` and `Array<T>`; `String`, `Number`, `BigInt`,
- * `Boolean`), through a reviewed overlay. Nothing is vendored. The overlay
+ * `Boolean`), through an audited library spec. Nothing is vendored. The spec
  * holds only what those declarations leave out and soundness needs
  * (DESIGN.md, "Trust surface"; SOURCE-CONTRACTS.md, "Prototype contracts"):
  *
@@ -36,9 +36,9 @@ import { emptyFootprint, topFootprint, closedFootprints, emptyEffect, footprintE
 import type { CallEffect, ArrayPresence, ClosedFootprint } from "./type-graph.mts";
 import { checkTrust, withinB, type BuiltinTrust } from "./builtin-trust.mts";
 
-export type OverlayEntry = {
+export type SpecEntry = {
   /** The trust fields of the member (`builtin-trust.mts`), checked when the
-   * overlay is loaded. */
+   * library spec is loaded. */
   trust: BuiltinTrust;
   /** The member's key on the prototype, as declared: a name, or a computed
    * key such as `[Symbol.iterator]`. */
@@ -85,7 +85,7 @@ export type OverlayEntry = {
   effect?: Effect;
 };
 type Effect = CallEffect;
-/** A reviewed replacement signature of an overlay entry. */
+/** A reviewed replacement signature of a library-spec entry. */
 type StatedSignature = { receiver?: TypeTerm; params: TypeTerm[]; rest?: TypeTerm; result: TypeTerm; effect?: Effect };
 /** A stated signature with its own effect. */
 type EffectSignature = { params: TypeTerm[]; result: TypeTerm; effect: Effect };
@@ -181,7 +181,7 @@ function mapEnsures(spine: ClosedFootprint["spine"]): IndexFact[] {
   return out;
 }
 
-export const overlay: readonly OverlayEntry[] = [
+export const arraySpec: readonly SpecEntry[] = [
   // `forEach` reads the length once and the present elements, data
   // properties, and writes nothing beside its callback's calls, as `every`
   // below: within the callback's footprint.
@@ -542,8 +542,8 @@ export const overlay: readonly OverlayEntry[] = [
  * values the host converts, running an object's own `toString`, is dropped,
  * so a call must omit it. A string owns `length` and its indices, which are
  * not the prototype's. */
-const primitiveOverlay: Readonly<Record<string, readonly OverlayEntry[]>> &
-  Readonly<Record<PrimitiveKind, readonly OverlayEntry[]>> = {
+const primitiveSpec: Readonly<Record<string, readonly SpecEntry[]>> &
+  Readonly<Record<PrimitiveKind, readonly SpecEntry[]>> = {
   string: [
     { name: "toString", from: "String", trust: withinB("ECMA-262 sec-string.prototype.tostring", "top"), signature: "toString(): string;" },
     { name: "valueOf", from: "String", trust: withinB("ECMA-262 sec-string.prototype.valueof", "top"), signature: "valueOf(): string;" },
@@ -718,7 +718,7 @@ const primitiveOverlay: Readonly<Record<string, readonly OverlayEntry[]>> &
   ],
 };
 
-/** Standard library interfaces read through the overlay rather than as
+/** Standard library interfaces read through the library spec rather than as
  * declared (SOURCE-CONTRACTS.md, "Prototype contracts"): a reference to
  * `Set<T>`, `Map<K, V>` or `Date` is the interface with only the members
  * listed, each a host-relative method on the object it is read from (its
@@ -754,7 +754,7 @@ const primitiveOverlay: Readonly<Record<string, readonly OverlayEntry[]>> &
  * "Native footprints"). */
 const changesValues = footprintEffect({ value: "scalar", spine: "keep" });
 const changesSize = frameEffect([{ region: { field: { x: 0, key: "size" } }, change: "scalar" }]);
-export const interfaceOverlay: Map<string, readonly OverlayEntry[]> = new Map<string, readonly OverlayEntry[]>([
+export const interfaceSpec: Map<string, readonly SpecEntry[]> = new Map<string, readonly SpecEntry[]>([
   ["Set", [
     { name: "add", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.add", "top"), signature: "add(value: T): this;", resultIsReceiver: true, effect: changesSize },
     { name: "clear", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.clear", "top"), signature: "clear(): void;", effect: changesSize },
@@ -813,7 +813,7 @@ export const interfaceOverlay: Map<string, readonly OverlayEntry[]> = new Map<st
     { name: "values", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.values", "top"), signature: "values(): MapIterator<V>;", resultAs: "NativeIterator", effect: emptyEffect },
     { name: "entries", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.entries", "top"), signature: "entries(): MapIterator<[K, V]>;", resultAs: "NativeIterator", effect: emptyEffect },
   ]],
-  // The readers' views of a `Set` and a `Map`, read through the overlay as
+  // The readers' views of a `Set` and a `Map`, read through the library spec as
   // `ReadonlyArray` is through `ArrayProto`, at the restriction of the
   // collection's own readers (`thisArg` dropped, `[Symbol.iterator]`'s
   // result read as an `Iterator`, and `keys`', `values`' and `entries'` as
@@ -853,10 +853,10 @@ export const interfaceOverlay: Map<string, readonly OverlayEntry[]> = new Map<st
     ...["valueOf", "getTime", "getFullYear", "getUTCFullYear", "getMonth", "getUTCMonth", "getDate",
       "getUTCDate", "getDay", "getUTCDay", "getHours", "getUTCHours", "getMinutes", "getUTCMinutes",
       "getSeconds", "getUTCSeconds", "getMilliseconds", "getUTCMilliseconds", "getTimezoneOffset"]
-      .map((name): OverlayEntry => ({ name, from: "Date", trust: withinB(`ECMA-262 sec-date.prototype.${name.toLowerCase()}`, "top"), signature: `${name}(): number;`, effect: emptyEffect })),
+      .map((name): SpecEntry => ({ name, from: "Date", trust: withinB(`ECMA-262 sec-date.prototype.${name.toLowerCase()}`, "top"), signature: `${name}(): number;`, effect: emptyEffect })),
     { name: "setTime", from: "Date", trust: withinB("ECMA-262 sec-date.prototype.settime", "top"), signature: "setTime(time: number): number;", effect: changesValues },
     ...["toString", "toISOString"]
-      .map((name): OverlayEntry => ({ name, from: "Date", trust: withinB(`ECMA-262 sec-date.prototype.${name.toLowerCase()}`, "top"), signature: `${name}(): string;`, effect: emptyEffect })),
+      .map((name): SpecEntry => ({ name, from: "Date", trust: withinB(`ECMA-262 sec-date.prototype.${name.toLowerCase()}`, "top"), signature: `${name}(): string;`, effect: emptyEffect })),
   ]],
 ]);
 
@@ -888,13 +888,13 @@ export const nativeCollectionIterator = (element: TypeTerm): TypeTerm => ({ k: "
 
 /** The reading view of a host collection, `NativeSetView<T>` and
  * `NativeMapView<K, V>`: the members of the `Set<T>` and `Map<K, V>`
- * overlays above that take no element, `[Symbol.toStringTag]`, `size`,
- * `[Symbol.iterator]`, `keys`, `values` and `entries`, each as the overlay
+ * library specs above that take no element, `[Symbol.toStringTag]`, `size`,
+ * `[Symbol.iterator]`, `keys`, `values` and `entries`, each as the library spec
  * reads it. So a `Set<T>` is a `NativeSetView<T>` and a `Map<K, V>` a
  * `NativeMapView<K, V>`, by width; the view is covariant in its parameters,
  * since it states no member taking one, and a value of it is written
  * nothing through it. Only a host collection meets it, as only one meets
- * the overlay: its iterators are the marked native collection iterator,
+ * the library spec: its iterators are the marked native collection iterator,
  * which no source value is, and its tag a well-known symbol key no object
  * the fragment builds writes. It is the parameter of `%Iterate:Set%` and
  * `%Iterate:Map%` and what `%InstanceOf:Set%` and `%InstanceOf:Map%`
@@ -935,10 +935,10 @@ export const nativeCollectionView = (kind: CollectionKind, args: TypeTerm[]): Ty
     arguments: args.map((): [number, number] => [0, 0]), target: identity } };
 };
 
-/** What the overlay reads through the declaration graph: the symbol a
+/** What the library spec reads through the declaration graph: the symbol a
  * computed key names, and a reference to a standard library interface, which
  * then joins the graph. */
-export type OverlayLibrary = {
+export type SpecLibrary = {
   symbol: (written: ts.PropertyAccessExpression | ts.Identifier) => number;
   /** Identity from the standard library, never a synthetic identifier node. */
   wellKnownSymbol: (name: string) => number | null;
@@ -950,7 +950,7 @@ export type OverlayLibrary = {
 };
 
 /** Read `body`, an interface's binders and members (`<T> { ... }`), as the
- * compiler parses an interface declaration of it: the overlay's reviewed
+ * compiler parses an interface declaration of it: the library spec's reviewed
  * signatures, which the project's library may not declare. Only the syntax is
  * read, inside `read`. */
 export type ReviewedReader = (body: string, read: (declaration: ts.InterfaceDeclaration) => void) => void;
@@ -979,10 +979,10 @@ type Prototype = {
   identity: DeclarationIdentity;
   binders: string[];
   receiver: (from: string) => TypeTerm;
-  entries: readonly OverlayEntry[];
+  entries: readonly SpecEntry[];
   /** The effect a member's signatures state where its entry states none:
    * the empty footprint where every listed member, at each signature the
-   * overlay reads, runs no client code and writes no location the call did
+   * library spec reads, runs no client code and writes no location the call did
    * not allocate. */
   effect: Effect;
 };
@@ -990,8 +990,8 @@ type Prototype = {
 /** `ArrayProto` as a declaration: a record of readonly members, each a scheme
  * over the array's element binder `T` and the member's own binders, whose one
  * signature takes the array as its receiver. `at` locates a refusal. */
-export function arrayPrototype(checker: Checker, at: Node, library: OverlayLibrary,
-    entries: readonly OverlayEntry[] = overlay): TypeDefinition[] {
+export function arrayPrototype(checker: Checker, at: Node, library: SpecLibrary,
+    entries: readonly SpecEntry[] = arraySpec): TypeDefinition[] {
   const element: TypeTerm = { k: "binder", name: "T", span: [0, 0] };
   const result = prototype(checker, at, library, { identity: arrayProtoIdentity, binders: ["T"], entries,
     effect: ordinaryEffect,
@@ -1049,20 +1049,20 @@ function nonEmptySplit(separators: readonly string[]): StatedSignature[] {
       required: [atomOf("string")], rest: atomOf("string") } }];
 }
 
-export function primitivePrototype(checker: Checker, at: Node, library: OverlayLibrary,
+export function primitivePrototype(checker: Checker, at: Node, library: SpecLibrary,
     kind: PrimitiveKind, separators: readonly string[] = [],
-    entries: readonly OverlayEntry[] = primitiveOverlay[kind]): TypeDefinition {
+    entries: readonly SpecEntry[] = primitiveSpec[kind]): TypeDefinition {
   // A string's own keys are its `length` and its indices: never the prototype's.
   for (const e of entries) {
     if (kind === "string" && (e.name === "length" || /^\d/.test(e.name)))
       throw Error(`a string owns '${e.name}'; String.prototype's does not answer for it`);
   }
-  const updated: OverlayEntry[] = [];
+  const updated: SpecEntry[] = [];
   for (const e of entries) {
     const existing = e.stated;
     if (kind === "string" && e.name === "split" && existing !== undefined) {
       const stated: StatedSignature[] = [...nonEmptySplit(separators), ...existing];
-      const next: OverlayEntry = { ...e, stated };
+      const next: SpecEntry = { ...e, stated };
       updated.push(next);
     } else {
       updated.push(e);
@@ -1082,14 +1082,14 @@ export function primitivePrototype(checker: Checker, at: Node, library: OverlayL
  * `Function.prototype` holds one: the program's functions own none
  * (SOURCE-CONTRACTS.md, "Function.prototype.toString"), and external code's
  * are assumed to (DESIGN.md, "Trust surface"). */
-const functionOverlay: readonly OverlayEntry[] =
+const functionSpec: readonly SpecEntry[] =
   [{ name: "toString", from: "Function", trust: withinB("ECMA-262 sec-function.prototype.tostring", "top"), signature: "toString(): string;" }];
 const functionProtoIdentity: DeclarationIdentity =
   { module: "tscert/function-prototype", name: "FunctionProto", span: [0, 0] };
 export const functionPrototypeName = "[[Function.prototype]]";
 
-export function functionPrototype(checker: Checker, at: Node, library: OverlayLibrary,
-    entries: readonly OverlayEntry[] = functionOverlay): TypeDefinition {
+export function functionPrototype(checker: Checker, at: Node, library: SpecLibrary,
+    entries: readonly SpecEntry[] = functionSpec): TypeDefinition {
   return prototype(checker, at, library, { identity: functionProtoIdentity, binders: [], entries,
     effect: emptyEffect, receiver: () => ({ k: "callable", span: [0, 0] }) });
 }
@@ -1105,12 +1105,12 @@ export const mergeMessage = (name: string, refusal: string): string =>
   `${name} is not the standard library's alone: a declaration merges ${refusal} into it, ` +
   `which the standard library's ${name} does not declare at that contract`;
 
-/** The overlay entries reviewing the members of the standard library
- * interface `name`, from every prototype's overlay. An `Array` is read at
+/** The library-spec entries reviewing the members of the standard library
+ * interface `name`, from every prototype's spec. An `Array` is read at
  * `ArrayProto`, whose members `ReadonlyArray` declares too. */
-function reviewedEntries(name: string): OverlayEntry[] {
+function reviewedEntries(name: string): SpecEntry[] {
   const from = name === "Array" ? ["Array", "ReadonlyArray"] : [name];
-  return [overlay, ...Object.values(primitiveOverlay), ...interfaceOverlay.values()]
+  return [arraySpec, ...Object.values(primitiveSpec), ...interfaceSpec.values()]
     .flatMap(entries => entries.filter(entry => from.includes(entry.from)));
 }
 
@@ -1119,16 +1119,16 @@ function reviewedEntries(name: string): OverlayEntry[] {
  * states that the reviewed contract does (`admitted`).
  *
  * Every value of the interface is read at TScert's reviewed interpretation
- * of the host's prototype, the overlay. A merged declaration (a global
+ * of the host's prototype, the library spec. A merged declaration (a global
  * augmentation, or a base it adds) states a member of every value of the
  * type, and a merge installs nothing at run time; so each member it gives the
- * interface must be one the overlay reviews at the same contract, which the
+ * interface must be one the library spec reviews at the same contract, which the
  * reviewed translation, its corrections and effects included, then
  * represents; any other would be erased. Node's `at` polyfill
  * (`RelativeIndexable<T>`) states the reviewed `at`; a `toJSON` stating that
- * every array holds a hook is no member the overlay reviews. Contracts are
+ * every array holds a hook is no member the library spec reviews. Contracts are
  * compared as the TypeTerm reader reads them, the merged declaration and the
- * overlay's reviewed signature alike: the interfaces' binders by position, a
+ * library spec's reviewed signature alike: the interfaces' binders by position, a
  * base at the arguments each heritage path gives it, a member's own binders
  * by position with their bounds, its optionality, and each declaration of an
  * overloaded member on its own; a parameter's name is no part of it. A form
@@ -1240,7 +1240,7 @@ export function mergeRefusal(checker: Checker, libraryFile: (file: ts.SourceFile
     if (refused) return { refusal: refused, admitted: new Set() };
   }
   if (!merged.length) return none;
-  // The overlay's reviewed signatures, read as one interface over the
+  // The library spec's reviewed signatures, read as one interface over the
   // library declaration's binders.
   const entries = reviewedEntries(parts[0]?.name.text ?? "");
   let library: ts.InterfaceDeclaration | undefined;
@@ -1268,7 +1268,7 @@ export function mergeRefusal(checker: Checker, libraryFile: (file: ts.SourceFile
   return { refusal: null, admitted };
 }
 
-function prototype(checker: Checker, at: Node, library: OverlayLibrary, proto: Prototype): TypeDefinition {
+function prototype(checker: Checker, at: Node, library: SpecLibrary, proto: Prototype): TypeDefinition {
   const declared = (name: string) => {
     const symbol = checker.resolveName(name, SymbolFlags.Interface, at, false);
     const parts = (symbol?.declarations ?? []).map(d => d.resolve())
@@ -1310,7 +1310,7 @@ function prototype(checker: Checker, at: Node, library: OverlayLibrary, proto: P
     return first;
   };
 
-  // Each entry's trust fields are checked as the overlay is loaded, at the
+  // Each entry's trust fields are checked as the library spec is loaded, at the
   // effects its signatures state (`checkTrust`).
   for (const entry of proto.entries)
     checkTrust(`${entry.from}.prototype.${entry.name}`, entry.trust,
@@ -1352,7 +1352,7 @@ function prototype(checker: Checker, at: Node, library: OverlayLibrary, proto: P
     expression: { k: "object", fields, stringIndex: null, calls: [], span: [0, 0] } };
 
   /** The prototype's field of `entry`, read from its declaration `member`. */
-  function field(entry: OverlayEntry, member: ts.MethodSignatureDeclaration, source: ts.SourceFile):
+  function field(entry: SpecEntry, member: ts.MethodSignatureDeclaration, source: ts.SourceFile):
       Extract<TypeTerm, { k: "object" }>["fields"] {
     // The library's own result interface (`ArrayIterator<T>`), read as
     // `Iterator<T>`, is validated with its chain as the contract's.
@@ -1373,7 +1373,7 @@ function prototype(checker: Checker, at: Node, library: OverlayLibrary, proto: P
         if (ts.isIdentifier(node.typeName) && binders.includes(node.typeName.text) &&
             !node.typeArguments?.length)
           return { k: "binder", name: node.typeName.text, span: pos };
-        throw Error(`${entry.from}.${entry.name} names a type the overlay does not read`);
+        throw Error(`${entry.from}.${entry.name} names a type the library spec does not read`);
       },
     };
     const receiver = proto.receiver(entry.from);

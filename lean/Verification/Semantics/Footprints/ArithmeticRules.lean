@@ -529,7 +529,7 @@ def viewWriteAny : ArithRule where
 /-! ### Library functions
 
 Each a contract of the host, assumed of the declaration the pass reads it
-from: a method's entry of the prototype overlay (`tools/array-prototype.mts`)
+from: a method's entry of the prototype library spec (`tools/array-prototype.mts`)
 or the typed arrays' construction form (`viewOfLength`,
 `tools/library-globals.mts`). Each has the empty effect on its normal exit;
 the construction also allocates. -/

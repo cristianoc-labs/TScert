@@ -1492,7 +1492,7 @@ function quantified(scope: TermScope, typeParameters: readonly ts.TypeParameterD
 export function signatures(scope: TermScope, parameters: readonly ts.ParameterDeclaration[],
     result: TypeNode | undefined, at: Node, span: Span, declared: boolean = false,
     // A result the caller states instead of reading `result`, such as the
-    // receiver a library overlay puts for a `this` result.
+    // receiver a library spec puts for a `this` result.
     given?: TypeTerm): FunctionTerm[] {
   const head = parameters[0];
   const stated = !!head && ts.isIdentifier(head.name) && head.name.text === "this";

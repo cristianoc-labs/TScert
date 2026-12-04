@@ -1,8 +1,8 @@
 /** The standard library's global values, such as `BigInt` and `Symbol`, as a
  * client may use them: TypeScript's own declarations, as the project's
- * standard library states them, through a reviewed overlay (SOURCE-CONTRACTS.md,
+ * standard library states them, through an audited library spec (SOURCE-CONTRACTS.md,
  * "Library globals"). Nothing is vendored. As for `Array.prototype`
- * (`array-prototype.mts`), the overlay holds only what those declarations do
+ * (`array-prototype.mts`), the library spec holds only what those declarations do
  * not say and soundness needs:
  *
  * - which signatures exist: a global's call, construct, method or property
@@ -35,7 +35,7 @@ import { arrayBuffer, buffer, bytes, canvas, computedStyle, dataView, definition
 
 type AtomName = Extract<TypeTerm, { k: "atom" }>["name"];
 
-/** A signature the overlay states: its binders, its parameters, the element
+/** A signature the library spec states: its binders, its parameters, the element
  * type of its rest parameter where it has one, its result. */
 export type Stated = { binders: string[]; params: TypeTerm[]; rest?: TypeTerm; result: TypeTerm;
   /** The effect of this form alone, where the forms of an entry only
@@ -49,7 +49,7 @@ type CollectionViewReference = (kind: "Set" | "Map", args: TypeTerm[]) => TypeTe
 
 export type GlobalEntry = {
   /** The trust fields of the global's call or member (`builtin-trust.mts`),
-   * checked when the overlay is loaded. */
+   * checked when the library spec is loaded. */
   trust: BuiltinTrust;
   /** The global variable, `declare var BigInt: BigIntConstructor`. */
   global: string;
@@ -576,7 +576,7 @@ const importMetaEntries: GlobalEntry[] = [
       intrinsic: "%ImportMeta:resolve%" })),
 ];
 
-export const globalsOverlay: readonly GlobalEntry[] = [
+export const globalsSpec: readonly GlobalEntry[] = [
   ...processEntries,
   ...bytesEntries,
   ...typedArrayEntries,
@@ -1249,12 +1249,12 @@ export const globalsOverlay: readonly GlobalEntry[] = [
     signature: "new <T>(executor: (resolve: (value: T | PromiseLike<T>) => void, reject: (reason?: any) => void) => void): Promise<T>;",
     intrinsic: newPromiseName },
 ];
-/** **The overlay's trust fields, checked when it is loaded**
+/** **The library spec's trust fields, checked when it is loaded**
  * (`checkTrust`): every entry, at the effects its signatures state, each
  * stated form's own or the entry's. A stated form's types do not change its
  * effect, so a form a library reference states is read at placeholder
  * types. */
-const globalsTrust: void = globalsOverlay.forEach(entry => {
+const globalsTrust: void = globalsSpec.forEach(entry => {
   const placeholder = (): TypeTerm => ({ k: "atom", name: "unknown", span: [0, 0] });
   const stated = typeof entry.stated === "function" ? entry.stated(placeholder, placeholder) : entry.stated;
   const forms = typeof entry.forms === "function" ? entry.forms(placeholder, placeholder) : entry.forms;
@@ -1275,7 +1275,7 @@ export function globalEntry(entries: readonly GlobalEntry[], global: string, mem
 }
 
 /** The origins a global's entries admit: a declaration of it from any other
- * is no declaration the overlay reviews. */
+ * is no declaration the library spec reviews. */
 export function globalOrigins(entries: readonly GlobalEntry[], global: string): Set<string> {
   return new Set(entries.filter(e => e.global === global).map(e => e.origin ?? "library"));
 }

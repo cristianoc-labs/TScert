@@ -909,7 +909,7 @@ its checker and its library declarations (`lib.*.d.ts`), and the handbook's
 [More on Functions](https://www.typescriptlang.org/docs/handbook/2/functions.html).
 
 **Used for** name resolution, computed and contextual types, and the library
-contracts the overlays filter: a trusted tool of the pipeline. The handbook
+contracts the library specs filter: a trusted tool of the pipeline. The handbook
 states that call signatures, properties and construct signatures coexist in one
 object type. Its downlevel emit of a generator as a state machine is the
 lowering a generator would take.

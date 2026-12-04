@@ -302,7 +302,7 @@ export type Reference = {
 export type TypeTerm =
   /** `object` is every object: an ordinary one, an array, or one with call or
    * construct code. `nonHost`, which no source spells and only the library
-   * overlay states, is every value but a host object (COMPILER-API.md,
+   * library spec states, is every value but a host object (COMPILER-API.md,
    * "Restricted values"): a primitive, a callable or an ordinary object.
    * `nonHostObject` is its ordinary-object arm, used for native allocation
    * results. `function` is every value with call code, of which no signature is
@@ -324,7 +324,7 @@ export type TypeTerm =
   | { k: "array"; presence: ArrayPresence; readonly: boolean; element: TypeTerm; span: Span }
   | { k: "tuple"; presence: ArrayPresence; readonly: boolean; required: TypeTerm[];
       optional: TypeTerm[]; rest: TypeTerm | null; span: Span }
-  /** `prototype`, stated by the library overlay only: members the object
+  /** `prototype`, stated by the library spec only: members the object
    * holds as own properties that are not enumerable or inherits (an
    * `Error`'s `message` and `name`), which the model holds on a prototype it
    * gives the object, so that a spread does not copy them and `in` and reads
@@ -343,7 +343,7 @@ export type TypeTerm =
        * readonly view of the model's `[[host]]` at this string, which no
        * allocation of the program owns. */
       host?: string;
-      /** A typed array's element format, stated by the library overlay's
+      /** A typed array's element format, stated by the library spec's
        * typed-array and `Buffer` readings only: the type is the typed arrays
        * of that format (Lean's `Clause.view`), values a view descriptor
        * makes typed arrays, and the object states their methods alone. */

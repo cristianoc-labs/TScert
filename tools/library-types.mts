@@ -1,11 +1,11 @@
 /** Node's and the standard library's types a client may name whose values
- * the reader states instead of reading their declarations: a reviewed overlay
+ * the reader states instead of reading their declarations: an audited library spec
  * of type names (SOURCE-CONTRACTS.md, "Stated library types"), as
  * `library-modules.mts` states Node's module functions. An entry names the
  * type's declaration parts, each by where it comes from and its heading
  * exactly as reviewed, so a changed or added part is refused and reviewed
  * again, and states the type the host's values of that name meet, at the
- * members the overlay states: a definition of its own, which every reference
+ * members the library spec states: a definition of its own, which every reference
  * to the name denotes and which the module and global entries returning such
  * values name. The pin is of the headings alone: the statement is audited
  * against the host's code, which the declarations' bodies do not describe.
@@ -239,7 +239,7 @@ const privateDataViewDefinition: TypeDefinition = definitionOf(privateDataViewId
     fields: dataViewFields(emptyEffect) });
 
 /** A `Buffer`, a view of bytes with the methods of `Buffer.prototype` the
- * overlay states (Node 26.13.0's `lib/buffer.js`),
+ * library spec states (Node 26.13.0's `lib/buffer.js`),
  *
  *     type Buffer = view "uint8" { toString(encoding: "utf8"): string;
  *       fill(value: number, offset?: number, end?: number): Buffer;
@@ -613,7 +613,7 @@ export const definitions: { bytes: TypeDefinition; buffer: TypeDefinition; array
   computedStyle: computedStyleDefinition, inlineStyle: inlineStyleDefinition, htmlElement: htmlElementDefinition,
   dateTimeFormat: dateTimeFormatDefinition };
 
-/** The overlay's definitions a definition names, which join the document
+/** The library spec's definitions a definition names, which join the document
  * with it: a `Buffer`'s `set` takes any view, a segmenter's `segment`
  * returns a `Segments`, whose iteration yields `SegmentData`, a context's
  * `measureText` returns a `TextMetrics`, a canvas's `getContext` a context,
@@ -632,7 +632,7 @@ export function namedDefinitions(definition: TypeDefinition): TypeDefinition[] {
 }
 
 /** **The stated types' trust fields** (`builtin-trust.mts`), by
- * `Declaration.member`, each checked when the overlay is loaded
+ * `Declaration.member`, each checked when the library spec is loaded
  * (`checkStatedTrust`): every method a definition states has one, at the
  * effects its signatures state, under the approved assumption that standard
  * objects are not tampered with (a `Stats`' tests, a decoder's state).
@@ -664,7 +664,7 @@ export const typeMemberTrust: ReadonlyMap<string, BuiltinTrust> = new Map<string
     dataViewMethodSpecs.map(m => [`${owner}.${m.name}`, withinB(m.spec, "top")])),
 ]);
 
-/** Every definition the overlay states: each entry's, the views', and those
+/** Every definition the library spec states: each entry's, the views', and those
  * they name (`namedDefinitions`). */
 export const statedDefinitions: readonly TypeDefinition[] = (() => {
   const all = new Set<TypeDefinition>();
@@ -690,12 +690,12 @@ const typesTrust: void = checkStatedTrust(statedDefinitions, typeMemberTrust);
 const node = "@types/node";
 const library = "library";
 /** Whether a type term names a view of bytes: a reference to the
- * declaration of a definition an entry of the overlay states as one
+ * declaration of a definition an entry of the library spec states as one
  * (`TypeEntry.view`). */
 export function namesView(t: TypeTerm): Modifies<{ values: "any"; spines: "grow" }, boolean> {
   if (t.k !== "reference") return false;
   const target = t.reference.target;
-  for (const e of typesOverlay) {
+  for (const e of typesSpec) {
     if (e.view === "bytes" &&
       e.definition.declaration.module === target.module && e.definition.declaration.name === target.name)
       return true;
@@ -703,7 +703,7 @@ export function namesView(t: TypeTerm): Modifies<{ values: "any"; spines: "grow"
   return false;
 }
 
-export const typesOverlay: readonly TypeEntry[] = [
+export const typesSpec: readonly TypeEntry[] = [
   { name: "HTMLSpanElement", definition: htmlElementDefinition, parts: [{ origin: library, heading: "interface HTMLSpanElement extends HTMLElement {" }] },
   { name: "CSSStyleDeclaration", definition: computedStyleDefinition, parts: [
     { origin: library, heading: "interface CSSStyleDeclaration extends CSSStyleProperties {" },
@@ -776,12 +776,12 @@ export const typesOverlay: readonly TypeEntry[] = [
  * heading it does not, a declaration merged into it among them, is
  * refused. */
 export function typeEntry(name: string, parts: readonly { origin: string; heading: string }[]): TypeEntry | null {
-  const entry = typesOverlay.find(e => e.name === name);
+  const entry = typesSpec.find(e => e.name === name);
   const reviewed = (p: { origin: string; heading: string }): boolean =>
     !!entry?.parts.some(r => r.origin === p.origin && r.heading === p.heading);
   if (!entry || !parts.some(reviewed)) return null;
   const unreviewed = parts.find(p => !reviewed(p));
   if (unreviewed)
-    throw Error(`${name} is stated by the overlay of library types, which does not review its declaration ${unreviewed.heading} (${unreviewed.origin})`);
+    throw Error(`${name} is stated by the library-types spec, which does not review its declaration ${unreviewed.heading} (${unreviewed.origin})`);
   return entry;
 }

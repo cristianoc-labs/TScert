@@ -66,7 +66,7 @@ export function expr(this: Gate, node: Expression): Expr {
   }
 
   // `Object.getOwnPropertyDescriptor(o, k)?.value` read only as a string,
-  // which the overlay reads as a call of the intrinsic with the call's
+  // which the library spec reads as a call of the intrinsic with the call's
   // arguments (`%OwnString%`): the global's reads run nothing.
   if (ts.isPropertyAccessExpression(node) && node.questionDotToken && ts.isCallExpression(node.expression)) {
     const own = gate.globalIntrinsics.get(gate.span(node).join(":"));
@@ -132,14 +132,14 @@ export function expr(this: Gate, node: Expression): Expr {
     return { k: "id", pos: gate.span(node), name: gate.ownClass(node) ?? gate.local(node) };
   }
 
-  // `import.meta.k`, which the overlay reads as a call of the intrinsic
+  // `import.meta.k`, which the library spec reads as a call of the intrinsic
   // `%ImportMeta:k%` (SOURCE-CONTRACTS.md, "Module metadata"); a call of
   // `import.meta.resolve` is the call form's.
   if (ts.isPropertyAccessExpression(node) && ts.isMetaProperty(node.expression)) {
     const read = gate.globalIntrinsics.get(gate.span(node).join(":"));
     if (read) return gate.intrinsic(read, gate.span(node), gate.span(node.name), []);
   }
-  // `new URL(…).href` and `pathToFileURL(p).href`, which the overlays read
+  // `new URL(…).href` and `pathToFileURL(p).href`, which the library specs read
   // as a call of the intrinsic serializing the URL the call makes, with the
   // call's arguments (SOURCE-CONTRACTS.md, "Node's `URL`").
   if (ts.isPropertyAccessExpression(node) &&
@@ -151,7 +151,7 @@ export function expr(this: Gate, node: Expression): Expr {
   }
 
   if (ts.isNewExpression(node)) {
-    // `new Promise(e)`, which the overlay reads as a call of the intrinsic
+    // `new Promise(e)`, which the library spec reads as a call of the intrinsic
     // stating the same step, read at the constructor's name. Its type
     // arguments, if written, are TypeScript's: the intrinsic's instance is
     // the walk's to propose (`instancesFromWalk`) and the pass's to check.
@@ -508,7 +508,7 @@ export function expr(this: Gate, node: Expression): Expr {
 
   if (ts.isCallExpression(node)) {
     // `Array.isArray(e)`, which the declaration graph found to be the
-    // standard library's, read through its reviewed overlay entry.
+    // standard library's, read through its audited library-spec entry.
     const [tested] = node.arguments;
     if (gate.globalTests.has(gate.span(node).join(":")) && tested)
       return { k: "arrayTest", pos: gate.span(node), e: gate.expr(tested) };
@@ -553,7 +553,7 @@ export function expr(this: Gate, node: Expression): Expr {
       return { k: "applyWithReceiver", pos: gate.span(node), callee: gate.expr(target),
         receiver: gate.expr(receiver), list: gate.expr(list), requiredList: true };
     }
-    // `new Array<T>(n).fill(v)`, which the overlay reads as a call of the
+    // `new Array<T>(n).fill(v)`, which the library spec reads as a call of the
     // filling intrinsic, read at `fill`, with the construct, itself a call
     // of the length check at `n`, and `v`: `n`, the check, `v`, in
     // JavaScript's order (SOURCE-CONTRACTS.md, "`new Array` filled at once").
@@ -569,13 +569,13 @@ export function expr(this: Gate, node: Expression): Expr {
       const typeArgs = gate.typeArgumentsOf(made, made);
       return call.k === "apply" && typeArgs?.length ? { ...call, typeArgs } : call;
     }
-    // `Promise.resolve(v)` and the like, which the overlay reads as a call
+    // `Promise.resolve(v)` and the like, which the library spec reads as a call
     // of the intrinsic stating the same step, read at the member's name.
     const intrinsic = gate.globalIntrinsics.get(gate.span(node).join(":"));
     if (intrinsic && ts.isPropertyAccessExpression(node.expression))
       return gate.intrinsic(intrinsic, gate.span(node), gate.span(node.expression.name),
         mapExprs(gate, node.arguments));
-    // `Error(m)`, which the overlay reads as the global's construct: the
+    // `Error(m)`, which the library spec reads as the global's construct: the
     // host runs `new Error(m)`.
     if (gate.globalConstructs.has(gate.span(node).join(":")))
       return { k: "new", pos: gate.span(node), callee: gate.expr(node.expression),
@@ -1619,7 +1619,7 @@ function rawString(this: Gate, part: ts.TemplateLiteralLikeNode | ts.NoSubstitut
   return token.slice(1, token.length - close).replace(/\r\n?/g, "\n");
 }
 
-/** `String.raw` as a tag, where the overlay reads it so
+/** `String.raw` as a tag, where the library spec reads it so
  * (`GlobalEntry.templateTag`): the template of the raw strings,
  * `` String.raw`h${a}t` `` the concatenation `(h' + a) + t'` of the raw
  * strings `h'` and `t'` and the substitution, by `template`
@@ -1690,7 +1690,7 @@ export function binary(this: Gate, node: BinaryExpression): Expr {
   if (node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword &&
       gate.globalTests.has(gate.span(node).join(":")))
     return { k: "arrayTest", pos: gate.span(node), e: gate.expr(node.left) };
-  // `e instanceof Error`, which the overlay reads as a call of the intrinsic
+  // `e instanceof Error`, which the library spec reads as a call of the intrinsic
   // stating the Boolean (`%InstanceOf:Error%`): the operand, then the
   // global's read, which runs nothing, then the walk.
   const instanceIntrinsic = node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword
@@ -1698,7 +1698,7 @@ export function binary(this: Gate, node: BinaryExpression): Expr {
   if (instanceIntrinsic)
     return gate.intrinsic(instanceIntrinsic, gate.span(node), gate.span(node.right), [gate.expr(node.left)]);
   // `Object.getPrototypeOf(e) === Object.prototype`, either side, which the
-  // overlay reads as a call of the intrinsic stating the Boolean
+  // library spec reads as a call of the intrinsic stating the Boolean
   // (`%PrototypeIs:Object%`) at the call's operand: the global's reads run
   // nothing. `!==` is its negation.
   const equality = node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||

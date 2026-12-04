@@ -30,7 +30,7 @@ the supported use in the contract. Complete coverage of the library's API is
 not a prerequisite. The compiler-API instance is specified in
 [Compiler API](COMPILER-API.md).
 
-Use the existing mechanisms: declaration overlays for native contracts,
+Use the existing mechanisms: audited library specifications for native contracts,
 [host families](HOST-FAMILIES.md) for objects with shared invariants, and
 [footprints](FOOTPRINTS.md) for facts preserved across calls. A native
 operation receives a stronger effect only where its audit establishes it;
@@ -89,7 +89,7 @@ push: {
 }
 ```
 
-The fields are each overlay entry's, each global entry's and each Node
+The fields are each library-spec entry's, each global entry's and each Node
 module entry's `trust` (`tools/array-prototype.mts`,
 `tools/library-globals.mts`, `tools/library-modules.mts`), each footprint
 method's of a host family (`FootprintMember.trust`,
@@ -420,7 +420,7 @@ binding the same name are refused. A
 global both called and read through members is a callable object holding
 those members, its call signatures and each member's contract
 (`number-call-and-members`). A global both constructed and read through
-members or called has no clause and is refused, unless the overlay reads its
+members or called has no clause and is refused, unless the library spec reads its
 construction or those members as intrinsics (`new Promise`,
 `Promise.resolve`). A global both read as a value and constructed is
 refused too. A global declared as a function, its overloads without
@@ -434,7 +434,7 @@ TypeScript resolves its calls to:
      {\Gamma(x)=⟦\mathsf{calls}(C)⟧}\ \textsf{global-function}
 ```
 
-Every global variable is read through the reviewed overlay
+Every global variable is read through the audited library spec
 ([Library globals](#library-globals)), wherever it is declared (the standard
 library, an installed package such as Node's `process`, a declaration file of
 the project): each member, call, construct or value reading it selects is one
@@ -453,7 +453,7 @@ call is refused (`node-clear-timeout`; `invalid-parse-int-overload`, run
 under Node; `invalid-node-global-unreviewed`, `invalid-host-global-unreviewed`,
 `invalid-host-global-changed`). The checked file's own ambient declarations
 are the [ambient assumption](DESIGN.md#trust-surface). A function of
-Node's modules is read through the overlay of library modules, at the entry
+Node's modules is read through the library-modules spec, at the entry
 that lists it, or it is refused ([Library modules](#library-modules)).
 
 ### Imported classes and `instanceof`
@@ -549,7 +549,7 @@ identifier. The reader uses the final declaration's identity, including its
 file and span, and reads its equation and type arguments as for an
 unqualified reference. This reads a type equation and creates no value
 binding for a namespace. Standard library namespaces use their reviewed
-overlays.
+library specifications.
 
 The written annotations that determine a declaration's exposed type, by its
 kind. These, and only these, are read for a declaration a type reaches; no
@@ -1967,7 +1967,7 @@ followed to the type it names, with the members of every base:
 
 $`D\langle\vec X\rangle=E`$ is the complete definition, the parts of a
 merged interface together. $`\mathsf{shape}(R)=R`$ for a record written as
-one; a class, a host type, a library interface read through its overlay, a
+one; a class, a host type, a library interface read through its library spec, a
 union, an array, a tuple, an intersection, and a record with call or
 construct signatures, a prototype or a method (whose receiver is the
 declaration, of which the mapped field is no member) have no shape.
@@ -2104,7 +2104,7 @@ runs of `tests/node-runs.mts`).
 A type name some host values have, whose declarations the reader does not
 read as those values are (`Buffer` names the conditional type
 `ImplicitArrayBuffer` and the indexed access `ArrayBufferLike`), is read
-through the reviewed overlay of library types (`library-types.mts`). An
+through the reviewed library-types spec (`library-types.mts`). An
 entry $`\theta`$ names the type, reviews each of its declaration parts by
 the part's origin ([library globals](#library-globals): the standard
 library, or an installed package by its name) and heading, the part's text
@@ -2113,7 +2113,7 @@ the type the host's values meet, a definition $`D_\theta`$ no declaration
 file declares. The pin is of the headings alone: the statement is audited
 against the host's code, which the bodies of the declarations do not
 describe. With $`P_N`$ the type declarations TypeScript binds $`N`$ to and
-$`\Theta`$ the overlay:
+$`\Theta`$ the library spec:
 
 ```math
 \frac{\theta\in\Theta\quad \theta.\mathit{name}=N\quad P_N\neq\emptyset\quad
@@ -2224,10 +2224,10 @@ arrays of the format $`t`$ with the listed methods
 ([the calculus](SEMANTICS.md#operational-language)): the values whose
 descriptor makes them typed arrays of that format, naming their view spine
 and their fixed length. The declaration's `view` field, which only these
-overlay entries state, is the representation boundary: no field or
+library-spec entries state, is the representation boundary: no field or
 signature shape makes a value a typed array, and no program object meets a
 view's type (`invalid-node-bytes-program-object`, run under Node: `decode`
-of such an object throws). The boundary is trusted: the overlay's
+of such an object throws). The boundary is trusted: the library spec's
 identification of host values with typed arrays and each one's format,
 `Buffer`'s representation as a `Uint8Array` view, values received from
 external code, and the contracts of the constructors, `subarray` and the
@@ -2235,7 +2235,7 @@ other native methods are stated, not checked. The decoder refuses a
 declaration giving a source record a `view` (the control "forged
 declarations: a typed array's view"), which shows that a record cannot be
 read as a typed array; it does not establish that a library declaration
-is the overlay's. The steps that copy an object's own properties
+is the library spec's. The steps that copy an object's own properties
 or expose their values refuse a typed array (`hostOwned`).
 `Object.keys` and `Object.hasOwn` answer a view's element keys, which the
 model does not hold: strings and Booleans, at no type that tells them. A
@@ -2454,7 +2454,7 @@ names it (`RequestJson.reservedKey`);
 the term is defined only of a host object, which no allocation of the
 program makes, so no program value states a view's length. The view's type
 states the key a readonly `number` member and a stable key
-([stable keys](HOST-FAMILIES.md#stable-keys)), the overlay's statement of
+([stable keys](HOST-FAMILIES.md#stable-keys)), the library spec's statement of
 the same host assumption: its location holds one value for the view's life.
 So every step preserves a fact naming the length, a write of a number field
 among them ([frame conditions](FOOTPRINTS.md#frame-conditions),
@@ -2622,7 +2622,7 @@ $`D`$ inherits takes the interface declaring it as its receiver, which the
 reference does not name, and is refused
 (`computed-index-inherited-method-refused`); so is a method of a standard
 library interface or of an augmentation of one, whose contract the
-library's overlay gives (`invalid-augmented-optional-method`), and a
+library spec gives (`invalid-augmented-optional-method`), and a
 required method, whose member is relative to the object it is read from
 (`invalid-computed-index-generic-method`).
 
@@ -2976,7 +2976,7 @@ An application's arguments are completed once, by the one reader every
 consumer shares: the written ones, then each omitted parameter's default
 read at the arguments before it, $`\sigma_j=\delta_j[\vec X:=\vec\sigma]`$. A
 reference in a declaration's equation, in the client's annotations, in a
-library overlay and in each entry carries every argument so completed; a
+library specification and in each entry carries every argument so completed; a
 definition states only whether each parameter has a default, and the
 verifier reads a reference at exactly its declaration's arity.
 
@@ -3261,12 +3261,12 @@ are no open-read keys: `in` with one is refused
 audit and allowlists: `close`, `kill`, `once`, `exitCode`, `signalCode`,
 `kind`, `getStart` and `name`, then the receiver-restricted `body` and
 `type`. Each key is audited against every admitted
-host family, its own and inherited properties, and the library overlays:
+host family, its own and inherited properties, and the library specifications:
 absence or transparent data/getters whose results meet `unknown` and whose
 reads preserve the modeled heap. The audit covers compiler nodes and node
 lists, sync API views and client/channel/child, and Node and standard
 library objects. The audit reads the installed implementations (the
-package's `dist` sources and Node's); adding a key, family or overlay
+package's `dist` sources and Node's); adding a key, family or library spec
 requires it again.
 The declaration graph checks this capability independently of the apparent
 receiver type, so erasure to `unknown` retains the gate. `view`, `parent`
@@ -3296,7 +3296,7 @@ audited key is an open read on a family's union of kinds too
 
 `ArrayProto`, `StringProto`, `NumberProto`, `BigIntProto` and `BooleanProto`
 are records of readonly members read from TypeScript's `ReadonlyArray`/`Array`
-and `String`, `Number`, `BigInt`, `Boolean` through the overlay
+and `String`, `Number`, `BigInt`, `Boolean` through the library spec
 (`array-prototype.mts`): only listed members, each read from the declaration
 whose text is the reviewed one, at the receiver the entry names (`readonly
 T[]` for `ReadonlyArray`, `T[]` for a mutator, the primitive for a
@@ -3414,7 +3414,7 @@ each keeping every location's contract, so the world they leave extends the
 one $`v\in S`$ held in, and membership of a type is kept by world extension
 (`Adm`'s `mono`, [Types.lean](../lean/Verification/Types/Types.lean)).
 Every kept value is an $`S`$ without the bound $`S\le T`$, which the
-overlay leaves out; at $`S`$ the empty type the result is empty. The
+library spec leaves out; at $`S`$ the empty type the result is empty. The
 callback's closed footprint also bounds the native on normal return: beside
 callbacks it only reads existing locations and writes the fresh result's
 spine and element cells. This includes reentrant calls; their writes must
@@ -3467,7 +3467,7 @@ contract of the native: a callback may append untested elements or
 replace tested ones, so a traversal answering `true` says nothing of the
 receiver it leaves.
 
-The reviewed overlay can restrict quantified binders (`bounds`) and weaken a
+The audited library spec can restrict quantified binders (`bounds`) and weaken a
 native's promised result (`result`). These specify trusted natives; source
 annotations are still translated in full. `join` bounds `T` to the conversion
 contract below,
@@ -3522,7 +3522,7 @@ present element that is an array (`IsArray`), as they are, and appends any
 other element as it is; the result holds no hole. TypeScript's
 `FlatArray<A, D>` result is unsound where an element's type admits an array
 it does not state as one: at `object[]` holding `[1]` the result holds `1`
-(`invalid-array-flat-objects`). The overlay states `flat` at a receiver of
+(`invalid-array-flat-objects`). The library spec states `flat` at a receiver of
 arrays, with its own binder $`U`$ in place of the declaration's `A` and `D`,
 and without `depth`, which a call must omit:
 
@@ -3650,7 +3650,7 @@ mutable array contract throughout. Selecting one signature never erases the
 other signature or its receiver condition from the declared scheme.
 
 `Set<T>`, `Map<K, V>`, `WeakMap<K, V>` and `Date` are read through the same mechanism
-(`interfaceOverlay`), as an interface with only its listed members:
+(`interfaceSpec`), as an interface with only its listed members:
 
 ```math
 \frac{\mathit{lib}(I)\quad \Omega_I=[\omega_1,\ldots,\omega_n]\quad
@@ -3688,7 +3688,7 @@ view. A string's own `length` and indices are the calculus's `lenStr` and
 
 #### Weak tables
 
-`WeakMap<K, V>` uses the collection interface overlay, with `get(K): V |
+`WeakMap<K, V>` uses the collection interface spec, with `get(K): V |
 undefined`, `has(K): boolean`, `set(K, V): this`, `delete(K): boolean` and
 its readonly standard tag. The declared key bound is retained. All four
 state the empty footprint. A lookup may be absent regardless of an earlier
@@ -3727,7 +3727,7 @@ are `weak-map-set-keeps-facts`, `map-set-receiver-size-keeps-facts`,
 `invalid-set-add-invalidates-size`. A weak key is an object (including a function) or a
 non-registered symbol. `set` throws `TypeError` for every other key;
 `get` returns `undefined`, and `has` and `delete` return `false` for such
-keys. The overlay retains TypeScript's key parameter, so calls outside
+keys. The library spec retains TypeScript's key parameter, so calls outside
 that parameter are refused even where native reads return absence. Its
 result types describe normal returns; they do not assert that a call
 cannot throw. The ES2022 declaration's key bound admits objects; a
@@ -3763,7 +3763,7 @@ over one runs the [iterator protocol](SOURCE-ELABORATION.md#the-iterator-protoco
 ### Function.prototype.toString
 
 `FunctionProto` is the record of one readonly member, `toString`, read from
-TypeScript's `Function` through the overlay (`functionOverlay`), at the
+TypeScript's `Function` through the library spec (`functionSpec`), at the
 receiver `Function` and the empty footprint:
 
 ```math
@@ -3796,7 +3796,7 @@ the first rule covers, or the standard `Error`, whose constructor owns no
 `toString`; any other base is refused
 ([a class extending `Error`](SOURCE-ELABORATION.md#a-class-extending-error)).
 `Object.defineProperty` and
-`Object.setPrototypeOf` are outside the overlay of library globals. A write
+`Object.setPrototypeOf` are outside the library-globals spec. A write
 types only at a record contract (`writeCell`), of which a function is no
 value; `Object.assign` copying onto a parameter's or a local's function is
 refused, as onto an object another reference may hold (observed, not a rule
@@ -3878,7 +3878,7 @@ continues to depend on the receiver and callback as the
 
 The contracts of the library functions the note *Tolerant frames* states
 (§6, "Library functions"), each assumed of the declaration the pass reads
-it from: an entry of the prototype overlay (`tools/array-prototype.mts`)
+it from: an entry of the prototype library spec (`tools/array-prototype.mts`)
 or the typed arrays' construction form (`viewOfLength`,
 `tools/library-globals.mts`, [the standard library's typed
 arrays](#the-standard-librarys-typed-arrays)). Each has the empty effect on
@@ -3997,7 +3997,7 @@ answers `undefined` where the integer is negative or at least the string's
 length, and otherwise CodePointAt's code point at that position: the code
 unit there, unless it is a leading surrogate whose next position, inside
 the string, holds a trailing one, where it is the pair's code point,
-between `0x10000` and `0x10FFFF`. The overlay states, beside the declared
+between `0x10000` and `0x10FFFF`. The library spec states, beside the declared
 form, the form at a safe integer $`i`$ with $`0\le i<\mathrm{strLength}(s)`$,
 which is its own ToIntegerOrInfinity: a number, a safe integer
 $`0\le r\le\mathtt{0x10FFFF}`$ with
@@ -4055,7 +4055,7 @@ separator and no limit returns at least one element: the separator is no
 where the separator does not occur, so `"".split("\n")` is `[""]`
 ([ECMA-262](REFERENCES.md#ecma-262), `String.prototype.split`). It returns
 `[]` in two cases only: a limit whose `ToUint32` is `0`, and an empty
-receiver with an empty separator (`"".split("")`). The overlay states, beside
+receiver with an empty separator (`"".split("")`). The library spec states, beside
 the general form, one further form ([prototype contracts](#prototype-contracts),
 the forms of a member without binders being their intersection), whose
 separator is the union $`\Lambda`$ of the non-empty string literals written in
@@ -4130,18 +4130,18 @@ What is proved and what is audited:
 `pipeline/library-project/package.json`); host behaviour observed under Node 25.2.1
 (2026-10-19) and Node 26.13.0 (2026-11-05).
 
-The overlay files (`library-globals.mts` here, `library-modules.mts` for
+The library-spec files (`library-globals.mts` here, `library-modules.mts` for
 [library modules](#library-modules), `array-prototype.mts` for
 [prototype contracts](#prototype-contracts)) restate this review in a
 comment beside each entry; the catalogue owns it, and each file's header
 cites the section it implements.
 
-### The overlay
+### The library specifications
 
-A standard library global is read only through the reviewed overlay
+A standard library global is read only through the audited library spec
 (`library-globals.mts`), one entry per signature, with exactly the
 declaration text it was reviewed against. With $`s`$ a selected signature,
-$`\Omega`$ the overlay and $`\omega`$ an entry:
+$`\Omega`$ the library spec and $`\omega`$ an entry:
 
 ```math
 \frac{\mathit{lib}(x)\quad \omega\in\Omega\quad
@@ -4246,7 +4246,7 @@ global, read at each call $`x(\vec a)`$ as a member's is:
      {⟦s⟧_\Omega=(\mathsf{this}:\mathsf{self},\ \vec P,\ \ldots E)\Rightarrow R}\ \textsf{library-stated-rest}
 ```
 
-A standard library global is read as a value only where the overlay marks
+A standard library global is read as a value only where the library spec marks
 each of its call signatures for one (`value`): whoever receives the value may
 call it with any receiver and any arguments its type admits, so the entry
 states what the host does at every one of them.
@@ -4551,7 +4551,7 @@ list order, and `invalid-reflect-apply-arguments` and
 Node and are refused by the verifier.
 
 `Reflect` is a namespace, whose functions are no annotated variable's
-members: each use calls one, whose overload an entry of the overlay states
+members: each use calls one, whose overload an entry of the library spec states
 as an intrinsic or receiver application; a function read as a value or by a computed key is refused
 (`invalid-reflect-extracted`, `invalid-reflect-computed`), as is a function
 no entry reviews (`invalid-reflect-unreviewed`). `Reflect.ownKeys(o)` of a
@@ -4732,8 +4732,8 @@ Node), and `blocker-pretext-string-raw`.
 #### Collections passing `instanceof`
 
 The reading view of a host collection states the members of the `Set<T>`
-and `Map<K, V>` overlays ([prototype contracts](#prototype-contracts)) that
-take no element, each as the overlay reads it:
+and `Map<K, V>` library specs ([prototype contracts](#prototype-contracts)) that
+take no element, each as the library spec reads it:
 
 ```math
 \begin{aligned}
@@ -4751,7 +4751,7 @@ host-relative, within the empty footprint. A `Set<T>` is a
 $`\mathsf{NativeSetView}(T)`$ and a `Map<K, V>` a
 $`\mathsf{NativeMapView}(K,V)`$, by width; a view states no member taking an
 element, so it is covariant, and nothing is written through it. Only a host
-collection meets it, as only one meets the overlay: no source value is an
+collection meets it, as only one meets the library spec: no source value is an
 $`I(E)`$, and no object the fragment builds writes `Symbol.toStringTag`.
 `%Iterate:Set%` and `%Iterate:Map%` take the collection at its view, and so
 do their spreads. The two tests are guards
@@ -4969,7 +4969,7 @@ The globals `ArrayBuffer` and `DataView` are read only as constructors through
 
 #### Formatter locale
 
-The library overlay states `new Intl.DateTimeFormat()` at zero arguments and
+The library specification states `new Intl.DateTimeFormat()` at zero arguments and
 `resolvedOptions()` at a result with readonly `locale: string`. The host assumption
 is [ECMA-402](REFERENCES.md#ecma-402)'s construction and resolved-options behavior
 under the stable-standard-objects policy. Construction at no arguments takes
@@ -4987,7 +4987,7 @@ contract in this entry.
 (`lib.es2022.intl.d.ts`); host behaviour from ECMA-402's Segmenter objects
 and probes run under Node 26.13.0 (2026-11-05).
 
-The [overlay of library types](#stated-library-types) states the three
+The [library-types spec](#stated-library-types) states the three
 interfaces of the namespace `Intl` a segmentation reads, each by its one
 heading, with $`g`$ and $`s`$ the markers `"intl:segmenter"` and
 `"intl:segments"`:
@@ -5012,7 +5012,7 @@ member. A `SegmentData` is a fresh ordinary object
 `isWordLike` where the granularity is `"word"`.
 
 The namespace `Intl` is read through
-[the overlay of library globals](#the-overlay) only by calling its
+[the library-globals spec](#the-library-specifications) only by calling its
 functions or by `new Intl.Segmenter(…)`, whose one construct signature the
 entry reviews by its text, `new (locales?: LocalesArgument, options?:
 SegmenterOptions): Segmenter;`, as a call of the intrinsic stating the
@@ -5173,7 +5173,7 @@ program object meets it and a spread of one is refused:
 \end{aligned}
 ```
 
-each field a readonly view. The names the overlay of library types maps
+each field a readonly view. The names the library-types spec maps
 to them: `CanvasRenderingContext2D` and `OffscreenCanvasRenderingContext2D`
 to $`\mathit{Context}`$, `OffscreenCanvas` and `HTMLCanvasElement` to
 $`\mathit{Canvas}`$, `Element` to $`\mathit{Element}`$, and `HTMLElement`
@@ -5206,7 +5206,7 @@ and `TextMetrics`; their declarations are not read, so the DOM library's
   writable is refused: the host gives a getter only
   (`blocker-pretext-navigator`).
 
-The browser overlay states nullable `document.body` and `document.head`, and
+The browser library spec states nullable `document.body` and `document.head`, and
 `createElement("span")` at an element with a readonly `style` view that may be
 undefined outside HTML documents. A present style has a distinct
 inline-style host marker and `setProperty(string, string, string | undefined)`.
@@ -5295,7 +5295,7 @@ context is refused by the write rule, a host object holding no invariant
 field.
 
 The globals, each declared in the DOM library and read through
-[the overlay](#the-overlay) at its declaration's text: `OffscreenCanvas` is
+[the library specifications](#the-library-specifications) at its declaration's text: `OffscreenCanvas` is
 only constructed, at
 $`(\mathtt{number},\ \mathtt{number})\Rightarrow_\emptyset\mathit{Canvas}`$
 (Web IDL's `[EnforceRange] unsigned long long` runs no code on a number
@@ -5339,7 +5339,7 @@ defines `font`: the copy's `font` is `undefined`). The cases are
 ### `JSON` and `Error`
 
 Overloads stated alike are one signature. A statement may name a library
-interface (`Set<T>`, read through [its overlay](#prototype-contracts)) or a
+interface (`Set<T>`, read through [its library spec](#prototype-contracts)) or a
 declaration no library has, which joins the document with the entry:
 
 ```math
@@ -5405,7 +5405,7 @@ inherited declaration (`invalid-array-tojson-inherited`), a write
 an element at `unknown` (`invalid-json-stringify-hidden-hook`) gives one.
 A declaration merging a `toJSON` into the global `Array`, `ReadonlyArray` or
 `Object` states a hook the host's prototypes do not hold: a merged member is
-admitted only where the overlay reviews it at the same contract ([source fragment](SOURCE-FRAGMENT.md)), so a unit an
+admitted only where the library spec reviews it at the same contract ([source fragment](SOURCE-FRAGMENT.md)), so a unit an
 array reaches under such a merge is refused at the first array type the
 reader meets (`invalid-merged-array-param`,
 `invalid-merged-readonly-array-param`); in `invalid-merged-array-callback`
@@ -5645,9 +5645,9 @@ interface a unit reads at TScert's reviewed contract: `Object` or `Function`
 primitive's wrapper (where an array or the primitive's member reaches the
 unit), and the interfaces those contracts name with their library bases
 (`Iterator`, `ArrayIterator`, `IteratorObject`). Every value of the interface
-is read at the overlay, TScert's reviewed interpretation of the host's
+is read at the library spec, TScert's reviewed interpretation of the host's
 prototype. A merge states a member of every value of the type and installs
-nothing at run time, so a member the overlay does not review at that
+nothing at run time, so a member the library spec does not review at that
 contract (a `toJSON` stating that every array or object holds a hook) would
 be erased from the annotations it changes: such a merge is refused
 (`invalid-merged-array-param`, `invalid-merged-readonly-array-callback`,
@@ -5674,7 +5674,7 @@ is one an array does not meet (`invalid-merged-iterable`; unmerged,
 
 ### Node's `process`
 
-Node's `process` and `console` are read through the overlay at the members
+Node's `process` and `console` are read through the library spec at the members
 the repository's code uses, each pinned to its declaration in the pinned
 `@types/node` installations, their origin the package `@types/node`. A member read at a stated contract,
 and every reviewed method, is a readonly view: no write of it is admitted,
@@ -5799,7 +5799,7 @@ and Node 26.13.0 (2026-11-05).
 
 A value a client imports from one of Node's built-in modules (`node:fs`, or
 `fs`; a specifier Node's `isBuiltin` answers true of) is read through the
-reviewed overlay of library modules (`library-modules.mts`), and only where
+reviewed library-modules spec (`library-modules.mts`), and only where
 an entry lists it: any other value of such a module, named, a namespace's
 member or a default object's member, is refused where it is imported. The module is the one whose
 ambient declaration (`declare module "os"`) holds the value's declarations,
@@ -5824,7 +5824,7 @@ An entry names one overload of the function's declaration in Node's
 declarations, with exactly the text it was reviewed against, its
 $`\mathit{texts}`$ the text and the same overload's text in the other pinned
 installation where they differ, and states the signature the host meets at
-the arguments it admits, $`(\vec P)\Rightarrow R`$. With $`\Omega_m`$ the overlay, $`f`$
+the arguments it admits, $`(\vec P)\Rightarrow R`$. With $`\Omega_m`$ the library spec, $`f`$
 imported from module $`\mu`$ and $`O_f`$ the overloads TypeScript binds it to,
 or, where $`f`$ is a `const` whose declared type is one interface of Node's
 declarations holding call signatures alone, with no base but the standard
@@ -6053,7 +6053,7 @@ type names does, and a definition's methods name it as their receiver
   answers a number).
   The declared `Dirent.path` is absent at run time, so the entry states
   none (`invalid-node-readdir-dirent-path`, run under Node). The element is
-  the `Dirent` the overlay of library types states
+  the `Dirent` the library-types spec states
   ([stated library types](#stated-library-types)), which an annotation
   names and a closure whose parameter TypeScript types as `Dirent<string>`
   reads (`node-readdir-dirents`).
@@ -6132,7 +6132,7 @@ type names does, and a definition's methods name it as their receiver
   string elements (`blocker-prep-set-mapped-paths`). No source rewrite or
   extra trust beyond untampered standard objects is needed.
   `invalid-node-path-join-callback` explicitly replaces `path.posix.normalize`
-  and demonstrates a hole under Node; the module-overlay gate refuses the
+  and demonstrates a hole under Node; the library-modules spec gate refuses the
   native implementation object it accesses. External code obeys the same
   standard-object assumption. `resolve` and `relative` keep unrestricted
   effects: they read `process.cwd()` for relative paths, as `realpathSync`
@@ -6240,7 +6240,7 @@ properties when Node loads the module (Node 26.13.0,
 `lib/internal/bootstrap/realm.js`, `BuiltinModule.prototype.syncExports`;
 probed under Node 25.2.1 and Node 26.13.0 (2026-11-05): `(await import("node:fs")).default` is
 `require("node:fs")`, and its `existsSync` is the named export). A default
-import of a module $`\mu`$ the overlay lists whose `default` it reviews no
+import of a module $`\mu`$ the library spec lists whose `default` it reviews no
 entry of (`import fs from "node:fs"`, `import path from "node:path"`;
 `moduleObjectDefault`, `library-modules.mts`) is read as a namespace import
 of $`\mu`$ ([namespace imports](SOURCE-ELABORATION.md#namespace-imports)):
@@ -6252,7 +6252,7 @@ every mention of `fs` is a member read `fs.x` or a qualified type name
      {\Gamma(d.x_i)=T_i}\ \textsf{module-object-default}
 ```
 
-$`\Gamma(x_i@\mu)`$ is the named import's reading, through the overlay's
+$`\Gamma(x_i@\mu)`$ is the named import's reading, through the library spec's
 entries for $`x_i`$ (`library-module`, `library-module-constant`), so a
 member and the named export share one model, and a member no entry lists is
 refused, as its named import is. The binding `fs` itself is not read. That `fs.x` holds the named
@@ -6297,7 +6297,7 @@ from `node:assert` is refused rather than read at its declaration, whose
 promises only it asserts (`invalid-node-assert-named-import`,
 `invalid-node-assert-namespace-import`, `invalid-node-assert-loose-import`). A member call passes the function as its
 receiver, which none of these functions reads. Each binding is the forms of
-the overloads its calls resolve to, each an entry of the overlay of library
+the overloads its calls resolve to, each an entry of the library spec of library
 modules (module `assert/strict`, name `default`, the member, and the
 declaration's text, pinned as every entry is), so a changed declaration is
 refused and reviewed again; a generic entry's binders are the binding's type

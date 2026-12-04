@@ -170,7 +170,7 @@ unchecked_reports() {
   total=$(tail -n 1 <<<"$list" | grep -oE '^[0-9]+ `[^`]*`(, [0-9]+ `[^`]*`)*' | grep -oE '[0-9]+ `' | tr -d ' `' | paste -sd+ - | bc)
   [ "$sites" -gt 0 ] && [ "$sites" -eq "$total" ] || { echo "$list"; echo "--list printed $sites sites; its summary counts ${total:-none}"; return 1; }
   contracts="$(node dev/unchecked.mts --project tests/unchecked-project --contracts 2>&1)" || { echo "$contracts"; return 1; }
-  grep -q 'TScertParsedJson: parse(text: string' <<<"$contracts" || { echo "$contracts"; echo "--contracts omits JSON.parse's overlay entry"; return 1; }
+  grep -q 'TScertParsedJson: parse(text: string' <<<"$contracts" || { echo "$contracts"; echo "--contracts omits JSON.parse's library-spec entry"; return 1; }
   if grep -v '  ([^()]*\.d\.ts)$' <<<"$contracts"; then echo "--contracts printed a line naming no declaration file"; return 1; fi
   echo "--list: $sites sites, as its summary counts; --contracts: $(wc -l <<<"$contracts" | tr -d ' ') contract inputs"
 }
@@ -222,7 +222,7 @@ run_test 30 "Generated sections match their producers" node dev/generated-sectio
 run_test 30 "Caught error helpers" node tests/caught-errors.mts
 # tests/node-runs.mts runs examples and native-contract counterexamples under Node.
 run_test 240 "Examples run under Node" node tests/node-runs.mts
-# tests/trusted-inputs.mts checks the front end's trusted inputs: the Node version, pinned declarations, resolved files, imports, the array overlay.
+# tests/trusted-inputs.mts checks the front end's trusted inputs: the Node version, pinned declarations, resolved files, imports, the array library spec.
 run_test 80 "Trusted inputs" node tests/trusted-inputs.mts
 # tests/builtin-trust.mts runs, under Node, each behaviour that makes a built-in outside code, and refuses a contract missing a trust field.
 run_test 30 "Built-in trust fields" node tests/builtin-trust.mts
@@ -250,8 +250,8 @@ run_test 30 "Axiom checks cover the library" node tests/axiom-check-imports.mts
 run_test 30 "Paper-rules prototype stays isolated" node tests/prototype-isolation.mts
 # tests/rule-inventory.mts checks that the rules REQUEST-PROTOCOL documents are the rules Lean declares.
 run_test 30 "Rule inventory" node tests/rule-inventory.mts
-# tests/contract-rows.mts checks that each overlay verify-source.mts --contracts names opens one trust row and that row names it.
-run_test 30 "Contract overlays name their trust rows" node tests/contract-rows.mts
+# tests/contract-rows.mts checks that each library spec verify-source.mts --contracts names opens one trust row and that row names it.
+run_test 30 "Contract library specs name their trust rows" node tests/contract-rows.mts
 # tests/single-pass-controls.mts runs the controls no case can make, their operations replayed from the stage store: forced proposals, forged fragments,
 # forged declarations, mutations of the pass, the file worker and the family boundary.
 [ "$controls" -eq 1 ] && run_test 360 "Controls" node tests/single-pass-controls.mts

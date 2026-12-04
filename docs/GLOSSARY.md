@@ -168,9 +168,9 @@ Areas follow the pipeline's order; entries are alphabetical within each.
 - **derived source form**: a source construct lowered into existing calculus forms ([SOURCE-ELABORATION.md](SOURCE-ELABORATION.md#derived-source-forms)).
 - **fragment** / **fragment boundary**: the admitted TypeScript subset and its refusal index ([SOURCE-FRAGMENT.md](SOURCE-FRAGMENT.md#fragment-boundary)).
 - **implied bound**: a type-parameter bound or qualification implied by a signature (such as `Awaited<T>`) ([SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#implied-bounds)).
+- **library specification** / **library spec**: audited library contract entries pinned to exact declaration text ([SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#the-library-specifications)).
 - **model limit**: a construct refused because the calculus does not model it ([SOURCE-FRAGMENT.md](SOURCE-FRAGMENT.md#model-limits)).
 - **module cell**: a module-level mutable `let` binding observable across calls ([SOURCE-ELABORATION.md](SOURCE-ELABORATION.md#module-cells)).
-- **overlay**: reviewed library contract entries pinned to exact declaration text ([SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#the-overlay)).
 - **prototype contract**: audited contract for a built-in prototype (`ArrayProto`, `StringProto`, etc.) ([SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#prototype-contracts)).
 - **refused on principle**: refusal of a construct that can produce a wrong value or relies on an unsound TypeScript rule ([SOURCE-FRAGMENT.md](SOURCE-FRAGMENT.md#refused-on-principle)).
 - **source rewrite**: a semantics-preserving edit to TScert's own code making an implicit invariant checkable ([SOURCE-REWRITES.md](SOURCE-REWRITES.md)).

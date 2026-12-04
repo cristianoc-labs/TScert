@@ -1,11 +1,11 @@
 /** The audit of the fragment's operations against restricted values
  * (HOST-FAMILIES.md, "Operations and their obligations"): each source form
  * the parser admits, each intrinsic it writes and each table of the reviewed
- * library overlays, classified by what its model states of a host object or
+ * library specs, classified by what its model states of a host object or
  * a node list. The tables of source forms are keyed by the parser's own
  * unions, so a form added to the fragment is a type error here until it is
  * classified; the table of intrinsics is keyed by name, and its completeness
- * against `intrinsics.mts` is reviewed, not checked. Each overlay entry of
+ * against `intrinsics.mts` is reviewed, not checked. Each spec entry of
  * `library-globals.mts` states its own classification in its required
  * `host` field.
  *
@@ -33,7 +33,7 @@ import {
  * apparent type: erasing a host value to unknown preserves this gate.
  *
  * Audit of these eight keys and of `receiverOpenReadKeys`' two against
- * every admitted family and overlay (an implementation audit of the
+ * every admitted family and library spec (an implementation audit of the
  * installed package and Node; C5 of tests/compiler-api.mts samples it):
  * - Compiler nodes: kind is RemoteNodeBase's byte-reading getter (or a
  *   NodeObject data field); getStart is a prototype method; name, and the
@@ -55,7 +55,7 @@ import {
  *   methods; exitCode and signalCode are own data (number/string or null).
  *   Node's process has kill/once data methods and an exitCode getter reading
  *   internal exit fields only (number or undefined); the other keys absent.
- * - Library overlays: Timeout.close and Hash's inherited once are data
+ * - Library specs: Timeout.close and Hash's inherited once are data
  *   methods; Dirent/DirentFromStats.name and Error's inherited name are
  *   string data. Stats/BigIntStats, Uint8Array/Buffer, TextDecoder, Date,
  *   Set/Map and their iterators, RegExp and its iterator, Promise and
@@ -67,7 +67,7 @@ import {
  * method does not call it or grant its callable contract. Getter execution
  * preserves the modeled heap. Standard prototypes and host implementations
  * retain these audited descriptors; external ordinary objects obey the
- * open-read restriction of SOURCE-CONTRACTS.md. Any new family, overlay or
+ * open-read restriction of SOURCE-CONTRACTS.md. Any new family, library spec or
  * key requires this cross-family audit again. Absence includes inheritance.
  * A data descriptor alone grants no permission to expose host internals. */
 export const auditedOpenReadKeys: ReadonlySet<string> = new Set([
@@ -183,8 +183,8 @@ export const intrinsicForms: Readonly<Record<string, HostClass>> = {
     + "for every admitted host family, including through erasure; external objects obey the open-read restriction"),
 };
 
-/** The overlay tables of `array-prototype.mts`, each classified whole. */
-export const overlayTables: Readonly<Record<"array" | "primitive" | "interface", HostClass>> = {
+/** The library spec tables of `array-prototype.mts`, each classified whole. */
+export const specTables: Readonly<Record<"array" | "primitive" | "interface", HostClass>> = {
   array: transparent("a node list inherits each member but `at` and its iterator; `at`'s override and the "
     + "generator meet their contracts; the conversion members hold only under the complete conversion "
     + "contract, which nodes meet nowhere"),

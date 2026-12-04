@@ -393,7 +393,7 @@ export class Gate {
   /** The class a method being lowered inherits from: what `super.m(...)`
    * calls. */
   superClass: ClassRecord | null = null;
-  /** Calls the reviewed overlay of library globals reads as a test of the
+  /** Calls the audited library-globals spec reads as a test of the
    * calculus, `Array.isArray(e)`, and `e instanceof Array`, by span. */
   readonly globalTests: Set<string> = new Set();
   /** The import bindings of a listed guard of the compiler API's family
@@ -404,13 +404,13 @@ export class Gate {
   /** Statement calls of `node:assert/strict`'s `assert` and `ok` read as the
    * calculus's own test, by span. */
   readonly assertionCalls: Set<string> = new Set();
-  /** Calls the reviewed overlay reads as a call of an intrinsic,
+  /** Calls the audited library spec reads as a call of an intrinsic,
    * `Promise.resolve(v)`, by span: the intrinsic's name. */
   readonly globalIntrinsics: Map<string, string> = new Map();
-  /** Calls the reviewed overlay reads as the global's construct, `Error(m)`,
+  /** Calls the audited library spec reads as the global's construct, `Error(m)`,
    * by span. */
   readonly globalConstructs: Set<string> = new Set();
-  /** Tagged templates whose tag the overlay reads as `String.raw`, by span:
+  /** Tagged templates whose tag the library spec reads as `String.raw`, by span:
    * each is the template of its raw strings (`rawTemplate`). */
   readonly globalRawTemplates: Set<string> = new Set();
   readonly globalReceiverApplies: Set<string> = new Set();
@@ -896,7 +896,7 @@ export class Gate {
         return this.settled(result.value, node);
       },
       named: (node: ts.TypeReferenceNode, span: Span, read: (node: TypeNode) => TypeTerm): TypeTerm => {
-        // `Intl.T` of a type the overlay of library types states.
+        // `Intl.T` of a type the library-types spec states.
         const qualified = ts.isQualifiedName(node.typeName) && this.namespaceMember(node.typeName) === undefined
           ? this.libraryTypes.get(qualifiedSpelling(node.typeName.right)) : undefined;
         if (qualified !== undefined)

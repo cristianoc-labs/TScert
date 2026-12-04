@@ -76,7 +76,7 @@
  *   (SOURCE-CONTRACTS.md, "Open reads"): along every receiver's chain the
  *   key finds absence, a data property or an audited transparent host getter.
  *
- * The reviewed overlay of library globals (`library-globals.mts`) reads some
+ * The audited library-globals spec (`library-globals.mts`) reads some
  * members as these: `Promise.resolve(v)` is `%PromiseResolve%(v)`, which
  * retains a native promise through its constructor identity path or freshly
  * resolves a stably non-thenable value: a promise of `v`'s observation, what
@@ -249,7 +249,7 @@ const step: Signature = stepOf(binder);
 /** An iteration intrinsic beyond arrays, which a `for...of` steps where
  * TypeScript types its iterable as a string, a `Set`, a `Map`, or a host
  * collection iterator (`SetIterator`, `MapIterator`, which a `Set`'s or a
- * `Map`'s overlay members return as the marked native collection iterator,
+ * `Map`'s library-spec members return as the marked native collection iterator,
  * `nativeCollection`, the parameter of `%Iterate:Iterator%`): each yields `{ value }` for what the host's iterator yields,
  * in turn, and then `null`, and none has a `return`.
  *

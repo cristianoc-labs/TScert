@@ -75,7 +75,7 @@ pipeline. `test-all.sh` runs each but `compiler-api-shapes.mts`, which
 | [`docs.mts`](docs.mts) | Documents: links, anchors and math GitHub renders. |
 | [`json-field-names.mts`](json-field-names.mts) | TypeScript and Lean use the same JSON field names. |
 | [`node-runs.mts`](node-runs.mts) | The examples and native-contract counterexamples run under Node with the outcomes the cases state. |
-| [`trusted-inputs.mts`](trusted-inputs.mts) | The front end's trusted inputs: the Node version, pinned declarations, resolved files, imports, the array overlay. |
+| [`trusted-inputs.mts`](trusted-inputs.mts) | The front end's trusted inputs: the Node version, pinned declarations, resolved files, imports, the array library spec. |
 | [`tool-failures.mts`](tool-failures.mts), with [`force-tool-failure.mts`](force-tool-failure.mts) | A failure of the compiler's API forced at each kind of site that catches what a query throws (a read refused into a value or a located error, a lookup made an absence, a computed type refused when generic, an imported module left out, `unchecked.mts`'s uninspected nodes) is reported as a tool failure, also when it strikes after a request was sent, a native read failure included; no request follows on a damaged channel, and the next parse opens a fresh compiler; a failure releasing the compiler is a tool failure naming the refusal in flight; an abandoned compiler's process ends; `unchecked.mts` reports every panic, retried or not; a step killed by a signal is a tool failure. |
 | [`stage-store.mts`](stage-store.mts) | The [stage store](../docs/STAGE-STORE.md) with stand-in stages: dependency invalidation, concurrent publication, an interrupted writer, a timeout/success race, writable artifact isolation, timeouts at a longer limit and retried, and an edit of the replay policy replaying its entries. |
 | [`shared-work.mts`](shared-work.mts) | The work shared within a process: an attempt's answers, a snapshot's query answers and every compiler's ledger. |
@@ -118,7 +118,7 @@ wire); what Lean proves needs no test.
   retired in the same or the next commit once a case covers the behaviour.
 - **Keep a test only for what the pipeline cannot show:** a refusal no source
   can reach (a forged fragment, a forced proposal, a tampered declaration),
-  a boundary of a trusted input (the `ArrayProto` overlay), or a
+  a boundary of a trusted input (the `ArrayProto` library spec), or a
   speed-critical check.
 - **Remove what adds no signal:** a test a proof already covers, or one that
   repeats another's inputs through the same path. A forged-fragment control

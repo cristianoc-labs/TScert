@@ -540,7 +540,7 @@ def atomLabels (term : Json) : M Union := do
       ← prim "Float64Array" (.view .float64)]
   -- Every value but a host object (COMPILER-API.md, "Restricted values"):
   -- the primitives, the callables and the objects owning no `[[host]]`. No
-  -- source spells it; the library overlay states it at the parameters of the
+  -- source spells it; the library spec states it at the parameters of the
   -- obligated `Object` members.
   | "nonHost" =>
     return normUnion [← prim "null" .nul, ← prim "undefined" .undef, ← prim "true" (.boolLit true),

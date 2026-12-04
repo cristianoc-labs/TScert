@@ -22,7 +22,7 @@ for their actual effects.
 Compiler assumptions belong to the
 [compiler API contract](../COMPILER-API.md), an instance of
 [host families](../HOST-FAMILIES.md). Library assumptions belong to the
-[overlay](../SOURCE-CONTRACTS.md#the-overlay). Compiler lifetime and reuse
+[library specifications](../SOURCE-CONTRACTS.md#the-library-specifications). Compiler lifetime and reuse
 belong to [retained declaration sessions](../STAGE-STORE.md#retained-declaration-sessions).
 The [general mechanisms](../DESIGN.md#general-mechanisms) therefore cover the
 concerns here. The explicit dependency driver is an internal organization of

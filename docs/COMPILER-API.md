@@ -680,7 +680,7 @@ list.
 `NodeArray<T>` is the host type $`\mathsf{NodeList}(T)`$ with the provenance
 key $`\kappa_{\mathit{RemoteNodeList}}`$, read as a readonly array of `T`
 ([below](#node-lists-in-the-model)): it admits the operations of a readonly
-array, each member of the array overlay on a readonly receiver among them.
+array, each member of the array library spec on a readonly receiver among them.
 The audited rows, with $`n`$ the list's `length` at its creation and
 $`v_0,\ldots,v_{n-1}`$ its elements:
 

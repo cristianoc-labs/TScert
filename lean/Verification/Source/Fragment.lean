@@ -969,7 +969,7 @@ partial def decodeExpr (j : Json) : Except String Expr := do
     return .tagMember p d field tags.eraseDups onUndefined e
   | "arrayTest" => do
     -- `Array.isArray(e)`, which the parser writes only for the standard
-    -- library's `Array` through its reviewed overlay entry.
+    -- library's `Array` through its audited library-spec entry.
     fieldsExactly j ["k","pos","e"]
     return .shapeTest p .isArray true (← decodeExpr (← jField j "e"))
   | "coalesce" => do

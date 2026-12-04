@@ -18,7 +18,7 @@ lists them with the rest of what the theorem assumes:
 | **Parser rewrites** | `tools/fragment-parse.mts` with its parts `fragment-classes.mts`, `fragment-expressions.mts`, `fragment-statements.mts`, `fragment-support.mts` and `fragment-guards.mts` (TypeScript) | Its lowerings (`switch`, `for`, templates, enums, optional chains, patterns, `super`, the iterator protocol, shadowing renames, …) preserve JavaScript's execution; TypeScript's binder names each reference's declaration; for [certified imports](SOURCE-CONTRACTS.md#certified-imports), each imported module's document lowers the bytes its digest names, no code of it left unlowered writes the binding of one of its function declarations, and each import resolves to its unit's terminal declaration. |
 | **Lowering** | `Source/Lowering.lean`, `Source/Fragment.lean` (Lean) | The calculus program it builds from the Fragment AST means what the Fragment means: control flow, lexical binding, evaluation order, and the program point each claim attaches to; for certified imports, a unit's run, its initialisation included, is its module's. |
 | **Declared types** | `tools/declaration-graph.mts`, `type-term.mts`, `computed-types.mts`, `written-applications.mts`; `Source/Equations/Lowering.lean` | A declaration or annotation is read as the type TypeScript means, and its written applications are supplied with their scopes, each one ([written applications](SOURCE-CONTRACTS.md#written-applications)); the standard library's declarations are reviewed, the applications inside them included; for certified imports, a module's declarations are read in its own document. |
-| **Host** | intrinsics, library overlay, environment premises | Native code meets its stated types ([the host](#the-host)); for certified imports, the module loader binds an import resolved to a function to its unit's closure, evaluated once ([the linking obligation](SOURCE-CONTRACTS.md#certified-imports)). |
+| **Host** | intrinsics, library specs, environment premises | Native code meets its stated types ([the host](#the-host)); for certified imports, the module loader binds an import resolved to a function to its unit's closure, evaluated once ([the linking obligation](SOURCE-CONTRACTS.md#certified-imports)). |
 
 Lowering runs inside Lean, so what is checked is exactly what it produced;
 but no theorem states that it preserves the source's meaning, because the
@@ -52,7 +52,7 @@ definition, as the parser's is.
    bridge: a meaning for TypeScript's type syntax (the forms the reader admits)
    and a theorem that the reader's graph rows denote it. Neither (2) nor (3)
    covers it.
-5. **The host**, by [host lemmas](#the-host): each intrinsic and overlay
+5. **The host**, by [host lemmas](#the-host): each intrinsic and library-spec
    entry proved of the specification's built-in.
 
 ## How they compose
@@ -101,7 +101,7 @@ properties), the calculus's reserved keys (the array spine `[]`,
 `[[proto]]`, the class brand) and built-in objects (`Array.prototype`,
 `Promise`, …).
 
-**Host lemmas.** For every intrinsic and overlay entry $`x : \tau`$ in the
+**Host lemmas.** For every intrinsic and library-spec entry $`x : \tau`$ in the
 [trust surface](DESIGN.md#trust-surface), the corresponding M built-in
 $`b_x`$ is in the M-level meaning of $`\tau`$: $`b_x \in ⟦\tau⟧_M`$. The
 meaning $`⟦\cdot⟧_M`$ is the calculus's type meaning transported along R,

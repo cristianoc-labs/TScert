@@ -153,7 +153,7 @@ export type Expr =
      operand's shape. `"object"` holds of null and of an object without call
      code; a callable object, a class included, is `"function"`. */
   | { k: "typeofTest"; pos: Span; shape: TypeofShape; equal: boolean; e: Expr }
-  /* `Array.isArray(e)`, the standard library's through its reviewed overlay
+  /* `Array.isArray(e)`, the standard library's through its audited library spec
      entry: a test of whether the operand is an array. */
   | { k: "arrayTest"; pos: Span; e: Expr }
   /* `key in e`: the key, then the operand, then whether the operand has the

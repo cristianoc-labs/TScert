@@ -125,7 +125,7 @@ holes for unrestricted callbacks. The receiver refusal prevents consuming
 that sparse result as a readable array. This is a negative case under the
 [route criteria](#deciding-what-a-refusal-of-tscerts-code-calls-for): its
 written result contract is unsafe. The separate
-[overlay field repair](#overlay-fields-consumed-by-the-signature-helper)
+[library-spec field repair](#overlay-fields-consumed-by-the-signature-helper)
 establishes the helper argument contract in `selectGlobal`.
 
 ## Support
@@ -405,7 +405,7 @@ establishes the lookup.
 - **Behaviour:** the two built-in tables contain the same `T` bound.
   Present entries retain their type-term identity; absent entries give
   `null`. At inherited names the repair supplies the intended absent
-  bound. Each table is allocated once with its overlay entry.
+  bound. Each table is allocated once with its library-spec entry.
 - **Scope:** `blocker-round-optional-dictionary-read` verifies the optional
   native Map lookup. `invalid-round-optional-dictionary-read` retains the
   dictionary form: an empty object at `constructor` or `toString` returns
@@ -563,7 +563,7 @@ then for `readTypeTerm`).
 
 `prelude` in `tools/shadow-contracts.mts` spreads
 `[...definitions.values()]`, where the module constant `definitions` is the
-`new Map(…)` built from the library overlay's definitions; its annotation
+`new Map(…)` built from the library spec's definitions; its annotation
 was `ReadonlyMap<string, TypeDefinition>`. A spread keeps the host's
 collection iteration, which a program's object meeting the `ReadonlyMap`
 view need not give ("no derivation of its node-typing claim" at the spread,
@@ -800,7 +800,7 @@ and preserves values and array spines.
 
 ### A primitive overlay enumerated through an open record
 
-`primitiveOverlay` in `tools/array-prototype.mts` states both a readonly
+`primitiveSpec` in `tools/array-prototype.mts` states both a readonly
 string dictionary of overlay-entry arrays and the required keys
 `string`, `number` and `boolean`. Its initializer supplies those three
 arrays. The dictionary retains the value contract of every own string
@@ -811,7 +811,7 @@ key when `reviewedEntries` enumerates it with `Object.values`.
   other own values unconstrained, so enumeration supplies `unknown`
   elements to the enclosing `flatMap` callback. The annotation is erased
   and changes no execution.
-- **Repair:** `interfaceOverlay` states its constructed `Map` type. Its
+- **Repair:** `interfaceSpec` states its constructed `Map` type. Its
   `values()` iterator retains the host identity that the existing spread
   contract requires; a structural `ReadonlyMap` may supply a client iterator.
   This annotation also changes no execution.
@@ -1433,7 +1433,7 @@ time: the guard table's helper texts (`helpers`, read at
 `module#name` in `checkedGuards` of `tools/family-activation.mts`), each
 loaded module's exports (`entryLoaded[entry.name]`, `declaring[entry.name]`,
 `target[imported.name]`, `namespace[imported]`, `entry?.[enum]` there), the
-reviewed interfaces (`interfaceOverlay` of `tools/array-prototype.mts`, read
+reviewed interfaces (`interfaceSpec` of `tools/array-prototype.mts`, read
 in `collect`), the intrinsics' definitions (`intrinsics`) and the
 diagnostic variants' fields (`readDiagnostic`). Decoders of JSON read a
 value at a key drawn from a list typed `string` (`atomText` and
@@ -1815,7 +1815,7 @@ Three keys of type terms, a term's text with its spans aside, were made by
 `JSON.stringify` with a replacer function dropping the `span` keys:
 `termText` (`tools/named-record.mts`, the key of a computed declaration's
 instance and the comparison of a member or an index an interface and its
-base both declare), `written` (the overlay's stated arguments against a
+base both declare), `written` (the library spec's stated arguments against a
 contextual type's, `collectDeclarations` of `tools/declaration-graph.mts`)
 and `unspanned` (the readings of a family's member, `collect`). A replacer
 is client code `JSON.stringify` calls on every member, with the holder as
@@ -1936,7 +1936,7 @@ that the narrower element contract excludes.
 ### Construct signatures collected at one writable record contract
 
 `selectGlobal` (`tools/declaration-graph.mts`) collects construct signatures
-from the overlay and from declarations. Its destination holds
+from the library spec and from declarations. Its destination holds
 `{ binders: string[]; type: TypeTerm }`. A callback returning an empty
 `binders` array and a constructor arm has a narrower inferred writable
 record unless its result states that full contract.
@@ -2945,7 +2945,7 @@ that checked contract.
 
 ### A global declaration matcher's array-spine footprint
 
-`tools/library-globals.mts#globalEntry` searches the reviewed overlay with
+`tools/library-globals.mts#globalEntry` searches the audited library spec with
 `find`. Its `GlobalSignatureMatcher` takes a signature string and returns a
 Boolean within `{ value: "any"; spine: "keep" }` on normal return. The lookup
 retains the same normal-return footprint. The five providers in
@@ -3295,7 +3295,7 @@ re-reads across effectful calls:
   application, and declaration modules (`tools/array-prototype.mts`,
   `tools/written-applications.mts`, `tools/fragment-expressions.mts`,
   `tools/fragment-parse.mts`, `tools/declaration-graph.mts`):**
-  `array-prototype.mts` uses `readonly StatedSignature[]` on `OverlayEntry`,
+  `array-prototype.mts` uses `readonly StatedSignature[]` on `SpecEntry`,
   `for..of` loops, and local capture of `e.stated` before spreading (10/10
   verified, 11/11 units). `written-applications.mts` walks types via
   `typeParts` and `for..of` loops, checks node shapes via `nameOf`/`childOf`/
@@ -3455,7 +3455,7 @@ construction; `newLedger` constructs a record without a stage key.
 
 `quantified` and `signatures` in `tools/type-term.mts` walked an array with
 its positions, `for (const [index, p] of xs.entries())`, inside the type
-reader's stated `{value: any, spine: grow}`. The overlay reads
+reader's stated `{value: any, spine: grow}`. The library spec reads
 `ReadonlyArray.prototype.entries` as an `IterableIterator`, a structural
 iterator whose `next` states no effect, so the loop could change any
 location ("the footprint claimed for 'quantified' is not established by
@@ -3578,7 +3578,7 @@ it selects the original type. `computedType` and
   over the same union of compiler arrays. This rewrite adds no host contract
   or external assumption.
 
-### An overlay entry's signatures tested by a conjunction and `every`
+### An library-spec entry's signatures tested by a conjunction and `every`
 
 `tools/shadow-contracts.mts#statedSignatures` returned `undefined` where
 `entry.stated === undefined && entry.forms === undefined`, and returned its
@@ -3599,7 +3599,7 @@ native ([prototype contracts](SOURCE-CONTRACTS.md#prototype-contracts)).
   no other reference holds; `printed.filter((p): p is string => p !==
   null)` visits the same entries, and the comparison of lengths answers as
   `every` does, so the function returns a fresh array of the same strings,
-  or `null`, where it returned `printed` or `null`. The overlay entries are
+  or `null`, where it returned `printed` or `null`. The library-spec entries are
   plain records whose `stated` and `forms` are data properties. Returns,
   exceptions, mutations and receivers agree for every entry.
 - **Scope:** `stated-signatures-presence`. No host contract or external
@@ -5257,7 +5257,7 @@ at states all of that, so the program holds none.
 - **What depends on it:** `files.mts#resolveObserved` (through
   `nodeResolve`), `files.mts#runtimeConditions` and
   `files.mts#loadModule`, which family activation uses.
-- **Commit:** the introducing commit, `Module customization hooks behind a host boundary; node:os and isBuiltin overlay entries`.
+- **Commit:** the introducing commit, `Module customization hooks behind a host boundary; node:os and isBuiltin library-spec entries`.
 
 ### A loaded module's own exports
 

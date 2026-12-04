@@ -90,7 +90,7 @@ export function footprintTrust(x: FootprintMember): BuiltinTrust {
 /** The reading of a method the family states a footprint for, from its
  * declared type: at the empty footprint with `onThrow` (`empty`); or one
  * signature per closed footprint `ε`, its function-typed parameters and its
- * call at `ε` (`callbacks`), as the array overlay's callback members are
+ * call at `ε` (`callbacks`), as the array library spec's callback members are
  * (`atEachFootprint`, array-prototype.mts). */
 export function footprintReading(kind: FootprintMember["kind"], type: TypeTerm): TypeTerm {
   if (kind === "empty") {

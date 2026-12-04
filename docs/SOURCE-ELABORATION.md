@@ -1200,7 +1200,7 @@ in V8, a non-enumerable `stack`; each derived constructor then defines its
 own fields on it.
 
 The model states the message on the instance's first link, between the
-instance and `D.prototype`, which no copy reaches, as the `Error` overlay
+instance and `D.prototype`, which no copy reaches, as the `Error` library spec
 entry's result places it on a prototype object (`library-globals.mts`). One
 construction serves the family, at the class's prototype and the message its
 base gives:
@@ -1259,7 +1259,7 @@ Observations that agree:
   message and `stack` are not enumerable in JavaScript, `name` is inherited,
   and none is own in the model.
 - `Object.values(e)` and `Object.entries(e)` hand over the values of the
-  same own enumerable fields, by the overlay's obligated contracts.
+  same own enumerable fields, by the library spec's obligated contracts.
 
 Observations that differ, abstracted by a broad result type, also admitted:
 
@@ -1384,7 +1384,7 @@ reads checked facts and no TypeScript type or narrowing.
 - **Why the premise excludes an instance of the family.** In the model an
   instance owns `[[proto]]` where the fragment builds it: an instance a
   class extending `Error` constructs (its first link), the result of the
-  overlay's `new Error` and `Error(m)`, and a value at a class or `Error`
+  library spec's `new Error` and `Error(m)`, and a value at a class or `Error`
   type, whose declared instance type holds a prototype (`errorInstance` in
   `library-globals.mts`, for constructor results and explicit `Error`
   heritage). A value a unit receives at a dictionary with an index, or at a
@@ -2135,7 +2135,7 @@ With $`\mathit{Step}(E)=()\Rightarrow\{\mathsf{readonly}\ \mathit{value}:E\}\mid
 \end{array}
 ```
 
-$`\mathit{Segments}`$ and $`\mathit{SegmentData}`$ are the overlay's
+$`\mathit{Segments}`$ and $`\mathit{SegmentData}`$ are the library spec's
 ([`Intl.Segmenter`](SOURCE-CONTRACTS.md#intlsegmenter)); a
 `Segments`' iterator is the host's segment iterator, which has no `return`.
 
@@ -2164,7 +2164,7 @@ at a readable array (`for-of-map-or-array`; `invalid-for-of-map-or-array`, a
 `map` result with a hole, run under Node). A spread over a union of kinds
 takes no union's iteration.
 
-`Set` and `Map` are the [interface overlay](SOURCE-CONTRACTS.md#library-types)'s, which
+`Set` and `Map` are the [interface spec](SOURCE-CONTRACTS.md#library-types)'s, which
 meet their [reading views](SOURCE-CONTRACTS.md#collections-passing-instanceof)
 $`\mathsf{NativeSetView}\langle T\rangle`$ and
 $`\mathsf{NativeMapView}\langle K,V\rangle`$, the members taking no element; their
@@ -2277,7 +2277,7 @@ read's link, optional where `IteratorYieldResult` leaves `done` optional), so
 `r.value` is read at the not-done arm's type, `T`. An iterator whose type
 states no `return` is refused where the loop could close it: an open record
 may own any `return`. An array's `values`, `keys` and `entries` give the
-`ArrayIterator` the library declares, read at the overlay as
+`ArrayIterator` the library declares, read at the library spec as
 `IterableIterator` of the declared argument (`[number, T]` for `entries`):
 the iterator is its own, and a program's iterable by this rule, its `return`
 read `undefined` and the close calling nothing, by the
@@ -3387,7 +3387,7 @@ name of a program's declaration, an alias of a union included, is read as
 that reference, before its structure: a recursive alias such as `Json`
 closes at its name (`closure-contextual-recursive-alias`), and a type reached
 again within its own structure through no declaration's name is refused. A
-standard library interface the overlay of library types does not state, such
+standard library interface the library-types spec does not state, such
 as `ReadonlySet<string>` or `Map<string, string>`, is read as a written
 reference to it is: its merged declarations, at every argument TypeScript
 instantiates, a defaulted one's included, so `Iterator<number>`, at
@@ -4531,7 +4531,7 @@ a JSON value write nothing they did not allocate before they return or
 throw, so each states the empty footprint with `onThrow`
 ([library globals](SOURCE-CONTRACTS.md#library-globals)). `execFileSync`'s
 [restricted form](SOURCE-CONTRACTS.md#library-modules) is audited for it;
-its overlay entry in `library-modules.mts` states the empty footprint with
+its library-spec entry in `library-modules.mts` states the empty footprint with
 `onThrow`, at options whose optional fields `env?: undefined` and
 `shell?: false` the argument's claim must meet. An object literal without a
 spread meets them by leaving those keys out, since a literal owns exactly

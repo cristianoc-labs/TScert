@@ -26,7 +26,7 @@ export const definitionKey = (id: DeclarationIdentity): Modifies<{}, string> =>
  * and whether it is a record, an interface or a type alias read as its
  * declared body outside a host type, or an alias of a named type
  * (`records` of the declaration graph);
- * a class, a host type, a library interface read through its overlay or a
+ * a class, a host type, a library interface read through its library spec or a
  * definition the reader states itself is none. */
 // Classification preserves the definition being inspected; definition lookup
 // can settle and cache definitions under its separate growth contract.
