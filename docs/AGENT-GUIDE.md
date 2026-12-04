@@ -35,8 +35,8 @@ npx tscert src/file.ts --project .
 # Verify several files in one session (one JSON verdict line per file)
 npx tscert --batch src/a.ts src/b.ts --project .
 
-# Paper-rules mode (AtMost, Effects, Join, @state, @callbackRequires)
-npx tscert --paper src/file.ts --project .
+# Effect-polymorphic mode (AtMost, Effects, Join, @state, @callbackRequires)
+npx tscert --effects src/file.ts --project .
 npx tscert-paper --batch src/a.ts src/b.ts --project . --json
 
 # Show TypeScript's own diagnostics alongside a refusal

@@ -194,11 +194,11 @@ annotations (`Modifies`, `Fresh`, `SafeInt`, `Dense`) add
 For codebases using bounded effect variables (`AtMost<P>`), confined module
 state (`Effects<P, T>`, `Join<E, P>`, `"@state"`), and `@callbackRequires`
 (including Pretext's line walkers across all 12 source modules), `@cristianoc/tscert`
-includes the paper-rules CLI (`tscert --paper` / `tscert-paper`) and type
+includes the effect-polymorphic CLI (`tscert --effects` / `tscert-paper`) and type
 declarations (`"@cristianoc/tscert/paper"`):
 
 ```sh
-npx tscert --paper src/file.ts --project .
+npx tscert --effects src/file.ts --project .
 npx tscert-paper --batch src/a.ts src/b.ts --project . --json
 ```
 

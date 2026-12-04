@@ -27,14 +27,16 @@ try {
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /A verified result applies/);
   assert.match(help.stdout, /AGENT-GUIDE\.md/);
-  assert.match(help.stdout, /--paper/);
+  assert.match(help.stdout, /--effects/);
+  assert.doesNotMatch(help.stdout, /--paper/);
   assert.match(help.stdout, /tscert-paper/);
-  for (const [cmd, args] of [[paperBin, ["--help"]], [bin, ["--paper", "--help"]]] as const) {
+  for (const [cmd, args] of [[paperBin, ["--help"]], [bin, ["--effects", "--help"]], [bin, ["--paper", "--help"]]] as const) {
     const pHelp = spawnSync(cmd, args, { cwd, encoding: "utf8" });
     if (pHelp.error) throw pHelp.error;
     assert.equal(pHelp.status, 0, pHelp.stderr);
     assert.match(pHelp.stdout, /effectKeptFactsSurvive/);
     assert.match(pHelp.stdout, /@cristianoc\/tscert\/paper/);
+    assert.doesNotMatch(pHelp.stdout, /--paper/);
   }
   const guide = readFileSync(join(cwd, "node_modules", "@cristianoc", "tscert", "AGENT-GUIDE.md"), "utf8");
   assert.match(guide, /^# TScert Agent Guide/m);
@@ -211,18 +213,20 @@ try {
   const paperAccJson: unknown = JSON.parse(runWith(paperBin, [paperAccPath, "--project", "paper-proj", "--json"], 0));
   assert.equal(fieldOf(paperAccJson, "status"), "accepted");
   assert.equal(fieldOf(paperAccJson, "assumed"), "effectKeptFactsSurvive");
-  const viaFlagJson: unknown = JSON.parse(run(["--paper", paperAccPath, "--project", "paper-proj", "--json"], 0));
-  assert.equal(fieldOf(viaFlagJson, "status"), "accepted");
+  const viaEffectsJson: unknown = JSON.parse(run(["--effects", paperAccPath, "--project", "paper-proj", "--json"], 0));
+  assert.equal(fieldOf(viaEffectsJson, "status"), "accepted");
+  const viaLegacyFlagJson: unknown = JSON.parse(run(["--paper", paperAccPath, "--project", "paper-proj", "--json"], 0));
+  assert.equal(fieldOf(viaLegacyFlagJson, "status"), "accepted");
   const paperRefJson: unknown = JSON.parse(runWith(paperBin, [paperRefPath, "--project", "paper-proj", "--json"], 1));
   assert.equal(fieldOf(paperRefJson, "status"), "refused");
   runWith(paperBin, ["--batch"], 2);
-  const paperBatchOut = run(["--paper", "--batch", paperAccPath, paperRefPath, "paper-proj/missing.ts", "--project", "paper-proj", "--json"], 1);
+  const paperBatchOut = run(["--effects", "--batch", paperAccPath, paperRefPath, "paper-proj/missing.ts", "--project", "paper-proj", "--json"], 1);
   const paperBatchRows = paperBatchOut.trimEnd().split("\n").map((line): unknown => JSON.parse(line));
   assert.deepEqual(paperBatchRows.map((r) => fieldOf(r, "status")), ["accepted", "refused", "error"]);
   const paperBatchOkOut = runWith(paperBin, ["--batch", paperAccPath, "--project", "paper-proj", "--json"], 0);
   const paperBatchOkRows = paperBatchOkOut.trimEnd().split("\n").map((line): unknown => JSON.parse(line));
   assert.deepEqual(paperBatchOkRows.map((r) => fieldOf(r, "status")), ["accepted"]);
-  console.log("installed tscert-paper / tscert --paper: accepted, refused, and batch verdicts");
+  console.log("installed tscert-paper / tscert --effects (and hidden --paper alias): accepted, refused, and batch verdicts");
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

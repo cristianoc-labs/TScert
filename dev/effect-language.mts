@@ -17,8 +17,8 @@
 // script refuses: one whose bound's regions its own steps may change (rule
 // Bound's second premise), whose callback's type it does not read, or one
 // referenced other than by a call some unit checks.
+//   tscert --effects [--batch] file.ts [more-files.ts ...] [--project dir] [--json]
 //   tscert-paper [--batch] file.ts [more-files.ts ...] [--project dir] [--json]
-//   tscert --paper [--batch] file.ts [more-files.ts ...] [--project dir] [--json]
 //   node dev/effect-language.mts --check dev/effect-language/expected.json
 // The `--check` form runs every file the expectations list, with their
 // directory as the project, and fails on any verdict that differs.
@@ -733,10 +733,10 @@ function formatRunJson(file: string, res: Run): Record<string, unknown> {
   };
 }
 
-/** Run the paper-rules CLI (`tscert-paper` / `tscert --paper`) over `rawArgs`. */
+/** Run the effect-polymorphic CLI (`tscert --effects` / `tscert-paper`) over `rawArgs`. */
 export async function runPaperCli(rawArgs: readonly string[]): Promise<void> {
   const args = [...rawArgs];
-  const usage = "tscert-paper [--batch] file.ts [more-files.ts ...] [--project tsconfig-or-directory] [--json]\n" +
+  const usage = "tscert --effects [--batch] file.ts [more-files.ts ...] [--project tsconfig-or-directory] [--json]\n" +
     "       tscert-paper --check expected.json";
   if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
     process.stdout.write(
