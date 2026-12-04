@@ -38,7 +38,7 @@ make build       # build-lean and build-runner: the Lean verifier and the stage 
 make setup       # the node dependencies
 make clean-store # remove stage entries, timeout observations and the source snapshots no running process holds
 make test-pretext PRETEXT=checkout [FILES=…]  # the pretext tier
-make census [DIR=tools] [FILES=…] [FUNCTIONS=…] [SHALLOW=1] [SHARD=i/n]  # the census of a directory's functions
+make census [DIR=tools] [FILES=…] [FUNCTIONS=…] [MODULAR=1] [SHARD=i/n]  # the census of a directory's functions
 make fmt         # Prettier over the .json and .ts files .prettierignore admits; make check-fmt checks
 ```
 
@@ -99,7 +99,7 @@ holds it, mentioning the owner when coverage is lost or that CPU rises, and
 publishes its page. Its commands are
 [`dev/census.mts`'s](dev/census.mts). A branch runs no census, over
 `tools/` or over a file: it shows a change does what it is for by the function it targets and one depending on it, before
-and after (`make census FILES=f.mts FUNCTIONS=fn,other SHALLOW=1`). A
+and after (`make census FILES=f.mts FUNCTIONS=fn,other MODULAR=1`). A
 coverage report states the count, denominator and scope, and labels
 statement coverage and aggregates separately
 ([function coverage](docs/CENSUS.md#function-coverage-and-release-thresholds)).

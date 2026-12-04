@@ -62,8 +62,8 @@ check: ## one source file through the pipeline: FILE=path.ts [PROJECT=dir] [CONT
 clean-store: ## remove stage entries, timeouts and the source snapshots no running process holds; FORGET_HOST=h counts host h's owners stopped (TSCERT_STAGE_STORE, default ~/.cache/tscert/stages)
 	node pipeline/stages.mts clean $(if $(FORGET_HOST),--forget-host=$(FORGET_HOST))
 
-census: ## the census of a directory's units: DIR=tools, FILES=a.mts,…, FUNCTIONS=f,… (with their dependency closure; SHALLOW=1 without it), SHARD=i/n; a record per run; each stage limited to 300 s unless TSCERT_STEP_LIMIT says otherwise; TSCERT_RETRY_TIMEOUTS=1 runs recorded timeouts again
-	TSCERT_STEP_LIMIT=$${TSCERT_STEP_LIMIT:-300} node dev/census.mts --dir $(or $(DIR),tools) $(if $(FILES),--files $(FILES)) $(if $(FUNCTIONS),--functions $(FUNCTIONS)) $(if $(SHARD),--shard $(SHARD)) $(if $(SHALLOW),--shallow)
+census: ## the census of a directory's units: DIR=tools, FILES=a.mts,…, FUNCTIONS=f,… (with their dependency closure; MODULAR=1 without it), SHARD=i/n; a record per run; each stage limited to 300 s unless TSCERT_STEP_LIMIT says otherwise; TSCERT_RETRY_TIMEOUTS=1 runs recorded timeouts again
+	TSCERT_STEP_LIMIT=$${TSCERT_STEP_LIMIT:-300} node dev/census.mts --dir $(or $(DIR),tools) $(if $(FILES),--files $(FILES)) $(if $(FUNCTIONS),--functions $(FUNCTIONS)) $(if $(SHARD),--shard $(SHARD)) $(if $(MODULAR),--modular)
 
 lowering: ## the execution graphs a source's functions lower to: FILE=path.ts [FN=function]
 	node dev/lowering-dump.mts $(FILE) $(FN)

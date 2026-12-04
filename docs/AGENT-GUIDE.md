@@ -143,7 +143,7 @@ function readTerm(state: State, t: Type): Term {
 ### 2.2 Keep module initialization (`:init`) small and pure
 
 Top-level executable statements run inside `:init`. Any failure in `:init`
-blocks deep verification of every function in the module and its importers.
+blocks transitive verification of every function in the module and its importers.
 
 - **Use `function` declarations, not top-level `const` arrows.** Hoisted
   `function` declarations are verified as their own units; top-level

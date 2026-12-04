@@ -64,7 +64,7 @@ describes an item's design and evidence, not its progress.
 
 | Item | State | Closed when |
 | --- | --- | --- |
-| [Coverage of the front end](#the-front-ends-own-functions) | Census of main `ae20a6c6` (2026-11-04): 643/686 functions shallow, 10097/17790 statements. Next: rank the refusals of the `main` census and work them in gap rounds. | Every function of `tools/`, `dev/`, `tests/` and `pipeline/` verifies or is refused by a stated restriction. |
+| [Coverage of the front end](#the-front-ends-own-functions) | Census of main `ae20a6c6` (2026-11-04): 643/686 functions modular, 10097/17790 statements. Next: rank the refusals of the `main` census and work them in gap rounds. | Every function of `tools/`, `dev/`, `tests/` and `pipeline/` verifies or is refused by a stated restriction. |
 | Priority-deck refresh | The deck describes census `9bf8c463` (2026-11-02). Next: rebuild it from the `main` census. | The deck reflects the measured census and passes source review. |
 | Deferred gap candidates | Six candidates of the 13-case round wait, their validation deferred by the owner: compiler-enum provenance, error-message narrowing, compiler ancestor cells, AST JSON key bounds, table-classifier preservation, shadow-map provenance. | The selected candidates pass their measurements, suites and review. |
 | Compiler client contracts (census batch `8f4c28523e7f`) | The batch's cases verify or are negative cases. Open: the private layout and Node process contracts of the [compiler client](docs/SOURCE-REWRITES.md#the-compiler-client-and-its-child-process) await the owner's review. | The owner has reviewed them. |

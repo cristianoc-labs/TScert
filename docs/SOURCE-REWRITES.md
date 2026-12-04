@@ -3067,7 +3067,7 @@ property keys explicitly.
   `BuiltinTrust` records; `checkTrust` checks the same five fields with the
   same refusal messages for missing fields and primitive values;
   `statedMethods` collects the same methods and effects. Verified by
-  `tests/builtin-trust.mts` and shallow census (`builtin-trust.mts` 3/3,
+  `tests/builtin-trust.mts` and modular census (`builtin-trust.mts` 3/3,
   `library-modules.mts` 2/2 + `init`).
 
 ### Dense collection loops in the front end
@@ -3082,7 +3082,7 @@ array with `for` / `for..of` loops rather than `Array.prototype.map`.
   produce a sparse array; explicit loops build dense arrays directly.
 - **Behaviour:** for dense inputs whose callbacks do not mutate the input
   array, the same elements are produced in the same order. Verified by
-  shallow census (`source-flow.mts#decodeFlowDocument`,
+  modular census (`source-flow.mts#decodeFlowDocument`,
   `fragment-statements.mts#overloadedDecl`, `unchecked.mts` 13/13).
 
 ### Local captures and concrete compiler types in declaration and parser paths
@@ -3099,7 +3099,7 @@ not lose the non-null narrowing.
 
 - **Behaviour:** type annotations erase; local captures read the same
   properties before the subsequent calls and pass identical handles.
-  Verified by shallow census (`declaration-graph.mts` gate cleared, `init`
+  Verified by modular census (`declaration-graph.mts` gate cleared, `init`
   accepted, `globalNamespace` verified).
 
 ### Pure canonical serialization and discriminated effect grammar
@@ -3118,7 +3118,7 @@ computed-key reads against `Object.prototype` in `shapeError`.
 - **Behaviour:** `codePointLess` compares the same Unicode code points,
   `canonicalText` produces the same code-point-sorted JSON text, and
   `shapeError` checks the same serialized effect grammar. Verified by
-  shallow census (`type-graph.mts` 7/7 functions verified, 0 omitted `any`
+  modular census (`type-graph.mts` 7/7 functions verified, 0 omitted `any`
   functions).
 
 ### Own-key checks, disjoint union arms, and dense loops across front-end decoders and elaborators
@@ -3329,7 +3329,7 @@ re-reads across effectful calls:
   `isJsonObject` and `isJsonList` with local captures and literal tag fields
   (17/17 + `init` verified, 388/388 statements). `thrown.mts` declares its
   error helpers as `function` declarations with explicit loops in
-  `toolFailureOf` (`init` verified, 5/8 functions deep verified).
+  `toolFailureOf` (`init` verified, 5/8 functions transitively verified).
   `library-globals.mts` writes the `RegExp`, `WeakMap`, and `Date` entries
   directly with explicit `: Stated` return annotations (4/4 + `init` verified,
   105/105 statements).
@@ -4791,7 +4791,7 @@ refusal lost all four functions and the initialization.
   setter for those keys, so the writes define the same properties as the
   literal. Returns, exceptions and effects agree on both platforms.
 - **Scope:** the census of `compiler-channel.mts` (`make census
-  FILES=compiler-channel.mts FUNCTIONS=identify,compilerLedger SHALLOW=1`):
+  FILES=compiler-channel.mts FUNCTIONS=identify,compilerLedger MODULAR=1`):
   1 of 7 functions verified before, 5 of 7 after, the initialization
   accepted. No host contract or external assumption is added.
 
@@ -4849,7 +4849,7 @@ hooks explicitly, and splits `collectGlobalValues` from
   2), `fragment-parts.mts` (15 of 15), `type-term.mts` (71 of 71),
   `named-record.mts` (25 of 25), `computed-types.mts` (35 of 35),
   `written-applications.mts` (23 of 23), and `array-prototype.mts` (13 of 13)
-  all verify at 100% shallow coverage, with initialization accepted. Only
+  all verify at 100% modular coverage, with initialization accepted. Only
   `isTupleType` is added to `statedGuards` in `tools/compiler-api.mts` and
   audited under C6 in `tests/compiler-api.mts`.
 

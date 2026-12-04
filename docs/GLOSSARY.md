@@ -61,13 +61,14 @@ Areas follow the pipeline's order; entries are alphabetical within each.
 ## Stage store, census, and measurement
 
 - **attempt**: one execution of a stage invocation ([STAGE-STORE.md](STAGE-STORE.md#shared-work)).
-- **census**: whole-directory verification benchmark (`tools/` by default) counting shallow and deep verified functions ([CENSUS.md](CENSUS.md#function-coverage-and-release-thresholds)).
+- **census**: whole-directory verification benchmark (`tools/` by default) counting modularly and transitively verified functions ([CENSUS.md](CENSUS.md#function-coverage-and-release-thresholds)).
 - **census record**: persistent per-file record of census rounds, unit verdicts, omitted units, and timings ([STAGE-STORE.md](STAGE-STORE.md#census-records)).
 - **entry**: a published stage-store result keyed by content digest ([STAGE-STORE.md](STAGE-STORE.md#entries-and-timeouts)).
-- **front-end function coverage**: shallow verified top-level functions divided by all top-level functions in `tools/`, the release metric ([CENSUS.md](CENSUS.md#function-coverage-and-release-thresholds)).
+- **front-end function coverage**: modularly verified top-level functions divided by all top-level functions in `tools/`, the release metric ([CENSUS.md](CENSUS.md#function-coverage-and-release-thresholds)).
 - **invocation**: one stage call through the content-addressed runner ([STAGE-STORE.md](STAGE-STORE.md)).
 - **key** / **stage key**: digest of a stage's implementation and complete input description ([STAGE-STORE.md](STAGE-STORE.md#keys)).
 - **ledger**: complete log of file-system observations served to a compiler session ([STAGE-STORE.md](STAGE-STORE.md#shared-work)).
+- **modular verification** / **transitive verification**: a census function is modularly verified when its own unit is accepted against declared module interfaces, and transitively verified (whole-closure) when its unit and full dependency closure are accepted ([CENSUS.md](CENSUS.md#function-coverage-and-release-thresholds)).
 - **module isolation**: the conjecture that lowering an imported module in its own parser compiler yields identical bytes to lowering it inside its importer ([trust surface](DESIGN.md#trust-surface)).
 - **module stage**: an observed stage nested inside a parse that lowers one imported module ([STAGE-STORE.md](STAGE-STORE.md#shared-work)).
 - **Node-origin observation**: a file-system answer originating from Node's module resolver or loader, always re-read afresh ([STAGE-STORE.md](STAGE-STORE.md#shared-work)).
@@ -80,7 +81,6 @@ Areas follow the pipeline's order; entries are alphabetical within each.
 - **record** (observed stage): observations collected during a stage execution ([STAGE-STORE.md](STAGE-STORE.md#shared-work)).
 - **replay**: serving a validated stage-store entry on key match instead of re-executing ([STAGE-STORE.md](STAGE-STORE.md#replay-and-trust)).
 - **retained declaration session**: a compiler instance kept open across declaration collections for a named project ([STAGE-STORE.md](STAGE-STORE.md#retained-declaration-sessions)).
-- **shallow verified** / **deep verified**: a census function whose own unit is accepted / whose unit and full dependency closure are accepted ([CENSUS.md](CENSUS.md#function-coverage-and-release-thresholds)).
 - **shard** (`SHARD=i/n`): one of $`n`$ parallel file partitions in a census run ([AGENTS.md](../AGENTS.md#measuring-coverage-on-main)).
 - **shared work**: in-process memoization of attempts, resolutions, and queries ([STAGE-STORE.md](STAGE-STORE.md#shared-work)).
 - **snapshot**: a compiler program state held across queries until released ([STAGE-STORE.md](STAGE-STORE.md#retained-declaration-sessions)).

@@ -849,8 +849,8 @@ async function census(args: string[]): Promise<void> {
   const recordPath = resolve(option(args, "--record") ??
     join(out, "..", `census-${directory}-${verifierCommit.slice(0, 12)}-${new Date().toISOString().replace(/[:.]/g, "-")}${
       shardPart ? `-${shardPart[0]}-of-${shardPart[1]}` : ""}.json`));
-  // `--shallow` is accepted as a no-op for backwards compatibility.
-  const rest = args.filter((a) => a !== "--shallow");
+  // `--modular` is accepted as an explicit no-op (census checks units modularly).
+  const rest = args.filter((a) => a !== "--modular");
   if (rest.length) throw Error(`unknown arguments: ${rest.join(" ")}`);
   const started = performance.now();
   prepare(out, directory, sourceRoot);

@@ -10,44 +10,45 @@ The census checks every module in a target directory whole through the
 pipeline: one front per file, each code unit checked on its own
 ([modules and code units](DESIGN.md#modules-and-code-units)). A function is:
 
-- **shallow verified** when its own unit is accepted against the signatures and
-  effects of the module values it reads and the declared or certified
-  signatures of what it imports;
-- **deep verified** when it is shallow verified and every unit in its
-  dependency closure is accepted: the dependencies each accepted check prints,
-  its file's initialization, same-file functions named by its unit's members
-  (including omitted ones read at their signatures), the unit of each
-  census-directory declaration bound by an import its unit's members mention (a
-  function's unit; for a default import, the `export default function` or
-  default re-export target; for any other value, the initialization; for a
-  namespace import, every unit of its module and re-exports; for a type,
-  nothing), and the initialization of every census-directory module loaded by a
-  loaded module. Any unit that is unaccepted, unrun, or unresolved (such as an
-  unfollowed `export *` binding) blocks deep status; the first such unit in
-  breadth-first order is the function's deep blocker.
+- **modularly verified** (modular verification) when its own unit is accepted
+  against the signatures and effects of the module values it reads and the
+  declared or certified signatures of what it imports;
+- **transitively verified** (whole-closure verification) when it is modularly
+  verified and every unit in its dependency closure is accepted: the
+  dependencies each accepted check prints, its file's initialization, same-file
+  functions named by its unit's members (including omitted ones read at their
+  signatures), the unit of each census-directory declaration bound by an import
+  its unit's members mention (a function's unit; for a default import, the
+  `export default function` or default re-export target; for any other value,
+  the initialization; for a namespace import, every unit of its module and
+  re-exports; for a type, nothing), and the initialization of every
+  census-directory module loaded by a loaded module. Any unit that is
+  unaccepted, unrun, or unresolved (such as an unfollowed `export *` binding)
+  blocks transitive status; the first such unit in breadth-first order is the
+  function's transitive blocker.
 
-Deep status checks the unit preconditions required for
+Transitive status checks the unit preconditions required for
 [composed module execution](../WORK.md#module-composition); each accepted check
 establishes its own unit's safety under its input contracts.
 
 ### Headline metric and release threshold
 
-The headline benchmark and release metric is **shallow function coverage of
+The headline benchmark and release metric is **modular function coverage of
 `tools/`** (TScert's TypeScript front end):
 
 - **Denominator:** every named top-level function declaration with a body in
   `tools/`. Unsupported, unverified, timed-out, and failed functions remain in
   the denominator. Each function counts once (including members of a recursive
   group), with uniform weight regardless of size.
-- **Numerator:** functions in the denominator that are shallow verified.
-- **Release threshold:** a release `v0.N` requires at least `N × 10%` shallow
+- **Numerator:** functions in the denominator that are modularly verified.
+- **Release threshold:** a release `v0.N` requires at least `N × 10%` modular
   function coverage in a complete census of `tools/` on `main`. Reports state
   verified count, total count, and percentage together.
 
-Deep status is computed in every census record and reported separately from the
-headline figure. Censuses of `dev/`, `tests/`, and `pipeline/` are reported
-under their own directory names, and multi-directory aggregates state their
-scope explicitly.
+Transitive status is computed in every census record and reported separately
+from the headline figure. Censuses of `dev/`, `tests/`, and `pipeline/` are
+reported under their own directory names, and multi-directory aggregates state
+their scope explicitly.
 
 ### Refused units
 
@@ -64,15 +65,15 @@ To measure remaining units in the same file, the census runs iterative rounds:
   top-level statement is treated as having unknown effects, and non-literal /
   non-function module constants are read only at explicit annotations (never at
   TypeScript-inferred types). The initialization unit records the refusal,
-  blocking deep status for any function depending on it.
+  blocking transitive status for any function depending on it.
 - Each round omits at least one unit; a refusal owned by no unit refuses every
   unit in the file.
 
 ### Selection and CI configuration
 
 `make census FILES=… FUNCTIONS=…` checks the selected units and their
-dependency closure (`SHALLOW=1` omits the closure); `SHARD=i/n` partitions
-files across shards and computes deep status over the merged records.
+dependency closure (`MODULAR=1` omits the closure); `SHARD=i/n` partitions
+files across shards and computes transitive status over the merged records.
 
 CI runs the verifier built from the revision under test over the pinned v0.94
 `tools/` corpus (sharing the verifier's dependency installation so compiler-API
@@ -106,10 +107,11 @@ and functions held in bindings).
 
 ### Classification, formula, and comparison
 
-A statement is **verified** when its owning unit is shallow verified (or deep
-verified under deep status), **not verified** otherwise (classified by the
-unit's outcome: `unsupported/source`, `unsupported/proposal`,
-`unverified/search`, `timeout`, `error/…`, or `blocked/deep`), and **not run**
+A statement is **verified** when its owning unit is modularly verified (or
+transitively verified under transitive status), **not verified** otherwise
+(classified by the unit's outcome: `unsupported/source`, `unsupported/proposal`,
+`unverified/search`, `timeout`, `error/…`, or `blocked/transitive`), and
+**not run**
 (excluded from the denominator) if no run in the record covers its owning unit.
 
 With $`V`$ verified units and $`N`$ counted units, statement coverage is
