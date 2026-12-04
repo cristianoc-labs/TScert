@@ -475,7 +475,7 @@ theorem GroupContext.groupOperation_checked (p : GroupContext) (i : Nat) (demand
       obtain ⟨ds, ha⟩ := groupVerdict_checked p i f counting h
       exact ⟨imports, rfl, names, mkFront imports, known, f₀, updated, ds, hp, ha⟩
 
-/-- File selection, shared preparation and cached group results (used by `PaperRulesPrototype`). -/
+/-- File selection, shared preparation and cached group results (used by `EffectLanguagePrototype`). -/
 structure PreparedFile extends GroupContext where
   imports : Thunk (Except String SourceClaimJson.PlanImports)
   fronts : IO.Ref (List (SourceClaimJson.PlanningFront force))
@@ -506,7 +506,7 @@ def demandedInterfaces (fr : SourceClaimJson.Front) (wanted : List Nat) : Std.Ha
   if pending.isEmpty then return demand
   return fr.leaders.foldl (·.insert ·) demand
 
-/-- Prepare a file's fragment and incoming module interfaces once (used by `PaperRulesPrototype`). -/
+/-- Prepare a file's fragment and incoming module interfaces once (used by `EffectLanguagePrototype`). -/
 def prepareUnitsFile (astPath : String) (fileKey : String) (fuel : Nat) (names : Option String)
     (budget : PositiveCertificates.SearchBudget) (interfacesPath : String) (quiet : Bool := false)
     (force : List String := []) :

@@ -2,7 +2,7 @@
 
 A typed-array element write (`arr[i] = v`, `%ByteSet%`) carries the buffer-scoped frame `[(.viewBuffer 1 [], .grow)]`, so writing one typed array preserves quantified and indexed element facts (`forall k in other: ...`) on every typed array whose backing `ArrayBuffer` is separated by `bufferApart`.
 
-In Pretext's `prepareRichInline` (`dev/paper-rules/pretext/src/rich-inline.ts`), `segmentFlags`, `gapSegments`, `hangBuf`, and `segmentItems` are updated in one merged loop over segments while maintaining `forall k < i of segmentItems: ...`.
+In Pretext's `prepareRichInline` (`dev/effect-language/pretext/src/rich-inline.ts`), `segmentFlags`, `gapSegments`, `hangBuf`, and `segmentItems` are updated in one merged loop over segments while maintaining `forall k < i of segmentItems: ...`.
 
 ## The existing mechanism this extends
 

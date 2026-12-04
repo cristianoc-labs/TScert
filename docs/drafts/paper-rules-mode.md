@@ -169,16 +169,16 @@ the rules run first in a prototype, which reuses the whole pass:
   supplies, threaded as `layer : Option PassLayer := none` through
   `passGroupMode8`. The ordinary verifier passes none; `CheckerScope` has no
   case for it, so `mode8Accepted_sound` and its premise are unchanged.
-- **The layer**, in `lean/PaperRulesPrototype.lean`, the root of the
-  `paper-rules-prototype` executable outside the `Verification` library. At
+- **The layer**, in `lean/EffectLanguagePrototype.lean`, the root of the
+  `effect-language-prototype` executable outside the `Verification` library. At
   a call of a parameter bound by an effect variable it adds back each fact
   the ordinary layers dropped whose support's every pair is kept by the
   bound or lies in an object the body allocated (read from the separation
   fact the allocation records). At every other step its step and its
   normal effect are the ordinary checker's (`run_eq_base`), so such a step
   keeps the facts it does not name as in the ordinary pass. Its soundness
-  is the one axiom `paperKeptFactsSurvive`.
-- **The side file.** `dev/paper-annotations.mts` reads the bounds and the
+  is the one axiom `effectKeptFactsSurvive`.
+- **The side file.** `dev/effect-annotations.mts` reads the bounds and the
   instances from the source, written as the paper writes them:
   `AtMost<{ "xs[*]": "keep"; else: "any" }>`,
   `walk<{ "visited[*]": "extend" }>`, and a callback's effect as its type's
@@ -198,24 +198,24 @@ the rules run first in a prototype, which reuses the whole pass:
 
 - **Module interfaces under the paper's rules.** When an imported module's
   exports rely on the paper's rules (leaving an export unestablished under the
-  ordinary interface pass), `dev/paper-rules.mts` runs
-  `paper-rules-prototype --module-interface` with each member module's checked
-  side file (refusing any module carrying `paperAssume`), establishing its
+  ordinary interface pass), `dev/effect-language.mts` runs
+  `effect-language-prototype --module-interface` with each member module's checked
+  side file (refusing any module carrying `effectAssume`), establishing its
   exports under `layerOf` so importers receive its verified contracts and
   postconditions.
 - **Class region keys in `Effects<P, T>`.** Besides parameter-rooted paths and
   `"@state"`, `Effects<P, T>` accepts `"fields"` (named non-spine object fields,
   `Role.field`, disjoint from array spines, array element cells, element spines,
   and typed-array views) and `"views"` (typed-array view contents, `Role.view`),
-  and `dev/paper-annotations.mts` tracks fresh allocations through `new Array(n).fill(v)`,
+  and `dev/effect-annotations.mts` tracks fresh allocations through `new Array(n).fill(v)`,
   conditional fresh/path expressions, and pass-through/fresh-field helper returns.
 
-`node dev/paper-rules.mts dev/paper-rules/walk.ts --project dev/paper-rules`
+`node dev/effect-language.mts dev/effect-language/walk.ts --project dev/effect-language`
 prints, on the walk of the paper:
 
 ```text
 ordinary: unverified: reject: … evidence search failed …
-prototype: walk: accepted under the paper's rules (assumes paperKeptFactsSurvive)
+prototype: walk: accepted under the paper's rules (assumes effectKeptFactsSurvive)
 prototype: sumAndTrace: accepted
 prototype: sumAndAlias: refused: the instance changes visited[*] by extend; the bound allows xs[*]: keep
 ```
@@ -224,7 +224,7 @@ With an empty side file the prototype refuses `walk` as the ordinary
 verifier does. Declared reach (`"x.**"`), confined module state
 (`"@state"`), `"fields"`, `"views"`, and `Join<E, P>` are read and
 exercised across all 105/105 units of Pretext's four core modules with
-zero `paperAssume`s.
+zero `effectAssume`s.
 
 ## What this duplicates
 

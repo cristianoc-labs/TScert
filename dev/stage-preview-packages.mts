@@ -54,7 +54,7 @@ try {
     const platformName = `${name}-${suffix}`;
     const target = join(output, `tscert-${suffix}`);
     mkdirSync(target);
-    const nativeFiles = ["verifier", "paper-rules-prototype", "stage-runner"];
+    const nativeFiles = ["verifier", "effect-language-prototype", "stage-runner"];
     for (const file of nativeFiles) {
       // Copy across filesystems and retain the executable mode from npm pack.
       const from = join(source, "native", file);

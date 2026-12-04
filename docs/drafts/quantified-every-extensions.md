@@ -2,9 +2,9 @@
 
 This draft analyses three expressive-power limits of quantified array facts (`IndexFact.every`):
 
-1. **#396 — Interval quantification** ($`\mathit{lo} \le i < \mathit{hi}`$), motivated by lazy mid-loop parallel-array allocation (case `quantified-suffix-null`, [prepare.ts](../../dev/paper-rules/pretext/src/prepare.ts)).
-2. **#397 — Shifted parallel indexing** ($`q[i + \Delta]`$), motivated by sub-range builders copying a 0-indexed list into a base-shifted destination (gap case `quantified-offset-parallel-gap`, [rich-inline.ts](../../dev/paper-rules/pretext/src/rich-inline.ts)).
-3. **#398 — Bitmask-guarded body clauses** ($`(f[i] \mathbin{\&} m) = c`$), motivated by patching an array entry under a `Uint8Array` kind-bit guard (gap case `quantified-bitmask-guard-gap`, [rich-inline.ts](../../dev/paper-rules/pretext/src/rich-inline.ts)).
+1. **#396 — Interval quantification** ($`\mathit{lo} \le i < \mathit{hi}`$), motivated by lazy mid-loop parallel-array allocation (case `quantified-suffix-null`, [prepare.ts](../../dev/effect-language/pretext/src/prepare.ts)).
+2. **#397 — Shifted parallel indexing** ($`q[i + \Delta]`$), motivated by sub-range builders copying a 0-indexed list into a base-shifted destination (gap case `quantified-offset-parallel-gap`, [rich-inline.ts](../../dev/effect-language/pretext/src/rich-inline.ts)).
+3. **#398 — Bitmask-guarded body clauses** ($`(f[i] \mathbin{\&} m) = c`$), motivated by patching an array entry under a `Uint8Array` kind-bit guard (gap case `quantified-bitmask-guard-gap`, [rich-inline.ts](../../dev/effect-language/pretext/src/rich-inline.ts)).
 
 The three gap cases, one self-contained program per issue that runs safely under Node, are `pipeline/examples/quantified-{suffix-null,offset-parallel,bitmask-guard}-gap.ts` on the branch `gap-examples-quantified-arrays` (commit `f07800414`); the refusals quoted below are their expected outcomes in that branch's `pipeline/cases.mts`.
 
@@ -255,7 +255,7 @@ Measured by searching every pattern match on `IndexFact.every` across `lean/` an
 
 ### Pretext-side alternative (#396)
 
-At [prepare.ts:557-564](../../dev/paper-rules/pretext/src/prepare.ts), `measureAnalysis` allocates `breakableLineStartExtras ??= new Array<number[] | null>(to - from).fill(null)` on the first non-null `startExtras` and writes `breakableLineStartExtrasStore[mi - from] = startExtras`, leaving indices `[mi - from + 1, to - from)` untouched. `discretionaryHyphenContexts` in the same loop ([prepare.ts:649-660](../../dev/paper-rules/pretext/src/prepare.ts)) grows lazily as a prefix, which prefix facts state:
+At [prepare.ts:557-564](../../dev/effect-language/pretext/src/prepare.ts), `measureAnalysis` allocates `breakableLineStartExtras ??= new Array<number[] | null>(to - from).fill(null)` on the first non-null `startExtras` and writes `breakableLineStartExtrasStore[mi - from] = startExtras`, leaving indices `[mi - from + 1, to - from)` untouched. `discretionaryHyphenContexts` in the same loop ([prepare.ts:649-660](../../dev/effect-language/pretext/src/prepare.ts)) grows lazily as a prefix, which prefix facts state:
 
 1. **Alternative 396-P1 (lazy prefix growth, matching `discretionaryHyphenContexts`):** allocate `breakableLineStartExtras ??= new Array<number[] | null>(mi - from).fill(null)` on first hit, write at `idx = mi - from` (dense append, #395), and add `else if (breakableLineStartExtras !== null) { breakableLineStartExtras[idx] = null }`.
    - *Effect on Pretext:* no allocation when no segment has `startExtras`; prefix invariant `breakableLineStartExtras.length === mi - from` holds at every step with prefix-only `every`. Trade-off: when `breakableLineStartExtras !== null`, the array grows dynamically instead of being pre-sized once to `to - from`, and every subsequent iteration pays one null check + write.
@@ -300,7 +300,7 @@ inductive ElemTarget where
   | parallel (slot : Nat) (path : List String) (shift : IndexShift) (elemPath : List String)
 ```
 
-A shift is a linear form over `Term`s plus an integer, the general affine index: it states `+base`, `-base`, `base - from` (the exact index expression `at = base + mi - from` in [prepare.ts:464](../../dev/paper-rules/pretext/src/prepare.ts)), constant offsets, and entry terms such as `old(lists.breakableFitAdvances.length)` in `@ensures` postconditions.
+A shift is a linear form over `Term`s plus an integer, the general affine index: it states `+base`, `-base`, `base - from` (the exact index expression `at = base + mi - from` in [prepare.ts:464](../../dev/effect-language/pretext/src/prepare.ts)), constant offsets, and entry terms such as `old(lists.breakableFitAdvances.length)` in `@ensures` postconditions.
 
 Semantics:
 
@@ -352,9 +352,9 @@ Measured from every match on `Bound.parallel` / `ElemTarget.parallel` plus the e
 
 ### Pretext-side alternative (#397)
 
-At [rich-inline.ts:496-578](../../dev/paper-rules/pretext/src/rich-inline.ts), `prepareRichInline` passes `const lists: ParagraphLists = { widths, segmentFlags: flags, breakableFitAdvances }` to `measureAnalysis` ([prepare.ts:272-275, 370-713](../../dev/paper-rules/pretext/src/prepare.ts)), which writes `widths`, `segmentFlags`, and `breakableFitAdvances` directly at `at = base + (mi - from)`, but allocates `breakableLineStartExtras` locally at index `mi - from` (0-indexed) and returns it on `sub`, forcing `rich-inline.ts:570-578` to copy `sub.breakableLineStartExtras[s]` into `breakableLineStartExtras[itemAt + s]`. `ParagraphLists` has only this one caller in Pretext.
+At [rich-inline.ts:496-578](../../dev/effect-language/pretext/src/rich-inline.ts), `prepareRichInline` passes `const lists: ParagraphLists = { widths, segmentFlags: flags, breakableFitAdvances }` to `measureAnalysis` ([prepare.ts:272-275, 370-713](../../dev/effect-language/pretext/src/prepare.ts)), which writes `widths`, `segmentFlags`, and `breakableFitAdvances` directly at `at = base + (mi - from)`, but allocates `breakableLineStartExtras` locally at index `mi - from` (0-indexed) and returns it on `sub`, forcing `rich-inline.ts:570-578` to copy `sub.breakableLineStartExtras[s]` into `breakableLineStartExtras[itemAt + s]`. `ParagraphLists` has only this one caller in Pretext.
 
-- **Alternative 397-P1 (include `breakableLineStartExtras` on `ParagraphLists`):** pass `breakableLineStartExtras` in `ParagraphLists` (a mutable holder field, or pass the paragraph's array) so `measureAnalysis` writes `breakableLineStartExtras[at] = startExtras` at the exact index `at` where it writes `breakableFitAdvances[at] = fitAdvances` ([prepare.ts:633](../../dev/paper-rules/pretext/src/prepare.ts)).
+- **Alternative 397-P1 (include `breakableLineStartExtras` on `ParagraphLists`):** pass `breakableLineStartExtras` in `ParagraphLists` (a mutable holder field, or pass the paragraph's array) so `measureAnalysis` writes `breakableLineStartExtras[at] = startExtras` at the exact index `at` where it writes `breakableFitAdvances[at] = fitAdvances` ([prepare.ts:633](../../dev/effect-language/pretext/src/prepare.ts)).
   - *Effect on Pretext:* deletes the 9-line copy loop at `rich-inline.ts:570-578`, drops the temporary per-item `sub.breakableLineStartExtras` array for rich-inline items, and aligns `breakableLineStartExtras` with the other three paragraph lists (`widths`, `segmentFlags`, `breakableFitAdvances`). The parallel invariant between `breakableFitAdvances` and `breakableLineStartExtras` stays unshifted (`at` vs `at`) across the call boundary.
   - *Trade-off:* `ParagraphLists` gains one field (`breakableLineStartExtras: (number[] | null)[] | null`) and `measureAnalysis` writes `breakableLineStartExtras` at `at` instead of `mi - from` when `paragraph !== null` (requiring `flags.length` capacity in `ParagraphLists` or lazy prefix growth as in 396-P1). No other Pretext site constructs a shifted parallel `number[][]` invariant (`sub.lineStartExtras` and `sub.lineEndTrims` are 1D `number[] | null` with outer-length invariants only).
   - *Obligation:* the rewrite changes a measurement interface and the order of writes, so it is shown equivalent by an audit of effects and ownership: who owns the shared destination, when a `null` destination is allocated (the paragraph's array stays `null` when no item has extras), what `measureAnalysis`'s stated effect declares once it writes the paragraph's array, and that the paragraph's returned nullable representation is the same. A standalone measurement (`paragraph === null`) still builds item-relative extras, and its result is unchanged.
@@ -421,7 +421,7 @@ In the gap case `quantified-bitmask-guard-gap`, `buildAndPatchPreservedSpace(kin
 
 ### Pretext-side alternative (#398)
 
-At [rich-inline.ts:461-468](../../dev/paper-rules/pretext/src/rich-inline.ts), the patch fires only for a rich-inline item with nonzero `extraWidth` opening on a `HARD_BREAK` with `!breaksBefore`, `hardBreakItemRetreat !== 'item'`, preceded by a non-empty `PRESERVED_SPACE` segment:
+At [rich-inline.ts:461-468](../../dev/effect-language/pretext/src/rich-inline.ts), the patch fires only for a rich-inline item with nonzero `extraWidth` opening on a `HARD_BREAK` with `!breaksBefore`, `hardBreakItemRetreat !== 'item'`, preceded by a non-empty `PRESERVED_SPACE` segment:
 
 ```ts
 const idx = at - 1

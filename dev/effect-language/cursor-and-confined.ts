@@ -2,7 +2,7 @@
 // complex line walker (`walkPreparedComplexLines` / `walkPreparedLinesRaw`):
 // 1. Confined `Effects<{ "@state": "any" }, T>` helper calls preserve external
 //    read links (`const { xs } = h`) before a bounded-callback loop (#364).
-// 2. Alias-aware bound coverage in `PaperRulesPrototype.keepsPair` preserves
+// 2. Alias-aware bound coverage in `EffectLanguagePrototype.keepsPair` preserves
 //    `"cursor.segmentIndex": "keep"` when `cursor` is aliased at the call site,
 //    and polymorphic forwarding (`walkCursor<E>`) discharges own-location bound
 //    entries on a caller-allocated `const` object via rules Anch + Meet (#355).

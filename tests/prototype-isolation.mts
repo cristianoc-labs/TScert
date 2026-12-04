@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
- * Keeps the disposable paper-rules prototype (`dev/paper-annotations.mts`,
- * `dev/paper-rules.mts`, `lean/PaperRulesPrototype.lean`) isolated from the
+ * Keeps the disposable paper-rules prototype (`dev/effect-annotations.mts`,
+ * `dev/effect-language.mts`, `lean/EffectLanguagePrototype.lean`) isolated from the
  * proved verifier (`tools/`, `pipeline/`, `lean/Verification/`, `lean/Main.lean`)
  * and marked for deletion upon unification.
  */
@@ -9,9 +9,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const PROTOTYPE_FILES: readonly string[] = [
-  "dev/paper-annotations.mts",
-  "dev/paper-rules.mts",
-  "lean/PaperRulesPrototype.lean",
+  "dev/effect-annotations.mts",
+  "dev/effect-language.mts",
+  "lean/EffectLanguagePrototype.lean",
 ];
 
 const MARKER: string = "PROTOTYPE ONLY";
@@ -36,9 +36,9 @@ for (const file of PROTOTYPE_FILES) {
 
 const tsDirs: readonly string[] = ["tools", "pipeline"];
 const tsForbidden: readonly RegExp[] = [
-  /\bfrom\s+["'][^"']*paper-(?:annotations|rules)(?:\.mts)?["']/,
-  /\bimport\s*\(\s*["'][^"']*paper-(?:annotations|rules)(?:\.mts)?["']/,
-  /\bpaper-rules-prototype\b/,
+  /\bfrom\s+["'][^"']*effect-(?:annotations|language)(?:\.mts)?["']/,
+  /\bimport\s*\(\s*["'][^"']*effect-(?:annotations|language)(?:\.mts)?["']/,
+  /\beffect-language-prototype\b/,
 ];
 
 let tsCount: number = 0;
@@ -55,7 +55,7 @@ for (const dir of tsDirs) {
 }
 
 const leanFiles = [...walk(join("lean", "Verification"), ".lean"), join("lean", "Main.lean")];
-const leanForbidden: readonly RegExp[] = [/^(?:(?:public|meta)\s+)*import(?:\s+all)?\s+PaperRulesPrototype\b/m, /\bpaperKeptFactsSurvive\b/];
+const leanForbidden: readonly RegExp[] = [/^(?:(?:public|meta)\s+)*import(?:\s+all)?\s+EffectLanguagePrototype\b/m, /\beffectKeptFactsSurvive\b/];
 
 for (const file of leanFiles) {
   const text = readFileSync(file, "utf8");

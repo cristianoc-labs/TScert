@@ -1,5 +1,5 @@
 // The walk of "An effect language for TScert" (docs/drafts/effect-languages.md),
-// for the paper-rules prototype (dev/paper-rules.mts). The ordinary reader
+// for the paper-rules prototype (dev/effect-language.mts). The ordinary reader
 // reads `AtMost`'s argument and each instance as arguments without type
 // meaning, and the visitor's `Modifies<E, void>` as changing every location.
 type Footprint = { [location: string]: "keep" | "init" | "scalar" | "extend" | "grow" | "any" | true };

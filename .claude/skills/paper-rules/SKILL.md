@@ -7,7 +7,7 @@ description: Continue the effect-language work - the paper "An effect language f
 
 This skill is the context a new chat needs. Read it, then the row
 "Pretext's walkers across their visitors" of [WORK.md](../../../WORK.md#status),
-then [the prototype's README](../../../dev/paper-rules/README.md).
+then [the prototype's README](../../../dev/effect-language/README.md).
 
 ## The goal
 
@@ -36,10 +36,10 @@ walkLines<{ "lines[*]": "extend" }>(p, w => p.widths.push(0))    // refused
   model over the verifier's heaps that proves them).
 - **The mode's design and the prototype**:
   [docs/drafts/paper-rules-mode.md](../../../docs/drafts/paper-rules-mode.md),
-  [dev/paper-rules/README.md](../../../dev/paper-rules/README.md).
-- **The Pretext copy and its verdicts**: `dev/paper-rules/pretext/`.
+  [dev/effect-language/README.md](../../../dev/effect-language/README.md).
+- **The Pretext copy and its verdicts**: `dev/effect-language/pretext/`.
 - **Branch**: work lands on `main` via pull requests.
-- **Issues for unsafe assumes**: each `paperAssume` names its tracking issue;
+- **Issues for unsafe assumes**: each `effectAssume` names its tracking issue;
   the live list of open assumes lives in the [WORK.md](../../../WORK.md#status)
   row.
 
@@ -64,7 +64,7 @@ walkLines<{ "lines[*]": "extend" }>(p, w => p.widths.push(0))    // refused
 - **Low-risk premises.** Premises such as "allocated in the body" are decided in the
   layer under the axiom, without asking.
 - **Gaps of the sound verifier** are not worked around in the code. Write
-  `paperAssume(fact, "#N");` where the fact is lost, a self-contained repro,
+  `effectAssume(fact, "#N");` where the fact is lost, a self-contained repro,
   and an issue N for a PR that extends the verifier. The issue N tracks
   either a verifier extension or a proof the source does not yet give: an
   invariant is stated, and wherever the source does not establish it, the
@@ -85,29 +85,29 @@ walkLines<{ "lines[*]": "extend" }>(p, w => p.widths.push(0))    // refused
 The priority is Pretext coverage, while keeping the prototype ready to fold
 into the proved `SinglePass` verifier without unnecessary reconciliation debt:
 
-- **Thin call-framing layer only.** `lean/PaperRulesPrototype.lean` stays
+- **Thin call-framing layer only.** `lean/EffectLanguagePrototype.lean` stays
   strictly a `SinglePass.PassLayer` for the four paper rules (`Bound`, `Anch`,
-  `Meet`, `Inst`) and `paperAssume`. General reasoning improvements (merges,
+  `Meet`, `Inst`) and `effectAssume`. General reasoning improvements (merges,
   loop-head invariants, arithmetic, local-object confinement, `@ensures`
   propagation) land in the proved `SinglePass` pass rather than as workarounds
   in the prototype layer.
 - **Shared region vocabulary (`Footprints.Region`).** Every region form read by
-  `PaperRulesPrototype.lean` maps to `Verification.Semantics.Footprints.Region`
+  `EffectLanguagePrototype.lean` maps to `Verification.Semantics.Footprints.Region`
   or its type-directed declared-reach expansion. Any new region form Pretext
   requires (such as map or `WeakMap` entries for W5) is introduced in
   `Footprints.Region` and proved in `Model.lean` first, rather than as a
   prototype-only string key.
 - **Purely type-directed declared reach (`Acc(T)`).**
-  `dev/paper-annotations.mts` computes declared reach strictly from `T`'s
+  `dev/effect-annotations.mts` computes declared reach strictly from `T`'s
   declared TypeScript type (Definition 4 of the effect-language paper), with no
   per-function overrides or runtime-only shortcuts, so Lean can verify `Acc(T)`
   directly against `Types` when unifying.
 - **Single soundness seam (`Rules.lean`).** Every rule change keeps
-  `Rules.lean`, `Model.lean`, `PaperRulesPrototype.lean`, and the paper in
+  `Rules.lean`, `Model.lean`, `EffectLanguagePrototype.lean`, and the paper in
   lockstep, so eventual unification consists of instantiating `Rules.Semantics`
   with TScert's `TolerantFrames` semantics (reusing `LocalConfinement` and
   `respects`), moving annotation parsing into `tools/type-graph.mts` and
-  `EffectCodec.lean`, and deleting `paperKeptFactsSurvive`.
+  `EffectCodec.lean`, and deleting `effectKeptFactsSurvive`.
 
 ## How the work runs
 
@@ -118,7 +118,7 @@ into the proved `SinglePass` verifier without unnecessary reconciliation debt:
   commit records and does not push. The lead session reruns both
   expectation sets, checks the code for names or shapes, and then pushes.
 - Before a push: `node tests/docs.mts`; `(cd lean && lake build
-  Verification verifier paper-rules-prototype)` when Lean changed;
+  Verification verifier effect-language-prototype)` when Lean changed;
   `(cd tools && npx tsc -p tsconfig.json)` and `node dev/unchecked.mts`
   when `dev/` or `tools/` changed; both expectation sets.
 - Reports to the owner are short and conceptual, with a small program as

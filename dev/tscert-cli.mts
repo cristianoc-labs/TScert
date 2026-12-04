@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Unified CLI entrypoint for `@cristianoc/tscert`: dispatches `--paper` to the
-// experimental paper-rules mode (`dev/paper-rules.mts`) and everything else to
+// experimental paper-rules mode (`dev/effect-language.mts`) and everything else to
 // the proved verifier (`pipeline/verify-source.mts`).
 import { realpathSync } from "node:fs";
 import { runCli } from "../pipeline/verify-source.mts";
-import { runPaperCli } from "./paper-rules.mts";
+import { runPaperCli } from "./effect-language.mts";
 
 const entryPoint = (): boolean => {
   try {

@@ -140,7 +140,7 @@ tiers:
   Effect Language for TScert}~\cite{el} (\lean{model\_rules}) are cited
   by rule and theorem name.
 \item \textbf{Prototype-evaluated and conjectured:} Patterns discharged
-  in the nine-rule model and exercised through \code{paper-rules-prototype}
+  in the nine-rule model and exercised through \code{effect-language-prototype}
   carry \statuso{Model + prototype}; full-calculus soundness of those
   rules against TScert's operational semantics is conjectured
   \statusc{conj.}. Open capability gaps carry \statusc{Open extension}.
@@ -243,7 +243,7 @@ whose prepared handles maintain cross-array length equalities such as
 $\len{\mathit{segmentFlags}}=\len{\mathit{widths}}$; a closed
 $\st:\grow$ effect drops such equalities and blocks caller writes, so
 those 48 walker sites additionally require P22 (Section~\ref{sec:p22})
-and verify in \code{paper-rules-prototype}.
+and verify in \code{effect-language-prototype}.
 
 \needspace{16\baselineskip}
 \paragraph{P2: Growth by a known count across a callee (31 sites).}
@@ -518,7 +518,7 @@ requires the field-kind class region $\{\fld:\any\}$ (surface syntax
 \code{values: "init"} effect). \statuso{Model + prototype} for
 Pretext's 12 dynamic-field sites: \ruleName{Fields-Disj} is mechanized
 in \emph{An Effect Language for TScert}~\cite{el} (\lean{model\_rules})
-and exercised in \code{paper-rules-prototype}, while \lean{SinglePass}'s
+and exercised in \code{effect-language-prototype}, while \lean{SinglePass}'s
 \code{Modifies} syntax does not yet include the \code{fields} class
 region.
 
@@ -663,10 +663,10 @@ mechanized in Lean over an idealised heap model
 (\lean{Verification.FramingLogic.EffectLanguage.Model.model\_rules});
 full-calculus soundness against TScert's operational semantics is
 conjectured \statusc{conj.}. Exercised through
-\code{paper-rules-prototype} on upstream Pretext (\code{0dafecb3}), all
+\code{effect-language-prototype} on upstream Pretext (\code{0dafecb3}), all
 105/105 units across \code{line-break.ts} (17), \code{layout.ts} (18),
 \code{rich-inline.ts} (38), and \code{prepare.ts} (32) verify with 0
-\code{paperAssume}s and all 56 walker and stepper bound guards restored
+\code{effectAssume}s and all 56 walker and stepper bound guards restored
 \statuso{observed}. That verification also uncovered 2 genuine upstream
 Pretext bounds bugs (\code{getGraphemeStart} in \code{line-text.ts},
 where an out-of-range grapheme index read \code{undefined} typed as
@@ -737,7 +737,7 @@ clauses name parameters alone (and verifies the same loop directly in
 the enclosing body), but rejects capture-referencing \code{@requires}.
 \ruleName{Callback-Inv} is mechanized in \emph{An Effect Language for
 TScert}~\cite{el} (\lean{model\_rules}) and exercised in
-\code{paper-rules-prototype} on Pretext's visitor closures;
+\code{effect-language-prototype} on Pretext's visitor closures;
 capture-referencing \code{@requires} on general local helpers remains an
 open extension.
 
@@ -1265,7 +1265,7 @@ P17 (\S\ref{sec:p17}) & 3 & Term-indexed path in clauses & \status{Verified in S
 P18 (\S\ref{sec:p18}) & 2 & Two-field \code{@stable} guard & \statusc{Model only}: \ruleName{(Rigid)}~\cite{tf}; \lean{SinglePass} keeps direct sibling writes only.\\
 P19 (\S\ref{sec:p19}) & 2 & Running sum of element lengths & \statusc{Open} (needs aggregate length-sum terms).\\
 P20 (\S\ref{sec:p20}) & 1 & Type invariant of \code{Map} entry & \statusc{Open}: internal map-entry invariant (dual to \ruleName{Confined} / W5~\cite{el}).\\
-P22 (\S\ref{sec:p22}) & 1\rlap{\textsuperscript{\dag}} & Local cursor \& handle in callback & \statuso{Model + prototype}: 9 rules in~\cite{el} (\lean{model\_rules}) \statusc{conj.}; 105/105 Pretext units pass with 0 \code{paperAssume}s.\\
+P22 (\S\ref{sec:p22}) & 1\rlap{\textsuperscript{\dag}} & Local cursor \& handle in callback & \statuso{Model + prototype}: 9 rules in~\cite{el} (\lean{model\_rules}) \statusc{conj.}; 105/105 Pretext units pass with 0 \code{effectAssume}s.\\
 \bottomrule
 \end{tabularx}
 \caption{Master summary of Pretext's 22 bound patterns (baseline audit corpus \code{9268edb1}: 118 sites verified in \lean{SinglePass} + 97 partial/model/open = 215 blocked sites). \textsuperscript{\ddag}P21's 1 site sits behind P5 and is counted in P5's 16 sites. \textsuperscript{\dag}P22 is 1 call-site pattern acting as the second blocker on 48 of P1's walker sites.}\label{tab:summary}

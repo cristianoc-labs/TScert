@@ -1,5 +1,5 @@
 name = "verification"
-defaultTargets = ["verifier", "paper-rules-prototype", "Verification"]
+defaultTargets = ["verifier", "effect-language-prototype", "Verification"]
 
 [[lean_lib]]
 name = "Verification"
@@ -34,10 +34,10 @@ moreLinkArgs = ["c/runtime_init.c"]
 
 # EXPERIMENT (docs/drafts/paper-rules-mode.md; AGENTS.md, "Experimental rules:
 # a lighter process"): the paper-rules prototype, the pass with one checker
-# layer whose soundness is the axiom `paperKeptFactsSurvive`, declared in its
+# layer whose soundness is the axiom `effectKeptFactsSurvive`, declared in its
 # root and outside the Verification library and its axiom checks.
 [[lean_exe]]
-name = "paper-rules-prototype"
-root = "PaperRulesPrototype"
+name = "effect-language-prototype"
+root = "EffectLanguagePrototype"
 leanOptions = { warningAsError = true }
 moreLinkArgs = ["c/runtime_init.c"]

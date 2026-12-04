@@ -22,11 +22,11 @@ export function lineEnd(start: number, n: number, unbroken: boolean, flags: numb
   return end;
 }
 
-// `paperAssume(fact, "#N");` is the prototype's unsafe assume: the prototype
+// `effectAssume(fact, "#N");` is the prototype's unsafe assume: the prototype
 // checks it as `if (!(fact)) throw "#N";`, so past it the pass knows `fact`
 // as on the branch where it holds, and names the issue in its verdict; the
 // ordinary verifier reads it as a call that changes nothing.
-function paperAssume(fact: boolean, issue: string): Modifies<{}, void> {}
+function effectAssume(fact: boolean, issue: string): Modifies<{}, void> {}
 
 // Verified by the ordinary verifier; accepted under the prototype naming #367.
 /** @requires safeInteger(start) && safeInteger(n) && 0 <= start && start < n
@@ -41,7 +41,7 @@ export function lineEndAssumed(start: number, n: number, unbroken: boolean, flag
     if (flags[i] === 0) { pending = i; continue; }
     if (unbroken && pending >= 0) end = pending;
     if (!unbroken || pending >= 0) return 0;
-    paperAssume(start <= end, "#367"); // unsafe assume until #367
+    effectAssume(start <= end, "#367"); // unsafe assume until #367
     if (flags[i] === 2) end = i + 1;
   }
   return end;
@@ -60,7 +60,7 @@ export function lineEndWeak(start: number, n: number, unbroken: boolean, flags: 
     if (flags[i] === 0) { pending = i; continue; }
     if (unbroken && pending >= 0) end = pending;
     if (!unbroken || pending >= 0) return 0;
-    paperAssume(0 <= end, "#367"); // unsafe assume until #367
+    effectAssume(0 <= end, "#367"); // unsafe assume until #367
     if (flags[i] === 2) end = i + 1;
   }
   return end;

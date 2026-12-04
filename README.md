@@ -159,7 +159,7 @@ verifies two nontrivial TypeScript codebases:
   code units) of this text-layout library are accepted with every array read
   (`a[i]`) left bare—proved in bounds statically, without runtime bounds
   checks ([chenglou/pretext#538](https://github.com/chenglou/pretext/pull/538),
-  mirrored in [`dev/paper-rules/pretext/`](dev/paper-rules/pretext/)). Explicit
+  mirrored in [`dev/effect-language/pretext/`](dev/effect-language/pretext/)). Explicit
   API and domain runtime checks remain and are audited separately
   ([guard audit](dev/pretext-guard-audit.mts)). Verifying Pretext uncovered
   two upstream out-of-bounds bugs
@@ -203,7 +203,7 @@ npx tscert-paper --batch src/a.ts src/b.ts --project . --json
 ```
 
 Paper-mode verdicts stay separate from ordinary `tscert`'s proved
-`unitAccepted_sound` verdict and name the prototype's `paperKeptFactsSurvive`
+`unitAccepted_sound` verdict and name the prototype's `effectKeptFactsSurvive`
 axiom. Full CLI and `--contracts` / `--contracts=ts` output documentation lives
 in [REQUEST-PROTOCOL.md](docs/REQUEST-PROTOCOL.md) and
 [AGENT-GUIDE.md](docs/AGENT-GUIDE.md).

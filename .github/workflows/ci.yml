@@ -1,7 +1,7 @@
 # Build, then the fast checks and controls (`make test-checks`), the tests of
 # the test infrastructure where their code changed (`make test-infra`) and the
 # pipeline cases (`make test-cases`), on pull requests and pushes to main.
-# The paper-rules suite checks the copy of pretext in dev/paper-rules/pretext.
+# The paper-rules suite checks the copy of pretext in dev/effect-language/pretext.
 name: CI
 
 on:
@@ -42,7 +42,7 @@ jobs:
           name: verifier-linux-x64
           path: |
             lean/.lake/build/bin/verifier
-            lean/.lake/build/bin/paper-rules-prototype
+            lean/.lake/build/bin/effect-language-prototype
           if-no-files-found: error
           retention-days: 7
 
@@ -79,7 +79,7 @@ jobs:
           path: lean/.lake/build/bin
 
       - name: Restore the verifier executable bits
-        run: chmod +x lean/.lake/build/bin/verifier lean/.lake/build/bin/paper-rules-prototype
+        run: chmod +x lean/.lake/build/bin/verifier lean/.lake/build/bin/effect-language-prototype
 
       - uses: ./.github/actions/package-cli
         with:
@@ -291,8 +291,8 @@ jobs:
           echo "$RESULTS"
           for r in $RESULTS; do [ "$r" = success ] || exit 1; done
 
-  # The paper-rules suite over the copy of pretext in dev/paper-rules/pretext
-  # (`dev/paper-rules.mts --check`): every unit recorded accepted there must
+  # The paper-rules suite over the copy of pretext in dev/effect-language/pretext
+  # (`dev/effect-language.mts --check`): every unit recorded accepted there must
   # stay accepted.
   pretext:
     needs: lean-build
@@ -337,7 +337,7 @@ jobs:
         run: make build-runner
 
       - name: Build paper-rules prototype
-        run: (cd lean && lake build paper-rules-prototype)
+        run: (cd lean && lake build effect-language-prototype)
 
       - name: Pretext paper-rules suite (100% required)
         env:
@@ -345,7 +345,7 @@ jobs:
         run: |
           node -e '
             const fs = require("node:fs");
-            const exp = JSON.parse(fs.readFileSync("dev/paper-rules/pretext/expected.json", "utf8"));
+            const exp = JSON.parse(fs.readFileSync("dev/effect-language/pretext/expected.json", "utf8"));
             const bad = [];
             for (const [file, entry] of Object.entries(exp)) {
               for (const [unit, verdict] of Object.entries(entry.units ?? {})) {
@@ -353,9 +353,9 @@ jobs:
               }
             }
             if (bad.length > 0) {
-              console.error("dev/paper-rules/pretext/expected.json is below 100% accepted:\n" + bad.join("\n"));
+              console.error("dev/effect-language/pretext/expected.json is below 100% accepted:\n" + bad.join("\n"));
               process.exit(1);
             }
           '
-          node dev/paper-rules.mts --check dev/paper-rules/pretext/expected.json
-          node dev/paper-rules.mts --check dev/paper-rules/expected.json
+          node dev/effect-language.mts --check dev/effect-language/pretext/expected.json
+          node dev/effect-language.mts --check dev/effect-language/expected.json

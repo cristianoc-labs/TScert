@@ -1,4 +1,4 @@
-// Nullish-coalescing alias resolution in `dev/paper-annotations.mts` (`resolve_`):
+// Nullish-coalescing alias resolution in `dev/effect-annotations.mts` (`resolve_`):
 // `const out = ends ?? new Int32Array(n)` resolves to `ends` just like the
 // equivalent ternary `ends !== null ? ends : new Int32Array(n)`.
 // - `fillEnds`: helper mutating `ends` -> accepted.

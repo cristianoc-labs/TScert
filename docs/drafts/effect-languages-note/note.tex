@@ -157,7 +157,7 @@ tiers:
   axioms, syntactic anchoring, and soundness of the full rule system
   against TScert's operational semantics.
 \item \textbf{Experimental prototype:} An axiomatized prototype mode
-  (\code{paper-rules-prototype}) applies these rules on top of TScert's
+  (\code{effect-language-prototype}) applies these rules on top of TScert's
   ordinary pass under one named axiom outside the verified library,
   verifying all 105/105 units across Pretext's four core modules with
   zero unproved assumptions. Section~\ref{sec:status} states the
@@ -1413,7 +1413,7 @@ to forward a client's effect).
 \subsection{Experimental Prototype}
 
 To validate the rules on real Pretext code before refactoring TScert's
-verified exit schemas, an experimental mode (\code{paper-rules-prototype})
+verified exit schemas, an experimental mode (\code{effect-language-prototype})
 layers these rules on top of TScert's ordinary pass:
 \begin{itemize}[leftmargin=1.5em,itemsep=2pt]
 \item \textbf{Architecture:} A source-level front-end pre-pass extracts
@@ -1435,18 +1435,18 @@ layers these rules on top of TScert's ordinary pass:
   refinement of unprojected Definition~\ref{def:order}.
 \item \textbf{Soundness boundary:} The prototype's verdict is distinct
   from TScert's verified verdict and rests on one named Lean axiom outside
-  the \lean{Verification} library (\lean{paperKeptFactsSurvive}), together
+  the \lean{Verification} library (\lean{effectKeptFactsSurvive}), together
   with the syntactic front-end checks (\ruleName{Inst}, confinement,
   \code{Effects<P, T>} bodies, non-escape) and scoped callback fact
   injection (\lean{closureFacts}). Neither \lean{mode8Accepted\_sound} nor
   any ordinary verdict depends on it.
 \item \textbf{Tracked assumptions:} While verifying a library
   incrementally, missing source proofs or verifier gaps can be isolated
-  with \code{paperAssume(fact, "\#N")}, checked as
+  with \code{effectAssume(fact, "\#N")}, checked as
   \code{if (!(fact)) throw "\#N"} in the target file only (never in
-  imported modules, which are refused if they carry \code{paperAssume})
+  imported modules, which are refused if they carry \code{effectAssume})
   and reported in the verdict. All 105/105 units of the Pretext evaluation
-  (Section~\ref{sec:eval}) verify with zero \code{paperAssume} calls.
+  (Section~\ref{sec:eval}) verify with zero \code{effectAssume} calls.
 \end{itemize}
 
 \subsection{Where the Prototype Conservatively Approximates the Rules}
@@ -1458,7 +1458,7 @@ accept):
 \begin{center}\small
 \begin{tabularx}{\textwidth}{@{}lX@{}}
 \toprule
-Rule / feature & Conservative approximation in \code{paper-rules-prototype}\\
+Rule / feature & Conservative approximation in \code{effect-language-prototype}\\
 \midrule
 \ruleName{Anch} & Decided only for own fields and spines of locally allocated objects (from allocation separation facts), not nested elements or paths through fields.\\
 Declared reach & Expands finite local and imported object, interface, array, typed-array, union, and intersection types (leaving generics, tuples, index signatures, and recursive types open); read at $\keep$ only, matched via pass read/alias links and reach inclusion ($\reach{\pi.f}{U}\subseteq\reach{\pi}{T}$).\\

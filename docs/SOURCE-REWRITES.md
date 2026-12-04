@@ -3139,7 +3139,7 @@ re-reads across effectful calls:
   `tools/fact-text.mts`, `tools/bound-annotations.mts`,
   `tools/named-record.mts`, `tools/fragment-statements.mts`,
   `tools/fragment-parse.mts`, `tools/declaration-graph.mts`,
-  `pipeline/verify-source.mts`, `dev/paper-annotations.mts`):** `LitSet`,
+  `pipeline/verify-source.mts`, `dev/effect-annotations.mts`):** `LitSet`,
   `BodyVariable`, `ElemTarget`, `BodyFact`, `elaborateRequires`'s result, and
   `representation` exclude competing arm keys with `?: never` and discriminate
   by `!== undefined`, allowing structural narrowing without extra assertions.
@@ -3201,7 +3201,7 @@ re-reads across effectful calls:
 - **Disjoint `?: never` union markers (`tools/declaration-types.mts`,
   `tools/diagnostic.mts`, `tools/bound-annotations.mts`, `tools/fact-text.mts`,
   `tools/declaration-graph.mts`, `pipeline/verify-source.mts`,
-  `dev/paper-annotations.mts`, `tests/single-pass-controls.mts`):** `Region`,
+  `dev/effect-annotations.mts`, `tests/single-pass-controls.mts`):** `Region`,
   `IndexFact`, `LinearFactOf`, `Formula`, `OperationPost`, `Literal`,
   `Witness`, `WitnessSeq`, `StepVar`, `BodyTarget`, `BodyFormula`, and
   `BodyVariable` declare competing `?: never` fields; `tools/tsconfig.json`

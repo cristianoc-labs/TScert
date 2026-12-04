@@ -14,7 +14,7 @@
 // a bound's and an instance's effect as arguments without type meaning, and a
 // callback's `Modifies<E, T>` as changing every location
 // (docs/SOURCE-CONTRACTS.md, "Arguments without type meaning").
-//   node dev/paper-annotations.mts file.ts
+//   node dev/effect-annotations.mts file.ts
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { close as closeParser, openText } from "../tools/fragment-parse.mts";
@@ -100,7 +100,7 @@ interface CallInfo {
   calleeOrigin?: { file: string; name: string };
 }
 
-/** An unsafe assume `paperAssume(fact, "#n");`: the condition `fact` states
+/** An unsafe assume `effectAssume(fact, "#n");`: the condition `fact` states
  * what the sound verifier should have established there, and the issue
  * tracks the verifier's extension. Its form is read here; the prototype
  * checks the statement as `if (!(fact)) throw "#n";`. */
@@ -108,13 +108,13 @@ interface AssumeInfo {
   caller: string; issue: string; line: number; ok: boolean; reason: string | null;
 }
 
-/** An assume's form: the statement `paperAssume(fact, "#n");`; the reason
+/** An assume's form: the statement `effectAssume(fact, "#n");`; the reason
  * otherwise. */
 function assumeForm(n: ts.CallExpression): { issue: string } | string {
   const [fact, issue] = n.arguments;
   if (fact === undefined || issue === undefined || n.arguments.length !== 2 || !ts.isStringLiteral(issue) ||
       !ts.isExpressionStatement(n.parent))
-    return "an assume is the statement paperAssume(fact, \"#issue\");";
+    return "an assume is the statement effectAssume(fact, \"#issue\");";
   return { issue: issue.text };
 }
 
@@ -3907,7 +3907,7 @@ export function annotations(path: string): {
   const visit = (n: ts.Node): undefined => {
     const unit = unitOf(n);
     const caller = unit?.name?.text;
-    if (caller !== undefined && unit !== null && ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "paperAssume") {
+    if (caller !== undefined && unit !== null && ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "effectAssume") {
       const form = assumeForm(n);
       const line = tree.getLineAndCharacterOfPosition(n.getStart()).line + 1;
       assumes.push({ caller, line,
@@ -4120,7 +4120,7 @@ export function annotations(path: string): {
         // facts and read links against `P` via rule Confined.
         calls.push({ caller, callee: n.expression.text, instance: {}, ok: true, reason: null,
           params: callee.params, bounds: [], own: callee.stated, span: [n.getStart(), n.getEnd()] });
-      } else if (n.expression.text !== "paperAssume") {
+      } else if (n.expression.text !== "effectAssume") {
         const factoryEff = confinedFactoryCallEffect(n.expression.text, n.expression);
         if (factoryEff !== null) {
           calls.push({ caller, callee: n.expression.text, instance: {}, ok: true, reason: null,
@@ -4154,7 +4154,7 @@ export function annotations(path: string): {
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const file = process.argv[2];
   if (file === undefined) {
-    process.stderr.write("usage: node dev/paper-annotations.mts file.ts\n");
+    process.stderr.write("usage: node dev/effect-annotations.mts file.ts\n");
     process.exitCode = 2;
   } else process.stdout.write(JSON.stringify(annotations(resolve(file)), null, 2) + "\n");
 }

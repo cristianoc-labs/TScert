@@ -6,7 +6,7 @@ caches) and built-in collections (`Map`, `Set`, `WeakMap`) through one
 mechanism, with zero collection-specific effect rules.
 
 Base: TScert at `9440e5f13`; the Pretext copy lives in
-`dev/paper-rules/pretext/src/`. Claims are labelled **proved** (with the Lean
+`dev/effect-language/pretext/src/`. Claims are labelled **proved** (with the Lean
 name), **cited** (with the source document or file, exact scope, and whether
 the source result transfers), **measured** (counted in this checkout at
 `9440e5f13`), or **conjectured**. Every new definition, rule, and theorem in
@@ -36,8 +36,8 @@ storage:
 - An `Arena<T>` owns a backing `Array<T>` or `Int32Array` (`Kind.arraySpine`
   or `Kind.viewSpine`, plus `Kind.elem`) and a cursor `#len: number`.
 - Module-private caches such as Pretext's `graphemeEndCaches`
-  (`dev/paper-rules/pretext/src/line-text.ts:12`, cited) and
-  `cachedEngineProfile` (`dev/paper-rules/pretext/src/measurement.ts:438`,
+  (`dev/effect-language/pretext/src/line-text.ts:12`, cited) and
+  `cachedEngineProfile` (`dev/effect-language/pretext/src/measurement.ts:438`,
   cited) hold persistent mutable state in unexported module bindings whose
   entries are loaded into local variables and mutated on demand.
 
@@ -176,8 +176,8 @@ a rehash.
 
 Consider a user-written hash table `FastMap<K, V>` backing a module-private
 cache in the shape of Pretext's `getGraphemeEnds`
-(`dev/paper-rules/pretext/src/line-text.ts:12-30`, cited) and `layoutWithLines`
-(`dev/paper-rules/pretext/src/layout.ts:355-375`, cited):
+(`dev/effect-language/pretext/src/line-text.ts:12-30`, cited) and `layoutWithLines`
+(`dev/effect-language/pretext/src/layout.ts:355-375`, cited):
 
 ```ts
 type Entry<K, V> = { key: K; value: V };
@@ -205,7 +205,7 @@ class FastMap<K, V> {
   }
 }
 
-// Module line-text.ts (mirroring dev/paper-rules/pretext/src/line-text.ts:12-30)
+// Module line-text.ts (mirroring dev/effect-language/pretext/src/line-text.ts:12-30)
 const graphemeEndCaches = new WeakMap<PreparedSegments, FastMap<number, Int32Array>>();
 
 export function getGraphemeEnds(prepared: PreparedSegments, segmentIndex: number): Int32Array {
@@ -225,7 +225,7 @@ export function getGraphemeEnds(prepared: PreparedSegments, segmentIndex: number
   return ends;
 }
 
-// Module layout.ts (mirroring dev/paper-rules/pretext/src/layout.ts:355-375)
+// Module layout.ts (mirroring dev/effect-language/pretext/src/layout.ts:355-375)
 export function layoutWithLines(
   prepared: PreparedTextWithSegments, maxWidth: number, lineHeight: number,
 ): LayoutLinesResult {

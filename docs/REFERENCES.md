@@ -141,8 +141,8 @@ modules. All nine rules (`Bound`, `Anch`, `Meet`, `Inst`, `Confined`,
 `Callback-Inv`, `Fields-Disj`, `Plain-Cells-Disj`, `Elem-Len-Extend`) are
 mechanized in Lean over an idealised heap model
 (`lean/Verification/FramingLogic/EffectLanguage/{Rules,Model}.lean`) and
-exercised through `paper-rules-prototype` (105/105 units across Pretext's
-four core modules with zero `paperAssume`s); soundness for the full
+exercised through `effect-language-prototype` (105/105 units across Pretext's
+four core modules with zero `effectAssume`s); soundness for the full
 language in TScert's calculus remains conjectured.
 **Discussed in** [effect languages](drafts/effect-languages.md).
 

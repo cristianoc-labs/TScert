@@ -11,13 +11,13 @@ verifier's single pass with one checker layer over the ordinary checker
 that applies the paper's rules Bound and Anch at a call of a callback
 parameter bounded by an effect variable. Outside the `Verification` library
 and its axiom checks: the layer's soundness is the axiom
-`paperKeptFactsSurvive` (AGENTS.md, "Experimental rules: a lighter
+`effectKeptFactsSurvive` (AGENTS.md, "Experimental rules: a lighter
 process"). Its verdicts name the axiom; the ordinary `verifier` never runs
 the layer.
 
-  paper-rules-prototype <side.json> <ast.json> <interfaces.json> <file-key> <depth>
+  effect-language-prototype <side.json> <ast.json> <interfaces.json> <file-key> <depth>
 
-`side.json` is `dev/paper-annotations.mts`'s output: each function's bounded
+`side.json` is `dev/effect-annotations.mts`'s output: each function's bounded
 callback parameters and their bounds. -/
 module
 
@@ -100,7 +100,7 @@ structure QCall where
   /-- Non-escaping scoped inline callbacks passed at this call. -/
   scopedCallbacks : List ScopedCallback := []
 
-/-- An unsafe assume `paperAssume(fact, "#n");`: the issue it names and its
+/-- An unsafe assume `effectAssume(fact, "#n");`: the issue it names and its
 line. The prototype checks the statement of the checked file as
 `if (!(fact)) throw "#n";` (`assumedFile`), so past it the pass knows `fact`
 as on the branch where it holds; the issue tracks either a verifier
@@ -631,7 +631,7 @@ def runOrdinary {ι : Type} [DecidableEq ι] {G : NormalGraph ι} {images : Inst
 at a call of a bounded callback parameter survive the call. Its premise is
 the layer's run, which decides "allocated in the body" from the
 allocation's separation fact and the bound from the side file. -/
-axiom paperKeptFactsSurvive {ι : Type} [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G}
+axiom effectKeptFactsSurvive {ι : Type} [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G}
     (u : Unit) :
     ∀ {j k e out codes sums}, (runOrdinary (G := G) (images := images) u j k e codes sums).value = some out →
       CodesSound G codes → SummariesSound G images sums → ∀ {ε ρ n W h},
@@ -667,7 +667,7 @@ and `normal` uses `ordinaryNormalFused` for `.ordinary p` steps. -/
 def layer {ι : Type} [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G} (u : Unit)
     (_base : Checker G images) : Checker G images where
   run := runOrdinary u
-  sound := paperKeptFactsSurvive u
+  sound := effectKeptFactsSurvive u
   normal := fun j k e codes sums =>
     if u.missingDenseSite then Footprints.Closed.top
     else
@@ -804,7 +804,7 @@ def paramEff (params : List String) (eff : Json) : Option ParamEff := do
   pure { entries, otherwise }
 
 open Lean in
-/-- Each function's bounded callbacks, from `dev/paper-annotations.mts`. A
+/-- Each function's bounded callbacks, from `dev/effect-annotations.mts`. A
 function whose bound the layer does not read gets no layer at its
 callbacks' calls. -/
 def unitsOf (side : Json) : Except String (Std.HashMap String Unit) := do
@@ -919,7 +919,7 @@ def unitsOf (side : Json) : Except String (Std.HashMap String Unit) := do
   return out
 
 /-- The parsed file with each unsafe assume's statement
-`paperAssume(fact, "#n");` (an expression statement calling `paperAssume`
+`effectAssume(fact, "#n");` (an expression statement calling `effectAssume`
 with two arguments) replaced by `if (!(fact)) throw "#n";`: the pass
 lowers `fact` as a condition and learns from it on the branch where it
 holds, as from any `if`. Where `fact` holds, the two statements have the
@@ -932,7 +932,7 @@ partial def assumedAst : Lean.Json → Lean.Json
       match call.getObjValAs? String "k", call.getObjVal? "callee", call.getObjVal? "args" with
       | .ok "apply", .ok callee, .ok (.arr #[fact, issue]) =>
         if (callee.getObjValAs? String "k").toOption == some "id" &&
-            (callee.getObjValAs? String "name").toOption == some "paperAssume" then
+            (callee.getObjValAs? String "name").toOption == some "effectAssume" then
           let factPos := (fact.getObjVal? "pos").toOption.getD pos
           Lean.Json.mkObj [("k", "if"), ("pos", pos),
             ("cond", Lean.Json.mkObj [("k", "not"), ("pos", factPos), ("e", fact)]),
@@ -1242,7 +1242,7 @@ def checkFile (units : Std.HashMap String HeapExpressionRules.PaperRules.Unit) (
       -- established via `--module-interface` under the paper's rules).
       match verdict with
       | .ok _ => IO.println (Json.compress (Json.mkObj
-          [("unit", unit), ("acceptedUnderPaperRules", true), ("assumed", "paperKeptFactsSurvive"),
+          [("unit", unit), ("acceptedUnderPaperRules", true), ("assumed", "effectKeptFactsSurvive"),
            ("assumes", assumesJson)]))
       | .error reason =>
         if fullTrace then
@@ -1359,7 +1359,7 @@ def establishModulesPaper (needs : List SourceClaimJson.ModuleNeed) (budget : Po
 
 /-- A component interface established under the paper's rules, mirroring
 `RequestCli.interfaceFile` with `layerOf` per module location. Modules with
-unsafe `paperAssume`s are refused. -/
+unsafe `effectAssume`s are refused. -/
 def interfaceFile (sideMap : Std.HashMap String (Std.HashMap String HeapExpressionRules.PaperRules.Unit))
     (path : String) (budget : PositiveCertificates.SearchBudget) (parallel : Bool := true)
     (verifiedOutPath : Option String := none) : IO UInt32 := do
@@ -1472,7 +1472,7 @@ def parseSideMap (j : Json) : Except String (Std.HashMap String (Std.HashMap Str
     let units ← HeapExpressionRules.PaperRules.unitsOf side
     for (name, u) in units.toArray do
       if !u.assumes.isEmpty then
-        throw s!"{loc}#{name}: module interface refused because it contains paperAssume"
+        throw s!"{loc}#{name}: module interface refused because it contains effectAssume"
     out := out.insert loc units
   return out
 
@@ -1508,8 +1508,8 @@ def main (args : List String) : IO UInt32 := do
           IO.FS.writeFile assumed (HeapExpressionRules.PaperRules.assumedFile parsed).compress
           checkFile units assumed key fuel interfaces prof
     | _ =>
-      IO.eprintln "usage: paper-rules-prototype <side.json> <ast.json> <interfaces.json> <file-key> <depth>"
-      IO.eprintln "       paper-rules-prototype --module-interface <side-map.json> <request.json>"
+      IO.eprintln "usage: effect-language-prototype <side.json> <ast.json> <interfaces.json> <file-key> <depth>"
+      IO.eprintln "       effect-language-prototype --module-interface <side-map.json> <request.json>"
       pure 2
   if prof then
     let kinds ← SinglePass.kindNanos.get

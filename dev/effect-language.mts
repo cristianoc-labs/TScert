@@ -9,9 +9,9 @@
 
 // The experimental prototype of docs/drafts/paper-rules-mode.md over one or
 // more source files: the ordinary check (`pipeline/verify-source.mts`), then
-// the paper's annotations (`dev/paper-annotations.mts`) and the pass with the
-// rules' layer (`lean/PaperRulesPrototype.lean`, its soundness the axiom
-// `paperKeptFactsSurvive`) over the same parsed file. A caller whose written
+// the paper's annotations (`dev/effect-annotations.mts`) and the pass with the
+// rules' layer (`lean/EffectLanguagePrototype.lean`, its soundness the axiom
+// `effectKeptFactsSurvive`) over the same parsed file. A caller whose written
 // instance fails its bound (rule Inst, decided by the annotations script) is
 // refused whatever the pass says of it, as is a function the annotations
 // script refuses: one whose bound's regions its own steps may change (rule
@@ -19,7 +19,7 @@
 // referenced other than by a call some unit checks.
 //   tscert-paper [--batch] file.ts [more-files.ts ...] [--project dir] [--json]
 //   tscert --paper [--batch] file.ts [more-files.ts ...] [--project dir] [--json]
-//   node dev/paper-rules.mts --check dev/paper-rules/expected.json
+//   node dev/effect-language.mts --check dev/effect-language/expected.json
 // The `--check` form runs every file the expectations list, with their
 // directory as the project, and fails on any verdict that differs.
 import { execFile, execFileSync } from "node:child_process";
@@ -32,7 +32,7 @@ import { check, sourceKey, stepTimeoutMs } from "../pipeline/verify-source.mts";
 import { canonical, type Canonical } from "../pipeline/stage-execution.mts";
 import { tsconfigOf } from "../tools/declaration-graph.mts";
 import { close as closeParser } from "../tools/fragment-parse.mts";
-import { annotations } from "./paper-annotations.mts";
+import { annotations } from "./effect-annotations.mts";
 
 const installed = import.meta.filename.endsWith(".mjs");
 function installedNativeDirectory(): string {
@@ -47,8 +47,8 @@ function installedNativeDirectory(): string {
 }
 
 const prototype: string = installed
-  ? join(installedNativeDirectory(), "paper-rules-prototype")
-  : resolve(import.meta.dirname, "../lean/.lake/build/bin/paper-rules-prototype");
+  ? join(installedNativeDirectory(), "effect-language-prototype")
+  : resolve(import.meta.dirname, "../lean/.lake/build/bin/effect-language-prototype");
 let prototypeDigestCache: string | null = null;
 function prototypeDigest(): string {
   if (prototypeDigestCache === null) {
@@ -185,7 +185,7 @@ const importedRunCache = new Map<string, Run>();
 const verifyingImports = new Set<string>();
 
 /** Whether export `exportName` of imported module `originFile` is accepted
- * under the paper-rules prototype with zero `paperAssume`s (verifying both
+ * under the paper-rules prototype with zero `effectAssume`s (verifying both
  * direct `callbackPreCheckOk` obligations and forwarding checks even when the
  * export has the ordinary effect and is skipped by `--module-interface`). */
 async function importedCallbackPreVerified(
@@ -219,8 +219,8 @@ async function importedCallbackPreVerified(
  * the paper's rules, such as prepare.ts). Independent components in the module
  * DAG run concurrently up to `jobsLimit()`. Each component tries the ordinary
  * verifier first when no paper check is needed, falling back to
- * `paper-rules-prototype --module-interface` otherwise, and records exports
- * verified under paper rules (0 `paperAssume`s) so callers need not re-run them
+ * `effect-language-prototype --module-interface` otherwise, and records exports
+ * verified under paper rules (0 `effectAssume`s) so callers need not re-run them
  * for `@callbackRequires`. */
 async function resolvePaperInterfaces(
   artifacts: string,
@@ -727,7 +727,7 @@ function formatRunJson(file: string, res: Run): Record<string, unknown> {
     source: file,
     status,
     ordinary: res.ordinary,
-    assumed: "paperKeptFactsSurvive",
+    assumed: "effectKeptFactsSurvive",
     ...(res.error === undefined ? {} : { detail: res.error }),
     units: unitsObj,
   };
@@ -749,7 +749,7 @@ export async function runPaperCli(rawArgs: readonly string[]): Promise<void> {
       "  --json            Emit structured JSON verdicts\n" +
       "  --check <file>    Verify every file in an expectations JSON manifest\n\n" +
       "Exit codes: 0 = all units accepted under the paper's rules, 1 = refused/error, 2 = usage.\n" +
-      "Trust boundary: paper-mode acceptance rests on the `paperKeptFactsSurvive` axiom\n" +
+      "Trust boundary: paper-mode acceptance rests on the `effectKeptFactsSurvive` axiom\n" +
       "(separate from ordinary `tscert`'s proved `unitAccepted_sound` verdict).\n" +
       "Add `\"@cristianoc/tscert/paper\"` to `compilerOptions.types` for paper-mode declarations.\n",
     );
@@ -896,7 +896,7 @@ export async function runPaperCli(rawArgs: readonly string[]): Promise<void> {
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       if (jsonMode) {
-        process.stdout.write(`${JSON.stringify({ source: file, status: "error", ordinary: "error", assumed: "paperKeptFactsSurvive", detail, units: {} }, null, 2)}\n`);
+        process.stdout.write(`${JSON.stringify({ source: file, status: "error", ordinary: "error", assumed: "effectKeptFactsSurvive", detail, units: {} }, null, 2)}\n`);
       } else {
         process.stderr.write(`${detail}\n`);
       }

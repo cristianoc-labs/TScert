@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Audit every raw `throw` statement, `checked.ts` guard helper call,
 // `// invariant check` marker, and `// REFACTOR` marker across
-// `dev/paper-rules/pretext/src/*.ts` (see `dev/paper-rules/README.md`). Asserts:
+// `dev/effect-language/pretext/src/*.ts` (see `dev/effect-language/README.md`). Asserts:
 //   - 0 raw `throw` statements outside `checked.ts`
-//   - 0 `missing()` calls across `dev/paper-rules/pretext/src/*.ts`
+//   - 0 `missing()` calls across `dev/effect-language/pretext/src/*.ts`
 //   - 0 `'missing value'` string arguments to `checked.ts` helpers
 //   - 0 `// PAPER` comments across all `.ts` files (including `.d.ts`)
 //   - 0 `// REFACTOR` markers on guard sites
@@ -276,7 +276,7 @@ function countByKind(sites: readonly GuardSite[], kind: GuardKind): number {
 
 function main(): void {
   const repoRoot = resolve(import.meta.dirname, "..");
-  const srcDir = join(repoRoot, "dev/paper-rules/pretext/src");
+  const srcDir = join(repoRoot, "dev/effect-language/pretext/src");
   const allTsFiles = readdirSync(srcDir)
     .filter((f) => f.endsWith(".ts"))
     .sort();
@@ -326,7 +326,7 @@ function main(): void {
     (c) => !throwingInvMarkers.has(`${c.file}:${c.line}`),
   );
 
-  console.log("Pretext runtime-guard audit (dev/paper-rules/pretext/src/*.ts)");
+  console.log("Pretext runtime-guard audit (dev/effect-language/pretext/src/*.ts)");
   console.log(
     `${padRight("File", 22)} ${padLeft("throw", 5)} ${padLeft("chk", 4)} ${padLeft("miss", 4)} ${padLeft("api", 4)} ${padLeft("host", 4)} ${padLeft("table", 5)} ${padLeft("regex", 5)} ${padLeft("float", 5)} ${padLeft("inv", 4)} ${padLeft("work", 4)} ${padLeft("unmk", 4)} ${padLeft("refac", 5)}`,
   );

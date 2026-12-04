@@ -1,8 +1,8 @@
 # The paper-rules prototype
 
 > **PROTOTYPE ONLY — SCHEDULED FOR DELETION UPON UNIFICATION.**
-> The scripts (`dev/paper-annotations.mts`, `dev/paper-rules.mts`) and
-> executable (`lean/PaperRulesPrototype.lean`) in this prototype are isolated
+> The scripts (`dev/effect-annotations.mts`, `dev/effect-language.mts`) and
+> executable (`lean/EffectLanguagePrototype.lean`) in this prototype are isolated
 > from `tools/`, `pipeline/`, and `lean/Verification/` (enforced by
 > `tests/prototype-isolation.mts`) and will be removed once the paper rules
 > are proved inside `SinglePass`.
@@ -15,38 +15,38 @@ the process it follows is AGENTS.md, "Experimental rules: a lighter process".
 
 ## What runs
 
-- `dev/paper-annotations.mts` reads a source's paper annotations into a side
+- `dev/effect-annotations.mts` reads a source's paper annotations into a side
   file: each function's effect variables and bounds (`AtMost<{…}>`), each
   call's instance (`f<{…}>(…)`), each callback's effect read from its
-  body, and the `paperAssume` statements.
+  body, and the `effectAssume` statements.
 - The ordinary stages build the request, as `make check` does.
-- `lean/PaperRulesPrototype.lean`, the `paper-rules-prototype` executable,
+- `lean/EffectLanguagePrototype.lean`, the `effect-language-prototype` executable,
   runs the ordinary pass with one extra checker layer (Bound, Anch, the
   meet, Inst's conclusion at walker calls). At every step but a call of a
   slot, the layer's step and its normal effect are the ordinary checker's,
   so such a step keeps the facts it does not name as in the ordinary pass.
-  Its soundness is the axiom `paperKeptFactsSurvive`; every verdict it
+  Its soundness is the axiom `effectKeptFactsSurvive`; every verdict it
   supports names it.
-- `dev/paper-rules.mts` drives the three and prints the ordinary verdict and
+- `dev/effect-language.mts` drives the three and prints the ordinary verdict and
   the prototype's per unit.
 
 ## Commands
 
 ```bash
-node dev/paper-rules.mts dev/paper-rules/walk.ts --project dev/paper-rules
+node dev/effect-language.mts dev/effect-language/walk.ts --project dev/effect-language
 ```
 
 ```bash
-node dev/paper-rules.mts --check dev/paper-rules/expected.json
+node dev/effect-language.mts --check dev/effect-language/expected.json
 ```
 
 ```bash
-node dev/paper-rules.mts --check dev/paper-rules/pretext/expected.json
+node dev/effect-language.mts --check dev/effect-language/pretext/expected.json
 ```
 
 `--check` runs every file an expectation set names and fails on any
 verdict that differs from the recorded one. Both sets pass on every commit.
-Build first: `(cd lean && lake build verifier paper-rules-prototype)` and
+Build first: `(cd lean && lake build verifier effect-language-prototype)` and
 `make build-runner`.
 
 ## The examples
@@ -170,9 +170,9 @@ changes from temporary paper-experiment edits:
   one of the seven closed tags: `cfg-scaling`, `local-binding`, `dense-write`,
   `map-materialization`, `branch-split`, `loop-shape`, `effect-framing`
   (audited by `node dev/pretext-guard-audit.mts`);
-- `paperAssume(fact, "#N");`: an unsafe assumption of a condition, tracked
+- `effectAssume(fact, "#N");`: an unsafe assumption of a condition, tracked
   by issue N, which is either a verifier extension or a proof the source
-  does not yet give. `paperAssume` is
+  does not yet give. `effectAssume` is
   declared in the file as a function with an empty body and
   `Modifies<{}, void>`, so the ordinary verifier's call changes nothing; the
   prototype checks the statement as `if (!(fact)) throw "#N";`, so after it
@@ -184,7 +184,7 @@ changes from temporary paper-experiment edits:
 The edits against the pin:
 
 ```bash
-for f in dev/paper-rules/pretext/src/*.ts; do git -C ~/GitHub/pretext show 0dafecb370638ddc244909cc949efaf85b1efa26:src/$(basename $f) | diff - $f; done
+for f in dev/effect-language/pretext/src/*.ts; do git -C ~/GitHub/pretext show 0dafecb370638ddc244909cc949efaf85b1efa26:src/$(basename $f) | diff - $f; done
 ```
 
 `pretext/expected.json` records the ordinary and the prototype's verdict of

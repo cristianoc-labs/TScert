@@ -36,7 +36,7 @@ try {
     include: [],
     files: [
       join(repo, "pipeline/verify-source.mts"),
-      join(repo, "dev/paper-rules.mts"),
+      join(repo, "dev/effect-language.mts"),
       join(repo, "dev/tscert-cli.mts"),
       join(repo, "tools/resolvable.d.ts"),
     ],
@@ -45,10 +45,10 @@ try {
 
   mkdirSync(join(artifact, "native"));
   copyFileSync(join(repo, "lean/.lake/build/bin/verifier"), join(artifact, "native/verifier"));
-  copyFileSync(join(repo, "lean/.lake/build/bin/paper-rules-prototype"), join(artifact, "native/paper-rules-prototype"));
+  copyFileSync(join(repo, "lean/.lake/build/bin/effect-language-prototype"), join(artifact, "native/effect-language-prototype"));
   copyFileSync(join(repo, "pipeline/runner/_build/stage-runner"), join(artifact, "native/stage-runner"));
   chmodSync(join(artifact, "dev/tscert-cli.mjs"), 0o755);
-  chmodSync(join(artifact, "dev/paper-rules.mjs"), 0o755);
+  chmodSync(join(artifact, "dev/effect-language.mjs"), 0o755);
   chmodSync(join(artifact, "pipeline/verify-source.mjs"), 0o755);
   copyFileSync(join(repo, "tools/resolvable.d.ts"), join(artifact, "tools/resolvable.d.ts"));
   copyFileSync(join(repo, "dev/paper.d.ts"), join(artifact, "dev/paper.d.ts"));
@@ -67,7 +67,7 @@ try {
     keywords: ["typescript", "verification", "lean", "soundness", "effects", "tscert"],
     bin: {
       tscert: "dev/tscert-cli.mjs",
-      "tscert-paper": "dev/paper-rules.mjs",
+      "tscert-paper": "dev/effect-language.mjs",
     },
     os: [process.platform],
     cpu: [process.arch],

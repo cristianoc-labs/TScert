@@ -33,7 +33,7 @@ try {
     const pHelp = spawnSync(cmd, args, { cwd, encoding: "utf8" });
     if (pHelp.error) throw pHelp.error;
     assert.equal(pHelp.status, 0, pHelp.stderr);
-    assert.match(pHelp.stdout, /paperKeptFactsSurvive/);
+    assert.match(pHelp.stdout, /effectKeptFactsSurvive/);
     assert.match(pHelp.stdout, /@cristianoc\/tscert\/paper/);
   }
   const guide = readFileSync(join(cwd, "node_modules", "@cristianoc", "tscert", "AGENT-GUIDE.md"), "utf8");
@@ -210,7 +210,7 @@ try {
   const paperRefPath = join("paper-proj", "paper-refused.ts");
   const paperAccJson: unknown = JSON.parse(runWith(paperBin, [paperAccPath, "--project", "paper-proj", "--json"], 0));
   assert.equal(fieldOf(paperAccJson, "status"), "accepted");
-  assert.equal(fieldOf(paperAccJson, "assumed"), "paperKeptFactsSurvive");
+  assert.equal(fieldOf(paperAccJson, "assumed"), "effectKeptFactsSurvive");
   const viaFlagJson: unknown = JSON.parse(run(["--paper", paperAccPath, "--project", "paper-proj", "--json"], 0));
   assert.equal(fieldOf(viaFlagJson, "status"), "accepted");
   const paperRefJson: unknown = JSON.parse(runWith(paperBin, [paperRefPath, "--project", "paper-proj", "--json"], 1));

@@ -145,7 +145,7 @@
     "ordinary": "unverified",
     "units": {
       "startAdvance": "accepted",
-      "paperAssume": "accepted",
+      "effectAssume": "accepted",
       "startAdvanceAssumed": "accepted",
       "startAdvanceWeak": "refused"
     }
@@ -154,7 +154,7 @@
     "ordinary": "verified",
     "units": {
       "lineEnd": "accepted",
-      "paperAssume": "accepted",
+      "effectAssume": "accepted",
       "lineEndAssumed": "accepted",
       "lineEndWeak": "accepted"
     }
@@ -162,7 +162,7 @@
   "assume-lib.ts": {
     "ordinary": "unverified",
     "units": {
-      "paperAssume": "accepted",
+      "effectAssume": "accepted",
       "first": "accepted",
       "size": "accepted"
     }
