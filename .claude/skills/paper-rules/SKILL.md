@@ -31,7 +31,7 @@ walkLines<{ "lines[*]": "extend" }>(p, w => p.widths.push(0))    // refused
   an effect is a relation between heaps with an explicit `else`, bounds are
   effects, every check is inclusion. Section "The effects TScert has" maps
   the existing footprints to it.
-- **The rules in Lean**: `lean/Verification/Paper/EffectLanguage/Rules.lean`
+- **The rules in Lean**: `lean/Verification/FramingLogic/EffectLanguage/Rules.lean`
   (propositions over a semantics interface) and `Model.lean` (an idealised
   model over the verifier's heaps that proves them).
 - **The mode's design and the prototype**:

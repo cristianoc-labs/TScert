@@ -2,8 +2,8 @@
 /*
  * Each axiom check checks every safe declaration of the modules it imports
  * within its part of the library: lean/Verification/Tests/AxiomCheck.lean the
- * modules outside Verification.Paper, and
- * lean/Verification/Paper/TolerantFrames/Tests/AxiomCheck.lean those under it.
+ * modules outside Verification.FramingLogic, and
+ * lean/Verification/FramingLogic/TolerantFrames/Tests/AxiomCheck.lean those under it.
  * This keeps each set its whole part: every module of a part is imported by
  * that part's check, the check itself aside. Lake replays a module whose
  * imports are unchanged, so a module added without its import is caught here,
@@ -13,12 +13,12 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const ROOT = "lean";
-const PAPER = "Verification.Paper.";
+const FRAMING_LOGIC = "Verification.FramingLogic.";
 
 /** The two parts of the library, each with its check. */
 const PARTS: readonly { check: string; owns: (module: string) => boolean }[] = [
-  { check: "Verification.Tests.AxiomCheck", owns: (module) => !module.startsWith(PAPER) },
-  { check: "Verification.Paper.TolerantFrames.Tests.AxiomCheck", owns: (module) => module.startsWith(PAPER) },
+  { check: "Verification.Tests.AxiomCheck", owns: (module) => !module.startsWith(FRAMING_LOGIC) },
+  { check: "Verification.FramingLogic.TolerantFrames.Tests.AxiomCheck", owns: (module) => module.startsWith(FRAMING_LOGIC) },
 ];
 
 function modules(dir: string): string[] {

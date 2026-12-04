@@ -137,8 +137,8 @@ existing pieces directly:
 
 4. **Effect variables, declared reach, and named effects**
    ([effect languages](effect-languages.md),
-   `lean/Verification/Paper/EffectLanguage/Rules.lean`,
-   `lean/Verification/Paper/EffectLanguage/Model.lean`):
+   `lean/Verification/FramingLogic/EffectLanguage/Rules.lean`,
+   `lean/Verification/FramingLogic/EffectLanguage/Model.lean`):
 
    ```text
    BoundRule:  Within θ Φ s₀ ∧ Reaches s₀ s ∧ Anchored θ s₀ ∧ Same Φ s₀ s  ⟹  Incl θ Φ s
@@ -611,7 +611,7 @@ each modelled concern sits beside its existing owner:
 
 Every item below is **conjectured** until mechanized in Lean with zero
 `sorry`, zero project axioms (`Verification.Tests.AxiomCheck` and
-`Verification.Paper.TolerantFrames.Tests.AxiomCheck`), and unchanged
+`Verification.FramingLogic.TolerantFrames.Tests.AxiomCheck`), and unchanged
 acceptance-soundness structure (`SourceClaimJson.PassUnit.mode8Accepted_sound`
 via exhaustive `FunctionPlan.certify`):
 
@@ -642,7 +642,7 @@ via exhaustive `FunctionPlan.certify`):
 5. **Generalized anchoring in `EffectLanguage`:** Relax `Model.Anchored` to
    preserve external post-entry allocations (outside confined owners' fresh
    allocations), prove `PaperRules` (`BoundRule`, `AnchRule`, `MeetRule`,
-   `InstRule`) in `Verification/Paper/EffectLanguage/Model.lean`, and prove the
+   `InstRule`) in `Verification/FramingLogic/EffectLanguage/Model.lean`, and prove the
    corresponding theorems for TScert's calculus.
 6. **Checked confinement obligations on classes and modules:** Extend
    `LocalConfinement` / `ModuleInterfaces` / `Plans.lean` to check fresh
@@ -673,6 +673,6 @@ diff size is not measured):
 | Checked confinement | `lean/Verification/Programs/LocalConfinement.lean` | 1,512 | Per-node confinement checking |
 | Pass confinement soundness | `lean/Verification/Programs/TolerantFramesConfined.lean` | 417 | `nodesChecked_confined` |
 | Single pass | `lean/Verification/Programs/SinglePass.lean` | 4,220 | Call framing and step checks |
-| Effect language rules/model | `lean/Verification/Paper/EffectLanguage/{Rules,Model}.lean` | 305 | `PaperRules`, generalized `Anchored` |
+| Effect language rules/model | `lean/Verification/FramingLogic/EffectLanguage/{Rules,Model}.lean` | 305 | `PaperRules`, generalized `Anchored` |
 | Source boundary & plans | `lean/Verification/Source/{Fragment,Lowering}.lean`, `Claims/{FragmentFront,ModuleInterfaces,Plans}.lean` | 3,360 | Wire, class/module region checks, `FunctionPlan.certify` |
 | Node front end & overlays | `tools/{array-prototype,type-term,fragment-classes}.mts` | 4,325 | Annotation syntax, class/module parsing, `Map`/`Set`/`WeakMap` `@rep` overlays |

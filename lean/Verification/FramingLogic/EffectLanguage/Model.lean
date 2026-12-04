@@ -1,6 +1,6 @@
 module
 
-public import Verification.Paper.EffectLanguage.Rules
+public import Verification.FramingLogic.EffectLanguage.Rules
 public import Verification.Semantics.Footprints.ClosedFootprints
 public import Verification.Semantics.Reach.Confinement
 public import Verification.Semantics.Framing.SurvivalSeparation
@@ -36,7 +36,7 @@ and the proof that the model meets all five rules of `Rules.lean`
   the second's locations.
 -/
 
-namespace Verification.Paper.EffectLanguage.Model
+namespace Verification.FramingLogic.EffectLanguage.Model
 
 open Verification Footprints Confinement
 open Verification.TolerantFrames.Reach
@@ -1128,4 +1128,4 @@ theorem model_rules (C : ModuleRegion) (F : FieldClass) : PaperRules (semantics 
    callbackInv_rule C F, callbackPre_rule C F, fieldsDisj_rule C F, plainCellsDisj_rule C F,
    elemLenExtend_rule C F⟩
 
-end Verification.Paper.EffectLanguage.Model
+end Verification.FramingLogic.EffectLanguage.Model

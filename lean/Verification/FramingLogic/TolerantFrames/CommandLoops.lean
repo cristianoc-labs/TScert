@@ -1,6 +1,6 @@
 module
 
-public import Verification.Paper.TolerantFrames.CommandComposition
+public import Verification.FramingLogic.TolerantFrames.CommandComposition
 
 @[expose] public section
 

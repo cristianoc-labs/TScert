@@ -16,7 +16,7 @@ embeds into the language as the monomorphic fragment $`\mathcal L_0`$.
 All ten rules (`Bound`, `Anch`, `Meet`, `Inst`, `Confined`,
 `Callback-Inv`, `Callback-Pre`, `Fields-Disj`, `Plain-Cells-Disj`,
 `Elem-Len-Extend`) are mechanized over an idealised heap model in
-`lean/Verification/Paper/EffectLanguage/{Rules,Model}.lean` and
+`lean/Verification/FramingLogic/EffectLanguage/{Rules,Model}.lean` and
 exercised experimentally through [paper-rules-mode](paper-rules-mode.md);
 soundness for the full language in TScert's calculus remains conjectured.
 

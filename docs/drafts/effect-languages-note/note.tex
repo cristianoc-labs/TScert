@@ -147,9 +147,9 @@ tiers:
   \ruleName{Fields-Disj}, \ruleName{Plain-Cells-Disj},
   \ruleName{Elem-Len-Extend})
   are specified over an abstract semantics in
-  \lean{Verification.Paper.EffectLanguage.Rules} and proved sound over a
+  \lean{Verification.FramingLogic.EffectLanguage.Rules} and proved sound over a
   heap-extension model with confined module regions and role-typed fields in
-  \lean{Verification.Paper.EffectLanguage.Model} (\lean{model\_rules}).
+  \lean{Verification.FramingLogic.EffectLanguage.Model} (\lean{model\_rules}).
   Transitivity of anchored effects (Proposition~\ref{prop:anchored-trans})
   follows directly from the anchoring definition.
 \item \textbf{Conjectured for TScert's full calculus:}
@@ -778,7 +778,7 @@ $\extend$, corresponding one-to-one to
 idealised model does not model closures or signatures),
 \lean{ConfinedRule}, \lean{CallbackInvRule}, \lean{FieldsDisjRule},
 \lean{PlainCellsDisjRule}, and \lean{ElemLenExtendRule} in
-\lean{Verification.Paper.EffectLanguage.Rules}.
+\lean{Verification.FramingLogic.EffectLanguage.Rules}.
 
 We use four abbreviations in the rules:
 \begin{itemize}[leftmargin=1.5em,itemsep=1pt]
@@ -955,7 +955,7 @@ We use four abbreviations in the rules:
 
 \begin{theorem}[Idealised model soundness]\label{thm:model}
 Over the idealised heap-extension model of
-\lean{Verification.Paper.EffectLanguage.Model} (built on
+\lean{Verification.FramingLogic.EffectLanguage.Model} (built on
 \lean{Verification.Semantics.Footprints.Footprints} and
 \lean{Verification.Semantics.Reach.Confinement}), for any universe $C$ of
 confined module regions (\lean{ModuleRegion}) and role-typed field class

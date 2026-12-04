@@ -394,11 +394,11 @@ meta import Lean.Elab.Command
 /-!
 The implementation and the shared model rest on Lean's standard axioms
 alone. The build fails when a safe declaration of any module of the library
-outside `Verification.Paper` depends on an axiom other than `propext`,
+outside `Verification.FramingLogic` depends on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound` (`sorryAx`, or one the project
 declares). This module imports every such module, which
 `tests/axiom-check-imports.mts` checks; the paper's formalisation has its
-own check, `Verification.Paper.TolerantFrames.Tests.AxiomCheck`.
+own check, `Verification.FramingLogic.TolerantFrames.Tests.AxiomCheck`.
 
 These declarations include the acceptance theorem
 `SourceClaimJson.PassUnit.unitAccepted_sound` and every theorem it rests on,
@@ -415,13 +415,13 @@ run_cmd do
   let env ← getEnv
   let standard := [``propext, ``Classical.choice, ``Quot.sound]
   let library := `Verification
-  let paper := `Verification.Paper
+  let framingLogic := `Verification.FramingLogic
   let imported := env.header.moduleNames
   -- Every safe declaration outside the paper's formalisation rests on the
   -- standard axioms.
   let mut checked := 0
   for module in imported, data in env.header.moduleData do
-    unless library.isPrefixOf module && !paper.isPrefixOf module do continue
+    unless library.isPrefixOf module && !framingLogic.isPrefixOf module do continue
     for info in data.constants do
       if info.isUnsafe then continue
       let decl := info.name

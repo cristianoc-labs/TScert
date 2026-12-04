@@ -178,7 +178,7 @@ verification unit variant (`FunctionPlan`) crosses one exhaustive conversion
 constructor) fails compilation until its checker and soundness theorem exist.
 The proofs are checked by [Lean 4](REFERENCES.md#lean-4) with zero `sorry` and
 zero project axioms (`Verification.Tests.AxiomCheck`,
-`Verification.Paper.TolerantFrames.Tests.AxiomCheck`). See
+`Verification.FramingLogic.TolerantFrames.Tests.AxiomCheck`). See
 [SINGLE-PASS-THEOREM.md](SINGLE-PASS-THEOREM.md) for the full theorem chain and
 [TRUST-REDUCTION.md](TRUST-REDUCTION.md) for options to narrow remaining review
 boundaries.

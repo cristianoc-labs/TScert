@@ -282,7 +282,7 @@ mode reads, and the tests the change touches.
 - **No design draft and no Astra or Fable review** for adding, changing or
   dropping a rule, or for the mode's checks that apply it.
 - **One commit keeps four things in step:** the rule's statement in
-  `lean/Verification/Paper/EffectLanguage/Rules.lean`, its proof in the
+  `lean/Verification/FramingLogic/EffectLanguage/Rules.lean`, its proof in the
   idealised model (`Model.lean`), the prototype's check, and the paper. A
   rule the model cannot prove does not reach the prototype.
 - **The prototype and the paper never disagree.** A commit that changes
@@ -373,7 +373,7 @@ discharges ([review obligations](docs/SOURCE-CONTRACTS.md#review-obligations)):
   claims; `pipeline/examples/tsconfig.json` is the examples' regime.
 - Lean: no `sorry`, no project axioms (the
   [axiom check](lean/Verification/Tests/AxiomCheck.lean),
-  [the paper's](lean/Verification/Paper/TolerantFrames/Tests/AxiomCheck.lean),
+  [the paper's](lean/Verification/FramingLogic/TolerantFrames/Tests/AxiomCheck.lean),
   `tests/axiom-check-imports.mts`), and no warnings (`warningAsError`): fix
   a warning, never silence it. Build the changed module while iterating,
   from `lean/` so elan selects its toolchain; never run two builds on one

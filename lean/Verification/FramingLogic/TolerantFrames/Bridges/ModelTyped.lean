@@ -1,7 +1,7 @@
 module
 
 public import Verification.Programs.TolerantFramesWrites
-public import Verification.Paper.TolerantFrames.Bridges.Grow
+public import Verification.FramingLogic.TolerantFrames.Bridges.Grow
 
 @[expose] public section
 

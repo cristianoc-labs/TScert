@@ -1,7 +1,7 @@
 module
 
-public import Verification.Paper.TolerantFrames.ParityDerivations
-meta import Verification.Paper.TolerantFrames.ParityDerivations
+public import Verification.FramingLogic.TolerantFrames.ParityDerivations
+meta import Verification.FramingLogic.TolerantFrames.ParityDerivations
 
 @[expose] public section
 

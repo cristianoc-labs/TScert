@@ -1,6 +1,6 @@
 module
 
-public import Verification.Paper.TolerantFrames.Examples
+public import Verification.FramingLogic.TolerantFrames.Examples
 
 @[expose] public section
 

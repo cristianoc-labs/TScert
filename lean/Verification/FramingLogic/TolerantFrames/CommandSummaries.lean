@@ -2,7 +2,7 @@ module
 
 public import Verification.Semantics.Exits.ExitSummaries
 public import Verification.Semantics.Exits.ExitComposition
-public import Verification.Paper.TolerantFrames.ParityDerivations
+public import Verification.FramingLogic.TolerantFrames.ParityDerivations
 
 @[expose] public section
 

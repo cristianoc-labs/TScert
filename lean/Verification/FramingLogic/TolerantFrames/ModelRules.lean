@@ -1,7 +1,7 @@
 module
 
-public import Verification.Paper.TolerantFrames.Bridges.ModelTyped
-public import Verification.Paper.TolerantFrames.ModelLoop
+public import Verification.FramingLogic.TolerantFrames.Bridges.ModelTyped
+public import Verification.FramingLogic.TolerantFrames.ModelLoop
 public import Verification.Programs.TolerantFramesWrites
 
 @[expose] public section

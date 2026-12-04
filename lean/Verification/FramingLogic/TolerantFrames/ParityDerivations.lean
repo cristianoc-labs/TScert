@@ -1,6 +1,6 @@
 module
 
-public import Verification.Paper.TolerantFrames.ParityEvidence
+public import Verification.FramingLogic.TolerantFrames.ParityEvidence
 public import Verification.Semantics.Footprints.StepRelations
 public import Verification.Semantics.Facts.HeapKnowledge
 public import Verification.Semantics.Footprints.ArithmeticRules

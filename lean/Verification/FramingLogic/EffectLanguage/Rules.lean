@@ -42,7 +42,7 @@ A semantics gives the paper's notions their meaning:
   predicate on those element spines' lengths.
 -/
 
-namespace Verification.Paper.EffectLanguage
+namespace Verification.FramingLogic.EffectLanguage
 
 /-- A semantics of the paper's effects. -/
 structure Semantics where
@@ -188,4 +188,4 @@ structure PaperRules (S : Semantics) : Prop where
   plainCellsDisj : PlainCellsDisjRule S
   elemLenExtend : ElemLenExtendRule S
 
-end Verification.Paper.EffectLanguage
+end Verification.FramingLogic.EffectLanguage

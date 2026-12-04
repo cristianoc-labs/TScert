@@ -1,6 +1,6 @@
 module
 
-public import Verification.Paper.TolerantFrames.ModelRules
+public import Verification.FramingLogic.TolerantFrames.ModelRules
 public import Verification.Semantics.Framing.KindsNatives
 public import Verification.Semantics.Framing.AdmissibleCells
 public import Verification.Semantics.Worlds.KindsCapabilities

@@ -57,9 +57,9 @@ Clarity on B, in three parts:
 ## Where B lives
 
 The formalisation of B is the modules of
-[lean/Verification/Paper/TolerantFrames](../../lean/Verification/Paper/TolerantFrames):
+[lean/Verification/FramingLogic/TolerantFrames](../../lean/Verification/FramingLogic/TolerantFrames):
 19 modules, about 8,600 lines and 1,989 declarations (counted 2026-11-17),
-with [their own axiom check](../../lean/Verification/Paper/TolerantFrames/Tests/AxiomCheck.lean).
+with [their own axiom check](../../lean/Verification/FramingLogic/TolerantFrames/Tests/AxiomCheck.lean).
 No module outside them imports one of them. Each module's header states
 what it proves; the modules fall in four groups.
 
@@ -111,7 +111,7 @@ rules Entry, Frame, Seq-Eff, Loop and Call of §6):
 - `NamedCounterexample`: a named fact a writing step does not keep.
 
 **Bridges** from A's rules to the paper's, under
-[Bridges](../../lean/Verification/Paper/TolerantFrames/Bridges):
+[Bridges](../../lean/Verification/FramingLogic/TolerantFrames/Bridges):
 
 - `ExitProposals`: the front's class-level summaries as instances of the
   command-summary rules, sound for runs.

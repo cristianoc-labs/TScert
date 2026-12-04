@@ -1,7 +1,7 @@
 module
 
 public import Verification.Programs.IndexWrites
-public import Verification.Paper.TolerantFrames.ParityDerivations
+public import Verification.FramingLogic.TolerantFrames.ParityDerivations
 
 @[expose] public section
 

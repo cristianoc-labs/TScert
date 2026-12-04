@@ -1,6 +1,6 @@
 module
 
-public import Verification.Paper.TolerantFrames.ParityAssertions
+public import Verification.FramingLogic.TolerantFrames.ParityAssertions
 public import Verification.Semantics.Framing.Survival
 public import Verification.Semantics.Footprints.RegionBounds
 

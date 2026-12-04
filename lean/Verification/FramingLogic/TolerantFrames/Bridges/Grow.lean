@@ -1,9 +1,9 @@
 module
 
-public import Verification.Paper.TolerantFrames.Bridges.Transfer
+public import Verification.FramingLogic.TolerantFrames.Bridges.Transfer
 public import Verification.Programs.TolerantFramesNamed
-public import Verification.Paper.TolerantFrames.Instances
-public import Verification.Paper.TolerantFrames.ParityDerivations
+public import Verification.FramingLogic.TolerantFrames.Instances
+public import Verification.FramingLogic.TolerantFrames.ParityDerivations
 
 @[expose] public section
 

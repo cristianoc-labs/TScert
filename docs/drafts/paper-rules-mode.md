@@ -43,7 +43,7 @@ alternatives, so the fact is dropped and `walk` is refused at `xs[c.i]`.
 Three parts, each its own step.
 
 **1. The rules file.** A Lean module,
-`Verification/Paper/EffectLanguage/Rules.lean`, defines each rule of the
+`Verification/FramingLogic/EffectLanguage/Rules.lean`, defines each rule of the
 paper the mode uses as a proposition over a semantics, and bundles them:
 
 ```lean
@@ -80,7 +80,7 @@ unchanged. The rules of the paper that TScert already proves (Frame,
 Seq-Eff, Call, Fun) are not in it; the mode uses their existing theorems.
 
 **2. The idealised model.**
-`Verification/Paper/EffectLanguage/Model.lean` gives the paper's effects a
+`Verification/FramingLogic/EffectLanguage/Model.lean` gives the paper's effects a
 meaning over the heaps, regions and changes of
 `Verification.Semantics.Footprints.Footprints`, the ones the verifier's `Post` reads. A
 state is a heap; an effect is a list of atoms, their meet; an atom is an

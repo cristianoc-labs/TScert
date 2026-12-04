@@ -20,7 +20,7 @@ B is narrower than the paper. Several general statements cited by the paper live
 
 Notation for source references:
 
-- All B filenames below are relative to `lean/Verification/Paper/TolerantFrames/`.
+- All B filenames below are relative to `lean/Verification/FramingLogic/TolerantFrames/`.
 - `D` = `ParityDerivations.lean`; `E` = `ParityEvidence.lean`; `A` = `ParityAssertions.lean`.
 - Outside-B filenames are relative to `lean/Verification/`.
 - Paper line numbers refer to `docs/drafts/tolerant-frames-note/note.tex`.

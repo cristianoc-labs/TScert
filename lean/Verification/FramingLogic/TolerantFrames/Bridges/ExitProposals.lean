@@ -1,8 +1,8 @@
 module
 
 public import Verification.Source.Synthesis.ExitProposals
-public import Verification.Paper.TolerantFrames.CommandComposition
-public import Verification.Paper.TolerantFrames.CommandLoops
+public import Verification.FramingLogic.TolerantFrames.CommandComposition
+public import Verification.FramingLogic.TolerantFrames.CommandLoops
 
 @[expose] public section
 

@@ -1,7 +1,7 @@
 module
 
 public import Verification.Programs.TolerantFramesNamed
-public import Verification.Paper.TolerantFrames.Instances
+public import Verification.FramingLogic.TolerantFrames.Instances
 
 @[expose] public section
 

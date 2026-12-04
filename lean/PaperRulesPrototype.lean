@@ -3,7 +3,7 @@
    Disposable experimental paper-rules executable (`docs/drafts/paper-rules-mode.md`).
    Must NEVER be imported by `lean/Verification/` or `lean/Main.lean`
    (enforced by `tests/prototype-isolation.mts`). Replaced upon unification by
-   proved rules instantiating `Verification.Paper.EffectLanguage.Rules.Semantics`.
+   proved rules instantiating `Verification.FramingLogic.EffectLanguage.Rules.Semantics`.
    ============================================================================ -/
 
 /- The experimental prototype of `docs/drafts/paper-rules-mode.md`: the

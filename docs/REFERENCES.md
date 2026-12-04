@@ -118,9 +118,9 @@ support and respect, the tolerant frame theorem, its axioms and rules, and
 two-state postconditions. Its model rules are the theorems of
 `lean/Verification/Semantics/Framing/IndexedStates.lean`,
 `lean/Verification/Semantics/Framing/AdmissibleCells.lean` and
-`lean/Verification/Paper/TolerantFrames/Instances.lean`, checked by
+`lean/Verification/FramingLogic/TolerantFrames/Instances.lean`, checked by
 `lean/Verification/Tests/AxiomCheck.lean` (the first two) and
-`lean/Verification/Paper/TolerantFrames/Tests/AxiomCheck.lean` (the third). The rule that the Lean
+`lean/Verification/FramingLogic/TolerantFrames/Tests/AxiomCheck.lean` (the third). The rule that the Lean
 states each of its notions as the note defines it is in
 [AGENTS.md](../AGENTS.md#general-statements-no-lists-of-special-cases).
 
@@ -140,7 +140,7 @@ and applies the language to Pretext's line walkers and core layout
 modules. All nine rules (`Bound`, `Anch`, `Meet`, `Inst`, `Confined`,
 `Callback-Inv`, `Fields-Disj`, `Plain-Cells-Disj`, `Elem-Len-Extend`) are
 mechanized in Lean over an idealised heap model
-(`lean/Verification/Paper/EffectLanguage/{Rules,Model}.lean`) and
+(`lean/Verification/FramingLogic/EffectLanguage/{Rules,Model}.lean`) and
 exercised through `paper-rules-prototype` (105/105 units across Pretext's
 four core modules with zero `paperAssume`s); soundness for the full
 language in TScert's calculus remains conjectured.
