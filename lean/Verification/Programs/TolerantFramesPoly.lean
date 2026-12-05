@@ -68,10 +68,34 @@ private theorem isConfined_trunc {n m : Nat} (hle : m ≤ n) (W : WorldT n) :
   funext loc
   simp [isConfined, roleAt_trunc]
 
+private theorem worldPreds_trunc {n m : Nat} (hle : m ≤ n) (W : WorldT n) :
+    CallEffects.WorldPreds.ofWorld (trunc m hle W) = CallEffects.WorldPreds.ofWorld W := by
+  simp only [CallEffects.WorldPreds.ofWorld]
+  congr 1
+  · exact isConfined_trunc hle W
+  · funext loc; exact isFieldLoc_trunc hle W loc
+
 private theorem isConfined_of_roles_eq {n k₀ : Nat} {W : WorldT n} {W₀ : WorldT k₀} {m₀ : Nat}
     (hroles : ∀ loc, loc < m₀ → roleAt W loc = roleAt W₀ loc) {loc : Nat} (hlt : loc < m₀) :
     isConfined W loc = isConfined W₀ loc := by
   simp [isConfined, hroles loc hlt]
+
+private theorem isFieldLoc_of_roles_eq {n k₀ : Nat} {W : WorldT n} {W₀ : WorldT k₀} {m₀ : Nat}
+    (hroles : ∀ loc, loc < m₀ → roleAt W loc = roleAt W₀ loc) {loc : Nat} (hlt : loc < m₀) :
+    isFieldLoc W loc = isFieldLoc W₀ loc := by
+  simp [isFieldLoc, hroles loc hlt]
+
+private theorem worldPreds_fieldOk_of_roles_eq {n k₀ : Nat} {W : WorldT n} {W₀ : WorldT k₀} {h₀ : Heap}
+    (hok₀ : HeapOk k₀ W₀ h₀)
+    (hroles : ∀ loc, loc < h₀.length → roleAt W loc = roleAt W₀ loc) :
+    (CallEffects.WorldPreds.ofWorld W₀).FieldOk W := by
+  intro loc hl
+  obtain ⟨r, hr, _⟩ := isFieldLoc_role hl
+  have hlt : loc < h₀.length := by
+    have hlen : (roles W₀).length = h₀.length := by
+      have := hok₀.1.1; simp [roles, toList] at this ⊢; omega
+    rw [← hlen]; exact (List.getElem?_eq_some_iff.mp hr).1
+  rw [isFieldLoc_of_roles_eq hroles hlt]; exact hl
 
 private theorem wext_compose {k₀ n₁ n₂ : Nat} {W₀ : WorldT k₀} {W₁ : WorldT n₁} {W₂ : WorldT n₂}
     (h1 : n₁ ≤ k₀) (h2 : n₂ ≤ n₁)
@@ -143,15 +167,15 @@ private theorem framedAt_combined {conf : LocalConfinement.Table} {g : PolyCalls
     ∀ S ∈ Ss,
       (l ∈ conf.framedNodes ∧ S = .footprint (Confinement.confinedFootprint (conf.at l).owned (conf.at l).ownedArr)) ∨
       (∃ w, (l, w) ∈ conf.outsideNodes ∧ S = .outside w (conf.at l).holders) ∨
-      (∃ sp, (l, sp) ∈ conf.modOutsideNodes ∧ (conf.at l).publicSlots ≠ [] ∧
-        S = .modSpec sp (conf.at l).publicSlots (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields) ∨
+      (∃ sp, (l, sp) ∈ conf.modOutsideNodes ∧ ((conf.at l).publicSlots ≠ [] ∨ conf.directPathsAt l ≠ []) ∧
+        S = .modSpec sp (conf.at l).publicSlots (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields (conf.directPathsAt l)) ∨
       (∃ ci, g.callInsts.find? (·.node == l) = some ci ∧
-        (S = .modSpec ci.resultSpec ci.pubSlots (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields ∨
+        (S = .modSpec ci.resultSpec ci.pubSlots (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields [] ∨
          (PolyCalls.specOnlyPrivOwned (conf.at l).owned (conf.at l).ownedArr ci.resultSpec = true ∧
           S = .outside ci.width (conf.at l).holders))) ∨
       (∃ sp cb, g.callInsts.find? (·.node == l) = none ∧ g.selfPoly = some sp ∧
         sp.cbNodes.find? (·.node == l) = some cb ∧
-        S = .modSpec cb.boundAtNode cb.pubSlots (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields) := by
+        S = .modSpec cb.boundAtNode cb.pubSlots (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields []) := by
   simp only [SinglePass.framedAt, Option.map_eq_some_iff] at h
   obtain ⟨⟨l', Ss'⟩, hfind, hSs⟩ := h
   simp only at hSs
@@ -170,14 +194,14 @@ private theorem framedAt_combined {conf : LocalConfinement.Table} {g : PolyCalls
     intro S hS
     simp only [List.mem_append] at hS
     rcases hS with hbase | hpoly
-    · cases hfb : conf.framed.find? (·.1 == l₀) with
+    · cases hfb : conf.framedPolyBase.find? (·.1 == l₀) with
       | none => rw [hfb] at hbase; cases hbase
       | some p =>
         rw [hfb] at hbase
         simp only [Option.map_some, Option.getD_some] at hbase
         have hm := List.mem_of_find?_eq_some hfb
         have hpeq : p.1 = l₀ := by simpa only [beq_iff_eq] using List.find?_some hfb
-        simp only [LocalConfinement.Table.framed, List.mem_filterMap] at hm
+        simp only [LocalConfinement.Table.framedPolyBase, List.mem_filterMap] at hm
         obtain ⟨l₁, _, hp1⟩ := hm
         split at hp1
         · cases hp1
@@ -186,9 +210,9 @@ private theorem framedAt_combined {conf : LocalConfinement.Table} {g : PolyCalls
             have := congrArg Prod.fst hp1
             simpa [hpeq] using this
           subst hl1
-          have hp2 : p.2 = conf.specsAt l₁ := (congrArg Prod.snd hp1).symm
+          have hp2 : p.2 = conf.specsAtPolyBase l₁ := (congrArg Prod.snd hp1).symm
           rw [hp2] at hbase
-          simp only [LocalConfinement.Table.specsAt, List.mem_append, List.mem_filterMap, List.mem_filter] at hbase
+          simp only [LocalConfinement.Table.specsAtPolyBase, List.mem_append, List.mem_filterMap, List.mem_filter] at hbase
           rcases hbase with (hs1 | hs2) | hs3
           · split at hs1
             · rename_i hc
@@ -210,7 +234,10 @@ private theorem framedAt_combined {conf : LocalConfinement.Table} {g : PolyCalls
             · cases hopt
             · rename_i hne_emp
               simp only [Option.some.injEq] at hopt
-              have hne : (conf.at l₂).publicSlots ≠ [] := fun he => hne_emp (by simp [he])
+              have hne : (conf.at l₂).publicSlots ≠ [] ∨ conf.directPathsAt l₂ ≠ [] := by
+                by_cases h1 : (conf.at l₂).publicSlots = []
+                · right; intro h2; exact hne_emp (by simp [h1, h2])
+                · exact .inl h1
               exact .inr (.inr (.inl ⟨sp, hm_mod, hne, hopt.symm⟩))
     · cases hfp : (g.framed (some conf)).find? (·.1 == l₀) with
       | none => rw [hfp] at hpoly; cases hpoly
@@ -266,7 +293,7 @@ private theorem checkNode_of_walkConfinement_extra {G : NormalGraph ι} {I : Ins
     (hP : P[l]? = some node) (hst : lw.stepped = some st) :
     SinglePass.checkStartConfinement inputsLen start conf = true ∧
     ∃ cl, claims[l]? = some cl ∧
-      LocalConfinement.checkNode G I codes sums claims conf l node cl st.stepK st.stepDeriv (extraSpec l) extraConf = true := by
+      LocalConfinement.checkNode G I codes sums claims conf l node cl st.stepK st.stepDeriv (extraSpec l) extraConf st.stepEffect = true := by
   simp only [SinglePass.checkWalkConfinement, Bool.and_eq_true] at h
   have hlt : l < P.length := by
     cases hlt : decide (l < P.length) with
@@ -369,11 +396,32 @@ private theorem oldPublicAt_of_start_poly {k₀ inputsLen start : Nat} {conf : L
     simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h1
     exact hdir x h1.1 (fun hm' => by rw [List.contains_iff_mem.mpr hm'] at h1; cases h1.2)
 
+private theorem directPublicAt_of_start_poly {k₀ inputsLen start : Nat} {conf : LocalConfinement.Table}
+    {ρ : Env} {W₀ : WorldT k₀} {h₀ : Heap}
+    (hst : SinglePass.checkStartDirectPublic inputsLen start conf = true)
+    (hok : HeapOk k₀ W₀ h₀)
+    (hpub : ModuleOwnership.PublicEntryHolds conf.modHolders inputsLen ρ W₀ h₀) :
+    LocalConfinement.DirectPublicAt conf start ρ W₀ h₀ := by
+  simp only [SinglePass.checkStartDirectPublic] at hst
+  cases hm : conf.modHolders with
+  | none =>
+    rw [hm] at hst
+    simp only [Bool.and_eq_true, List.isEmpty_iff] at hst
+    exact LocalConfinement.directPublicAt_empty hst.1
+  | some mh =>
+    rw [hm] at hst hpub
+    obtain ⟨hcl, hdir⟩ := ModuleOwnership.oldPublic_of_entryPublic hok hpub
+    intro _
+    refine ⟨hcl, fun x hx => ?_⟩
+    have h1 := List.all_eq_true.mp hst x hx
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h1
+    exact hdir x h1.1 (fun hm' => by rw [List.contains_iff_mem.mpr hm'] at h1; cases h1.2)
+
 /-- Turn `specOnlyPrivOwned` + `EffectSpec.Holds` at node `l` into
 `(FrameSpec.outside (widthFn l) (conf.at l).holders).SupportedIn`. -/
 private theorem outside_supportedIn_of_privOwned {conf : LocalConfinement.Table}
     {widthFn : Nat → Nat} {l : Nat} {sp : CallEffects.EffectSpec}
-    {modLoc : Nat → Bool} {ρ : Env} {h₀_len : Nat} {h h' : Heap} {Priv : Nat → Prop}
+    {modLoc : CallEffects.WorldPreds} {ρ : Env} {h₀_len : Nat} {h h' : Heap} {Priv : Nat → Prop}
     (hpo : PolyCalls.specOnlyPrivOwned (conf.at l).owned (conf.at l).ownedArr sp = true)
     (hsp : sp.Holds modLoc ρ h h')
     (hcf : LocalConfinement.ConfinedWith conf widthFn l ρ h₀_len h Priv) :
@@ -417,19 +465,20 @@ private theorem outside_supportedIn_of_privOwned {conf : LocalConfinement.Table}
 with `isConfined W₀` below `h₀.length`) into `FrameSpec.modSpec.SupportedIn`. -/
 private theorem modSpec_supportedIn_of_holds {k₀ : Nat} {conf : LocalConfinement.Table}
     {widthFn : Nat → Nat} {l : Nat} {sp : CallEffects.EffectSpec} {pubSlots : List Nat}
-    {modLoc : Nat → Bool} {ε : HeapKnowledge.EntryState} {k : HeapKnowledge.Knowledge} {ρ : Env}
+    {modLoc : CallEffects.WorldPreds} {ε : HeapKnowledge.EntryState} {k : HeapKnowledge.Knowledge} {ρ : Env}
     {W₀ : WorldT k₀} {h₀ : Heap} {s : IndexedHeap} {h' : Heap} {Priv : Nat → Prop}
     (hwf : sp.wf = true)
     (hsp : sp.Holds modLoc ρ s.h h')
-    (hmod : ∀ loc, loc < h₀.length → modLoc loc = isConfined W₀ loc)
+    (hmod : ∀ loc, loc < h₀.length → modLoc.modLoc loc = isConfined W₀ loc)
+    (hwp : modLoc.FieldOk s.W)
     (hpub_sub : pubSlots.all (conf.at l).publicSlots.contains = true)
     (hk : HeapKnowledge.Holds k ε ρ s.h)
     (hρ : RootsOk s.W ρ)
     (hcf : LocalConfinement.ConfinedWith conf widthFn l ρ h₀.length s.h Priv)
     (hold : LocalConfinement.OldPublicAt conf l ρ W₀ h₀ s.h) :
-    (Confinement.FrameSpec.modSpec sp pubSlots (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields).SupportedIn
+    (Confinement.FrameSpec.modSpec sp pubSlots (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields []).SupportedIn
       k ρ s.h h' := by
-  intro T hT
+  intro q hq T hT
   obtain ⟨hbd, _, hof, hoa, _, _⟩ := hcf
   obtain ⟨hold_pub, hff⟩ := hold
   have hpub_of : ∀ x, pubSlots.contains x = true →
@@ -440,7 +489,7 @@ private theorem modSpec_supportedIn_of_holds {k₀ : Nat} {conf : LocalConfineme
     have hne : (conf.at l).publicSlots ≠ [] := fun he => by rw [he] at hmem; cases hmem
     obtain ⟨hcl, hdir⟩ := hold_pub hne
     exact ⟨hcl, hdir x hmem⟩
-  exact Confinement.specKeepsFootprint_supported_gen hwf hT hsp hk s.ok hρ
+  exact Confinement.specKeepsFootprint_supported_gen hwf hT hsp hk s.ok hρ hwp
     (fun x r loc hpx hr _ hm => by
       obtain ⟨hcl, hdir⟩ := hpub_of x hpx
       have hop := ModuleOwnership.oldPublic_region_mem hcl hdir r hr hm
@@ -467,6 +516,7 @@ private theorem modSpec_supportedIn_of_holds {k₀ : Nat} {conf : LocalConfineme
       | true =>
         have hge := LocalConfinement.localRegion_mem_ge (fun l' hp => (hbd l' hp).1) hof hoa hff hlr hrm'
         exact absurd hlt0 (Nat.not_lt.mpr hge))
+    hq
 
 /-- `callArgSlotOf` agrees with `CallEffects.callEnv` at every mapped position. -/
 private theorem callArgSlotOf_env {fn recv : Tm} {argTms : List Tm} {ρ : Env} {pos s : Nat}
@@ -522,17 +572,18 @@ private theorem selfNodeSlot_env {k₀ : Nat} {W₀ : WorldT k₀} {h₀ : Heap}
         simp only [Option.some.injEq] at hpos; subst hpos; rfl
   · cases hs'
 
-/-- `EffectSpec.bnd` agrees under two `modLoc` functions that match at `loc`. -/
-private theorem effectSpec_bnd_modLoc_congr {sp : EffectSpec} {m₁ m₂ : Nat → Bool}
-    {ρ : Env} {h : Heap} {loc : Nat} (heq : m₁ loc = m₂ loc) :
-    sp.bnd m₁ ρ h loc = sp.bnd m₂ ρ h loc := by
-  have hcov : sp.cov m₁ ρ h loc = sp.cov m₂ ρ h loc := by
+/-- `EffectSpec.bnd` agrees under two `WorldPreds` that match at `loc`. -/
+private theorem effectSpec_bnd_modLoc_congr {sp : EffectSpec} {m₁ : CallEffects.WorldPreds} {nw : Nat} {W : WorldT nw}
+    {ρ : Env} {h : Heap} {loc : Nat} (heq : m₁.modLoc loc = isConfined W loc ∧ m₁.fieldLoc loc = isFieldLoc W loc) :
+    sp.bnd m₁ ρ h loc = sp.bnd (CallEffects.WorldPreds.ofWorld W) ρ h loc := by
+  have hcov : sp.cov m₁ ρ h loc = sp.cov (CallEffects.WorldPreds.ofWorld W) ρ h loc := by
     simp only [EffectSpec.cov]
     congr 1
     apply List.filter_congr
     intro ⟨R, c⟩ _
     cases R with
-    | modState => simp [EffectRegion.mem, heq]
+    | modState => simp [EffectRegion.mem, CallEffects.WorldPreds.ofWorld, heq.1]
+    | fields => simp [EffectRegion.mem, CallEffects.WorldPreds.ofWorld, heq.2]
     | base _ => rfl
     | reach _ _ => rfl
   simp [EffectSpec.bnd, hcov]
@@ -557,7 +608,7 @@ def PolyCodesSoundAt (G : NormalGraph ι) (pcs : List (PolyCodeEntry ι)) : Prop
           (let ρ := envOf (r_cb :: CallArguments.parameters e.arity args_cb ++ (caps ++ [self])) .nul
            HeapKnowledge.IndexHolds ⟨ρ, h⟩ pce.entryFacts ρ h) →
           SafePostExcV (excOf G) (meaning G e.row.result)
-            (fun _ _ h' _ => codeSpec.Holds (isConfined V)
+            (fun _ _ h' _ => codeSpec.Holds (CallEffects.WorldPreds.ofWorld V)
               (envOf (r_cb :: CallArguments.parameters e.arity args_cb ++ (caps ++ [self])) .nul) h h')
             (fun _ _ _ _ => True) m V h
             (CallArguments.graphEntry e.arity e.exprs e.conts e.start caps self false comp r_cb args_cb)
@@ -582,22 +633,22 @@ def PolyCodesSoundAt (G : NormalGraph ι) (pcs : List (PolyCodeEntry ι)) : Prop
           cbSigOf G (meaning G) (e.captures.getD capCbIdx []) cbSig_cap.1 cbSig_cap.2.1 cbSig_cap.2.2 →
           CallEffects.Anchored I_cb (caps.getD capCbIdx .nul) →
           (∀ r_c args_c h₁ h₂,
-            CallEffects.Interleaved extra (fun _ => I_cb) 1 (isConfined V)
+            CallEffects.Interleaved extra (fun _ => I_cb) 1 (CallEffects.WorldPreds.ofWorld V)
               (envOf (r_cb :: CallArguments.parameters e.arity args_cb ++ (caps ++ [self])) .nul) h h₁
               (fun P => ∀ (i : Nat) (_ : i < caps.length), i ≠ capCbIdx → CallEffects.NoPrivRef P caps[i]) →
-            codeBound.Same (isConfined V)
+            codeBound.Same (CallEffects.WorldPreds.ofWorld V)
               (envOf (r_cb :: CallArguments.parameters e.arity args_cb ++ (caps ++ [self])) .nul) h h₁ →
             I_cb r_c args_c h₁ h₂ →
-            codeBound.Holds (isConfined V)
+            codeBound.Holds (CallEffects.WorldPreds.ofWorld V)
               (envOf (r_cb :: CallArguments.parameters e.arity args_cb ++ (caps ++ [self])) .nul) h₁ h₂) →
           (let cb := caps.getD capCbIdx .nul
            cb ≠ .undef → cb ≠ .nul →
            ∀ (m' : Nat) (hm' : m' < m) (V' : WorldT m'), WExt (trunc m' (Nat.le_of_lt hm') V) V' →
              WorldAdm V' → ∀ (h₁ : Heap), HeapOk m' V' h₁ → RefsOk V' cb →
-               CallEffects.Interleaved extra (fun _ => I_cb) 1 (isConfined V)
+               CallEffects.Interleaved extra (fun _ => I_cb) 1 (CallEffects.WorldPreds.ofWorld V)
                  (envOf (r_cb :: CallArguments.parameters e.arity args_cb ++ (caps ++ [self])) .nul) h h₁
                  (fun P => ∀ (i : Nat) (_ : i < caps.length), i ≠ capCbIdx → CallEffects.NoPrivRef P caps[i]) →
-               codeBound.Same (isConfined V)
+               codeBound.Same (CallEffects.WorldPreds.ofWorld V)
                  (envOf (r_cb :: CallArguments.parameters e.arity args_cb ++ (caps ++ [self])) .nul) h h₁ →
                ∀ r_c, isVal r_c = true → cbSig_cap.1 m' V' r_c → RefsOk V' r_c →
                ∀ args_c, CallArguments.Values args_c → (∀ a ∈ args_c, RefsOk V' a) →
@@ -607,7 +658,7 @@ def PolyCodesSoundAt (G : NormalGraph ι) (pcs : List (PolyCodeEntry ι)) : Prop
                      (fun _ _ h₂ _ => I_cb r_c args_c h₁ h₂)
                      (fun _ _ _ _ => True) m' V' h₁ res_c) →
           SafePostExcV (excOf G) (meaning G e.row.result)
-            (fun _ _ h' _ => CallEffects.Interleaved extra (fun _ => I_cb) 1 (isConfined V)
+            (fun _ _ h' _ => CallEffects.Interleaved extra (fun _ => I_cb) 1 (CallEffects.WorldPreds.ofWorld V)
               (envOf (r_cb :: CallArguments.parameters e.arity args_cb ++ (caps ++ [self])) .nul) h h'
               (fun P => ∀ (i : Nat) (_ : i < caps.length), i ≠ capCbIdx → CallEffects.NoPrivRef P caps[i]))
             (fun _ _ _ _ => True) m V h
@@ -656,7 +707,7 @@ private theorem maxChanges_eq_keep_of_all {cs : List Change} (h : ∀ x ∈ cs, 
 /-- A region with `regionReadsNoHeap R = true` and `R ≠ .modState` only selects
 locations `< h₀.length` whenever `HeapOk n W h₀` and `RootsOk W ρ`. -/
 private theorem regionReadsNoHeap_lt {n : Nat} {W : WorldT n} {h₀ h₁ : Heap} {ρ : Env}
-    {modLoc : Nat → Bool} {R : EffectRegion}
+    {modLoc : CallEffects.WorldPreds} {R : EffectRegion}
     (hok : HeapOk n W h₀) (hρ : RootsOk W ρ)
     (hnh : regionReadsNoHeap R = true) (hne : R ≠ .modState)
     {loc : Nat} (hm : R.mem modLoc ρ h₁ loc = true) : loc < h₀.length := by
@@ -678,6 +729,7 @@ private theorem regionReadsNoHeap_lt {n : Nat} {W : WorldT n} {h₀ h₁ : Heap}
     | some _ => rw [← hlen]; exact (List.getElem?_eq_some_iff.mp hrole).1
   cases R with
   | modState => exact absurd rfl hne
+  | fields => simp [regionReadsNoHeap] at hnh
   | reach _ _ => simp [regionReadsNoHeap] at hnh
   | base r =>
     cases r with
@@ -747,14 +799,14 @@ private theorem regionReadsNoHeap_lt {n : Nat} {W : WorldT n} {h₀ h₁ : Heap}
     | elemSpines _ => simp [regionReadsNoHeap] at hnh
 
 /-- Under `modStateBoundGuard totalSpec nc B`, every location `m ≥ s.h.length` has
-`B.bnd (isConfined s.W) ρ h₁ m = .any` at any heap `h₁` where `totalSpec.Holds (isConfined s.W) ρ s.h h₁`
+`B.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ h₁ m = .any` at any heap `h₁` where `totalSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h₁`
 holds. -/
 private theorem bnd_any_ge_of_guard {k₀ : Nat} {W₀ : WorldT k₀} {h₀ : Heap}
     {conf : LocalConfinement.Table} {widthFn : Nat → Nat} {l : Nat}
     {s : IndexedHeap} {h₁ : Heap} {ρ : Env} {totalSpec B : EffectSpec}
     {links : HeapLinks.Links}
     (htot_wf : totalSpec.wf = true)
-    (htot : totalSpec.Holds (isConfined s.W) ρ s.h h₁)
+    (htot : totalSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h₁)
     (hρ : RootsOk s.W ρ)
     (hroles : ∀ loc, loc < h₀.length → roleAt s.W loc = roleAt W₀ loc)
     (hcf : LocalConfinement.ConfinedAt conf widthFn l ρ h₀.length s.h)
@@ -762,15 +814,15 @@ private theorem bnd_any_ge_of_guard {k₀ : Nat} {W₀ : WorldT k₀} {h₀ : He
     (hlinks : HeapLinks.Holds links ρ s.h)
     (hgd : PolyCalls.modStateBoundGuard totalSpec (conf.at l) B links = true)
     {m : Nat} (hge : s.h.length ≤ m) :
-    B.bnd (isConfined s.W) ρ h₁ m = .any := by
+    B.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ h₁ m = .any := by
   simp only [PolyCalls.modStateBoundGuard, Bool.and_eq_true, beq_iff_eq, List.all_eq_true,
     bne_iff_ne, Bool.or_eq_true] at hgd
   obtain ⟨⟨hdflt, hBwf⟩, hent⟩ := hgd
   unfold EffectSpec.bnd
-  cases hcov : B.cov (isConfined s.W) ρ h₁ m with
+  cases hcov : B.cov (CallEffects.WorldPreds.ofWorld s.W) ρ h₁ m with
   | nil => exact hdflt
   | cons c cs =>
-    have hc_mem : c ∈ B.cov (isConfined s.W) ρ h₁ m := by rw [hcov]; simp
+    have hc_mem : c ∈ B.cov (CallEffects.WorldPreds.ofWorld s.W) ρ h₁ m := by rw [hcov]; simp
     simp only [EffectSpec.cov, List.mem_map, List.mem_filter] at hc_mem
     obtain ⟨⟨R, c'⟩, ⟨hmem, hrm⟩, hc_eq⟩ := hc_mem
     subst hc_eq
@@ -781,7 +833,7 @@ private theorem bnd_any_ge_of_guard {k₀ : Nat} {W₀ : WorldT k₀} {h₀ : He
         le_maxChanges_of_mem_poly (by simp)
       cases hm : maxChanges (.any :: cs) <;> simp [hm, Change.le, Change.rank] at hle ⊢
     · cases R with
-      | base _ | modState => simp at hreach
+      | base _ | modState | fields => simp at hreach
       | reach x acc =>
         simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hreach
         rcases hreach with hkept_any | ⟨hdflt_tot, hdisj_tot⟩
@@ -790,7 +842,7 @@ private theorem bnd_any_ge_of_guard {k₀ : Nat} {W₀ : WorldT k₀} {h₀ : He
             simp only [Confinement.specKeptReaches, List.mem_filterMap] at hmem_kept
             obtain ⟨⟨R0, ch0⟩, hmem0, hres0⟩ := hmem_kept
             cases R0 with
-            | base _ | modState => simp at hres0
+            | base _ | modState | fields => simp at hres0
             | reach y0 acc0 =>
               simp only at hres0
               split at hres0
@@ -801,14 +853,16 @@ private theorem bnd_any_ge_of_guard {k₀ : Nat} {W₀ : WorldT k₀} {h₀ : He
           have hkeepY : ∀ loc, CallEffects.reachMem accY ρ s.h y loc = true → h₁[loc]? = s.h[loc]? := by
             intro loc hloc
             have hlt : loc < s.h.length := CallEffects.reachMem_lt_length s.ok hρ hpcY hloc
-            have hbnd : totalSpec.bnd (isConfined s.W) ρ s.h loc = .keep := by
+            have hbnd : totalSpec.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc = .keep := by
               obtain ⟨Priv, hbd_p, _, hof_p, hoa_p, _, _⟩ := hcf
               exact Confinement.specKeptReaches_bnd_gen htot_wf hmem_kept s.ok hρ
+                (CallEffects.WorldPreds.fieldOk_ofWorld s.W)
                 (fun y' acc' loc' hpy _ hrm' => by
                   have hpub_ne : (conf.at l).publicSlots ≠ [] := fun hemp => by rw [hemp] at hpy; cases hpy
                   obtain ⟨hcl_old, hpub_old⟩ := hold.1 hpub_ne
                   have hy := hpub_old y' (List.contains_iff_mem.mp hpy)
                   have hop := ModuleOwnership.oldPublic_reachMem hcl_old hy hrm'
+                  change isConfined s.W loc' = false
                   rw [isConfined_of_roles_eq hroles hop.1]
                   exact ModuleOwnership.oldPublic_not_isConfined (fun _ _ => rfl) hop)
                 (fun y' acc' r' loc' hpy hloc' _ hrm' => by
@@ -840,15 +894,15 @@ private theorem bnd_any_ge_of_guard {k₀ : Nat} {W₀ : WorldT k₀} {h₀ : He
           have hkeep : ∀ loc, CallEffects.reachMem acc ρ s.h x loc = true → h₁[loc]? = s.h[loc]? := by
             intro loc hloc
             have hlt : loc < s.h.length := CallEffects.reachMem_lt_length s.ok hρ hpc hloc
-            have hbnd : totalSpec.bnd (isConfined s.W) ρ s.h loc = .keep := by
+            have hbnd : totalSpec.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc = .keep := by
               obtain ⟨Priv, hbd_p, _, hof_p, hoa_p, _, _⟩ := hcf
-              have hallK : ∀ ch ∈ totalSpec.cov (isConfined s.W) ρ s.h loc, ch = .keep := by
+              have hallK : ∀ ch ∈ totalSpec.cov (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc, ch = .keep := by
                 intro ch hch
                 simp only [EffectSpec.cov, List.mem_map, List.mem_filter] at hch
                 obtain ⟨⟨R', c''⟩, ⟨hmem', hrm'⟩, rfl⟩ := hch
                 rcases hdisj_tot (R', c'') hmem' with ((hk | hd) | ⟨rfl, hpx⟩) | hloc'
                 · exact hk
-                · exact False.elim (EffectRegion.disjoint_sound s.ok hρ hρ
+                · exact False.elim (EffectRegion.disjoint_sound s.ok hρ hρ (CallEffects.WorldPreds.fieldOk_ofWorld s.W)
                     (List.all_eq_true.mp htot_wf (R', c'') hmem') hwfR hd hlt hrm' hloc)
                 · have hpub_ne : (conf.at l).publicSlots ≠ [] := fun hemp => by rw [hemp] at hpx; cases hpx
                   obtain ⟨hcl_old, hpub_old⟩ := hold.1 hpub_ne
@@ -857,7 +911,7 @@ private theorem bnd_any_ge_of_guard {k₀ : Nat} {W₀ : WorldT k₀} {h₀ : He
                   have hnc : isConfined s.W loc = false := by
                     rw [isConfined_of_roles_eq hroles hop.1]
                     exact ModuleOwnership.oldPublic_not_isConfined (fun _ _ => rfl) hop
-                  simp only [EffectRegion.mem, hnc] at hrm'; cases hrm'
+                  simp only [EffectRegion.mem, CallEffects.WorldPreds.ofWorld, hnc] at hrm'; cases hrm'
                 · cases R' with
                   | base r' =>
                     simp only [Bool.and_eq_true] at hloc'
@@ -867,9 +921,9 @@ private theorem bnd_any_ge_of_guard {k₀ : Nat} {W₀ : WorldT k₀} {h₀ : He
                     have hlt0 := (ModuleOwnership.oldPublic_reachMem hcl_old hx hloc).1
                     have hge0 := LocalConfinement.localRegion_mem_ge (fun l' hp => (hbd_p l' hp).1) hof_p hoa_p hold.2 hloc'.1 hrm'
                     exact absurd hlt0 (Nat.not_lt.mpr hge0)
-                  | reach _ _ | modState => simp at hloc'
+                  | reach _ _ | modState | fields => simp at hloc'
               unfold EffectSpec.bnd
-              cases hcv : totalSpec.cov (isConfined s.W) ρ s.h loc with
+              cases hcv : totalSpec.cov (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc with
               | nil => exact hdflt_tot
               | cons c1 cs1 => exact maxChanges_eq_keep_of_all fun ch hch => hallK ch (by rw [hcv]; exact hch)
             obtain ⟨v, hv⟩ : ∃ v, s.h[loc]? = some v := ⟨s.h[loc], List.getElem?_eq_getElem hlt⟩
@@ -883,7 +937,7 @@ private theorem bnd_any_ge_of_guard {k₀ : Nat} {W₀ : WorldT k₀} {h₀ : He
 /-- If `specReadsNoHeap spec = true`, `spec.dflt = .keep`, and `¬ spec.hasModState`,
 then for every `m ≥ h₀.length`, `spec.bnd modLoc ρ h₁ m = .keep`. -/
 private theorem spec_keep_ge_of_noMod {n : Nat} {W : WorldT n} {h₀ h₁ : Heap} {ρ : Env}
-    {modLoc : Nat → Bool} {sp : EffectSpec}
+    {modLoc : CallEffects.WorldPreds} {sp : EffectSpec}
     (hok : HeapOk n W h₀) (hρ : RootsOk W ρ)
     (hnh : specReadsNoHeap sp = true) (hdflt : sp.dflt = .keep) (hnomod : sp.hasModState = false)
     {m : Nat} (hge : h₀.length ≤ m) :
@@ -931,7 +985,7 @@ private theorem instantiate_maskScoped_of_not_mentions {S : List Nat} {ρ : Env}
 
 private theorem specMentionsNone_holds_maskScoped {S : List Nat} {ρ : Env}
     {sp : CallEffects.EffectSpec} (hsp : ScopedCallbacks.specMentionsNone S sp = true)
-    (modLoc : Nat → Bool) (h h' : Heap) :
+    (modLoc : CallEffects.WorldPreds) (h h' : Heap) :
     sp.Holds modLoc (ScopedCallbacks.maskScoped S ρ) h h' ↔ sp.Holds modLoc ρ h h' :=
   ScopedCallbacks.specMentionsNone_holds_iff (fun _ hx => ScopedCallbacks.maskScoped_not_mem hx) hsp modLoc h h'
 
@@ -979,18 +1033,18 @@ private theorem polyApp_local_sound {G : NormalGraph ι} {images : InstanceImage
             (∀ c ∈ pe.callbacks, CallEffects.Anchored (I c.effectVar) (args.getD c.param .undef)) →
             (∀ idx B, pe.bounds[idx]? = some B →
               ∀ r_cb args_cb h₁ h₂,
-                CallEffects.Interleaved pe.own I pe.bounds.length (isConfined U) (callEnv r args) h h₁
+                CallEffects.Interleaved pe.own I pe.bounds.length (CallEffects.WorldPreds.ofWorld U) (callEnv r args) h h₁
                   (pe.noLeakOf fn) →
-                B.Same (isConfined U) (callEnv r args) h h₁ →
-                I idx r_cb args_cb h₁ h₂ → B.Holds (isConfined U) (callEnv r args) h₁ h₂) →
+                B.Same (CallEffects.WorldPreds.ofWorld U) (callEnv r args) h h₁ →
+                I idx r_cb args_cb h₁ h₂ → B.Holds (CallEffects.WorldPreds.ofWorld U) (callEnv r args) h₁ h₂) →
             (∀ c ∈ pe.callbacks,
               let cb := args.getD c.param .undef
               cb ≠ .undef → cb ≠ .nul →
               ∀ (m' : Nat) (hm' : m' < m) (V : WorldT m'), WExt (trunc m' (Nat.le_of_lt hm') U) V →
                 WorldAdm V → ∀ (h₁ : Heap), HeapOk m' V h₁ → RefsOk V cb →
-                  CallEffects.Interleaved pe.own I pe.bounds.length (isConfined U) (callEnv r args) h h₁
+                  CallEffects.Interleaved pe.own I pe.bounds.length (CallEffects.WorldPreds.ofWorld U) (callEnv r args) h h₁
                     (pe.noLeakOf fn) →
-                  (∀ B, pe.bounds[c.effectVar]? = some B → B.Same (isConfined U) (callEnv r args) h h₁) →
+                  (∀ B, pe.bounds[c.effectVar]? = some B → B.Same (CallEffects.WorldPreds.ofWorld U) (callEnv r args) h h₁) →
                   ∀ r_cb, isVal r_cb = true → (cbSigs c.param).1 m' V r_cb → RefsOk V r_cb →
                   ∀ args_cb, CallArguments.Values args_cb → (∀ a ∈ args_cb, RefsOk V a) →
                     (cbSigs c.param).2.1 m' V args_cb →
@@ -1002,7 +1056,7 @@ private theorem polyApp_local_sound {G : NormalGraph ι} {images : InstanceImage
             ∃ result, CallArguments.Invoke ⟨fn, r, args⟩ result ∧
               SafePostExcV (excOf G) (meaning G j.type)
                 (fun k' V' h' u => eff.exitPostW .normal r args U h k' V' h' u ∧
-                  CallEffects.Interleaved pe.own I pe.bounds.length (isConfined U) (callEnv r args) h h'
+                  CallEffects.Interleaved pe.own I pe.bounds.length (CallEffects.WorldPreds.ofWorld U) (callEnv r args) h h'
                     (pe.noLeakOf fn))
                 (eff.exitPostW .exceptional r args U h) m U h result) := by
   rcases j with ⟨Γ, t, A⟩
@@ -1253,18 +1307,18 @@ private theorem polyTree_sound {G : NormalGraph ι} {images : InstanceImageCheck
         (∀ c ∈ pe.callbacks, CallEffects.Anchored (I c.effectVar) (args.getD c.param .undef)) →
         (∀ idx B, pe.bounds[idx]? = some B →
           ∀ r_cb args_cb h₁ h₂,
-            CallEffects.Interleaved pe.own I pe.bounds.length (isConfined W) (callEnv r args) h h₁
+            CallEffects.Interleaved pe.own I pe.bounds.length (CallEffects.WorldPreds.ofWorld W) (callEnv r args) h h₁
               (pe.noLeakOf fn) →
-            B.Same (isConfined W) (callEnv r args) h h₁ →
-            I idx r_cb args_cb h₁ h₂ → B.Holds (isConfined W) (callEnv r args) h₁ h₂) →
+            B.Same (CallEffects.WorldPreds.ofWorld W) (callEnv r args) h h₁ →
+            I idx r_cb args_cb h₁ h₂ → B.Holds (CallEffects.WorldPreds.ofWorld W) (callEnv r args) h₁ h₂) →
         (∀ c ∈ pe.callbacks,
           let cb := args.getD c.param .undef
           cb ≠ .undef → cb ≠ .nul →
           ∀ (m : Nat) (hm : m < n) (V : WorldT m), WExt (trunc m (Nat.le_of_lt hm) W) V →
             WorldAdm V → ∀ (h₁ : Heap), HeapOk m V h₁ → RefsOk V cb →
-              CallEffects.Interleaved pe.own I pe.bounds.length (isConfined W) (callEnv r args) h h₁
+              CallEffects.Interleaved pe.own I pe.bounds.length (CallEffects.WorldPreds.ofWorld W) (callEnv r args) h h₁
                 (pe.noLeakOf fn) →
-              (∀ B, pe.bounds[c.effectVar]? = some B → B.Same (isConfined W) (callEnv r args) h h₁) →
+              (∀ B, pe.bounds[c.effectVar]? = some B → B.Same (CallEffects.WorldPreds.ofWorld W) (callEnv r args) h h₁) →
               ∀ r_cb, isVal r_cb = true → (cbSigs c.param).1 m V r_cb → RefsOk V r_cb →
               ∀ args_cb, CallArguments.Values args_cb → (∀ a ∈ args_cb, RefsOk V a) →
                 (cbSigs c.param).2.1 m V args_cb →
@@ -1274,8 +1328,10 @@ private theorem polyTree_sound {G : NormalGraph ι} {images : InstanceImageCheck
                     (fun _ _ h₂ _ => I c.effectVar r_cb args_cb h₁ h₂)
                     (fun _ _ _ _ => True) m V h₁ res_cb) →
         SafePostExcV (excOf G) (meaning G (ProgramCertificates.claim d).type)
-          (fun _ _ h' _ =>
-            CallEffects.Interleaved pe.own I pe.bounds.length (isConfined W) (callEnv r args) h h'
+          (fun k' V' h' u =>
+            (0 < n - 1 → 0 < k' → WorldAdm V' → HeapOk k' V' h' →
+              eff.callPost (CallEffects.WorldPreds.ofWorld W) r args h h' u) ∧
+            CallEffects.Interleaved pe.own I pe.bounds.length (CallEffects.WorldPreds.ofWorld W) (callEnv r args) h h'
               (pe.noLeakOf fn))
           (fun _ _ _ _ => True) n W h (instantiate 0 ρ (ProgramCertificates.claim d).term)) := by
   have hApp : ∀ (p : ProgramCertificates.Evidence ι),
@@ -1305,18 +1361,18 @@ private theorem polyTree_sound {G : NormalGraph ι} {images : InstanceImageCheck
           (∀ c ∈ pe.callbacks, CallEffects.Anchored (I c.effectVar) (args.getD c.param .undef)) →
           (∀ idx B, pe.bounds[idx]? = some B →
             ∀ r_cb args_cb h₁ h₂,
-              CallEffects.Interleaved pe.own I pe.bounds.length (isConfined W) (callEnv r args) h h₁
+              CallEffects.Interleaved pe.own I pe.bounds.length (CallEffects.WorldPreds.ofWorld W) (callEnv r args) h h₁
                 (pe.noLeakOf fn) →
-              B.Same (isConfined W) (callEnv r args) h h₁ →
-              I idx r_cb args_cb h₁ h₂ → B.Holds (isConfined W) (callEnv r args) h₁ h₂) →
+              B.Same (CallEffects.WorldPreds.ofWorld W) (callEnv r args) h h₁ →
+              I idx r_cb args_cb h₁ h₂ → B.Holds (CallEffects.WorldPreds.ofWorld W) (callEnv r args) h₁ h₂) →
           (∀ c ∈ pe.callbacks,
             let cb := args.getD c.param .undef
             cb ≠ .undef → cb ≠ .nul →
             ∀ (m : Nat) (hm : m < n) (V : WorldT m), WExt (trunc m (Nat.le_of_lt hm) W) V →
               WorldAdm V → ∀ (h₁ : Heap), HeapOk m V h₁ → RefsOk V cb →
-                CallEffects.Interleaved pe.own I pe.bounds.length (isConfined W) (callEnv r args) h h₁
+                CallEffects.Interleaved pe.own I pe.bounds.length (CallEffects.WorldPreds.ofWorld W) (callEnv r args) h h₁
                   (pe.noLeakOf fn) →
-                (∀ B, pe.bounds[c.effectVar]? = some B → B.Same (isConfined W) (callEnv r args) h h₁) →
+                (∀ B, pe.bounds[c.effectVar]? = some B → B.Same (CallEffects.WorldPreds.ofWorld W) (callEnv r args) h h₁) →
                 ∀ r_cb, isVal r_cb = true → (cbSigs c.param).1 m V r_cb → RefsOk V r_cb →
                 ∀ args_cb, CallArguments.Values args_cb → (∀ a ∈ args_cb, RefsOk V a) →
                   (cbSigs c.param).2.1 m V args_cb →
@@ -1326,8 +1382,10 @@ private theorem polyTree_sound {G : NormalGraph ι} {images : InstanceImageCheck
                       (fun _ _ h₂ _ => I c.effectVar r_cb args_cb h₁ h₂)
                       (fun _ _ _ _ => True) m V h₁ res_cb) →
           SafePostExcV (excOf G) (meaning G (ProgramCertificates.claim p).type)
-            (fun _ _ h' _ =>
-              CallEffects.Interleaved pe.own I pe.bounds.length (isConfined W) (callEnv r args) h h'
+            (fun k' V' h' u =>
+              (0 < n - 1 → 0 < k' → WorldAdm V' → HeapOk k' V' h' →
+                eff.callPost (CallEffects.WorldPreds.ofWorld W) r args h h' u) ∧
+              CallEffects.Interleaved pe.own I pe.bounds.length (CallEffects.WorldPreds.ofWorld W) (callEnv r args) h h'
                 (pe.noLeakOf fn))
             (fun _ _ _ _ => True) n W h (instantiate 0 ρ (ProgramCertificates.claim p).term)) := by
     intro p hpa hselp hptp hep hfn_p hrecv_p hargs_p hpre_p hrefp
@@ -1407,7 +1465,7 @@ private theorem polyTree_sound {G : NormalGraph ι} {images : InstanceImageCheck
             let U := trunc n' (Nat.le_succ n') W
             have hUadm : WorldAdm U := WorldAdm_trunc _ hw
             have hUok : HeapOk n' U h := HeapOk_trunc n' W h hh
-            have hUconf : isConfined U = isConfined W := isConfined_trunc _ W
+            have hUconf : CallEffects.WorldPreds.ofWorld U = CallEffects.WorldPreds.ofWorld W := worldPreds_trunc _ W
             obtain ⟨res, hinv_res, hsafe⟩ :=
               hbuild n' (Nat.lt_succ_self n') U (WExt_refl _) hUadm hUok cbSigs hcbSigs I hanch
                 (fun idx B hB r_cb args_cb h₁ h₂ hint hsm hI => by
@@ -1419,7 +1477,12 @@ private theorem polyTree_sound {G : NormalGraph ι} {images : InstanceImageCheck
                     hVadm h₁ h₁ok hcbR hint hsm r_cb hrv hrS hrR args_cb haV' haR' haS hpre_c)
             refine ⟨U, h, res, WExt_refl _, hUadm, hinv_res.step h, hUok, ?_⟩
             exact SafePostExcV.weaken
-              (fun _ _ _ _ hq => by rw [← hUconf]; exact hq.2)
+              (fun k' V' h' u hq => ⟨fun hn' hk' hV' hh' =>
+                ⟨[], by simp, .inl rfl,
+                  ⟨n', U, h, by simpa using hn', hUadm, hUok⟩, ⟨k', V', h', hk', hV', hh'⟩,
+                  rfl, rfl, (fun _ _ => ⟨by simp [U, CallEffects.WorldPreds.ofWorld, isConfined, roleAt_trunc], by simp [U, CallEffects.WorldPreds.ofWorld, isFieldLoc, roleAt_trunc]⟩),
+                  by simpa using hq.1 (by simpa using hn') hUadm hUok hk' hV' hh'⟩,
+                by rw [← hUconf]; exact hq.2⟩)
               (fun _ _ _ _ _ => trivial) hsafe
     | _ => simp [PolyCalls.polyApp] at hpa
   cases d with
@@ -1686,18 +1749,20 @@ private theorem stepChecked_poly_split {G : NormalGraph ι} {images : InstanceIm
     StepChecked G images pc codes c node entry ms fresh answers ans st false ∨
     (SummariesSound G images ans.summaries.toList ∧
       HeapKnowledge.Holds st.stepK ε ρm s.h ∧
-      st.stepOut = HeapExpressionRules.ordinaryOutput (kOf G c entry ms true) ∧
-      (∃ p eff, st.stepDeriv = some p ∧ ExpressionEffects.selectedEffect p = some eff ∧ eff.poly.isSome = true) ∧
-      (∀ (s' : IndexedHeap) (v : Val),
-        Admissible s s' → isVal v = true →
-        (∀ i, node.expression = .var i → False) →
-        (∀ f j, node.expression = .readAt f (.var j) → False) →
-        HeapKnowledge.Holds (HeapExpressionRules.ordinaryOutput (kOf G c entry ms true)) ε (push v ρm) s'.h →
-        StateHolds G ⟨st.result :: entry.names, st.store, entry.fresh⟩ I start ε (push v ρm) m s' ∧
-        StateHolds G ⟨entry.names, entry.store.dropHeap (fun _ => false), entry.fresh⟩ I start ε ρm m s') ∧
-      (∀ (s' : IndexedHeap), Admissible s s' →
-        StateHolds G ⟨entry.names, entry.store.dropHeap (fun _ => false), entry.fresh⟩ I start ε ρm m s') ∧
-      (∀ (v : Val) (h' : Heap), HeapKnowledge.Holds (HeapExpressionRules.ordinaryOutput (kOf G c entry ms true)) ε (push v ρm) h')) ∨
+      (∃ p eff, st.stepDeriv = some p ∧ ExpressionEffects.selectedEffect p = some eff ∧ eff.poly.isSome = true ∧
+        st.stepOut = PolyCalls.polyStepOutput node.expression (kOf G c entry ms true) p ∧
+        (∀ (s' : IndexedHeap) (v : Val),
+          Admissible s s' → isVal v = true →
+          (∀ i, node.expression = .var i → False) →
+          (∀ f j, node.expression = .readAt f (.var j) → False) →
+          HeapKnowledge.Holds (PolyCalls.polyStepOutput node.expression (kOf G c entry ms true) p) ε (push v ρm) s'.h →
+          StateHolds G ⟨st.result :: entry.names, st.store, entry.fresh⟩ I start ε (push v ρm) m s' ∧
+          StateHolds G ⟨entry.names, entry.store.dropHeap (fun _ => false), entry.fresh⟩ I start ε ρm m s') ∧
+        (∀ (s' : IndexedHeap), Admissible s s' →
+          StateHolds G ⟨entry.names, entry.store.dropHeap (fun _ => false), entry.fresh⟩ I start ε ρm m s') ∧
+        (∀ (v : Val) (h' : Heap),
+          HeapKnowledge.IndexHolds ε (PromiseCalls.ensuresAtoms eff node.expression) (push v ρm) h' →
+          HeapKnowledge.Holds (PolyCalls.polyStepOutput node.expression (kOf G c entry ms true) p) ε (push v ρm) h'))) ∨
     (SummariesSound G images ans.summaries.toList ∧
       HeapKnowledge.Holds st.stepK ε ρm s.h ∧
       PolyCalls.isScopedMake G c node = true ∧
@@ -1716,39 +1781,51 @@ private theorem stepChecked_poly_split {G : NormalGraph ι} {images : InstanceIm
       (hres : st.result = (resultOf node.expression entry.names entry.store fresh).1)
       (hder : st.stepDeriv = some p)
       (hstore : st.store = applyDelta (entry.store.dropHeap (handedSet (materialize entry c.context.length ms true).2.1).contains)
-          (materialize entry c.context.length ms true).2.1 (HeapExpressionRules.ordinaryOutput (kOf G c entry ms true)) true
+          (materialize entry c.context.length ms true).2.1 (PolyCalls.polyStepOutput node.expression (kOf G c entry ms true) p) true
           (passBack (materialize entry c.context.length ms true).2.2 entry.names st.result))
       (hK : st.stepK = (if ctxOfStep G c entry ms node.expression == c.context then kOf G c entry ms true
           else PromiseCalls.withInts (kOf G c entry ms true) (kOf G c entry ms (wholeOf G c.context entry.store node.expression))))
-      (hO : st.stepOut = HeapExpressionRules.ordinaryOutput (kOf G c entry ms true)),
+      (hO : st.stepOut = PolyCalls.polyStepOutput node.expression (kOf G c entry ms true) p),
       SummariesSound G images ans.summaries.toList ∧
         HeapKnowledge.Holds st.stepK ε ρm s.h ∧
-        st.stepOut = HeapExpressionRules.ordinaryOutput (kOf G c entry ms true) ∧
-        (∃ p eff, st.stepDeriv = some p ∧ ExpressionEffects.selectedEffect p = some eff ∧ eff.poly.isSome = true) ∧
-        (∀ (s' : IndexedHeap) (v : Val),
-          Admissible s s' → isVal v = true →
-          (∀ i, node.expression = .var i → False) →
-          (∀ f j, node.expression = .readAt f (.var j) → False) →
-          HeapKnowledge.Holds (HeapExpressionRules.ordinaryOutput (kOf G c entry ms true)) ε (push v ρm) s'.h →
-          StateHolds G ⟨st.result :: entry.names, st.store, entry.fresh⟩ I start ε (push v ρm) m s' ∧
-          StateHolds G ⟨entry.names, entry.store.dropHeap (fun _ => false), entry.fresh⟩ I start ε ρm m s') ∧
-        (∀ (s' : IndexedHeap), Admissible s s' →
-          StateHolds G ⟨entry.names, entry.store.dropHeap (fun _ => false), entry.fresh⟩ I start ε ρm m s') ∧
-        (∀ (v : Val) (h' : Heap), HeapKnowledge.Holds (HeapExpressionRules.ordinaryOutput (kOf G c entry ms true)) ε (push v ρm) h') := by
+        (∃ p eff, st.stepDeriv = some p ∧ ExpressionEffects.selectedEffect p = some eff ∧ eff.poly.isSome = true ∧
+          st.stepOut = PolyCalls.polyStepOutput node.expression (kOf G c entry ms true) p ∧
+          (∀ (s' : IndexedHeap) (v : Val),
+            Admissible s s' → isVal v = true →
+            (∀ i, node.expression = .var i → False) →
+            (∀ f j, node.expression = .readAt f (.var j) → False) →
+            HeapKnowledge.Holds (PolyCalls.polyStepOutput node.expression (kOf G c entry ms true) p) ε (push v ρm) s'.h →
+            StateHolds G ⟨st.result :: entry.names, st.store, entry.fresh⟩ I start ε (push v ρm) m s' ∧
+            StateHolds G ⟨entry.names, entry.store.dropHeap (fun _ => false), entry.fresh⟩ I start ε ρm m s') ∧
+          (∀ (s' : IndexedHeap), Admissible s s' →
+            StateHolds G ⟨entry.names, entry.store.dropHeap (fun _ => false), entry.fresh⟩ I start ε ρm m s') ∧
+          (∀ (v : Val) (h' : Heap),
+            HeapKnowledge.IndexHolds ε (PromiseCalls.ensuresAtoms eff node.expression) (push v ρm) h' →
+            HeapKnowledge.Holds (PolyCalls.polyStepOutput node.expression (kOf G c entry ms true) p) ε (push v ρm) h')) := by
     intro img' p hs1 hpt hres hder hstore hK hO
     obtain ⟨eff, hsel, hpoly⟩ := polyTree_selectedEffect_isPoly hpt
     have hkStep : HeapKnowledge.Holds st.stepK ε ρm s.h := by
       rw [hK]; split; exact hk.2; exact PromiseCalls.holds_withInts hk.2 hk.1
-    refine ⟨hs1, hkStep, hO, ⟨p, eff, hder, hsel, hpoly⟩, fun s' v ha _ hnotVar hnotRead hout => ?_,
-      fun s' ha => stateHolds_throw hS w ha, fun v h' => HeapExpressionRules.ordinaryOutput_holds hk.2 v h'⟩
-    have hkv : NamesBelow entry I start st.result ∨ η st.result = v := by
-      rcases resultOf_cases node.expression entry.names entry.store fresh with
-        ⟨i, hi, _, -⟩ | ⟨f, j, _, hi, _, _, -⟩ | ⟨hr1, -⟩
-      · exact False.elim (hnotVar i hi)
-      · exact False.elim (hnotRead f j hi)
-      · left; rw [hres, hr1]; exact hnb
-    rw [hstore]
-    exact ⟨stateHolds_pushed hn hI hF hstart ha hkv (writing_spine w hn hkv hst hout), stateHolds_throw hS w ha⟩
+    refine ⟨hs1, hkStep, p, eff, hder, hsel, hpoly, hO, fun s' v ha _ hnotVar hnotRead hout => ?_,
+      fun s' ha => stateHolds_throw hS w ha, fun v h' hens => ?_⟩
+    · have hkv : NamesBelow entry I start st.result ∨ η st.result = v := by
+        rcases resultOf_cases node.expression entry.names entry.store fresh with
+          ⟨i, hi, _, -⟩ | ⟨f, j, _, hi, _, _, -⟩ | ⟨hr1, -⟩
+        · exact False.elim (hnotVar i hi)
+        · exact False.elim (hnotRead f j hi)
+        · left; rw [hres, hr1]; exact hnb
+      rw [hstore]
+      exact ⟨stateHolds_pushed hn hI hF hstart ha hkv (writing_spine w hn hkv hst hout), stateHolds_throw hS w ha⟩
+    · have hord := HeapExpressionRules.ordinaryOutput_holds hk.2 v h'
+      unfold PolyCalls.polyStepOutput
+      simp only [hsel]
+      split
+      · exact hord
+      · apply HeapKnowledge.dischargeGuards_holds
+        refine ⟨hord.1, hord.2.1, hord.2.2.1, hord.2.2.2.1, hord.2.2.2.2.1, fun a ha hc => ?_⟩
+        rcases List.mem_append.mp ha with ha | ha
+        · exact hord.2.2.2.2.2 a ha hc
+        · exact hens a ha hc
   have hmkCase : ∀ (hs1 : SummariesSound G images ans.summaries.toList)
       (hmk : PolyCalls.isScopedMake G c node = true)
       (hres : st.result = (resultOf node.expression entry.names entry.store fresh).1)
@@ -2131,23 +2208,26 @@ private theorem cbCall_stepOut_safePost {G : NormalGraph ι} {c : PointClaim ι}
     · exact PromiseCalls.call_safePost_le_three hn (by simp [hexpr, instantiate, PromiseCalls.isCallTerm]) hsafe_ord
     · obtain ⟨nw, rfl⟩ : ∃ nw, sn = nw + 4 := ⟨sn - 4, by omega⟩
       have hidx := safePost_with_indexed (Nat.zero_lt_succ _) sadm sok hsafe_ord
-      have hstab := HeapExpressionRules.stableFirst_frame he_j sadm sok hidx
-      refine HeapObservations.weaken (fun h' v ⟨⟨hout, s', hadm', hs'h⟩, hfk⟩ => ?_) hstab
-      have hcp : CallEffects.Effect.ordinary.callPost (isConfined sW)
+      have hstab := HeapExpressionRules.stablePath_frame he_j sadm sok hidx
+      refine HeapObservations.weaken (fun h' v ⟨⟨hout, s', hadm', hs'h⟩, hfk, hpath⟩ => ?_) hstab
+      have hcp : CallEffects.Effect.ordinary.callPost (CallEffects.WorldPreds.ofWorld sW)
           (ExpressionEffects.receiverOf (instantiate 0 ρm (jOf G c node entry ms).term))
           (ExpressionEffects.actualsOf (instantiate 0 ρm (jOf G c node entry ms).term)) sh h' v := by
         refine ⟨[], (fun _ h => nomatch h), Or.inl rfl,
-          ⟨nw + 4, sW, sh, Nat.zero_lt_succ _, sadm, sok⟩, s', rfl, hs'h, fun _ _ => rfl, ?_⟩
+          ⟨nw + 4, sW, sh, Nat.zero_lt_succ _, sadm, sok⟩, s', rfl, hs'h, fun _ _ => ⟨rfl, rfl⟩, ?_⟩
         simp only [List.append_nil, CallEffects.Effect.exitPost, CallEffects.Effect.ordinary,
           CallEffects.Effect.ofFootprint, CallEffects.Effect.schema, CallEffects.Exits.exitPost,
           CallEffects.Exits.get, CallEffects.Exits.atArity, CallEffects.Effect.specHolds,
           CallEffects.ExitSpec.Holds]
-        exact ⟨⟨TolerantFrames.action_top hadm', fun _ h => nomatch h⟩, fun _ _ h => nomatch h⟩
+        exact ⟨⟨TolerantFrames.action_top hadm', fun _ h => nomatch h⟩,
+          (fun _ _ h => nomatch h),
+          (fun _ hp => by cases hp),
+          fun _ hp => by cases hp⟩
       exact PromiseCalls.withEnsures_holds
         (fun i hi => (meaning_value (he_j.2 i _ (List.getElem?_eq_getElem hi))).1)
-        hout he_j hk_whole sok hρ_m
+        hout he_j hk_whole sok hρ_m (CallEffects.WorldPreds.fieldOk_ofWorld sW)
         (Footprints.intrinsicClasses_ok sok (ExpressionEffects.callEnv_rootsOk_of_refs href_m))
-        hcp hfk
+        hcp hfk hpath
 
 omit [Hashable ι] in
 /-- A `checkTreeWith` derivation cannot select an effect with `poly.isSome = true`
@@ -2388,7 +2468,7 @@ section CallInstSound
 variable {ι : Type} [DecidableEq ι]
 
 private theorem foldl_combineSpecs_ge_init (init : EffectSpec) (xs : List EffectSpec)
-    (modLoc : Nat → Bool) (ρ : Env) (h : Heap) (loc : Nat) :
+    (modLoc : CallEffects.WorldPreds) (ρ : Env) (h : Heap) (loc : Nat) :
     (init.bnd modLoc ρ h loc).le ((xs.foldl combineSpecs init).bnd modLoc ρ h loc) = true := by
   induction xs generalizing init with
   | nil => exact Change.le_refl _
@@ -2397,7 +2477,7 @@ private theorem foldl_combineSpecs_ge_init (init : EffectSpec) (xs : List Effect
     exact change_le_trans_poly (combineSpecs_bnd_ge_left init x modLoc ρ h loc) (ih (combineSpecs init x))
 
 private theorem foldl_combineSpecs_ge_mem (init : EffectSpec) (xs : List EffectSpec)
-    (modLoc : Nat → Bool) (ρ : Env) (h : Heap) (loc : Nat) {sp : EffectSpec} (hmem : sp ∈ xs) :
+    (modLoc : CallEffects.WorldPreds) (ρ : Env) (h : Heap) (loc : Nat) {sp : EffectSpec} (hmem : sp ∈ xs) :
     (sp.bnd modLoc ρ h loc).le ((xs.foldl combineSpecs init).bnd modLoc ρ h loc) = true := by
   induction xs generalizing init with
   | nil => cases hmem
@@ -2545,22 +2625,22 @@ private structure SelfPolyCtx {k₀ : Nat} (G : NormalGraph ι) (W₀ : WorldT k
   hanch : ∀ p ∈ sp.cbEntrySlots, CallEffects.Anchored (I_outer p.1) (envOf L d p.2)
   hbound : ∀ idx B, sp.pe.bounds[idx]? = some B →
     ∀ r_c args_c h₁ h₂,
-      CallEffects.Interleaved sp.pe.own I_outer sp.pe.bounds.length (isConfined W₀)
+      CallEffects.Interleaved sp.pe.own I_outer sp.pe.bounds.length (CallEffects.WorldPreds.ofWorld W₀)
         (Target.selfCallEnv sp.receiverless L d) h₀ h₁
         (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) →
-      B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) h₀ h₁ →
+      B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) h₀ h₁ →
       I_outer idx r_c args_c h₁ h₂ →
-      B.Holds (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) h₁ h₂
+      B.Holds (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) h₁ h₂
   hcbOk : ∀ p ∈ sp.cbEntrySlots,
     let cb := envOf L d p.2
     cb ≠ .undef → cb ≠ .nul →
     ∀ (m : Nat) (hm : m < k₀) (V : WorldT m), WExt (trunc m (Nat.le_of_lt hm) W₀) V →
       WorldAdm V → ∀ (h₁ : Heap), HeapOk m V h₁ → RefsOk V cb →
-        CallEffects.Interleaved sp.pe.own I_outer sp.pe.bounds.length (isConfined W₀)
+        CallEffects.Interleaved sp.pe.own I_outer sp.pe.bounds.length (CallEffects.WorldPreds.ofWorld W₀)
           (Target.selfCallEnv sp.receiverless L d) h₀ h₁
           (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) →
         (∀ B, sp.pe.bounds[p.1]? = some B →
-          B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) h₀ h₁) →
+          B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) h₀ h₁) →
         ∀ r_c, isVal r_c = true → (cbSigs p.2).1 m V r_c → RefsOk V r_c →
         ∀ args_c, CallArguments.Values args_c → (∀ a ∈ args_c, RefsOk V a) →
           (cbSigs p.2).2.1 m V args_c →
@@ -2583,10 +2663,10 @@ private structure SelfPolyState {k₀ : Nat} {G : NormalGraph ι} {W₀ : WorldT
   beforeCb : sp.isBeforeCb l = true → sp.pe.own.dflt = .keep → sp.pe.own.hasModState = false →
     ∀ loc, h₀.length ≤ loc → loc < h.length → owned loc
   interleaved : CallEffects.InterleavedAt sp.pe.own ctx.I_outer sp.pe.bounds.length
-    (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) h₀
+    (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) h₀
     (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) owned h
   boundsSame : ∀ B ∈ sp.pe.bounds,
-    B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) h₀ h
+    B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) h₀ h
 
 /-- Extract the elementwise correspondence from `xs.zipIdx.mapM f = some ys`. -/
 private theorem list_zipIdx_mapM_getElem? {α β : Type} {f : α × Nat → Option β}
@@ -2625,25 +2705,25 @@ private theorem list_zipIdx_mapM_getElem? {α β : Type} {f : α × Nat → Opti
 and `totalSpec.Holds modLoc ρ s.h h₂` where `modLoc` agrees with `isConfined W₀` below `h₀.length`. -/
 private theorem boundsSame_of_totalSpec_mod {k₀ : Nat} {W₀ : WorldT k₀} {L : List Tm} {d : Tm}
     {sp : PolyCalls.SelfPoly} {conf : LocalConfinement.Table} {l : Nat}
-    {totalSpec : EffectSpec} {modLoc : Nat → Bool} {h₀ : Heap} {s : IndexedHeap} {h₂ : Heap} {ρ : Env}
+    {totalSpec : EffectSpec} {modLoc : CallEffects.WorldPreds} {h₀ : Heap} {s : IndexedHeap} {h₂ : Heap} {ρ : Env}
     {owned : Nat → Prop}
     (hρ : RootsOk s.W ρ)
     (hroles : ∀ loc, loc < h₀.length → roleAt s.W loc = roleAt W₀ loc)
     (hln : PolyCalls.LinksAt W₀ h₀ (envOf L d) sp.links l ρ owned)
     (hold : LocalConfinement.OldPublicAt conf l ρ W₀ h₀ s.h)
-    (hsame01 : ∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) h₀ s.h)
+    (hsame01 : ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) h₀ s.h)
     (hpres : sp.pe.bounds.all (fun B_j =>
       specReadsNoHeap B_j ||
       match mapEffectSpec (selfNodeSlot sp l) B_j with
       | none => false
       | some B_jAt => specPreservesSame totalSpec B_jAt (fun x => (conf.at l).publicSlots.contains x)) = true)
-    (hmodEq : ∀ loc, loc < h₀.length → modLoc loc = isConfined W₀ loc)
+    (hmodEq : ∀ loc, loc < h₀.length → modLoc.modLoc loc = isConfined W₀ loc ∧ modLoc.fieldLoc loc = isFieldLoc W₀ loc)
     (hstep : totalSpec.Holds modLoc ρ s.h h₂) :
-    ∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) h₀ h₂ := by
+    ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) h₀ h₂ := by
   intro B hB
   have h1 := List.all_eq_true.mp hpres B hB
   rcases Bool.or_eq_true_iff.mp h1 with hnh | hmp
-  · exact effectSpec_same_of_noHeap hnh (isConfined W₀) _ (Nat.le_trans (hsame01 B hB).1 hstep.1)
+  · exact effectSpec_same_of_noHeap hnh (CallEffects.WorldPreds.ofWorld W₀) _ (Nat.le_trans (hsame01 B hB).1 hstep.1)
   · cases hm : mapEffectSpec (selfNodeSlot sp l) B with
     | none => rw [hm] at hmp; cases hmp
     | some B_at =>
@@ -2656,7 +2736,7 @@ private theorem boundsSame_of_totalSpec_mod {k₀ : Nat} {W₀ : WorldT k₀} {L
             effectSpec_bnd_modLoc_congr (hmodEq loc hlt)]
         exact (hsame01 B hB).2 loc hlt
       have hpub_mod : ∀ y acc loc, (conf.at l).publicSlots.contains y = true →
-          reachMem acc ρ s.h y loc = true → modLoc loc = false := by
+          reachMem acc ρ s.h y loc = true → modLoc.modLoc loc = false := by
         intro y acc loc hpy hrm
         have hym : y ∈ (conf.at l).publicSlots := List.contains_iff_mem.mp hpy
         have hne : (conf.at l).publicSlots ≠ [] := fun he => by rw [he] at hym; cases hym
@@ -2664,7 +2744,7 @@ private theorem boundsSame_of_totalSpec_mod {k₀ : Nat} {W₀ : WorldT k₀} {L
         have hop := ModuleOwnership.oldPublic_reachMem hcl (hdir y hym) hrm
         have hnc := ModuleOwnership.oldPublic_not_isConfined hroles hop
         rw [isConfined_of_roles_eq hroles hop.1] at hnc
-        rw [hmodEq loc hop.1]; exact hnc
+        rw [(hmodEq loc hop.1).1]; exact hnc
       have hsame02_at := specPreservesSame_sound s.ok hρ hpub_mod hmp hsame01_at hstep
       refine ⟨hsame02_at.1, fun loc hlt => ?_⟩
       have h2 := hsame02_at.2 loc hlt
@@ -2675,7 +2755,7 @@ private theorem boundsSame_of_totalSpec_mod {k₀ : Nat} {W₀ : WorldT k₀} {L
       exact h2
 
 /-- Helper: `h₂` preserves `B_j.Same` for all `B_j ∈ sp.pe.bounds` given `specPreservesSame totalSpec B_jAt`
-and `totalSpec.Holds (isConfined s.W) ρ s.h h₂`. -/
+and `totalSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h₂`. -/
 private theorem boundsSame_of_totalSpec {k₀ : Nat} {W₀ : WorldT k₀} {L : List Tm} {d : Tm}
     {sp : PolyCalls.SelfPoly} {conf : LocalConfinement.Table} {l : Nat}
     {totalSpec : EffectSpec} {h₀ : Heap} {s : IndexedHeap} {h₂ : Heap} {ρ : Env}
@@ -2684,21 +2764,35 @@ private theorem boundsSame_of_totalSpec {k₀ : Nat} {W₀ : WorldT k₀} {L : L
     (hroles : ∀ loc, loc < h₀.length → roleAt s.W loc = roleAt W₀ loc)
     (hln : PolyCalls.LinksAt W₀ h₀ (envOf L d) sp.links l ρ owned)
     (hold : LocalConfinement.OldPublicAt conf l ρ W₀ h₀ s.h)
-    (hsame01 : ∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) h₀ s.h)
+    (hsame01 : ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) h₀ s.h)
     (hpres : sp.pe.bounds.all (fun B_j =>
       specReadsNoHeap B_j ||
       match mapEffectSpec (selfNodeSlot sp l) B_j with
       | none => false
       | some B_jAt => specPreservesSame totalSpec B_jAt (fun x => (conf.at l).publicSlots.contains x)) = true)
-    (hstep : totalSpec.Holds (isConfined s.W) ρ s.h h₂) :
-    ∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) h₀ h₂ :=
+    (hstep : totalSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h₂) :
+    ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) h₀ h₂ :=
   boundsSame_of_totalSpec_mod hρ hroles hln hold hsame01 hpres
-    (fun _ hlt => isConfined_of_roles_eq hroles hlt) hstep
+    (fun _ hlt => ⟨isConfined_of_roles_eq hroles hlt, isFieldLoc_of_roles_eq hroles hlt⟩) hstep
+
+private theorem maxChanges_le_of_all {cs : List Change} {b : Change}
+    (h : ∀ x ∈ cs, x.le b = true) : (maxChanges cs).le b = true := by
+  induction cs with
+  | nil => cases b <;> rfl
+  | cons a rest ih =>
+    have ha : a.le b = true := h a (List.mem_cons_self)
+    have hr : (maxChanges rest).le b = true := ih (fun x hx => h x (List.mem_cons_of_mem _ hx))
+    change (Change.max a (maxChanges rest)).le b = true
+    unfold Change.max
+    split
+    · exact hr
+    · exact ha
 
 /-- Soundness of `specOnlyPublicOrPriv`: when every non-`.keep` entry of `sp`
-is either `Priv_conf`-owned or rooted at a `publicSlots` slot, and `sp` embeds
-into `ownOuter` (with `hPcov` for `PrivE`), every location `m` outside
-`PrivE ∨ owned_a` has `sp.bnd modLoc ρ h_a m = .keep`. -/
+is either `Priv_conf`-owned or rooted at a `publicSlots` slot, and the widened
+spec `widenPublicNonKeep (conf.at l) sp` embeds into `ownOuter` (with `hPcov`
+for `PrivE`), every location `m` outside `PrivE ∨ owned_a` has
+`sp.bnd modLoc ρ h_a m = .keep`. -/
 private theorem specOnlyPublicOrPriv_keep {k₀ : Nat} {W₀ : WorldT k₀} {h₀ : Heap}
     {s : IndexedHeap} {conf : LocalConfinement.Table} {l : Nat} {ρ : Env}
     {sp : EffectSpec} {outerBnd : Nat → Change} {Priv_conf owned_a PrivE : Nat → Prop}
@@ -2709,9 +2803,9 @@ private theorem specOnlyPublicOrPriv_keep {k₀ : Nat} {W₀ : WorldT k₀} {h�
     (hold : LocalConfinement.OldPublicAt conf l ρ W₀ h₀ s.h)
     (hroles : ∀ m, m < h₀.length → roleAt s.W m = roleAt W₀ m)
     (honly : PolyCalls.specOnlyPublicOrPriv (conf.at l) sp entryPub = true)
-    (hle : ∀ m, m < h₀.length → (sp.bnd (isConfined s.W) ρ s.h m).le (outerBnd m) = true)
-    (hPcov : ∀ m, m < h₀.length → ¬ PrivE m → isConfined W₀ m = false → outerBnd m = .keep)
-    {modLoc : Nat → Bool} {h_a : Heap}
+    (hle : ∀ m, m < h₀.length → ((PolyCalls.widenPublicNonKeep (conf.at l) sp).bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h m).le (outerBnd m) = true)
+    (hPcov : ∀ m, m < h₀.length → ¬ PrivE m → isConfined W₀ m = false → (outerBnd m).le .scalar = true)
+    {modLoc : CallEffects.WorldPreds} {h_a : Heap}
     (hnh : PolyCalls.specReadsNoHeap sp = true ∨ h_a = s.h)
     {m : Nat} (hnpE : ¬ PrivE m) (hnoa : ¬ owned_a m)
     (hentryPub : ∀ x, entryPub x = true → ModuleOwnership.DirectOldPublic W₀ h₀ (ρ x) := by intro _ h; cases h) :
@@ -2725,29 +2819,29 @@ private theorem specOnlyPublicOrPriv_keep {k₀ : Nat} {W₀ : WorldT k₀} {h�
     obtain ⟨⟨R, c'⟩, ⟨hmem, hRm⟩, rfl⟩ := hc
     rcases hall (R, c') hmem with (rfl | hp) | hpub
     · rfl
-    · have hRm_s : R.mem (isConfined s.W) ρ s.h m = true := by
+    · have hRm_s : R.mem (CallEffects.WorldPreds.ofWorld s.W) ρ s.h m = true := by
         cases R with
-        | modState => simp [PolyCalls.isPrivOwnedRegion] at hp
+        | modState | fields => simp [PolyCalls.isPrivOwnedRegion] at hp
         | reach _ _ => simp [PolyCalls.isPrivOwnedRegion] at hp
         | base r =>
           rcases hnh with hnh_s | rfl
           · have hnh_R : regionReadsNoHeap (.base r) = true :=
               List.all_eq_true.mp hnh_s (.base r, c') hmem
-            rw [← regionMem_of_noHeap hnh_R (isConfined s.W) ρ s.h h_a m]; exact hRm
+            rw [← regionMem_of_noHeap hnh_R (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h_a m]; exact hRm
           · exact hRm
       exact absurd (hpriv_sub m (PolyCalls.privOwnedRegion_mem_priv hof hoa hp hRm_s)) hnoa
     · cases hrt : PolyCalls.effectRegionRoot R with
       | none => rw [hrt] at hpub; cases hpub
       | some x =>
         rw [hrt] at hpub
-        have hRm_s : R.mem (isConfined s.W) ρ s.h m = true := by
+        have hRm_s : R.mem (CallEffects.WorldPreds.ofWorld s.W) ρ s.h m = true := by
           cases R with
-          | modState => cases hrt
+          | modState | fields => cases hrt
           | base r =>
             rcases hnh with hnh_s | rfl
             · have hnh_R : regionReadsNoHeap (.base r) = true :=
                 List.all_eq_true.mp hnh_s (.base r, c') hmem
-              rw [← regionMem_of_noHeap hnh_R (isConfined s.W) ρ s.h h_a m]; exact hRm
+              rw [← regionMem_of_noHeap hnh_R (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h_a m]; exact hRm
             · exact hRm
           | reach y acc =>
             rcases hnh with hnh_s | rfl
@@ -2766,28 +2860,34 @@ private theorem specOnlyPublicOrPriv_keep {k₀ : Nat} {W₀ : WorldT k₀} {h�
             | reach y acc =>
               simp only [PolyCalls.effectRegionRoot, Option.some.injEq] at hrt; subst hrt
               exact ModuleOwnership.oldPublic_reachMem hocl (hox y hx_mem) hRm_s
-            | modState => cases hrt
+            | modState | fields => cases hrt
           · exact PolyCalls.directOldPublic_noHeap_mem hRnh hrt (hentryPub x hep) hRm_s
         have hlt0 : m < h₀.length := hop.1
         have hnc0 : isConfined W₀ m = false := by
           have := ModuleOwnership.oldPublic_not_isConfined hroles hop
           rwa [isConfined_of_roles_eq hroles hlt0] at this
         have hko := hPcov m hlt0 hnpE hnc0
-        have hle_m := hle m hlt0
-        rw [hko] at hle_m
-        have hsp_k : sp.bnd (isConfined s.W) ρ s.h m = .keep := by
-          cases hb : sp.bnd (isConfined s.W) ρ s.h m <;> simp [hb, Change.le, Change.rank] at hle_m ⊢
-        have hc_in : c' ∈ sp.cov (isConfined s.W) ρ s.h m :=
-          List.mem_map.mpr ⟨(R, c'), List.mem_filter.mpr ⟨hmem, hRm_s⟩, rfl⟩
-        cases hcv : sp.cov (isConfined s.W) ρ s.h m with
-        | nil => rw [hcv] at hc_in; cases hc_in
-        | cons d ds =>
-          have hle_c : c'.le (CallEffects.maxChanges (d :: ds)) = true :=
-            le_maxChanges_of_mem_poly (by rwa [← hcv])
-          have hm_k : CallEffects.maxChanges (d :: ds) = .keep := by
-            simpa [EffectSpec.bnd, hcv] using hsp_k
-          rw [hm_k] at hle_c
-          cases c' <;> simp [Change.le, Change.rank] at hle_c ⊢
+        have hle_m := change_le_trans_poly (hle m hlt0) hko
+        by_cases hc'k : c' = .keep
+        · exact hc'k
+        · have hnot_priv : PolyCalls.isPrivOwnedRegion (conf.at l).owned (conf.at l).ownedArr R = false := by
+            cases hp : PolyCalls.isPrivOwnedRegion (conf.at l).owned (conf.at l).ownedArr R with
+            | false => rfl
+            | true => exact absurd (hpriv_sub m (PolyCalls.privOwnedRegion_mem_priv hof hoa hp hRm_s)) hnoa
+          have hmem_w : (R, Change.any) ∈ (PolyCalls.widenPublicNonKeep (conf.at l) sp).entries := by
+            simp only [PolyCalls.widenPublicNonKeep, List.mem_map]
+            refine ⟨(R, c'), hmem, ?_⟩
+            have hne_k : (c' == .keep) = false := beq_false_of_ne hc'k
+            simp [hne_k, hnot_priv]
+          have hc_in : Change.any ∈ (PolyCalls.widenPublicNonKeep (conf.at l) sp).cov (CallEffects.WorldPreds.ofWorld s.W) ρ s.h m :=
+            List.mem_map.mpr ⟨(R, .any), List.mem_filter.mpr ⟨hmem_w, hRm_s⟩, rfl⟩
+          cases hcv : (PolyCalls.widenPublicNonKeep (conf.at l) sp).cov (CallEffects.WorldPreds.ofWorld s.W) ρ s.h m with
+          | nil => rw [hcv] at hc_in; cases hc_in
+          | cons d ds =>
+            have hle_c : Change.any.le (CallEffects.maxChanges (d :: ds)) = true :=
+              le_maxChanges_of_mem_poly (by rwa [← hcv])
+            have hbad := change_le_trans_poly hle_c (by simpa [EffectSpec.bnd, hcv] using hle_m)
+            cases hbad
   unfold EffectSpec.bnd
   cases hcs : sp.cov modLoc ρ h_a m with
   | nil => exact hdflt
@@ -2804,19 +2904,19 @@ private theorem hnoLeak_emb_of_capture {k₀ nEntry : Nat} {W₀ : WorldT k₀} 
     (howned_ge : ∀ loc, owned₁ loc → h₀.length ≤ loc)
     (hfn_cap : (sp.links.at l).links.any (fun (x, op) => x == fnSlot && PolyCalls.isOwnCaptureSlot sp nEntry op) = true)
     (hown_le : ∀ loc, loc < h₀.length →
-      (ownInner.bnd (isConfined s.W) ρ s.h loc).le
-        (ownOuter.bnd (isConfined W₀) ρ h₀ loc) = true)
+      (ownInner.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc).le
+        (ownOuter.bnd (CallEffects.WorldPreds.ofWorld W₀) ρ h₀ loc) = true)
     (hown_keep : ∀ loc, h₀.length ≤ loc → loc < s.h.length → ¬ owned₁ loc →
-      ownInner.bnd (isConfined s.W) ρ s.h loc = .keep) :
+      ownInner.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc = .keep) :
     ∀ (Priv Extra : Nat → Prop),
       (∀ loc, Priv loc → loc < h₀.length) →
       (∀ loc, Extra loc → h₀.length ≤ loc) →
       (∀ loc, loc < h₀.length → ¬ Priv loc → isConfined W₀ loc = false →
-        ownOuter.bnd (isConfined W₀) ρ h₀ loc = .keep) →
+        (ownOuter.bnd (CallEffects.WorldPreds.ofWorld W₀) ρ h₀ loc).le .scalar = true) →
       (∀ j, PolyCalls.isOwnCaptureSlot sp nEntry j = true → CallEffects.NoPrivRef Priv (envOf L d j)) →
       CallEffects.NoPrivRef (fun loc => Priv loc ∨ ((owned₁ loc ∨ Extra loc) ∧ loc < s.h.length)) (ρ fnSlot) ∧
       (∀ loc, loc < s.h.length → ¬ (Priv loc ∨ ((owned₁ loc ∨ Extra loc) ∧ loc < s.h.length)) →
-        isConfined s.W loc = false → ownInner.bnd (isConfined s.W) ρ s.h loc = .keep) := by
+        isConfined s.W loc = false → (ownInner.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc).le .scalar = true) := by
   intro Priv Extra _ hEge hPcov hnl1
   obtain ⟨⟨s', op⟩, hmem, hcond⟩ := List.any_eq_true.mp hfn_cap
   simp only [Bool.and_eq_true, beq_iff_eq] at hcond
@@ -2834,16 +2934,13 @@ private theorem hnoLeak_emb_of_capture {k₀ nEntry : Nat} {W₀ : WorldT k₀} 
     by_cases hlt0 : loc < h₀.length
     · have hnc0 : isConfined W₀ loc = false := by
         rw [← isConfined_of_roles_eq hroles hlt0]; exact hnc
-      have hko := hPcov loc hlt0 (fun h => hnp (.inl h)) hnc0
-      have hle := hown_le loc hlt0
-      rw [hko] at hle
-      cases hb : ownInner.bnd (isConfined s.W) ρ s.h loc <;> simp [hb, Change.le, Change.rank] at hle ⊢
-    · exact hown_keep loc (Nat.le_of_not_lt hlt0) hlt1 (fun h => hnp (.inr ⟨.inl h, hlt1⟩))
+      exact change_le_trans_poly (hown_le loc hlt0) (hPcov loc hlt0 (fun h => hnp (.inl h)) hnc0)
+    · rw [hown_keep loc (Nat.le_of_not_lt hlt0) hlt1 (fun h => hnp (.inr ⟨.inl h, hlt1⟩))]; rfl
 
 /-- If every entry of a well-formed `EffectSpec` is `.keep` on a heap-independent or
 `reach` region, then any step satisfying `B.Holds` preserves `B.Same`. -/
 private theorem stripPrivKeep_bnd_of_not_priv {nc : LocalConfinement.NodeConf} {B : EffectSpec}
-    {modLoc : Nat → Bool} {ρ : Env} {h_s h_x : Heap} {Priv : Nat → Prop} {loc : Nat}
+    {modLoc : CallEffects.WorldPreds} {ρ : Env} {h_s h_x : Heap} {Priv : Nat → Prop} {loc : Nat}
     (hof : Confinement.OwnedFields ρ nc.owned Priv)
     (hoa : Confinement.OwnedArrays h_s ρ nc.ownedArr Priv)
     (hnp : ¬ Priv loc) :
@@ -2868,7 +2965,7 @@ private theorem stripPrivKeep_bnd_of_not_priv {nc : LocalConfinement.NodeConf} {
         exact absurd (PolyCalls.privOwnedRegion_mem_priv hof hoa hpr hrm_s) hnp
 
 private theorem same_of_holds_allKeep {n : Nat} {W : WorldT n} {B : EffectSpec}
-    {modLoc : Nat → Bool} {ρ : Env} {h₁ h₂ : Heap} {P : Nat → Prop}
+    {modLoc : CallEffects.WorldPreds} {ρ : Env} {h₁ h₂ : Heap} {P : Nat → Prop}
     (hok₁ : HeapOk n W h₁) (hρ₁ : RootsOk W ρ)
     (hwf : B.wf = true)
     (hall : B.entries.all (fun (R, c) =>
@@ -2927,7 +3024,7 @@ when `checkForwardBound ... B_outer B_inner links = true`, every location `m` wi
 private theorem checkForwardBound_bnd {G : NormalGraph ι} {cbParamTy : Ty ι} {cbSlot width : Nat}
     {nc : LocalConfinement.NodeConf} {freshOwnedSlots : List Nat}
     {B_outer B_inner : EffectSpec} {links : HeapLinks.Links} {h_s h₁ : Heap} {ρ : Env}
-    {modLoc₀ modLoc₁ : Nat → Bool} {Priv : Nat → Prop}
+    {modLoc₀ modLoc₁ : CallEffects.WorldPreds} {Priv : Nat → Prop}
     (hchk : checkForwardBound G cbParamTy cbSlot width nc freshOwnedSlots B_outer B_inner links = true)
     (hof : OwnedFields ρ nc.owned Priv)
     (hoa : OwnedArrays h_s ρ nc.ownedArr Priv)
@@ -2939,16 +3036,20 @@ private theorem checkForwardBound_bnd {G : NormalGraph ι} {cbParamTy : Ty ι} {
   simp only [checkForwardBound, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
     Bool.not_eq_true'] at hchk
   obtain ⟨⟨_, ⟨hnoMod_out, hnoMod_in⟩⟩, hbndOk⟩ := hchk
-  have hmod_R : ∀ (B : EffectSpec), B.entries.any (fun (R, _) => R == .modState) = false →
+  have hmod_R : ∀ (B : EffectSpec), B.entries.any (fun (R, _) => R == .modState || R == .fields) = false →
       ∀ (R : EffectRegion) (c : Change), (R, c) ∈ B.entries →
         R.mem modLoc₁ ρ h₁ m = R.mem modLoc₀ ρ h₁ m := by
     intro B hno R c hmem
     cases R with
     | modState =>
-      have : B.entries.any (fun (R, _) => R == .modState) = true :=
+      have : B.entries.any (fun (R, _) => R == .modState || R == .fields) = true :=
         List.any_eq_true.mpr ⟨(.modState, c), hmem, by simp⟩
       rw [this] at hno; cases hno
-    | _ => rfl
+    | fields =>
+      have : B.entries.any (fun (R, _) => R == .modState || R == .fields) = true :=
+        List.any_eq_true.mpr ⟨(.fields, c), hmem, by simp⟩
+      rw [this] at hno; cases hno
+    | base _ | reach _ _ => rfl
   rcases hbndOk with heq | hb1
   · subst heq
     have hcov : B_inner.cov modLoc₁ ρ h₁ m = B_inner.cov modLoc₀ ρ h₁ m := by
@@ -3024,7 +3125,7 @@ private theorem checkForwardBound_bnd {G : NormalGraph ι} {cbParamTy : Ty ι} {
 
 /-- Helper: `B.Holds` transfers across `mapEffectSpec` when environments agree. -/
 private theorem mapEffectSpec_holds_iff {f : Nat → Option Nat} {sp sp' : EffectSpec}
-    {modLoc : Nat → Bool} {ρ ρ' : Env} {h₁ h₂ : Heap}
+    {modLoc : CallEffects.WorldPreds} {ρ ρ' : Env} {h₁ h₂ : Heap}
     (hmap : mapEffectSpec f sp = some sp')
     (henv : ∀ pos s, f pos = some s → ρ' s = ρ pos) :
     sp'.Holds modLoc ρ' h₁ h₂ ↔ sp.Holds modLoc ρ h₁ h₂ := by
@@ -3038,7 +3139,7 @@ private theorem mapEffectSpec_holds_iff {f : Nat → Option Nat} {sp sp' : Effec
 
 /-- Helper: `B.Same` transfers across `mapEffectSpec` when environments agree. -/
 private theorem mapEffectSpec_same_iff {f : Nat → Option Nat} {sp sp' : EffectSpec}
-    {modLoc : Nat → Bool} {ρ ρ' : Env} {h₀ h₁ : Heap}
+    {modLoc : CallEffects.WorldPreds} {ρ ρ' : Env} {h₀ h₁ : Heap}
     (hmap : mapEffectSpec f sp = some sp')
     (henv : ∀ pos s, f pos = some s → ρ' s = ρ pos) :
     sp'.Same modLoc ρ' h₀ h₁ ↔ sp.Same modLoc ρ h₀ h₁ := by
@@ -3069,6 +3170,7 @@ private theorem mapEffectSpec_dflt_hasModState_iff {f : Nat → Option Nat} {own
       have hR_iff : (R' == EffectRegion.modState) = (hd.1 == EffectRegion.modState) := by
         cases h1 : hd.1 with
         | modState => rw [h1] at hR'; simp [mapEffectRegion] at hR'; subst hR'; rfl
+        | fields => rw [h1] at hR'; simp [mapEffectRegion] at hR'; subst hR'; rfl
         | base r =>
           rw [h1] at hR'; simp only [mapEffectRegion, Option.map_eq_some_iff] at hR'
           obtain ⟨_, _, rfl⟩ := hR'; rfl
@@ -3081,7 +3183,7 @@ private theorem mapEffectSpec_dflt_hasModState_iff {f : Nat → Option Nat} {own
 /-- Helper: `InterleavedAt` transfers `own` across an equivalent `EffectSpec` (`own'`). -/
 private theorem interleavedAt_mapOwn_gen {own own' : EffectSpec}
     {I : Nat → Val → List Val → Heap → Heap → Prop} {nVars : Nat}
-    {modLoc : Nat → Bool} {ρ ρ' : Env} {h₀ h : Heap}
+    {modLoc : CallEffects.WorldPreds} {ρ ρ' : Env} {h₀ h : Heap}
     {noLeak₁ noLeak₂ : (Nat → Prop) → Prop} {owned : Nat → Prop}
     (hd_eq : own'.dflt = own.dflt) (hm_eq : own'.hasModState = own.hasModState)
     (hbnd : ∀ modLoc' h' l, own'.bnd modLoc' ρ' h' l = own.bnd modLoc' ρ h' l)
@@ -3111,7 +3213,7 @@ private theorem interleavedAt_mapOwn_gen {own own' : EffectSpec}
 /-- Helper: `InterleavedAt` transfers `own` across `mapEffectSpec` when environments agree. -/
 private theorem interleavedAt_mapOwn {f : Nat → Option Nat} {own own' : EffectSpec}
     {I : Nat → Val → List Val → Heap → Heap → Prop} {nVars : Nat}
-    {modLoc : Nat → Bool} {ρ ρ' : Env} {h₀ h : Heap}
+    {modLoc : CallEffects.WorldPreds} {ρ ρ' : Env} {h₀ h : Heap}
     {noLeak₁ noLeak₂ : (Nat → Prop) → Prop} {owned : Nat → Prop}
     (hmap : mapEffectSpec f own = some own')
     (henv : ∀ pos s, f pos = some s → ρ' s = ρ pos)
@@ -3187,6 +3289,7 @@ private theorem mapEffectSpec_readsNoHeap {f : Nat → Option Nat} {sp sp' : Eff
       · have hhd := hxs hd (by simp)
         cases hR0 : hd.1 with
         | modState => rw [hR0] at hR'; simp [PolyCalls.mapEffectRegion] at hR'; subst hR'; rfl
+        | fields => rw [hR0] at hhd; simp [PolyCalls.regionReadsNoHeap] at hhd
         | reach _ _ => rw [hR0] at hhd; simp [PolyCalls.regionReadsNoHeap] at hhd
         | base r0 =>
           rw [hR0] at hR' hhd
@@ -3247,6 +3350,7 @@ private theorem mapEffectSpec_hasModState_false {f : Nat → Option Nat} {sp sp'
         obtain ⟨hRm, hne⟩ := hbad; subst hRm
         cases hR0 : hd.1 with
         | modState => exact hxs hd (by simp) (by simp [hR0, hne])
+        | fields => rw [hR0] at hR'; simp [PolyCalls.mapEffectRegion] at hR'
         | base _ => rw [hR0] at hR'; simp [PolyCalls.mapEffectRegion, Option.map_eq_some_iff] at hR'
         | reach _ _ => rw [hR0] at hR'; simp [PolyCalls.mapEffectRegion, Option.map_eq_some_iff] at hR'
       · exact ih rest hrest (fun q hq => hxs q (by simp [hq])) p hpt
@@ -3275,9 +3379,9 @@ private theorem opt_ite_some_none {α : Type} {b : Bool} {x y : α}
   | true => exact ⟨rfl, Option.some.inj h⟩
 
 /-- Helper: `WExt (trunc m' hle W) V'` preserves `isConfined` on all locations of `h`. -/
-private theorem wext_isConfined_eq {n m' : Nat} {hle : m' ≤ n} {W : WorldT n} {V' : WorldT m'}
+private theorem wext_worldPreds_eq {n m' : Nat} {hle : m' ≤ n} {W : WorldT n} {V' : WorldT m'}
     {h : Heap} (hok : HeapOk n W h) (hW' : WExt (trunc m' hle W) V') :
-    ∀ loc, loc < h.length → isConfined V' loc = isConfined W loc := by
+    ∀ loc, loc < h.length → isConfined V' loc = isConfined W loc ∧ isFieldLoc V' loc = isFieldLoc W loc := by
   intro loc hlt
   have hlen : loc < (entries W).length := by
     have := hok.1.1; simp only [toList, List.length_map] at this; omega
@@ -3288,7 +3392,12 @@ private theorem wext_isConfined_eq {n m' : Nat} {hle : m' ≤ n} {W : WorldT n} 
     rw [hW2, List.map_append, List.getElem?_append_left (by simpa using hlen_t)]
     simp only [entries_trunc, List.getElem?_map]
     cases (entries W)[loc]? <;> rfl
-  simp [isConfined, hr]
+  exact ⟨by simp [isConfined, hr], by simp [isFieldLoc, hr]⟩
+
+private theorem wext_isConfined_eq {n m' : Nat} {hle : m' ≤ n} {W : WorldT n} {V' : WorldT m'}
+    {h : Heap} (hok : HeapOk n W h) (hW' : WExt (trunc m' hle W) V') :
+    ∀ loc, loc < h.length → isConfined V' loc = isConfined W loc :=
+  fun loc hlt => (wext_worldPreds_eq hok hW' loc hlt).1
 
 /-- Helper: `(CallArguments.parameters n xs).length = n`. -/
 private theorem parameters_len (n : Nat) (xs : List Val) :
@@ -3405,9 +3514,9 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
       LocalConfinement.isConfArrElemWrite c.context.length (conf.at ci.node) node.expression ||
       LocalConfinement.confinedCallNormal G images codes sums c node stepK deriv (conf.at ci.node)) = false ∧
     SafePostExcV (excOf G) (meaning G c.type)
-      (fun _ _ h' _ =>
-        ci.resultSpec.Holds (isConfined s.W) ρ s.h h' ∧
-        ∀ {sp} (hsp : g.selfPoly = some sp),
+      (fun k' U' h' u =>
+        ci.resultSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h' ∧
+        (∀ {sp} (hsp : g.selfPoly = some sp),
           ∃ owned',
             (∀ loc, owned' loc → ε.heap.length ≤ loc) ∧
             (∀ loc, owned' loc → loc < h'.length) ∧
@@ -3417,9 +3526,14 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
               sp.pe.own.dflt = .keep → sp.pe.own.hasModState = false →
               ∀ loc, ε.heap.length ≤ loc → loc < h'.length → owned' loc) ∧
             CallEffects.InterleavedAt sp.pe.own (hsp ▸ sctx).I_outer sp.pe.bounds.length
-              (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
+              (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
               (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) owned' h' ∧
-            ∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap h')
+            ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap h') ∧
+        (0 < s.n - 1 → 0 < k' → WorldAdm U' → HeapOk k' U' h' →
+          ∀ (drv' : ProgramCertificates.Evidence ι) (eff' : CallEffects.Effect),
+            deriv = some drv' → ExpressionEffects.selectedEffect drv' = some eff' →
+            HeapKnowledge.IndexHolds ε (PromiseCalls.ensuresAtoms eff' node.expression)
+              (push u (ScopedCallbacks.maskScoped (g.scopedSlots.at ci.node) ρ)) h'))
       (fun _ _ _ _ => True) s.n s.W s.h (instantiate 0 ρ node.expression) := by
   let S := g.scopedSlots.at ci.node
   let ρm := ScopedCallbacks.maskScoped S ρ
@@ -3558,7 +3672,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                 · cases hchk
                 · rename_i varSpecs hmapM
                   simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hchk
-                  obtain ⟨⟨⟨⟨⟨hnotConfCall, hfreshAnchAll⟩, hmodGuardAll⟩, hres_eq⟩, hres_wf⟩, hpres_same⟩ := hchk
+                  obtain ⟨⟨⟨⟨⟨⟨hnotConfCall, hensNonScoped⟩, hfreshAnchAll⟩, hmodGuardAll⟩, hres_eq⟩, hres_wf⟩, hpres_same⟩ := hchk
                   -- Unpack `hscoped` (`checkGoalScopedNode`)
                   simp only [ScopedCallbacks.checkGoalScopedNode, Bool.and_eq_true] at hscoped
                   obtain ⟨⟨⟨hneOk, _⟩, _⟩, hciScopedOk⟩ := hscoped
@@ -3786,7 +3900,8 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                     | some (.closed spec cbSlot _) =>
                         CallEffects.HeapScoped h₁ ∧
                         h₁.length ≤ h₂.length ∧
-                        (∃ modLoc, (∀ m, m < s.h.length → modLoc m = isConfined s.W m) ∧
+                        (∃ modLoc : CallEffects.WorldPreds,
+                          (∀ m, m < s.h.length → modLoc.modLoc m = isConfined s.W m ∧ modLoc.fieldLoc m = isFieldLoc s.W m) ∧
                           spec.Holds modLoc ρ h₁ h₂) ∧
                         AnchStep (ρ cbSlot) r_cb args_cb h₁ h₂
                     | some (.forwardVar outerVar _ _) =>
@@ -3796,10 +3911,10 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                         ∃ (sp : PolyCalls.SelfPoly) (hsp : g.selfPoly = some sp),
                           (∃ (m₁ : Nat) (V₁ : WorldT m₁), HeapOk m₁ V₁ h₁ ∧ RootsOk V₁ ρ) ∧
                           h₁.length ≤ h₂.length ∧
-                          (∃ modLoc orig capCbIdx, (g.closures.at ci.node).find? (·.1 == cbSlot) = some (cbSlot, orig) ∧
+                          (∃ (modLoc : CallEffects.WorldPreds) (orig : _) (capCbIdx : _), (g.closures.at ci.node).find? (·.1 == cbSlot) = some (cbSlot, orig) ∧
                             (∀ pce', polyCodes[polyCodeIdx]? = some pce' →
                               match pce'.kind with | .wrapper _ ci_idx _ _ => ci_idx = capCbIdx | _ => True) ∧
-                            (∀ m, m < s.h.length → modLoc m = isConfined s.W m) ∧
+                            (∀ m, m < s.h.length → modLoc.modLoc m = isConfined s.W m ∧ modLoc.fieldLoc m = isFieldLoc s.W m) ∧
                             CallEffects.Interleaved extra (fun _ => fun r a h_a h_b =>
                                 (hsp ▸ sctx).I_outer outerVar r a h_a h_b ∧
                                 h_a.length ≤ h_b.length ∧
@@ -3839,13 +3954,13 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                     obtain ⟨hcl, hdir⟩ := hold.1 hne
                     exact ModuleOwnership.oldPublic_not_isConfined hroles
                       (ModuleOwnership.oldPublic_reachMem hcl (hdir y hym) hrm)
-                  -- Helper: `B_outAt.Same (isConfined s.W) ρ s.h h_a` from `totalSpec.Holds` and `hpres_same`
+                  -- Helper: `B_outAt.Same (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h_a` from `totalSpec.Holds` and `hpres_same`
                   have hB_outAt_same : ∀ {sp : PolyCalls.SelfPoly} (hsp : g.selfPoly = some sp)
                       {B_out B_outAt : EffectSpec} {h_a : Heap},
                       B_out ∈ sp.pe.bounds →
                       mapEffectSpec (selfNodeSlot sp ci.node) B_out = some B_outAt →
-                      totalSpec.Holds (isConfined s.W) ρ s.h h_a →
-                      B_outAt.Same (isConfined s.W) ρ s.h h_a := by
+                      totalSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h_a →
+                      B_outAt.Same (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h_a := by
                     intro sp hsp B_out B_outAt h_a hBmem hBmap htot_a
                     have hps' : sp.pe.bounds.all (fun B_j =>
                         specReadsNoHeap B_j ||
@@ -3856,7 +3971,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                       have h := hpres_same; rw [hsp] at h; exact h
                     have h1 := List.all_eq_true.mp hps' B_out hBmem
                     rcases Bool.or_eq_true_iff.mp h1 with hnh | hmp
-                    · exact effectSpec_same_of_noHeap (mapEffectSpec_readsNoHeap hnh hBmap) (isConfined s.W) ρ htot_a.1
+                    · exact effectSpec_same_of_noHeap (mapEffectSpec_readsNoHeap hnh hBmap) (CallEffects.WorldPreds.ofWorld s.W) ρ htot_a.1
                     · rw [hBmap] at hmp
                       exact specPreservesSame_sound s.ok hρ hpub_mod hmp (effectSpec_same_refl _ _ _ s.h) htot_a
                   have hnonScopedLinks : HeapLinks.Holds
@@ -3885,7 +4000,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                       {B_out B_outAt : EffectSpec} {h_a : Heap},
                       B_out ∈ sp.pe.bounds →
                       mapEffectSpec (selfNodeSlot sp ci.node) B_out = some B_outAt →
-                      totalSpec.Holds (isConfined s.W) ρ s.h h_a →
+                      totalSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h_a →
                       ∀ x acc, (.reach x acc, .keep) ∈ B_outAt.entries →
                         ∀ lf, CallEffects.reachMem acc ρ s.h x lf = true → h_a[lf]? = s.h[lf]? := by
                     intro sp hsp B_out B_outAt h_a hBmem hBmap htot_a x acc hrmem lf hlf
@@ -3910,7 +4025,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                         simpa [regionReadsNoHeap] using this
                       have hlt_lf : lf < s.h.length := reachMem_lt_length s.ok hρ hwf_acc hlf
                       obtain ⟨u, hu⟩ : ∃ u, s.h[lf]? = some u := ⟨s.h[lf], List.getElem?_eq_getElem hlt_lf⟩
-                      have hbnd := specKeepsReach_sound s.ok hρ hwf_acc
+                      have hbnd := specKeepsReach_sound (modLoc := CallEffects.WorldPreds.ofWorld s.W) s.ok hρ hwf_acc
                         (fun y l' hp hr => hpub_mod y acc l' hp hr) hskr hlf
                       obtain ⟨u', hu', hch⟩ := htot_a.2 lf u hu
                       rw [hbnd] at hch
@@ -3919,34 +4034,41 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                   -- Helper: `OwnStep` embedding of `ownInner` (from `h_s` to `h_a` → `h_b`) into `sp.pe.own`
                   have hEmbedOwnStep : ∀ {sp : PolyCalls.SelfPoly} (hsp : g.selfPoly = some sp)
                       {ownInner : EffectSpec} {h_a h_b : Heap} {owned_a owned_m owned_n : Nat → Prop}
-                      {modLoc : Nat → Bool} {noLeak_in : (Nat → Prop) → Prop},
+                      {modLoc : CallEffects.WorldPreds} {noLeak_in : (Nat → Prop) → Prop},
                       let hst : SelfPolyState (hsp ▸ sctx) ci.node ρ s.h Priv := hspSt hsp
                       (∀ loc, owned_a loc → loc < h_a.length) →
                       (∀ loc, hst.owned loc ∨ owned_m loc → owned_a loc) →
                       (∀ loc, loc < s.h.length → owned_a loc → hst.owned loc) →
-                      (∀ m, m < s.h.length → modLoc m = isConfined s.W m) →
+                      (∀ m, m < s.h.length → modLoc.modLoc m = isConfined s.W m ∧ modLoc.fieldLoc m = isFieldLoc s.W m) →
                       (h_start_len : s.h.length ≤ h_a.length) →
-                      (ownInner.bnd (isConfined s.W) ρ s.h = ownInner.bnd modLoc ρ s.h) →
+                      (ownInner.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h = ownInner.bnd modLoc ρ s.h) →
                       (∀ ownOuter, PolyCalls.mapSelfOwn sp ci.node = some ownOuter →
-                        checkOwnEmbed c.context.length (conf.at ci.node) (sp.isBeforeCb ci.node) ownInner ownOuter
-                          (maybeOwn := PolyCalls.isMaybeOwnedCovered sp ci.node inputs.length conf.modHolders) = true) →
+                        (checkOwnEmbed c.context.length (conf.at ci.node) (sp.isBeforeCb ci.node) ownInner ownOuter
+                          (maybeOwn := PolyCalls.isMaybeOwnedCovered sp ci.node inputs.length conf.modHolders) ||
+                         checkOwnEmbed c.context.length (conf.at ci.node) (sp.isBeforeCb ci.node) (PolyCalls.canonEffectSpec (sp.links.at ci.node) ownInner) ownOuter
+                          (maybeOwn := PolyCalls.isMaybeOwnedCovered sp ci.node inputs.length conf.modHolders)) = true) →
                       (sp.pe.ownConfined = false ∨
-                        PolyCalls.specOnlyPublicOrPriv (conf.at ci.node) ownInner = true ∨
+                        (PolyCalls.specOnlyPublicOrPriv (conf.at ci.node) ownInner = true ∧
+                          (∀ ownOuter, PolyCalls.mapSelfOwn sp ci.node = some ownOuter →
+                            (checkOwnEmbed c.context.length (conf.at ci.node) (sp.isBeforeCb ci.node) (PolyCalls.widenPublicNonKeep (conf.at ci.node) ownInner) ownOuter
+                              (maybeOwn := PolyCalls.isMaybeOwnedCovered sp ci.node inputs.length conf.modHolders) ||
+                             checkOwnEmbed c.context.length (conf.at ci.node) (sp.isBeforeCb ci.node) (PolyCalls.canonEffectSpec (sp.links.at ci.node) (PolyCalls.widenPublicNonKeep (conf.at ci.node) ownInner)) ownOuter
+                              (maybeOwn := PolyCalls.isMaybeOwnedCovered sp ci.node inputs.length conf.modHolders)) = true)) ∨
                         ∀ (PrivE Extra : Nat → Prop), (∀ loc, PrivE loc → loc < ε.heap.length) →
                           (∀ loc, Extra loc → ε.heap.length ≤ loc) →
                           (∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef PrivE (envOf L d j)) →
                           noLeak_in (fun loc => PrivE loc ∨ ((hst.owned loc ∨ Extra loc) ∧ loc < s.h.length))) →
                       (∃ ownOuter, PolyCalls.mapSelfOwn sp ci.node = some ownOuter) →
                       ownInner.OwnStep modLoc ρ s.h owned_m owned_n h_a h_b noLeak_in →
-                      sp.pe.own.OwnStep (isConfined W₀) (Target.selfCallEnv sp.receiverless L d)
+                      sp.pe.own.OwnStep (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d)
                         ε.heap owned_a (fun loc => owned_a loc ∨ (owned_n loc ∧ h_a.length ≤ loc ∧ loc < h_b.length)) h_a h_b
                         (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) := by
                     intro sp hsp ownInner h_a h_b owned_a owned_m owned_n modLoc noLeak_in hst hlt_a hsub_a hold_a hmod_eq
                       hlen_sa _ hcoe_fn hnl_or ⟨ownOuter, hown_out_map⟩ hown_step
                     obtain ⟨hsc_in, hlen_in, hmod_in, hkeep_in, hmono_in, hnew_in, hdef_in, hcl_in⟩ := hown_step
                     have hcoe := hcoe_fn ownOuter hown_out_map
-                    have hown_same_out : ownOuter.Same (isConfined W₀) ρ ε.heap s.h :=
-                      effectSpec_same_of_noHeap (PolyCalls.mapSelfOwn_readsNoHeap (hsp ▸ sctx).hownNh hown_out_map) (isConfined W₀) ρ hm₀
+                    have hown_same_out : ownOuter.Same (CallEffects.WorldPreds.ofWorld W₀) ρ ε.heap s.h :=
+                      effectSpec_same_of_noHeap (PolyCalls.mapSelfOwn_readsNoHeap (hsp ▸ sctx).hownNh hown_out_map) (CallEffects.WorldPreds.ofWorld W₀) ρ hm₀
                     have ⟨hd_oo_eq, hm_oo_eq⟩ := PolyCalls.mapSelfOwn_dflt_hasModState hown_out_map
                     have hdirect_sp : ∀ mh, conf.modHolders = some mh → ∀ e, e < inputs.length → e ∉ mh →
                         ModuleOwnership.DirectOldPublic W₀ ε.heap (envOf L d e) := by
@@ -3956,13 +4078,13 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                       exact (ModuleOwnership.oldPublic_of_entryPublic hok₀ hpe_mh).2
                     have hmaybe_snd := fun (R : EffectRegion) (ch : Change)
                         (hmb : PolyCalls.isMaybeOwnedCovered sp ci.node inputs.length conf.modHolders R ch = true) =>
-                      PolyCalls.isMaybeOwnedCovered_sound (modLoc := isConfined s.W) (h₁ := s.h)
+                      PolyCalls.isMaybeOwnedCovered_sound (modLoc := CallEffects.WorldPreds.ofWorld s.W) (h₁ := s.h)
                         hst.links hst.ownedGe hdirect_sp hmb
-                    obtain ⟨hown_le_at, hown_keep_at, hown_nomod⟩ := checkOwnEmbed_sound s.ok hρ hm₀ hroles hcf
-                      (fun loc hp => hst.privSub loc hp) hold
+                    obtain ⟨hown_le_at, hown_keep_at, hown_nomod⟩ := checkOwnEmbed_canon_sound s.ok hρ hm₀ hroles hcf
+                      (fun loc hp => hst.privSub loc hp) hold hst.links
                       (fun hb hd hm loc hge hlt => hst.beforeCb hb (hd_oo_eq.symm.trans hd) (hm_oo_eq.symm.trans hm) loc hge hlt)
                       hown_same_out (hwl ▸ hcoe) (by intro _ h; cases h)
-                      (fun loc _ => PolyCalls.mapSelfOwn_bnd_le hown_out_map (fun _ _ hs => selfNodeSlot_env hst.links hs) (isConfined W₀) ε.heap loc)
+                      (fun loc _ => PolyCalls.mapSelfOwn_bnd_le hown_out_map (fun _ _ hs => selfNodeSlot_env hst.links hs) (CallEffects.WorldPreds.ofWorld W₀) ε.heap loc)
                       (fun R ch hmb loc hlt0 hRm => by
                         have h1 := (hmaybe_snd R ch hmb).1 loc hlt0 hRm
                         have henv : (if sp.receiverless = true then fun pos => match pos with | 0 => Tm.undef | i + 1 => envOf L d i else envOf L d) =
@@ -3972,7 +4094,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                       (fun R ch hmb loc hge _ hno => (hmaybe_snd R ch hmb).2 loc hge hno)
                     have hown_le : ∀ loc, loc < ε.heap.length →
                         (ownInner.bnd modLoc ρ s.h loc).le
-                          (sp.pe.own.bnd (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc) = true := by
+                          (sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc) = true := by
                       intro loc hlt0
                       rw [effectSpec_bnd_modLoc_congr (hmod_eq loc (Nat.lt_of_lt_of_le hlt0 hm₀))]
                       exact hown_le_at loc hlt0
@@ -3991,15 +4113,27 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                       by_cases hlt0 : loc < ε.heap.length
                       · have hle := hown_le_at loc hlt0
                         rw [hk0 hlt0] at hle
-                        cases hb : ownInner.bnd (isConfined s.W) ρ s.h loc <;> simp [hb, Change.le, Change.rank] at hle ⊢
+                        cases hb : ownInner.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc <;> simp [hb, Change.le, Change.rank] at hle ⊢
                       · exact hown_keep_at loc (Nat.le_of_not_lt hlt0) hlt1 hno1 (.inl (hm_oo_eq.trans hm_sp))
                     · intro hd_sp hm_sp loc hge hlt
                       obtain ⟨hd_in, hm_in⟩ := hown_nomod (hd_oo_eq.trans hd_sp) (hm_oo_eq.trans hm_sp)
                       exact .inr ⟨hdef_in hd_in hm_in loc hge hlt, hge, hlt⟩
                     · intro PrivE Extra hPlt hEge hPcov hnl1 hcl_a
-                      rcases hnl_or with hnc_sp | honly | hnl_fn
+                      rcases hnl_or with hnc_sp | ⟨honly, hcoe_w_fn⟩ | hnl_fn
                       · rw [hnc_sp] at hnl1; cases hnl1.1
                       · -- `specOnlyPublicOrPriv`: every `m < h_a.length` outside `PrivE ∨ owned_a ∨ Extra` is unchanged
+                        obtain ⟨hown_w_le_at, _, _⟩ := checkOwnEmbed_canon_sound s.ok hρ hm₀ hroles hcf
+                          (fun loc hp => hst.privSub loc hp) hold hst.links
+                          (fun hb hd hm loc hge hlt => hst.beforeCb hb (hd_oo_eq.symm.trans hd) (hm_oo_eq.symm.trans hm) loc hge hlt)
+                          hown_same_out (hwl ▸ hcoe_w_fn ownOuter hown_out_map) (by intro _ h; cases h)
+                          (fun loc _ => PolyCalls.mapSelfOwn_bnd_le hown_out_map (fun _ _ hs => selfNodeSlot_env hst.links hs) (CallEffects.WorldPreds.ofWorld W₀) ε.heap loc)
+                          (fun R ch hmb loc hlt0 hRm => by
+                            have h1 := (hmaybe_snd R ch hmb).1 loc hlt0 hRm
+                            have henv : (if sp.receiverless = true then fun pos => match pos with | 0 => Tm.undef | i + 1 => envOf L d i else envOf L d) =
+                                Target.selfCallEnv sp.receiverless L d := by
+                              funext x; cases sp.receiverless <;> cases x <;> rfl
+                            rw [← henv]; exact h1)
+                          (fun R ch hmb loc hge _ hno => (hmaybe_snd R ch hmb).2 loc hge hno)
                         have ⟨hd_in, hm_in⟩ : ownInner.dflt = .keep ∧ ownInner.hasModState = false := by
                           simp only [PolyCalls.specOnlyPublicOrPriv, Bool.and_eq_true, beq_iff_eq,
                             List.all_eq_true, Bool.or_eq_true] at honly
@@ -4024,7 +4158,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                           intro hlt1
                           exact specOnlyPublicOrPriv_keep hcf_of hcf_oa
                             (fun loc hp => hsub_a loc (.inl (hst.privSub loc hp))) hold hroles
-                            honly hown_le_at hPcov (.inr rfl) (fun h => hnpb (.inl h)) hno_a
+                            honly hown_w_le_at hPcov (.inr rfl) (fun h => hnpb (.inl h)) hno_a
                         rw [heq_m] at hvb
                         have hl_lt_a : l < h_a.length := hsc_in m hlt_a v hvb x hx l hdl
                         have hpl_a : PrivE l ∨ owned_a l ∨ Extra l := by
@@ -4042,19 +4176,16 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                           hp.elim (fun h => Nat.lt_of_lt_of_le (hPlt loc h) hm₀) (fun h => h.2)
                         have hEge' : ∀ loc, Extra' loc → s.h.length ≤ loc ∧ loc < h_a.length := fun loc ⟨hmo, hge⟩ =>
                           ⟨hge, hmo.elim (hlt_a loc) (fun he => (hEge loc he).2)⟩
-                        have hcov2 : ∀ loc, loc < s.h.length → ¬ Priv' loc → modLoc loc = false →
-                            ownInner.bnd modLoc ρ s.h loc = .keep := by
+                        have hcov2 : ∀ loc, loc < s.h.length → ¬ Priv' loc → modLoc.modLoc loc = false →
+                            (ownInner.bnd modLoc ρ s.h loc).le .scalar = true := by
                           intro loc hlt1 hnp hnc
                           rw [effectSpec_bnd_modLoc_congr (hmod_eq loc hlt1)]
-                          rw [hmod_eq loc hlt1] at hnc
+                          rw [(hmod_eq loc hlt1).1] at hnc
                           by_cases hlt0 : loc < ε.heap.length
                           · have hnc0 : isConfined W₀ loc = false := by
                               rw [← isConfined_of_roles_eq hroles hlt0]; exact hnc
-                            have hko := hPcov loc hlt0 (fun h => hnp (.inl h)) hnc0
-                            have hle := hown_le_at loc hlt0
-                            rw [hko] at hle
-                            cases hb : ownInner.bnd (isConfined s.W) ρ s.h loc <;> simp [hb, Change.le, Change.rank] at hle ⊢
-                          · exact hown_keep_at loc (Nat.le_of_not_lt hlt0) hlt1 (fun h => hnp (.inr ⟨.inl h, hlt1⟩)) (.inr hnc)
+                            exact change_le_trans_poly (hown_le_at loc hlt0) (hPcov loc hlt0 (fun h => hnp (.inl h)) hnc0)
+                          · rw [hown_keep_at loc (Nat.le_of_not_lt hlt0) hlt1 (fun h => hnp (.inr ⟨.inl h, hlt1⟩)) (.inr hnc)]; rfl
                         have hnl2 := hnl_fn PrivE Extra hPlt (fun loc he => (hEge loc he).1) hnl1.2
                         have hiff : ∀ loc, (Priv' loc ∨ owned_m loc ∨ Extra' loc) ↔ (PrivE loc ∨ owned_a loc ∨ Extra loc) := by
                           intro loc; constructor
@@ -4111,49 +4242,52 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                   -- Helper: embed a `.joinInline` wrapper's `InterleavedAt` into `totalSpec` and `SelfPoly`
                   have hJoin_embed : ∀ {sp : PolyCalls.SelfPoly} (hsp : g.selfPoly = some sp)
                       {outerVar : Nat} {extra B_out B_outAt : EffectSpec} {orig : PolyCalls.ClosureOrigin} {capCbIdx : Nat}
-                      {h_a h_b : Heap} {modLoc : Nat → Bool} {owned_w owned_a owned_m : Nat → Prop},
+                      {h_a h_b : Heap} {modLoc : CallEffects.WorldPreds} {owned_w owned_a owned_m : Nat → Prop},
                       let hst : SelfPolyState (hsp ▸ sctx) ci.node ρ s.h Priv := hspSt hsp
                       sp.pe.bounds[outerVar]? = some B_out →
                       mapEffectSpec (selfNodeSlot sp ci.node) B_out = some B_outAt →
                       combineSpecs extra B_outAt ∈ varSpecs →
                       specReadsNoHeap extra = true →
                       extra.dflt = .keep →
-                      B_outAt.entries.any (fun (R, _) => R == .modState) = false →
+                      B_outAt.entries.any (fun (R, _) => R == .modState || R == .fields) = false →
                       (∀ ownOuter, PolyCalls.mapSelfOwn sp ci.node = some ownOuter →
                         checkOwnEmbed c.context.length (conf.at ci.node) (sp.isBeforeCb ci.node) extra ownOuter = true) →
-                      ((sp.pe.ownConfined = false ∨ PolyCalls.specOnlyPublicOrPriv (conf.at ci.node) extra = true) ∨
+                      ((sp.pe.ownConfined = false ∨
+                        (PolyCalls.specOnlyPublicOrPriv (conf.at ci.node) extra = true ∧
+                          ∀ ownOuter, PolyCalls.mapSelfOwn sp ci.node = some ownOuter →
+                            checkOwnEmbed c.context.length (conf.at ci.node) (sp.isBeforeCb ci.node) (PolyCalls.widenPublicNonKeep (conf.at ci.node) extra) ownOuter = true)) ∨
                         orig.capSlots.zipIdx.all (fun (cs, ci_idx) =>
                           ci_idx == capCbIdx || PolyCalls.isInertTy G (c.context.getD cs []) ||
                           (sp.links.at ci.node).links.any fun (s', op) =>
                             s' == cs && PolyCalls.isOwnCaptureSlot sp inputs.length op) = true) →
                       (∀ cs ∈ orig.capSlots, cs < c.context.length) →
                       (∃ ownOuter, PolyCalls.mapSelfOwn sp ci.node = some ownOuter) →
-                      (∀ m, m < s.h.length → modLoc m = isConfined s.W m) →
-                      totalSpec.Holds (isConfined s.W) ρ s.h h_a →
+                      (∀ m, m < s.h.length → modLoc.modLoc m = isConfined s.W m ∧ modLoc.fieldLoc m = isFieldLoc s.W m) →
+                      totalSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h_a →
                       (∀ loc, owned_a loc → ε.heap.length ≤ loc) →
                       (∀ loc, owned_a loc → loc < h_a.length) →
                       (∀ loc, hst.owned loc ∨ owned_m loc → owned_a loc) →
                       (∀ loc, loc < s.h.length → owned_a loc → hst.owned loc) →
                       CallEffects.InterleavedAt sp.pe.own (hsp ▸ sctx).I_outer sp.pe.bounds.length
-                        (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
+                        (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
                         (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j))
                         owned_a h_a →
-                      (∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap h_a) →
+                      (∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap h_a) →
                       {I_w : Val → List Val → Heap → Heap → Prop} →
                       (∀ r a h1 h2, I_w r a h1 h2 → (hsp ▸ sctx).I_outer outerVar r a h1 h2 ∧ h1.length ≤ h2.length) →
                       CallEffects.InterleavedAt extra (fun _ => I_w) 1
                         modLoc ρ h_a (fun P => ∀ (i : Nat) (_ : i < orig.capSlots.length), i ≠ capCbIdx → CallEffects.NoPrivRef P (ρ orig.capSlots[i])) owned_w h_b →
-                      totalSpec.Holds (isConfined s.W) ρ s.h h_b ∧
+                      totalSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h_b ∧
                       ∃ owned',
                         (∀ loc, owned' loc → ε.heap.length ≤ loc) ∧
                         (∀ loc, owned' loc → loc < h_b.length) ∧
                         (∀ loc, hst.owned loc ∨ owned_m loc ∨ owned_w loc → owned' loc) ∧
                         (∀ loc, loc < s.h.length → owned' loc → hst.owned loc) ∧
                         CallEffects.InterleavedAt sp.pe.own (hsp ▸ sctx).I_outer sp.pe.bounds.length
-                          (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
+                          (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
                           (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j))
                           owned' h_b ∧
-                        (∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap h_b) := by
+                        (∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap h_b) := by
                     intro sp hsp outerVar extra B_out B_outAt orig capCbIdx h_a h_b modLoc owned_w owned_a owned_m hst
                       hB_out hB_outAt hcomb_mem hextraNh hextraDflt hB_noMod hcoe_e hnl_e hcaps_lt hown_ex hmod_eq
                       htot_a hge_a hlt_a hsub_a hold_a hint_a hsame_a I_w hIw hwrap
@@ -4173,38 +4307,38 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                     | @ownStep owned_w1 owned_w2 h_1 h_2 h12 hown_w ih =>
                       obtain ⟨htot_1, owned_1, hge_1, hlt_1, hsub_1, hold_1, hint_1, hsame_1⟩ := ih
                       obtain ⟨hsc_w, hlen_w, hmod_w, hkeep_w, hmono_w, hnew_w, hdef_w, hcl_w⟩ := hown_w
-                      have htot_2 : totalSpec.Holds (isConfined s.W) ρ s.h h_2 := by
+                      have htot_2 : totalSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h_2 := by
                         refine ⟨Nat.le_trans htot_1.1 hlen_w, fun loc v hv0 => ?_⟩
                         have hlt0 : loc < s.h.length := (List.getElem?_eq_some_iff.mp hv0).1
                         obtain ⟨v₁, hv₁, hch₁⟩ := htot_1.2 loc v hv0
                         obtain ⟨v₂, hv₂, hch₂⟩ := hmod_w loc v₁ (Nat.lt_of_lt_of_le hlt0 htot_a.1) hv₁
                         rw [effectSpec_bnd_modLoc_congr (hmod_eq loc hlt0),
-                            (effectSpec_same_of_noHeap hextraNh (isConfined s.W) ρ htot_a.1).2 loc hlt0] at hch₂
-                        have hle1 : (extra.bnd (isConfined s.W) ρ s.h loc).le
-                            ((combineSpecs extra B_outAt).bnd (isConfined s.W) ρ s.h loc) = true :=
-                          combineSpecs_bnd_ge_left extra B_outAt (isConfined s.W) ρ s.h loc
-                        have hle2 := foldl_combineSpecs_ge_mem ownAtCaller varSpecs (isConfined s.W) ρ s.h loc hcomb_mem
+                            (effectSpec_same_of_noHeap hextraNh (CallEffects.WorldPreds.ofWorld s.W) ρ htot_a.1).2 loc hlt0] at hch₂
+                        have hle1 : (extra.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc).le
+                            ((combineSpecs extra B_outAt).bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc) = true :=
+                          combineSpecs_bnd_ge_left extra B_outAt (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc
+                        have hle2 := foldl_combineSpecs_ge_mem ownAtCaller varSpecs (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc hcomb_mem
                         exact ⟨v₂, hv₂, Change.Holds.trans htot_a.1 hch₁ (hch₂.mono (change_le_trans_poly hle1 hle2))⟩
                       obtain ⟨ownOuter, hown_out_map⟩ := hown_ex
                       have hcoe := hcoe_e ownOuter hown_out_map
-                      have hown_same_out : ownOuter.Same (isConfined W₀) ρ ε.heap s.h :=
-                        effectSpec_same_of_noHeap (PolyCalls.mapSelfOwn_readsNoHeap (hsp ▸ sctx).hownNh hown_out_map) (isConfined W₀) ρ hm₀
+                      have hown_same_out : ownOuter.Same (CallEffects.WorldPreds.ofWorld W₀) ρ ε.heap s.h :=
+                        effectSpec_same_of_noHeap (PolyCalls.mapSelfOwn_readsNoHeap (hsp ▸ sctx).hownNh hown_out_map) (CallEffects.WorldPreds.ofWorld W₀) ρ hm₀
                       have ⟨hd_oo_eq, hm_oo_eq⟩ := PolyCalls.mapSelfOwn_dflt_hasModState hown_out_map
                       obtain ⟨he_le_at, he_keep_at, he_nomod⟩ := checkOwnEmbed_sound s.ok hρ hm₀ hroles hcf
                         (fun loc hp => hst.privSub loc hp) hold
                         (fun hb hd hm loc hge hlt => hst.beforeCb hb (hd_oo_eq.symm.trans hd) (hm_oo_eq.symm.trans hm) loc hge hlt)
                         hown_same_out (hwl ▸ hcoe) (by intro _ h; cases h)
-                        (fun loc _ => PolyCalls.mapSelfOwn_bnd_le hown_out_map (fun _ _ hs => selfNodeSlot_env hst.links hs) (isConfined W₀) ε.heap loc)
+                        (fun loc _ => PolyCalls.mapSelfOwn_bnd_le hown_out_map (fun _ _ hs => selfNodeSlot_env hst.links hs) (CallEffects.WorldPreds.ofWorld W₀) ε.heap loc)
                       have he_le : ∀ loc, loc < ε.heap.length →
                           (extra.bnd modLoc ρ h_a loc).le
-                            (sp.pe.own.bnd (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc) = true := by
+                            (sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc) = true := by
                         intro loc hlt0
                         have hlt_s : loc < s.h.length := Nat.lt_of_lt_of_le hlt0 hm₀
                         rw [effectSpec_bnd_modLoc_congr (hmod_eq loc hlt_s),
-                            (effectSpec_same_of_noHeap hextraNh (isConfined s.W) ρ htot_a.1).2 loc hlt_s]
+                            (effectSpec_same_of_noHeap hextraNh (CallEffects.WorldPreds.ofWorld s.W) ρ htot_a.1).2 loc hlt_s]
                         exact he_le_at loc hlt0
                       let owned_2 : Nat → Prop := fun loc => owned_1 loc ∨ (owned_w2 loc ∧ h_1.length ≤ loc ∧ loc < h_2.length)
-                      have hown_step_outer : sp.pe.own.OwnStep (isConfined W₀) (Target.selfCallEnv sp.receiverless L d)
+                      have hown_step_outer : sp.pe.own.OwnStep (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d)
                           ε.heap owned_1 owned_2 h_1 h_2
                           (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) := by
                         refine ⟨hsc_w, hlen_w, ?_, ?_, fun _ => .inl,
@@ -4220,11 +4354,11 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                           intro hlt_a
                           by_cases hlt_s : loc < s.h.length
                           · rw [effectSpec_bnd_modLoc_congr (hmod_eq loc hlt_s),
-                                (effectSpec_same_of_noHeap hextraNh (isConfined s.W) ρ htot_a.1).2 loc hlt_s]
+                                (effectSpec_same_of_noHeap hextraNh (CallEffects.WorldPreds.ofWorld s.W) ρ htot_a.1).2 loc hlt_s]
                             by_cases hlt0 : loc < ε.heap.length
                             · have hle := he_le_at loc hlt0
                               rw [hk0 hlt0] at hle
-                              cases hb : extra.bnd (isConfined s.W) ρ s.h loc <;>
+                              cases hb : extra.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc <;>
                                 simp [hb, Change.le, Change.rank] at hle ⊢
                             · exact he_keep_at loc (Nat.le_of_not_lt hlt0) hlt_s (fun ho => hno1 (hsub_1 loc (.inl ho))) (.inl (hm_oo_eq.trans hm_sp))
                           · exact spec_keep_ge_of_noMod s.ok hρ hextraNh hd_e hm_e (Nat.le_of_not_lt hlt_s)
@@ -4232,9 +4366,14 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                           obtain ⟨hd_e, hm_e⟩ := he_nomod (hd_oo_eq.trans hd_sp) (hm_oo_eq.trans hm_sp)
                           exact .inr ⟨hdef_w hd_e hm_e loc hge hlt, hge, hlt⟩
                         · intro PrivE Extra hPlt hEge hPcov hnl1 hcl_1
-                          rcases hnl_e with (hnc_sp | honly) | hcaps_ok
+                          rcases hnl_e with (hnc_sp | ⟨honly, hcoe_ew_fn⟩) | hcaps_ok
                           · rw [hnc_sp] at hnl1; cases hnl1.1
-                          · have ⟨hd_e, hm_e⟩ : extra.dflt = .keep ∧ extra.hasModState = false := by
+                          · have ⟨he_w_le_at, _, _⟩ := checkOwnEmbed_sound s.ok hρ hm₀ hroles hcf
+                              (fun loc hp => hst.privSub loc hp) hold
+                              (fun hb hd hm loc hge hlt => hst.beforeCb hb (hd_oo_eq.symm.trans hd) (hm_oo_eq.symm.trans hm) loc hge hlt)
+                              hown_same_out (hwl ▸ hcoe_ew_fn ownOuter hown_out_map) (by intro _ h; cases h)
+                              (fun loc _ => PolyCalls.mapSelfOwn_bnd_le hown_out_map (fun _ _ hs => selfNodeSlot_env hst.links hs) (CallEffects.WorldPreds.ofWorld W₀) ε.heap loc)
+                            have ⟨hd_e, hm_e⟩ : extra.dflt = .keep ∧ extra.hasModState = false := by
                               simp only [PolyCalls.specOnlyPublicOrPriv, Bool.and_eq_true, beq_iff_eq,
                                 List.all_eq_true, Bool.or_eq_true] at honly
                               refine ⟨honly.1, ?_⟩
@@ -4258,7 +4397,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                               intro _
                               exact specOnlyPublicOrPriv_keep hcf_of hcf_oa
                                 (fun loc hp => hsub_1 loc (.inl (hst.privSub loc hp))) hold hroles
-                                honly he_le_at hPcov (.inl hextraNh) (fun h => hnp2 (.inl h)) hno1
+                                honly he_w_le_at hPcov (.inl hextraNh) (fun h => hnp2 (.inl h)) hno1
                             rw [heq_m] at hv2
                             have hl_lt_1 : l < h_1.length := hsc_w m hlt_1 v hv2 x hx l hdl
                             have hpl_1 : PrivE l ∨ owned_1 l ∨ Extra l := by
@@ -4278,23 +4417,19 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                               hp.elim (fun h => Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le (hPlt loc h) hm₀) htot_a.1) (fun h => h.2)
                             have hEge' : ∀ loc, Extra' loc → h_a.length ≤ loc ∧ loc < h_1.length := fun loc ⟨hmo, hge⟩ =>
                               ⟨hge, hmo.elim (hlt_1 loc) (fun he => (hEge loc he).2)⟩
-                            have hcov' : ∀ loc, loc < h_a.length → ¬ Priv' loc → modLoc loc = false →
-                                extra.bnd modLoc ρ h_a loc = .keep := by
+                            have hcov' : ∀ loc, loc < h_a.length → ¬ Priv' loc → modLoc.modLoc loc = false →
+                                (extra.bnd modLoc ρ h_a loc).le .scalar = true := by
                               intro loc hlta hnp hnc
                               by_cases hlt_s : loc < s.h.length
                               · rw [effectSpec_bnd_modLoc_congr (hmod_eq loc hlt_s),
-                                    (effectSpec_same_of_noHeap hextraNh (isConfined s.W) ρ htot_a.1).2 loc hlt_s]
-                                rw [hmod_eq loc hlt_s] at hnc
+                                    (effectSpec_same_of_noHeap hextraNh (CallEffects.WorldPreds.ofWorld s.W) ρ htot_a.1).2 loc hlt_s]
+                                rw [(hmod_eq loc hlt_s).1] at hnc
                                 by_cases hlt0 : loc < ε.heap.length
                                 · have hnc0 : isConfined W₀ loc = false := by
                                     rw [← isConfined_of_roles_eq hroles hlt0]; exact hnc
-                                  have hko := hPcov loc hlt0 (fun h => hnp (.inl h)) hnc0
-                                  have hle := he_le_at loc hlt0
-                                  rw [hko] at hle
-                                  cases hb : extra.bnd (isConfined s.W) ρ s.h loc <;>
-                                    simp [hb, Change.le, Change.rank] at hle ⊢
-                                · exact he_keep_at loc (Nat.le_of_not_lt hlt0) hlt_s
-                                    (fun ho => hnp (.inr ⟨.inl (hsub_1 loc (.inl ho)), hlta⟩)) (.inr hnc)
+                                  exact change_le_trans_poly (he_le_at loc hlt0) (hPcov loc hlt0 (fun h => hnp (.inl h)) hnc0)
+                                · rw [he_keep_at loc (Nat.le_of_not_lt hlt0) hlt_s
+                                    (fun ho => hnp (.inr ⟨.inl (hsub_1 loc (.inl ho)), hlta⟩)) (.inr hnc)]; rfl
                               · have hd_e : extra.dflt = .keep := hextraDflt
                                 have hcov_nil : extra.cov modLoc ρ h_a loc = [] := by
                                   simp only [EffectSpec.cov, List.map_eq_nil_iff, List.filter_eq_nil_iff]
@@ -4302,6 +4437,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                                   have hnhR : regionReadsNoHeap R = true := List.all_eq_true.mp hextraNh (R, c) hmem
                                   cases R with
                                   | modState => simp [EffectRegion.mem, hnc]
+                                  | fields => simp [regionReadsNoHeap] at hnhR
                                   | base r =>
                                     simp only [EffectRegion.mem]
                                     cases hr : r.mem ρ h_a loc with
@@ -4313,7 +4449,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                                       have hlt := regionReadsNoHeap_lt (modLoc := modLoc) s.ok hρ hnhR (by simp) hr_s
                                       omega
                                   | reach _ _ => simp [regionReadsNoHeap] at hnhR
-                                simp [EffectSpec.bnd, hcov_nil, hd_e]
+                                simp [EffectSpec.bnd, hcov_nil, hd_e]; rfl
                             have hnl' : ∀ (i : Nat) (_ : i < orig.capSlots.length), i ≠ capCbIdx →
                                 CallEffects.NoPrivRef Priv' (ρ orig.capSlots[i]) := by
                               intro i hi hne
@@ -4429,27 +4565,31 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                       have hB_out_holds := (hsp ▸ sctx).hbound outerVar B_out hB_out r_cb args_cb h_1 h_2
                         ⟨owned_1, hint_1⟩ (hsame_1 B_out hB_out_mem) hIw'.1
                       have hB_same_s1 := hB_outAt_same hsp hB_out_mem hB_outAt htot_1
-                      have htot_2 : totalSpec.Holds (isConfined s.W) ρ s.h h_2 := by
+                      have htot_2 : totalSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h_2 := by
                         refine ⟨Nat.le_trans htot_1.1 hIw'.2, fun loc v hv0 => ?_⟩
                         have hlt0 : loc < s.h.length := (List.getElem?_eq_some_iff.mp hv0).1
                         obtain ⟨v₁, hv₁, hch₁⟩ := htot_1.2 loc v hv0
                         obtain ⟨v₂, hv₂, hch₂⟩ := hB_out_holds.2 loc v₁ hv₁
                         rw [← mapEffectSpec_bnd hB_outAt (fun _ _ hs => selfNodeSlot_env hst.links hs)] at hch₂
-                        have hmod_ind : B_outAt.bnd (isConfined W₀) ρ h_1 loc = B_outAt.bnd (isConfined s.W) ρ h_1 loc := by
+                        have hmod_ind : B_outAt.bnd (CallEffects.WorldPreds.ofWorld W₀) ρ h_1 loc = B_outAt.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ h_1 loc := by
                           unfold EffectSpec.bnd; congr 1
                           simp only [EffectSpec.cov]; congr 1
                           apply List.filter_congr; intro ⟨R, c⟩ hmem
                           cases R with
                           | modState =>
-                            have : B_outAt.entries.any (fun (R, _) => R == .modState) = true :=
+                            have : B_outAt.entries.any (fun (R, _) => R == .modState || R == .fields) = true :=
                               List.any_eq_true.mpr ⟨(.modState, c), hmem, by simp⟩
                             rw [this] at hB_noMod; cases hB_noMod
-                          | _ => rfl
+                          | fields =>
+                            have : B_outAt.entries.any (fun (R, _) => R == .modState || R == .fields) = true :=
+                              List.any_eq_true.mpr ⟨(.fields, c), hmem, by simp⟩
+                            rw [this] at hB_noMod; cases hB_noMod
+                          | base _ | reach _ _ => rfl
                         rw [hmod_ind, hB_same_s1.2 loc hlt0] at hch₂
-                        have hle1 : (B_outAt.bnd (isConfined s.W) ρ s.h loc).le
-                            ((combineSpecs extra B_outAt).bnd (isConfined s.W) ρ s.h loc) = true :=
-                          combineSpecs_bnd_ge_right extra B_outAt (isConfined s.W) ρ s.h loc
-                        have hle2 := foldl_combineSpecs_ge_mem ownAtCaller varSpecs (isConfined s.W) ρ s.h loc hcomb_mem
+                        have hle1 : (B_outAt.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc).le
+                            ((combineSpecs extra B_outAt).bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc) = true :=
+                          combineSpecs_bnd_ge_right extra B_outAt (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc
+                        have hle2 := foldl_combineSpecs_ge_mem ownAtCaller varSpecs (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc hcomb_mem
                         exact ⟨v₂, hv₂, Change.Holds.trans htot_1.1 hch₁ (hch₂.mono (change_le_trans_poly hle1 hle2))⟩
                       exact ⟨htot_2, owned_1, hge_1, fun loc ho => Nat.lt_of_lt_of_le (hlt_1 loc ho) hIw'.2,
                         hsub_1, hold_1, .cbStep hint_1 hout_lt hIw'.1,
@@ -4458,9 +4598,9 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                   -- and embeds into `SelfPoly` (when `g.selfPoly = some sp`)!
                   have hRun_props : ∀ {owned_in : Nat → Prop} {h₁ : Heap},
                       CallEffects.InterleavedAt calleePe.own I_inner calleePe.bounds.length
-                        (isConfined s.W) (callEnv (instantiate 0 ρ recvTm) (argTms.map (instantiate 0 ρ))) s.h
+                        (CallEffects.WorldPreds.ofWorld s.W) (callEnv (instantiate 0 ρ recvTm) (argTms.map (instantiate 0 ρ))) s.h
                         (calleePe.noLeakOf (ρ fnSlot)) owned_in h₁ →
-                      totalSpec.Holds (isConfined s.W) ρ s.h h₁ ∧
+                      totalSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h₁ ∧
                       (∀ {sp} (hsp : g.selfPoly = some sp),
                          ∃ owned',
                            (∀ loc, owned' loc → ε.heap.length ≤ loc) ∧
@@ -4472,12 +4612,12 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                              sp.pe.own.dflt = .keep → sp.pe.own.hasModState = false →
                              ∀ loc, ε.heap.length ≤ loc → loc < h₁.length → owned' loc) ∧
                            CallEffects.InterleavedAt sp.pe.own (hsp ▸ sctx).I_outer sp.pe.bounds.length
-                             (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
+                             (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
                              (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) owned' h₁ ∧
-                           ∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap h₁) := by
+                           ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap h₁) := by
                     intro owned_in h₁ hrun
                     have hrun_at : CallEffects.InterleavedAt ownAtCaller I_inner calleePe.bounds.length
-                        (isConfined s.W) ρ s.h (calleePe.noLeakOf (ρ fnSlot)) owned_in h₁ :=
+                        (CallEffects.WorldPreds.ofWorld s.W) ρ s.h (calleePe.noLeakOf (ρ fnSlot)) owned_in h₁ :=
                       interleavedAt_mapOwn_gen hown_dflt_eq hown_mod_eq hown_bnd_eq (fun _ h => h) hrun
                     clear hrun
                     induction hrun_at with
@@ -4488,12 +4628,12 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                         fun ⟨hb, _⟩ hd hm loc hge hlt => hst.beforeCb hb hd hm loc hge hlt, hst.interleaved, hst.boundsSame⟩
                     | @ownStep owned_m owned_n h_a h_b h12 hown_step ih =>
                       obtain ⟨htot_a, hsp_a⟩ := ih
-                      have htot_b : totalSpec.Holds (isConfined s.W) ρ s.h h_b := by
+                      have htot_b : totalSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h_b := by
                         refine ⟨Nat.le_trans htot_a.1 hown_step.2.1, fun loc v hv0 => ?_⟩
                         have hlt0 : loc < s.h.length := (List.getElem?_eq_some_iff.mp hv0).1
                         obtain ⟨v₁, hv₁, hch₁⟩ := htot_a.2 loc v hv0
                         obtain ⟨v₂, hv₂, hch₂⟩ := hown_step.2.2.1 loc v₁ hlt0 hv₁
-                        have hle := foldl_combineSpecs_ge_init ownAtCaller varSpecs (isConfined s.W) ρ s.h loc
+                        have hle := foldl_combineSpecs_ge_init ownAtCaller varSpecs (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc
                         exact ⟨v₂, hv₂, Change.Holds.trans (Nat.le_refl _) hch₁ (hch₂.mono hle)⟩
                       refine ⟨htot_b, fun {sp} hsp => ?_⟩
                       have hownEmbed_sp := hownEmbed; simp only [hsp] at hownEmbed_sp
@@ -4507,9 +4647,9 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                         simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hownEmbed_sp
                         obtain ⟨hcoe, hfn_or⟩ := hownEmbed_sp
                         have hown_step_outer := hEmbedOwnStep hsp hlt_a hsub_a hold_a
-                          (fun _ _ => rfl) htot_a.1 rfl
-                          (fun oo hoo => by rw [hown_out_map] at hoo; cases hoo; exact hcoe)
-                          (hfn_or.elim (fun h1 => h1.elim .inl (fun h2 => .inr (.inl h2))) (fun hfn_cap => .inr (.inr fun PrivE Extra hPlt hEge hnl1 => by
+                          (fun _ _ => ⟨rfl, rfl⟩) htot_a.1 rfl
+                          (fun oo hoo => by rw [hown_out_map] at hoo; cases hoo; exact Bool.or_eq_true_iff.mpr hcoe)
+                          (hfn_or.elim (fun h1 => h1.elim .inl (fun ⟨h2, hw⟩ => .inr (.inl ⟨h2, fun oo hoo => by rw [hown_out_map] at hoo; cases hoo; exact Bool.or_eq_true_iff.mpr hw⟩))) (fun hfn_cap => .inr (.inr fun PrivE Extra hPlt hEge hnl1 => by
                             obtain ⟨hcc_conf, hfn_cap⟩ := hfn_cap
                             simp only [CallEffects.PolyEffect.noLeakOf, hcc_conf, ↓reduceIte]
                             obtain ⟨⟨s', op⟩, hmem, hcond⟩ := List.any_eq_true.mp hfn_cap
@@ -4578,14 +4718,14 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                             obtain ⟨hall, rfl⟩ := opt_ite_some_none hcv
                             simp only [Bool.and_eq_true, beq_iff_eq] at hall
                             obtain ⟨⟨⟨horigOk, hcbsOk⟩, ⟨⟨hmapCap, hspecNh⟩, hspecDflt⟩, hwithin⟩, hembedOk⟩ := hall
-                            have htot_b : totalSpec.Holds (isConfined s.W) ρ s.h h_b := by
+                            have htot_b : totalSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h_b := by
                               refine ⟨Nat.le_trans htot_a.1 hlen_ab, fun loc v hv0 => ?_⟩
                               have hlt0 : loc < s.h.length := (List.getElem?_eq_some_iff.mp hv0).1
                               obtain ⟨v₁, hv₁, hch₁⟩ := htot_a.2 loc v hv0
                               obtain ⟨v₂, hv₂, hch₂⟩ := hspec_ab.2 loc v₁ hv₁
                               rw [effectSpec_bnd_modLoc_congr (hmod_eq loc hlt0),
-                                  (effectSpec_same_of_noHeap hspecNh (isConfined s.W) ρ htot_a.1).2 loc hlt0] at hch₂
-                              have hle := foldl_combineSpecs_ge_mem ownAtCaller varSpecs (isConfined s.W) ρ s.h loc hvs_mem
+                                  (effectSpec_same_of_noHeap hspecNh (CallEffects.WorldPreds.ofWorld s.W) ρ htot_a.1).2 loc hlt0] at hch₂
+                              have hle := foldl_combineSpecs_ge_mem ownAtCaller varSpecs (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc hvs_mem
                               exact ⟨v₂, hv₂, Change.Holds.trans htot_a.1 hch₁ (hch₂.mono hle)⟩
                             refine ⟨htot_b, fun {sp} hsp => ?_⟩
                             have hembed_sp := hembedOk; simp only [hsp] at hembed_sp
@@ -4598,15 +4738,15 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                               rw [hown_out_map] at hembed_sp
                               simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hembed_sp
                               obtain ⟨hcoe_s, honly_s⟩ := hembed_sp
-                              have hown_same_out : ownOuter.Same (isConfined W₀) ρ ε.heap s.h :=
-                                effectSpec_same_of_noHeap (PolyCalls.mapSelfOwn_readsNoHeap (hsp ▸ sctx).hownNh hown_out_map) (isConfined W₀) ρ hm₀
+                              have hown_same_out : ownOuter.Same (CallEffects.WorldPreds.ofWorld W₀) ρ ε.heap s.h :=
+                                effectSpec_same_of_noHeap (PolyCalls.mapSelfOwn_readsNoHeap (hsp ▸ sctx).hownNh hown_out_map) (CallEffects.WorldPreds.ofWorld W₀) ρ hm₀
                               have ⟨hd_oo_eq, hm_oo_eq⟩ := PolyCalls.mapSelfOwn_dflt_hasModState hown_out_map
                               obtain ⟨hs_le_at, hs_keep_at, hs_nomod⟩ := checkOwnEmbed_sound s.ok hρ hm₀ hroles hcf
                                 (fun loc hp => hst.privSub loc hp) hold
                                 (fun hb hd hm loc hge hlt => hst.beforeCb hb (hd_oo_eq.symm.trans hd) (hm_oo_eq.symm.trans hm) loc hge hlt)
                                 hown_same_out (hwl ▸ hcoe_s) (by intro _ h; cases h)
-                                (fun loc _ => PolyCalls.mapSelfOwn_bnd_le hown_out_map (fun _ _ hs => selfNodeSlot_env hst.links hs) (isConfined W₀) ε.heap loc)
-                              have hown_s : sp.pe.own.OwnStep (isConfined W₀) (Target.selfCallEnv sp.receiverless L d)
+                                (fun loc _ => PolyCalls.mapSelfOwn_bnd_le hown_out_map (fun _ _ hs => selfNodeSlot_env hst.links hs) (CallEffects.WorldPreds.ofWorld W₀) ε.heap loc)
+                              have hown_s : sp.pe.own.OwnStep (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d)
                                   ε.heap owned_a (fun loc => owned_a loc ∨ (h_a.length ≤ loc ∧ loc < h_b.length)) h_a h_b
                                   (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) := by
                                 refine ⟨hsc_a, hlen_ab, ?_, ?_, fun _ => .inl, fun _ h => h, fun _ _ _ hge hlt => .inr ⟨hge, hlt⟩, ?_⟩
@@ -4614,7 +4754,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                                   have hlt_s : loc < s.h.length := Nat.lt_of_lt_of_le hlt0 hm₀
                                   obtain ⟨v', hvb, hch2⟩ := hspec_ab.2 loc v hva
                                   rw [effectSpec_bnd_modLoc_congr (hmod_eq loc hlt_s),
-                                      (effectSpec_same_of_noHeap hspecNh (isConfined s.W) ρ htot_a.1).2 loc hlt_s] at hch2
+                                      (effectSpec_same_of_noHeap hspecNh (CallEffects.WorldPreds.ofWorld s.W) ρ htot_a.1).2 loc hlt_s] at hch2
                                   exact ⟨v', hvb, Change.Holds.trans (Nat.le_trans hm₀ htot_a.1)
                                     (Change.Holds.refl _ _ _) (hch2.mono (hs_le_at loc hlt0))⟩
                                 · intro loc hlta hk0 hd_sp hm_sp hno_a
@@ -4625,11 +4765,11 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                                   have hspec_k : spec.bnd modLoc ρ h_a loc = .keep := by
                                     by_cases hlt_s : loc < s.h.length
                                     · rw [effectSpec_bnd_modLoc_congr (hmod_eq loc hlt_s),
-                                          (effectSpec_same_of_noHeap hspecNh (isConfined s.W) ρ htot_a.1).2 loc hlt_s]
+                                          (effectSpec_same_of_noHeap hspecNh (CallEffects.WorldPreds.ofWorld s.W) ρ htot_a.1).2 loc hlt_s]
                                       by_cases hlt0 : loc < ε.heap.length
                                       · have hle := hs_le_at loc hlt0
                                         rw [hk0 hlt0] at hle
-                                        cases hb : spec.bnd (isConfined s.W) ρ s.h loc <;>
+                                        cases hb : spec.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc <;>
                                           simp [hb, Change.le, Change.rank] at hle ⊢
                                       · exact hs_keep_at loc (Nat.le_of_not_lt hlt0) hlt_s
                                           (fun ho => hno_a (hsub_a loc (.inl ho))) (.inl hm_oo)
@@ -4638,8 +4778,13 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                                   rw [hspec_k] at hch; simp only [Change.Holds] at hch
                                   rw [hvb, hva, hch]
                                 · intro PrivE Extra _ _ hPcov hnl1 hcl_a
-                                  rcases honly_s with hnc_sp | honly_s
+                                  rcases honly_s with hnc_sp | ⟨honly_s, hcoe_sw⟩
                                   · rw [hnc_sp] at hnl1; cases hnl1.1
+                                  have ⟨hs_w_le_at, _, _⟩ := checkOwnEmbed_sound s.ok hρ hm₀ hroles hcf
+                                    (fun loc hp => hst.privSub loc hp) hold
+                                    (fun hb hd hm loc hge hlt => hst.beforeCb hb (hd_oo_eq.symm.trans hd) (hm_oo_eq.symm.trans hm) loc hge hlt)
+                                    hown_same_out (hwl ▸ hcoe_sw) (by intro _ h; cases h)
+                                    (fun loc _ => PolyCalls.mapSelfOwn_bnd_le hown_out_map (fun _ _ hs => selfNodeSlot_env hst.links hs) (CallEffects.WorldPreds.ofWorld W₀) ε.heap loc)
                                   intro m hltb hnpb v hvb x hx l hdl hpl
                                   have hlt_a : m < h_a.length := by
                                     by_cases h : m < h_a.length
@@ -4650,7 +4795,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                                   have hspec_k : spec.bnd modLoc ρ h_a m = .keep :=
                                     specOnlyPublicOrPriv_keep hcf_of hcf_oa
                                       (fun loc hp => hsub_a loc (.inl (hst.privSub loc hp))) hold hroles
-                                      honly_s hs_le_at hPcov (.inl hspecNh)
+                                      honly_s hs_w_le_at hPcov (.inl hspecNh)
                                       (fun h => hnpb (.inl h)) (fun h => hnpb (.inr (.inl (.inl h))))
                                   rw [hspec_k] at hch; simp only [Change.Holds] at hch
                                   have hv_eq : h_a[m]? = some v := by rw [hva, ← hch, ← hvb1, hvb]
@@ -4694,7 +4839,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                         have hB_out_mem : B_out ∈ sp.pe.bounds := List.mem_of_getElem? hB_out
                         have hB_out_holds := (hsp ▸ sctx).hbound outerVar B_out hB_out r_cb args_cb h_a h_b
                           ⟨owned_a, hint_a⟩ (hsame_a B_out hB_out_mem) hI_out
-                        have hB_noMod : B_outAt.entries.any (fun (R, _) => R == .modState) = false := by
+                        have hB_noMod : B_outAt.entries.any (fun (R, _) => R == .modState || R == .fields) = false := by
                           have hne_list : calleePe.callbacks.filter (·.effectVar == k) ≠ [] := by
                             intro heq; rw [heq] at hcbs_ne; exact hcbs_ne rfl
                           obtain ⟨cb0, hcb0⟩ := List.exists_mem_of_ne_nil _ hne_list
@@ -4711,24 +4856,28 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                               exact hcfb.1.2.1
                             | _ => cases hc1
                         have hB_same_sa := hB_outAt_same hsp hB_out_mem hB_outAt htot_a
-                        have htot_b : totalSpec.Holds (isConfined s.W) ρ s.h h_b := by
+                        have htot_b : totalSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h_b := by
                           refine ⟨Nat.le_trans htot_a.1 hlen_ab, fun loc v hv0 => ?_⟩
                           have hlt0 : loc < s.h.length := (List.getElem?_eq_some_iff.mp hv0).1
                           obtain ⟨v₁, hv₁, hch₁⟩ := htot_a.2 loc v hv0
                           obtain ⟨v₂, hv₂, hch₂⟩ := hB_out_holds.2 loc v₁ hv₁
                           rw [← mapEffectSpec_bnd hB_outAt (fun _ _ hs => selfNodeSlot_env hst.links hs)] at hch₂
-                          have hmod_ind : B_outAt.bnd (isConfined W₀) ρ h_a loc = B_outAt.bnd (isConfined s.W) ρ h_a loc := by
+                          have hmod_ind : B_outAt.bnd (CallEffects.WorldPreds.ofWorld W₀) ρ h_a loc = B_outAt.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ h_a loc := by
                             unfold EffectSpec.bnd; congr 1
                             simp only [EffectSpec.cov]; congr 1
                             apply List.filter_congr; intro ⟨R, c⟩ hmem
                             cases R with
                             | modState =>
-                              have : B_outAt.entries.any (fun (R, _) => R == .modState) = true :=
+                              have : B_outAt.entries.any (fun (R, _) => R == .modState || R == .fields) = true :=
                                 List.any_eq_true.mpr ⟨(.modState, c), hmem, by simp⟩
                               rw [this] at hB_noMod; cases hB_noMod
-                            | _ => rfl
+                            | fields =>
+                              have : B_outAt.entries.any (fun (R, _) => R == .modState || R == .fields) = true :=
+                                List.any_eq_true.mpr ⟨(.fields, c), hmem, by simp⟩
+                              rw [this] at hB_noMod; cases hB_noMod
+                            | base _ | reach _ _ => rfl
                           rw [hmod_ind, hB_same_sa.2 loc hlt0] at hch₂
-                          have hle := foldl_combineSpecs_ge_mem ownAtCaller varSpecs (isConfined s.W) ρ s.h loc hvs_mem
+                          have hle := foldl_combineSpecs_ge_mem ownAtCaller varSpecs (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc hvs_mem
                           exact ⟨v₂, hv₂, Change.Holds.trans htot_a.1 hch₁ (hch₂.mono hle)⟩
                         refine ⟨htot_b, fun {sp'} hsp' => ?_⟩
                         have hsp_eq : sp' = sp := Option.some.inj (hsp'.symm.trans hsp); subst hsp_eq
@@ -4767,7 +4916,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                             subst horig_eq
                             simp only [Bool.and_eq_true, beq_iff_eq] at hall
                             obtain ⟨⟨⟨horigOk, ⟨⟨⟨hmapEx, hmapBd⟩, hextraNh⟩, hextraDflt⟩, hwithin⟩, hembedOk⟩, ⟨hfrExOk, hcbsOk⟩⟩ := hall
-                            have hB_noMod : B_outAt.entries.any (fun (R, _) => R == .modState) = false := by
+                            have hB_noMod : B_outAt.entries.any (fun (R, _) => R == .modState || R == .fields) = false := by
                               have hne_list : calleePe.callbacks.filter (·.effectVar == k) ≠ [] := by
                                 intro heq; rw [heq] at hcbs_ne; exact hcbs_ne rfl
                               obtain ⟨cb0, hcb0⟩ := List.exists_mem_of_ne_nil _ hne_list
@@ -4797,7 +4946,8 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                               obtain ⟨htot_b, owned', hge', hlt', hsub', hold', hint', hsame'⟩ :=
                                 hJoin_embed hsp hB_out hB_outAt hvs_mem hextraNh hextraDflt hB_noMod
                                   (fun oo hoo => by rw [hown_out_map] at hoo; cases hoo; exact hcoe_e)
-                                  hnl_e hcaps_lt ⟨ownOuter, hown_out_map⟩ hmod_eq
+                                  (hnl_e.elim (fun h1 => .inl (h1.elim .inl (fun ⟨h2, hw⟩ => .inr ⟨h2, fun oo hoo => by rw [hown_out_map] at hoo; cases hoo; exact hw⟩))) .inr)
+                                  hcaps_lt ⟨ownOuter, hown_out_map⟩ hmod_eq
                                   htot_a hge_a hlt_a hsub_a hold_a hint_a hsame_a (fun _ _ _ _ h => ⟨h.1, h.2.1⟩) hwrap
                               refine ⟨htot_b, fun {sp'} hsp' => ?_⟩
                               have hsp_eq : sp' = sp := Option.some.inj (hsp'.symm.trans hsp); subst hsp_eq
@@ -4907,9 +5057,9 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                       (ci.insts.any fun | .forwardVar _ _ fr => !fr.isEmpty | .joinInline _ _ _ _ fr => !fr.isEmpty | _ => false) = true →
                       (calleePe.ownConfined && fnSlot < c.context.length && !(conf.at ci.node).holders.contains fnSlot &&
                         (ownAtCaller.dflt == .keep && ownAtCaller.entries.all fun (R, ch) =>
-                          ch == .keep || R == .modState || PolyCalls.isPrivOwnedRegion (conf.at ci.node).owned (conf.at ci.node).ownedArr R)) = true →
+                          ch.le .scalar || R == .modState || PolyCalls.isPrivOwnedRegion (conf.at ci.node).owned (conf.at ci.node).ownedArr R)) = true →
                       CallEffects.InterleavedAt calleePe.own I_inner calleePe.bounds.length
-                        (isConfined s.W) (callEnv (instantiate 0 ρ recvTm) (argTms.map (instantiate 0 ρ))) s.h
+                        (CallEffects.WorldPreds.ofWorld s.W) (callEnv (instantiate 0 ρ recvTm) (argTms.map (instantiate 0 ρ))) s.h
                         (calleePe.noLeakOf (ρ fnSlot)) owned_in h₁ →
                       CallEffects.ClosedOutRef h₁ (fun l => Priv l ∨ owned_in l) := by
                     intro owned_in h₁ hany hfn_own hrun
@@ -4917,7 +5067,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                       List.all_eq_true, Bool.or_eq_true] at hfn_own
                     obtain ⟨⟨⟨hcc_conf, hfn_lt⟩, hfn_nh⟩, ⟨hown_dflt, hown_ents⟩⟩ := hfn_own
                     have hrun_at : CallEffects.InterleavedAt ownAtCaller I_inner calleePe.bounds.length
-                        (isConfined s.W) ρ s.h (calleePe.noLeakOf (ρ fnSlot)) owned_in h₁ :=
+                        (CallEffects.WorldPreds.ofWorld s.W) ρ s.h (calleePe.noLeakOf (ρ fnSlot)) owned_in h₁ :=
                       interleavedAt_mapOwn_gen hown_dflt_eq hown_mod_eq hown_bnd_eq (fun _ h => h) hrun
                     have hcl0 : CallEffects.ClosedOutRef s.h Priv :=
                       (PolyCalls.closedOutRef_iff_closedOut (heapOk_vals s.ok)).mpr hcf_cl
@@ -4927,21 +5077,21 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                         rw [List.contains_iff_mem.mpr hm] at hfn_nh; cases hfn_nh
                       exact (PolyCalls.noPrivRef_iff_noPriv hfnV).mpr (hcf_hl fnSlot hfn_lt hnh')
                     have hcov0 : ∀ l, l < s.h.length → ¬ Priv l → isConfined s.W l = false →
-                        ownAtCaller.bnd (isConfined s.W) ρ s.h l = .keep := by
+                        (ownAtCaller.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h l).le .scalar = true := by
                       intro l _ hnp hnc
-                      have hall_k : ∀ c ∈ ownAtCaller.cov (isConfined s.W) ρ s.h l, c = .keep := by
+                      have hall_s : ∀ c ∈ ownAtCaller.cov (CallEffects.WorldPreds.ofWorld s.W) ρ s.h l, c.le .scalar = true := by
                         intro c hc
                         simp only [EffectSpec.cov, List.mem_map, List.mem_filter] at hc
                         obtain ⟨⟨R, c'⟩, ⟨hmem, hRm⟩, rfl⟩ := hc
-                        rcases hown_ents (R, c') hmem with (rfl | rfl) | hpr
-                        · rfl
-                        · simp [EffectRegion.mem, hnc] at hRm
+                        rcases hown_ents (R, c') hmem with (hle_s | rfl) | hpr
+                        · exact hle_s
+                        · simp [EffectRegion.mem, CallEffects.WorldPreds.ofWorld, hnc] at hRm
                         · exact absurd (PolyCalls.privOwnedRegion_mem_priv hcf_of hcf_oa hpr hRm) hnp
                       unfold EffectSpec.bnd
-                      cases hcv : ownAtCaller.cov (isConfined s.W) ρ s.h l with
-                      | nil => exact hown_dflt
+                      cases hcv : ownAtCaller.cov (CallEffects.WorldPreds.ofWorld s.W) ρ s.h l with
+                      | nil => rw [hown_dflt]; rfl
                       | cons c cs =>
-                        exact maxChanges_eq_keep_of_all (fun x hx => hall_k x (by rw [hcv]; exact hx))
+                        exact maxChanges_le_of_all (fun x hx => hall_s x (by rw [hcv]; exact hx))
                     refine PolyCalls.InterleavedAt.closedOut_preserved (fun l hp => (hcf_bd l hp).2)
                       hcov0 hnl0 hcl0 hI_len (fun k' r_c args_c h_a h_b P hk' hPlt _ hPsub hcl_a hI => ?_) hrun_at
                     have hk'_lt : k' < ci.insts.length := by rw [hlen_eq]; exact hk'
@@ -5042,11 +5192,11 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                   have hbound_inner : ∀ idx B, calleePe.bounds[idx]? = some B →
                       ∀ r_c args_c h₁ h₂,
                         CallEffects.Interleaved calleePe.own I_inner calleePe.bounds.length
-                          (isConfined s.W) (callEnv (instantiate 0 ρ recvTm) (argTms.map (instantiate 0 ρ))) s.h h₁
+                          (CallEffects.WorldPreds.ofWorld s.W) (callEnv (instantiate 0 ρ recvTm) (argTms.map (instantiate 0 ρ))) s.h h₁
                           (calleePe.noLeakOf (ρ fnSlot)) →
-                        B.Same (isConfined s.W) (callEnv (instantiate 0 ρ recvTm) (argTms.map (instantiate 0 ρ))) s.h h₁ →
+                        B.Same (CallEffects.WorldPreds.ofWorld s.W) (callEnv (instantiate 0 ρ recvTm) (argTms.map (instantiate 0 ρ))) s.h h₁ →
                         I_inner idx r_c args_c h₁ h₂ →
-                        B.Holds (isConfined s.W) (callEnv (instantiate 0 ρ recvTm) (argTms.map (instantiate 0 ρ))) h₁ h₂ := by
+                        B.Holds (CallEffects.WorldPreds.ofWorld s.W) (callEnv (instantiate 0 ρ recvTm) (argTms.map (instantiate 0 ρ))) h₁ h₂ := by
                     intro idx B hB r_c args_c h₁ h₂ ⟨owned_1, hrun_1⟩ hBsame hI
                     have hidx_lt : idx < ci.insts.length := by
                       rw [hlen_eq]; exact (List.getElem?_eq_some_iff.mp hB).1
@@ -5061,7 +5211,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hcv
                     obtain ⟨B_k, hB_k, B_at, hB_at, hcv⟩ := hcv
                     rw [hB] at hB_k; cases hB_k
-                    have hB_same_at : B_at.Same (isConfined s.W) ρ s.h h₁ :=
+                    have hB_same_at : B_at.Same (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h₁ :=
                       (mapEffectSpec_same_iff hB_at (fun _ _ hs => by rw [hexpr] at hs; exact callArgSlotOf_env hs)).mpr hBsame
                     rw [← mapEffectSpec_holds_iff hB_at (fun _ _ hs => by rw [hexpr] at hs; exact callArgSlotOf_env hs)]
                     cases ik with
@@ -5088,7 +5238,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                           obtain ⟨v₂, hv₂, hch⟩ := hspec_12.2 loc v hv₁
                           by_cases hlt_s : loc < s.h.length
                           · rw [effectSpec_bnd_modLoc_congr (hmod_eq loc hlt_s),
-                                (effectSpec_same_of_noHeap hspecNh (isConfined s.W) ρ hB_same_at.1).2 loc hlt_s] at hch
+                                (effectSpec_same_of_noHeap hspecNh (CallEffects.WorldPreds.ofWorld s.W) ρ hB_same_at.1).2 loc hlt_s] at hch
                             rw [hB_same_at.2 loc hlt_s]
                             exact ⟨v₂, hv₂, hch.mono (checkWithinBound_sound s.ok hρ hroles hcf_at hold (hwl ▸ hwithin) loc hlt_s)⟩
                           · have hge_s : s.h.length ≤ loc := Nat.le_of_not_lt hlt_s
@@ -5103,7 +5253,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                               exact ⟨v₂, hv₂, by simp [Change.Holds]⟩
                             | false =>
                               rw [spec_keep_ge_of_noMod s.ok hρ hspecNh hspecDflt hms hge_s] at hch
-                              exact ⟨v₂, hv₂, hch.mono (by cases B_at.bnd (isConfined s.W) ρ h₁ loc <;> rfl)⟩
+                              exact ⟨v₂, hv₂, hch.mono (by cases B_at.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ h₁ loc <;> rfl)⟩
                     | forwardVar outerVar cbLinkParam freshOwnedSlots =>
                       obtain ⟨sp, hsp, hI_out, hlen_12⟩ := hI
                       dsimp only at hcv
@@ -5233,7 +5383,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                             have hc1 := List.all_eq_true.mp hcbsOk cb0 hcb0
                             simp only [Bool.and_eq_true] at hc1
                             have hcfb := hc1.2
-                            have hB_noMod : B_outAt.entries.any (fun (R, _) => R == .modState) = false := by
+                            have hB_noMod : B_outAt.entries.any (fun (R, _) => R == .modState || R == .fields) = false := by
                               have hcfb' := hcfb
                               simp only [checkForwardBound, Bool.and_eq_true, Bool.not_eq_true'] at hcfb'
                               exact hcfb'.1.2.1
@@ -5271,16 +5421,16 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                                 rw [hfr_ne, Bool.false_or] at hfrEx'
                                 have hfn_own : (calleePe.ownConfined && fnSlot < c.context.length && !(conf.at ci.node).holders.contains fnSlot &&
                                     (ownAtCaller.dflt == .keep && ownAtCaller.entries.all fun (R, ch) =>
-                                      ch == .keep || R == .modState || PolyCalls.isPrivOwnedRegion (conf.at ci.node).owned (conf.at ci.node).ownedArr R)) = true := by
+                                      ch.le .scalar || R == .modState || PolyCalls.isPrivOwnedRegion (conf.at ci.node).owned (conf.at ci.node).ownedArr R)) = true := by
                                   simp only [Bool.and_eq_true] at hfrEx' ⊢; exact hfrEx'.1.1.1
                                 exact hClosed_fresh hany hfn_own hrun_1
                               have hwrap_holds :
                                   (h₁.length ≤ h₂.length ∧
                                    ∀ loc v, (freshOwnedSlots.isEmpty = true ∨ ¬ Priv loc) → h₁[loc]? = some v →
-                                     ∃ v₂, h₂[loc]? = some v₂ ∧ (B_at.bnd (isConfined s.W) ρ h₁ loc).Holds h₁.length v v₂) ∧
+                                     ∃ v₂, h₂[loc]? = some v₂ ∧ (B_at.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ h₁ loc).Holds h₁.length v v₂) ∧
                                   (freshOwnedSlots.isEmpty = false →
                                     CallEffects.ClosedOutRef h₂ (fun l => Priv l ∨ owned_1 l ∨ owned_w l)) ∧
-                                  totalSpec.Holds (isConfined s.W) ρ s.h h₂ := by
+                                  totalSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h₂ := by
                                 clear hlen_12 hanch_ab
                                 induction hwrap with
                                 | refl =>
@@ -5295,16 +5445,16 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                                   obtain ⟨_, hlen_w, hmod_w, _, _, _, _, hcl_w⟩ := hown_w
                                   have hB_b : h₁.length ≤ h_b.length ∧
                                       ∀ loc v, (freshOwnedSlots.isEmpty = true ∨ ¬ Priv loc) → h₁[loc]? = some v →
-                                        ∃ v_b, h_b[loc]? = some v_b ∧ (B_at.bnd (isConfined s.W) ρ h₁ loc).Holds h₁.length v v_b := by
+                                        ∃ v_b, h_b[loc]? = some v_b ∧ (B_at.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ h₁ loc).Holds h₁.length v v_b := by
                                     refine ⟨Nat.le_trans hB_a.1 hlen_w, fun loc v hnp_loc hv₁ => ?_⟩
                                     have hlt1 : loc < h₁.length := (List.getElem?_eq_some_iff.mp hv₁).1
                                     obtain ⟨v_a, hva, hch₁⟩ := hB_a.2 loc v hnp_loc hv₁
                                     obtain ⟨v_b, hvb, hch₂⟩ := hmod_w loc v_a hlt1 hva
                                     by_cases hlt_s : loc < s.h.length
                                     · rw [effectSpec_bnd_modLoc_congr (hmod_eq loc hlt_s),
-                                          (effectSpec_same_of_noHeap hextraNh (isConfined s.W) ρ hlen_s1).2 loc hlt_s] at hch₂
+                                          (effectSpec_same_of_noHeap hextraNh (CallEffects.WorldPreds.ofWorld s.W) ρ hlen_s1).2 loc hlt_s] at hch₂
                                       have hle := checkWithinBound_sound s.ok hρ hroles hcf_at hold (hwl ▸ hwithin) loc hlt_s
-                                      have hle' : (extra.bnd (isConfined s.W) ρ s.h loc).le (B_at.bnd (isConfined s.W) ρ s.h loc) = true := by
+                                      have hle' : (extra.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc).le (B_at.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc) = true := by
                                         cases hfr_e : freshOwnedSlots.isEmpty with
                                         | true => simpa [hfr_e] using hle
                                         | false =>
@@ -5325,17 +5475,17 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                                       | false =>
                                         rw [spec_keep_ge_of_noMod s.ok hρ hextraNh hextraDflt hms hge_s] at hch₂
                                         exact ⟨v_b, hvb, Change.Holds.trans (Nat.le_refl _) hch₁
-                                          (hch₂.mono (by cases B_at.bnd (isConfined s.W) ρ h₁ loc <;> rfl))⟩
-                                  have htot_b_own : totalSpec.Holds (isConfined s.W) ρ s.h h_b := by
+                                          (hch₂.mono (by cases B_at.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ h₁ loc <;> rfl))⟩
+                                  have htot_b_own : totalSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h_b := by
                                     refine ⟨Nat.le_trans htot_a.1 hlen_w, fun loc v hv0 => ?_⟩
                                     have hlt0 : loc < s.h.length := (List.getElem?_eq_some_iff.mp hv0).1
                                     obtain ⟨v_a, hva, hch₁⟩ := htot_a.2 loc v hv0
                                     obtain ⟨v_b, hvb, hch₂⟩ := hmod_w loc v_a (Nat.lt_of_lt_of_le hlt0 hlen_s1) hva
                                     rw [effectSpec_bnd_modLoc_congr (hmod_eq loc hlt0),
-                                        (effectSpec_same_of_noHeap hextraNh (isConfined s.W) ρ hlen_s1).2 loc hlt0] at hch₂
-                                    have hle1 : (extra.bnd (isConfined s.W) ρ s.h loc).le ((combineSpecs extra B_outAt).bnd (isConfined s.W) ρ s.h loc) = true :=
+                                        (effectSpec_same_of_noHeap hextraNh (CallEffects.WorldPreds.ofWorld s.W) ρ hlen_s1).2 loc hlt0] at hch₂
+                                    have hle1 : (extra.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc).le ((combineSpecs extra B_outAt).bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc) = true :=
                                       combineSpecs_bnd_ge_left _ _ _ _ _ _
-                                    have hle2 := foldl_combineSpecs_ge_mem ownAtCaller varSpecs (isConfined s.W) ρ s.h loc hcomb_mem
+                                    have hle2 := foldl_combineSpecs_ge_mem ownAtCaller varSpecs (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc hcomb_mem
                                     exact ⟨v_b, hvb, Change.Holds.trans hlen_s1 hch₁ ((hch₂.mono hle1).mono hle2)⟩
                                   refine ⟨hB_b, fun hfr_ne => ?_, htot_b_own⟩
                                   have hcl_a' := hcl_a hfr_ne
@@ -5345,8 +5495,8 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                                   obtain ⟨⟨⟨_, hcb_lt⟩, hcb_nh⟩, hextra_nl⟩ := hfrExOk
                                   have hPlt1 : ∀ l, Priv l ∨ owned_1 l → l < h₁.length := fun l h =>
                                     h.elim (fun h1 => Nat.lt_of_lt_of_le (hcf_bd l h1).2 hlen_s1) (fun h2 => (hPbd l h2).2)
-                                  have hcov1 : ∀ l, l < h₁.length → ¬ (Priv l ∨ owned_1 l) → modLoc l = false →
-                                      extra.bnd modLoc ρ h₁ l = .keep := by
+                                  have hcov1 : ∀ l, l < h₁.length → ¬ (Priv l ∨ owned_1 l) → modLoc.modLoc l = false →
+                                      (extra.bnd modLoc ρ h₁ l).le .scalar = true := by
                                     intro l _ hnp hnc
                                     have hall_k : ∀ c ∈ extra.cov modLoc ρ h₁ l, c = .keep := by
                                       intro c hc
@@ -5356,19 +5506,19 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                                       · rfl
                                       · simp [EffectRegion.mem, hnc] at hRm
                                       · have hnhR : regionReadsNoHeap R = true := List.all_eq_true.mp hextraNh (R, c') hmem
-                                        have hRm_s : R.mem (isConfined s.W) ρ s.h l = true := by
-                                          have := regionMem_of_noHeap hnhR (isConfined s.W) ρ s.h h₁ l
+                                        have hRm_s : R.mem (CallEffects.WorldPreds.ofWorld s.W) ρ s.h l = true := by
+                                          have := regionMem_of_noHeap hnhR (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h₁ l
                                           cases R with
-                                          | modState => simp [PolyCalls.isPrivOwnedRegion] at hpr
+                                          | modState | fields => simp [PolyCalls.isPrivOwnedRegion] at hpr
                                           | base r => rw [← this]; exact hRm
                                           | reach _ _ => simp [PolyCalls.isPrivOwnedRegion] at hpr
                                         exact absurd (PolyCalls.privOwnedRegion_mem_priv hcf_of hcf_oa hpr hRm_s)
                                           (fun hp => hnp (.inl hp))
                                     unfold EffectSpec.bnd
                                     cases hcv : extra.cov modLoc ρ h₁ l with
-                                    | nil => exact hextraDflt
+                                    | nil => rw [hextraDflt]; rfl
                                     | cons c cs =>
-                                      exact maxChanges_eq_keep_of_all (fun x hx => hall_k x (by rw [hcv]; exact hx))
+                                      exact maxChanges_le_of_all (fun x hx => by rw [hall_k x (by rw [hcv]; exact hx)]; rfl)
                                   have hnl1 : ∀ (i : Nat) (_ : i < orig.capSlots.length), i ≠ capCbIdx →
                                       CallEffects.NoPrivRef (fun l => Priv l ∨ owned_1 l) (ρ orig.capSlots[i]) := by
                                     have hcb_nh' : cbSlot ∉ (conf.at ci.node).holders := fun hm => by
@@ -5405,11 +5555,12 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                                   obtain ⟨_, owned_wa, _, _, _, _, hint_wa, hsame_wa⟩ :=
                                     hJoin_embed hsp hB_out hB_outAt hcomb_mem hextraNh hextraDflt hB_noMod
                                       (fun oo hoo => by rw [hown_out_map] at hoo; cases hoo; exact hcoe_e)
-                                      hnl_e hcaps_lt ⟨ownOuter, hown_out_map⟩ hmod_eq
+                                      (hnl_e.elim (fun h1 => .inl (h1.elim .inl (fun ⟨h2, hw⟩ => .inr ⟨h2, fun oo hoo => by rw [hown_out_map] at hoo; cases hoo; exact hw⟩))) .inr)
+                                      hcaps_lt ⟨ownOuter, hown_out_map⟩ hmod_eq
                                       htot_1 hge_a hlt_a hsub_a hold_a hint_a hsame_a (fun _ _ _ _ h => ⟨h.1, h.2.1⟩) h12
                                   have hB_out_holds := (hsp ▸ sctx).hbound outerVar B_out hB_out r_o args_o h_a h_b
                                     ⟨owned_wa, hint_wa⟩ (hsame_wa B_out (List.mem_of_getElem? hB_out)) hI_o.1
-                                  have hB_same_1a_or : B_outAt.Same modLoc ρ h₁ h_a ∨ B_at.Same (isConfined s.W) ρ h₁ h_a := by
+                                  have hB_same_1a_or : B_outAt.Same modLoc ρ h₁ h_a ∨ B_at.Same (CallEffects.WorldPreds.ofWorld s.W) ρ h₁ h_a := by
                                     rcases Bool.or_eq_true _ _ |>.mp hmapBd with hcb_top | hmapBd'
                                     · simp only [Bool.and_eq_true, beq_iff_eq] at hcb_top
                                       have hall_keep : B_at.entries.all (fun (R, c) =>
@@ -5449,17 +5600,21 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                                         exact .inl ⟨hB_a.1, fun _ _ => rfl⟩
                                       · exact .inl (hI_o.2.2.1 (fun pce' hpce' => by
                                           rw [hpce] at hpce'; cases hpce'; rw [hpcek]; exact hcb_eq) B_out B_outAt hB_out hB_outAt)
-                                  have hB_mod_eq : ∀ h_x loc, B_outAt.bnd (isConfined W₀) ρ h_x loc = B_outAt.bnd modLoc ρ h_x loc := by
+                                  have hB_mod_eq : ∀ h_x loc, B_outAt.bnd (CallEffects.WorldPreds.ofWorld W₀) ρ h_x loc = B_outAt.bnd modLoc ρ h_x loc := by
                                     intro h_x loc
                                     unfold EffectSpec.bnd; congr 1
                                     simp only [EffectSpec.cov]; congr 1
                                     apply List.filter_congr; intro ⟨R, c⟩ hmem
                                     cases R with
                                     | modState =>
-                                      have : B_outAt.entries.any (fun (R, _) => R == .modState) = true :=
+                                      have : B_outAt.entries.any (fun (R, _) => R == .modState || R == .fields) = true :=
                                         List.any_eq_true.mpr ⟨(.modState, c), hmem, by simp⟩
                                       rw [this] at hB_noMod; cases hB_noMod
-                                    | _ => rfl
+                                    | fields =>
+                                      have : B_outAt.entries.any (fun (R, _) => R == .modState || R == .fields) = true :=
+                                        List.any_eq_true.mpr ⟨(.fields, c), hmem, by simp⟩
+                                      rw [this] at hB_noMod; cases hB_noMod
+                                    | base _ | reach _ _ => rfl
                                   have hanch_o : freshOwnedSlots.isEmpty = false →
                                       (∀ l, (Priv l ∨ owned_1 l ∨ owned_w1 l) → h_b[l]? = h_a[l]?) ∧
                                       CallEffects.ClosedOutRef h_b (fun l => Priv l ∨ owned_1 l ∨ owned_w1 l) := by
@@ -5499,26 +5654,30 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                                       exact List.mem_of_find?_eq_some hfind
                                     exact (hsp ▸ sctx).hanch (outerVar, es) hes_mem _ hPcb r_o args_o hPr_o hPargs_o
                                       h_a h_b hPlt_a hcl_a' hI_o.1
-                                  have htot_b_cb : totalSpec.Holds (isConfined s.W) ρ s.h h_b := by
+                                  have htot_b_cb : totalSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h_b := by
                                     have hB_same_sa := hB_outAt_same hsp (List.mem_of_getElem? hB_out) hB_outAt htot_a
                                     refine ⟨Nat.le_trans htot_a.1 hI_o.2.1, fun loc v hv0 => ?_⟩
                                     have hlt0 : loc < s.h.length := (List.getElem?_eq_some_iff.mp hv0).1
                                     obtain ⟨v_a, hva, hch₁⟩ := htot_a.2 loc v hv0
                                     obtain ⟨v_b, hvb, hch₂⟩ := hB_out_holds.2 loc v_a hva
                                     rw [← mapEffectSpec_bnd hB_outAt (fun _ _ hs => selfNodeSlot_env hst.links hs)] at hch₂
-                                    have hmod_sw : B_outAt.bnd (isConfined W₀) ρ h_a loc = B_outAt.bnd (isConfined s.W) ρ h_a loc := by
+                                    have hmod_sw : B_outAt.bnd (CallEffects.WorldPreds.ofWorld W₀) ρ h_a loc = B_outAt.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ h_a loc := by
                                       unfold EffectSpec.bnd; congr 1; simp only [EffectSpec.cov]; congr 1
                                       apply List.filter_congr; intro ⟨R, c⟩ hmem
                                       cases R with
                                       | modState =>
-                                        have : B_outAt.entries.any (fun (R, _) => R == .modState) = true :=
+                                        have : B_outAt.entries.any (fun (R, _) => R == .modState || R == .fields) = true :=
                                           List.any_eq_true.mpr ⟨(.modState, c), hmem, by simp⟩
                                         rw [this] at hB_noMod; cases hB_noMod
-                                      | _ => rfl
+                                      | fields =>
+                                        have : B_outAt.entries.any (fun (R, _) => R == .modState || R == .fields) = true :=
+                                          List.any_eq_true.mpr ⟨(.fields, c), hmem, by simp⟩
+                                        rw [this] at hB_noMod; cases hB_noMod
+                                      | base _ | reach _ _ => rfl
                                     rw [hmod_sw, hB_same_sa.2 loc hlt0] at hch₂
-                                    have hle1 : (B_outAt.bnd (isConfined s.W) ρ s.h loc).le ((combineSpecs extra B_outAt).bnd (isConfined s.W) ρ s.h loc) = true :=
+                                    have hle1 : (B_outAt.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc).le ((combineSpecs extra B_outAt).bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc) = true :=
                                       combineSpecs_bnd_ge_right _ _ _ _ _ _
-                                    have hle2 := foldl_combineSpecs_ge_mem ownAtCaller varSpecs (isConfined s.W) ρ s.h loc hcomb_mem
+                                    have hle2 := foldl_combineSpecs_ge_mem ownAtCaller varSpecs (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc hcomb_mem
                                     exact ⟨v_b, hvb, Change.Holds.trans htot_a.1 hch₁ ((hch₂.mono hle1).mono hle2)⟩
                                   refine ⟨⟨Nat.le_trans hB_a.1 hI_o.2.1, fun loc v hnp_loc hv₁ => ?_⟩,
                                     (fun hfr_ne => (hanch_o hfr_ne).2), htot_b_cb⟩
@@ -5530,11 +5689,11 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                                   · rw [hB_mod_eq h_a loc, hB_same_1a.2 loc hlt1, ← hB_mod_eq h₁ loc] at hch₂
                                     have hle := checkForwardBound_bnd hcfb hcf_of hcf_oa hnonScopedLinks
                                       (hkeep_reach_of_tot hsp (List.mem_of_getElem? hB_out) hB_outAt htot_1) hnp_loc
-                                      (modLoc₀ := isConfined W₀) (modLoc₁ := isConfined s.W) (h₁ := h₁) (m := loc)
+                                      (modLoc₀ := CallEffects.WorldPreds.ofWorld W₀) (modLoc₁ := CallEffects.WorldPreds.ofWorld s.W) (h₁ := h₁) (m := loc)
                                     exact ⟨v_b, hvb, Change.Holds.trans (Nat.le_trans hB_a.1 (Nat.le_refl _)) hch₁ (hch₂.mono hle)⟩
                                   · have hle := checkForwardBound_bnd hcfb hcf_of hcf_oa hnonScopedLinks
                                       (hkeep_reach_of_tot hsp (List.mem_of_getElem? hB_out) hB_outAt htot_a) hnp_loc
-                                      (modLoc₀ := isConfined W₀) (modLoc₁ := isConfined s.W) (h₁ := h_a) (m := loc)
+                                      (modLoc₀ := CallEffects.WorldPreds.ofWorld W₀) (modLoc₁ := CallEffects.WorldPreds.ofWorld s.W) (h₁ := h_a) (m := loc)
                                     rw [hB_at_same.2 loc hlt1] at hle
                                     exact ⟨v_b, hvb, Change.Holds.trans (Nat.le_trans hB_a.1 (Nat.le_refl _)) hch₁ (hch₂.mono hle)⟩
                               refine ⟨hwrap_holds.1.1, fun loc v hv₁ => ?_⟩
@@ -5574,10 +5733,10 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                       ∀ (m' : Nat) (hm' : m' < s.n) (V' : WorldT m'), WExt (trunc m' (Nat.le_of_lt hm') s.W) V' →
                         WorldAdm V' → ∀ (h₁ : Heap), HeapOk m' V' h₁ → RefsOk V' cbVal →
                           CallEffects.Interleaved calleePe.own I_inner calleePe.bounds.length
-                            (isConfined s.W) (callEnv (instantiate 0 ρ recvTm) (argTms.map (instantiate 0 ρ))) s.h h₁
+                            (CallEffects.WorldPreds.ofWorld s.W) (callEnv (instantiate 0 ρ recvTm) (argTms.map (instantiate 0 ρ))) s.h h₁
                             (calleePe.noLeakOf (ρ fnSlot)) →
                           (∀ B, calleePe.bounds[cb.effectVar]? = some B →
-                            B.Same (isConfined s.W) (callEnv (instantiate 0 ρ recvTm) (argTms.map (instantiate 0 ρ))) s.h h₁) →
+                            B.Same (CallEffects.WorldPreds.ofWorld s.W) (callEnv (instantiate 0 ρ recvTm) (argTms.map (instantiate 0 ρ))) s.h h₁) →
                           ∀ r_c, isVal r_c = true → (cbSigs_inner cb.param).1 m' V' r_c → RefsOk V' r_c →
                           ∀ args_c, CallArguments.Values args_c → (∀ a ∈ args_c, RefsOk V' a) →
                             (cbSigs_inner cb.param).2.1 m' V' args_c →
@@ -5609,11 +5768,11 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                         have ⟨h1, h2⟩ := PolyCalls.isInertCbParam_sound hin1 (extractCbArrowUnique_exists hu) P
                         exact ⟨h1 m' V' r_c hr_sig, h2 m' V' args_c ha_sig⟩
                     have hsc_1 : CallEffects.HeapScoped h₁ := heapOk_scoped hok₁
-                    have hmod_V' : ∀ m, m < s.h.length → isConfined V' m = isConfined s.W m :=
-                      wext_isConfined_eq s.ok hW'
+                    have hmod_V' : ∀ m, m < s.h.length → isConfined V' m = isConfined s.W m ∧ isFieldLoc V' m = isFieldLoc s.W m :=
+                      wext_worldPreds_eq s.ok hW'
                     have hframed_supp : ∀ fs ∈ g.framedAt (some conf) ci.node, fs.SupportedIn stepK ρm s.h h₁ := by
                       intro fs hfs
-                      have htot_m : ci.resultSpec.Holds (isConfined s.W) ρm s.h h₁ :=
+                      have htot_m : ci.resultSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρm s.h h₁ :=
                         (specMentionsNone_holds_maskScoped hres_ns _ _ _).mpr (htotal_eq ▸ (hRun_props hrun_1).1)
                       have hmod_c : ∀ loc, loc < ε.heap.length → isConfined s.W loc = isConfined W₀ loc :=
                         fun loc hlt => isConfined_of_roles_eq hroles hlt
@@ -5623,12 +5782,12 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                       · rename_i hpo
                         simp only [List.mem_append, List.mem_singleton] at hfs
                         rcases hfs with rfl | rfl
-                        · exact modSpec_supportedIn_of_holds hres_wf htot_m hmod_c hpub_sub hkS hρ_m hcf_m hold_m
+                        · exact modSpec_supportedIn_of_holds hres_wf htot_m hmod_c (CallEffects.WorldPreds.fieldOk_ofWorld s.W) hpub_sub hkS hρ_m hcf_m hold_m
                         · rw [hci_width, ← hwl]
                           exact outside_supportedIn_of_privOwned hpo htot_m hcf_m stepK
                       · simp only [List.mem_singleton] at hfs
                         subst hfs
-                        exact modSpec_supportedIn_of_holds hres_wf htot_m hmod_c hpub_sub hkS hρ_m hcf_m hold_m
+                        exact modSpec_supportedIn_of_holds hres_wf htot_m hmod_c (CallEffects.WorldPreds.fieldOk_ofWorld s.W) hpub_sub hkS hρ_m hcf_m hold_m
                     have hmem_zi : (ik, cb.effectVar) ∈ ci.insts.zipIdx := by
                       rw [List.mem_iff_getElem]
                       exact ⟨cb.effectVar, by simp [hk_lt], by rw [List.getElem_zipIdx]; simp [(List.getElem?_eq_some_iff.mp hik).2]⟩
@@ -5769,7 +5928,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                             (fun _ _ _ _ _ _ => trivial) hsafe_anch
                           dsimp only [I_inner]
                           rw [hcbs_ne]; simp only [Bool.false_eq_true, ↓reduceIte, hik]
-                          refine ⟨hinert_cb, hsc_1, hlen_12, ⟨isConfined V', hmod_V', ?_⟩, hcb_eq ▸ hanch_12⟩
+                          refine ⟨hinert_cb, hsc_1, hlen_12, ⟨CallEffects.WorldPreds.ofWorld V', hmod_V', ?_⟩, hcb_eq ▸ hanch_12⟩
                           refine (mapEffectSpec_holds_iff hmapCap (fun pos sl hpos => ?_)).mpr hspec_c
                           split at hpos
                           · rename_i hge_p
@@ -5998,25 +6157,29 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                                   match pce'.kind with | .wrapper _ _ cb _ => cb ≠ ⟨[], .any⟩ | _ => True) →
                                 ∀ B_o B_oAt, sp.pe.bounds[outerVar]? = some B_o →
                                   mapEffectSpec (selfNodeSlot sp ci.node) B_o = some B_oAt →
-                                  B_oAt.Same (isConfined V') ρ h₁ h_a) ∧
+                                  B_oAt.Same (CallEffects.WorldPreds.ofWorld V') ρ h₁ h_a) ∧
                               (∀ es', (sp.cbEntrySlots.find? (·.1 == outerVar)).map (·.2) = some es' →
                                 PolyCalls.isInertCbParam G (inputs.getD es' []) = true →
                                 ∀ P, CallEffects.NoPrivRef P r ∧ ∀ x ∈ a, CallEffects.NoPrivRef P x)
-                            have hB_noMod : B_outAt.entries.any (fun (R, _) => R == .modState) = false := by
+                            have hB_noMod : B_outAt.entries.any (fun (R, _) => R == .modState || R == .fields) = false := by
                               have hcfb' := h1.2
                               simp only [checkForwardBound, Bool.and_eq_true, Bool.not_eq_true'] at hcfb'
                               exact hcfb'.1.2.1
-                            have hB_mod_eq : ∀ h_x loc, B_outAt.bnd (isConfined W₀) ρ h_x loc = B_outAt.bnd (isConfined V') ρ h_x loc := by
+                            have hB_mod_eq : ∀ h_x loc, B_outAt.bnd (CallEffects.WorldPreds.ofWorld W₀) ρ h_x loc = B_outAt.bnd (CallEffects.WorldPreds.ofWorld V') ρ h_x loc := by
                               intro h_x loc
                               unfold EffectSpec.bnd; congr 1
                               simp only [EffectSpec.cov]; congr 1
                               apply List.filter_congr; intro ⟨R, c⟩ hmem
                               cases R with
                               | modState =>
-                                have : B_outAt.entries.any (fun (R, _) => R == .modState) = true :=
+                                have : B_outAt.entries.any (fun (R, _) => R == .modState || R == .fields) = true :=
                                   List.any_eq_true.mpr ⟨(.modState, c), hmem, by simp⟩
                                 rw [this] at hB_noMod; cases hB_noMod
-                              | _ => rfl
+                              | fields =>
+                                have : B_outAt.entries.any (fun (R, _) => R == .modState || R == .fields) = true :=
+                                  List.any_eq_true.mpr ⟨(.fields, c), hmem, by simp⟩
+                                rw [this] at hB_noMod; cases hB_noMod
+                              | base _ | reach _ _ => rfl
                             cases hown_out_map : PolyCalls.mapSelfOwn sp ci.node with
                             | none => rw [hown_out_map] at hembedOk; cases hembedOk
                             | some ownOuter =>
@@ -6062,7 +6225,8 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                                   obtain ⟨_, owned_wa, _, _, _, _, hint_wa, hsame_wa⟩ :=
                                     hJoin_embed hsp hB_out hB_outAt hcomb_mem hextraNh hextraDflt hB_noMod
                                       (fun oo hoo => by rw [hown_out_map] at hoo; cases hoo; exact hcoe_e)
-                                      hnl_e hcaps_lt ⟨ownOuter, hown_out_map⟩ hmod_V'
+                                      (hnl_e.elim (fun h1 => .inl (h1.elim .inl (fun ⟨h2, hw⟩ => .inr ⟨h2, fun oo hoo => by rw [hown_out_map] at hoo; cases hoo; exact hw⟩))) .inr)
+                                      hcaps_lt ⟨ownOuter, hown_out_map⟩ hmod_V'
                                       htot_1 hge_a hlt_a hsub_a hold_a hint_a hsame_a (fun _ _ _ _ h => ⟨h.1, h.2.1⟩) hwrap_at
                                   have hB_holds := (hsp ▸ sctx).hbound outerVar B_out hB_out r_o args_o h_a h_b
                                     ⟨owned_wa, hint_wa⟩ (hsame_wa B_out (List.mem_of_getElem? hB_out)) hIo.1
@@ -6087,7 +6251,8 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                                   obtain ⟨_, owned_wa, _, _, _, _, hint_wa, hsame_wa⟩ :=
                                     hJoin_embed hsp hB_out hB_outAt hcomb_mem hextraNh hextraDflt hB_noMod
                                       (fun oo hoo => by rw [hown_out_map] at hoo; cases hoo; exact hcoe_e)
-                                      hnl_e hcaps_lt ⟨ownOuter, hown_out_map⟩ hmod_V'
+                                      (hnl_e.elim (fun h1 => .inl (h1.elim .inl (fun ⟨h2, hw⟩ => .inr ⟨h2, fun oo hoo => by rw [hown_out_map] at hoo; cases hoo; exact hw⟩))) .inr)
+                                      hcaps_lt ⟨ownOuter, hown_out_map⟩ hmod_V'
                                       htot_1 hge_a hlt_a hsub_a hold_a hint_a hsame_a (fun _ _ _ _ h => ⟨h.1, h.2.1⟩) hwrap_at
                                   have hcb_out_sig := (hsp ▸ sctx).hcbSigs (outerVar, es) hes_mem
                                   obtain ⟨hrc_eq, harg_eq, hres_eq⟩ := PolyCalls.extractCbArrowUnique_unique hoArr hcb_out_sig
@@ -6132,19 +6297,52 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                               dsimp only [I_inner]
                               rw [hcbs_ne]; simp only [Bool.false_eq_true, ↓reduceIte, hik]
                               refine ⟨hinert_cb, sp, hsp, ⟨m', V', hok₁, fun x => RefsOk_mono hW' (RefsOk_trunc (Nat.le_of_lt hm') (hρ x))⟩,
-                                hlen_12, ⟨isConfined V', orig, capCbIdx, horig,
+                                hlen_12, ⟨CallEffects.WorldPreds.ofWorld V', orig, capCbIdx, horig,
                                   fun pce' hp' => by rw [hpce] at hp'; cases hp'; rw [hpcek],
                                   hmod_V', ⟨owned_w, ?_⟩⟩, hcb_eq ▸ hanch_12⟩
                               exact interleavedAt_mapOwn hmapEx hmapCap_env hnl_caps_iff hwrap_fin
                   -- 6. Invoke `hpolyRun` and weaken to the goal postcondition!
                   have hrun_safe := hpolyRun I_inner cbSigs_inner hcbSigs_inner hanch_inner hbound_inner hcbOk_inner
                   rw [← hty_eq, ← hterm_eq, htotal_eq]
-                  refine SafePostExcV.weaken (fun k' V' h' u ⟨owned_fin, hrun_fin⟩ => ?_)
+                  refine SafePostExcV.weaken (fun k' V' h' u ⟨hcallPost, ⟨owned_fin, hrun_fin⟩⟩ => ?_)
                     (fun _ _ _ _ _ => trivial) hrun_safe
                   obtain ⟨htot_fin, hsp_fin⟩ := hRun_props hrun_fin
-                  refine ⟨htot_fin, fun {sp} hsp => ?_⟩
-                  obtain ⟨owned', hge', hlt', hsub', _, hbef', hint', hsame'⟩ := hsp_fin hsp
-                  exact ⟨owned', hge', hlt', fun loc ho => hsub' loc (.inl ho), hbef', hint', hsame'⟩
+                  refine ⟨htot_fin, (fun {sp} hsp => ?_), fun hn' hk' hV' hh' drv' eff' hdrv' hsel' => ?_⟩
+                  · obtain ⟨owned', hge', hlt', hsub', _, hbef', hint', hsame'⟩ := hsp_fin hsp
+                    exact ⟨owned', hge', hlt', fun loc ho => hsub' loc (.inl ho), hbef', hint', hsame'⟩
+                  · cases hdrv'; rw [hsel] at hsel'; cases hsel'
+                    rw [hterm_eq]
+                    have hcp := hcallPost hn' hk' hV' hh'
+                    have hens_real : HeapKnowledge.IndexHolds ε (PromiseCalls.ensuresAtoms eff (.invoke (.var fnSlot) recvTm argTms)) (push u ρ) h' :=
+                      PromiseCalls.ensuresAtoms_holds (fun F hF hne => by
+                        simpa [ExpressionEffects.receiverOf, ExpressionEffects.actualsOf, instantiate, instantiateArgs_eq_map] using
+                          (HeapKnowledge.IndexFact.holdsAt_entry hne _).mp (CallEffects.Effect.callPost_ensures hF hcp))
+                    intro a ha _
+                    have hcond_none : a.cond = none := by
+                      have haux : ∀ (e0 : CallEffects.Effect) (t0 : Tm) (x0 : HeapKnowledge.IndexAtom),
+                          x0 ∈ PromiseCalls.ensuresAtoms e0 t0 → x0.cond = none := by
+                        intro e0 t0 x0 hx0
+                        unfold PromiseCalls.ensuresAtoms at hx0
+                        split at hx0
+                        · simp only [HeapKnowledge.mapIndices, List.mem_filterMap, List.mem_map, List.mem_filter] at hx0
+                          obtain ⟨_, ⟨F0, _, rfl⟩, hmap⟩ := hx0
+                          unfold HeapKnowledge.mapIndex at hmap
+                          dsimp only at hmap
+                          cases hmf : F0.mapM (PromiseCalls.ensuresSlot _ _) with
+                          | none => rw [hmf] at hmap; cases hmap
+                          | some F1 => rw [hmf] at hmap; cases hmap; rfl
+                        · cases hx0
+                      exact haux eff _ a ha
+                    have h1 := List.all_eq_true.mp hensNonScoped a ha
+                    refine (HeapKnowledge.IndexFact.holdsAt_congr (fun sl hsl => ?_)).mp
+                      (hens_real a ha (fun _ hb => by rw [hcond_none] at hb; cases hb))
+                    have h2 := List.all_eq_true.mp h1 sl hsl
+                    cases sl with
+                    | zero => rfl
+                    | succ sl' =>
+                      simp only [show (sl' + 1 == 0) = false from rfl, Bool.false_or, Nat.add_sub_cancel,
+                        Bool.not_eq_true'] at h2
+                      exact (ScopedCallbacks.maskScoped_not_mem h2).symm
       | _ => rw [hexpr] at hchk; simp at hchk
     | _ => rw [hexpr] at hchk; simp at hchk
 
@@ -6435,7 +6633,7 @@ private theorem readPath_eq_of_prefix {n : Nat} {W : WorldT n} {h₁ h₂ : Heap
         | some w => exact ih w (heapOk_get_refsOk hok hget)
     | _ => simp [HeapKnowledge.readPath]
 
-private theorem regionMem_eq_of_prefix {n : Nat} {W : WorldT n} {h₁ h₂ : Heap} {ρ : Env} {modLoc : Nat → Bool}
+private theorem regionMem_eq_of_prefix {n : Nat} {W : WorldT n} {h₁ h₂ : Heap} {ρ : Env} {modLoc : CallEffects.WorldPreds}
     (hok : HeapOk n W h₁) (hρ : RootsOk W ρ) (hpref : h₁.IsPrefix h₂) (R : EffectRegion)
     (hnoAF : R ≠ .base .allFields)
     {l : Nat} (hlt : l < h₁.length) :
@@ -6445,7 +6643,7 @@ private theorem regionMem_eq_of_prefix {n : Nat} {W : WorldT n} {h₁ h₂ : Hea
   have hcl : Confinement.ClosedOut h₁ (fun _ => False) := Confinement.ClosedOut.empty h₁
   have hnp : ∀ u, Confinement.NoPriv (fun _ => False) u := fun _ _ _ => id
   cases R with
-  | modState => rfl
+  | modState | fields => rfl
   | reach x acc => exact reachMem_eq_of_noPriv_agree hok hcl hagree (hρ x) (hnp (ρ x)) l
   | base r =>
     cases r with
@@ -6512,8 +6710,8 @@ private theorem boundsSame_of_prefix {k₀ : Nat} {W₀ : WorldT k₀} {L : List
     (hle_n : s.n ≤ k₀) (hwext : WExt (trunc s.n hle_n W₀) s.W)
     (hρ₀ : RootsOk W₀ (envOf L d))
     (hnoAF : sp.pe.bounds.all (fun B_j => B_j.entries.all fun (R, _) => R != .base .allFields) = true)
-    (hsame : ∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) h₀ s.h) :
-    ∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) h₀ h' := by
+    (hsame : ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) h₀ s.h) :
+    ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) h₀ h' := by
   have hρ_self : RootsOk s.W (Target.selfCallEnv sp.receiverless L d) := by
     intro i
     have h0 : RefsOk W₀ (Target.selfCallEnv sp.receiverless L d i) := by
@@ -6548,7 +6746,7 @@ private theorem boundsSame_of_noPriv_agree {k₀ : Nat} {W₀ : WorldT k₀} {L 
     (hρ : RootsOk s.W ρ) (hm₀ : h₀.length ≤ s.h.length)
     (hlen : s.h.length ≤ h'.length)
     (hagree : ∀ loc, loc < s.h.length → ¬ Priv loc → h'[loc]? = s.h[loc]?)
-    (hsame : ∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) h₀ s.h)
+    (hsame : ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) h₀ s.h)
     (hchk : sp.pe.bounds.all (fun B_j =>
       PolyCalls.specReadsNoHeap B_j ||
       match PolyCalls.mapEffectSpec (PolyCalls.selfNodeSlot sp l) B_j with
@@ -6559,7 +6757,7 @@ private theorem boundsSame_of_noPriv_agree {k₀ : Nat} {W₀ : WorldT k₀} {L 
           match R with
           | .reach z _ => z < width && !(conf.at l).holders.contains z
           | _ => false) = true) :
-    ∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) h₀ h' := by
+    ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) h₀ h' := by
   intro B hB
   have hsB := hsame B hB
   have h1 := List.all_eq_true.mp hchk B hB
@@ -6582,7 +6780,7 @@ private theorem boundsSame_of_noPriv_agree {k₀ : Nat} {W₀ : WorldT k₀} {L 
       have hR := hall (R, c) hmem
       simp only [Bool.or_eq_true] at hR
       rcases hR with hnhR | hreach
-      · exact PolyCalls.regionMem_of_noHeap hnhR (isConfined W₀) ρ s.h h' loc
+      · exact PolyCalls.regionMem_of_noHeap hnhR (CallEffects.WorldPreds.ofWorld W₀) ρ s.h h' loc
       · cases R with
         | reach z acc =>
           simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hreach
@@ -6603,7 +6801,7 @@ private theorem ownStep_of_keep_outside_priv {k₀ : Nat} {W₀ : WorldT k₀} {
     (hpriv_sub : ∀ loc, Priv loc → owned loc)
     (hlen : s.h.length ≤ h'.length)
     (hkeep : ∀ loc, loc < s.h.length → ¬ Priv loc → h'[loc]? = s.h[loc]?) :
-    sp.pe.own.OwnStep (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) h₀
+    sp.pe.own.OwnStep (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) h₀
       owned (fun loc => owned loc ∨ (s.h.length ≤ loc ∧ loc < h'.length)) s.h h'
       (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) := by
   refine ⟨heapOk_scoped s.ok, hlen, ?_, ?_, fun _ => .inl, fun _ h => h, fun _ _ _ hge hlt => .inr ⟨hge, hlt⟩, ?_⟩
@@ -6750,12 +6948,12 @@ private theorem checkCbNode_sound {k₀ : Nat} {G : NormalGraph ι} {images : In
     SafePostExcV (excOf G)
       (fun k' U' u => ∀ drv, deriv = some drv → meaning G (ProgramCertificates.claim drv).type k' U' u)
       (fun _ _ h' _ =>
-        cb.boundAtNode.Holds (isConfined W₀) ρ s.h h' ∧
+        cb.boundAtNode.Holds (CallEffects.WorldPreds.ofWorld W₀) ρ s.h h' ∧
         CallEffects.InterleavedAt sp.pe.own sctx.I_outer sp.pe.bounds.length
-          (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
+          (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
           (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j))
           hst.owned h' ∧
-        ∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap h')
+        ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap h')
       (fun _ _ _ _ => True)
       s.n s.W s.h (instantiate 0 ρ node.expression) := by
   let ρm := ScopedCallbacks.maskScoped S ρ
@@ -6890,12 +7088,12 @@ private theorem checkCbNode_sound {k₀ : Nat} {G : NormalGraph ι} {images : In
                 have hsafe_c' : SafePostExcV (excOf G)
                     (fun k' U' u => ∀ drv', some drv = some drv' → meaning G (ProgramCertificates.claim drv').type k' U' u)
                     (fun _ _ h' _ =>
-                      cb.boundAtNode.Holds (isConfined W₀) ρ sh h' ∧
+                      cb.boundAtNode.Holds (CallEffects.WorldPreds.ofWorld W₀) ρ sh h' ∧
                       CallEffects.InterleavedAt sp.pe.own sctx.I_outer sp.pe.bounds.length
-                        (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
+                        (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
                         (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j))
                         hst.owned h' ∧
-                      ∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap h')
+                      ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap h')
                     (fun _ _ _ _ => True) n' V' sh res_c :=
                   SafePostExcV.consequence_below'
                     (fun _ _ _ _ h => h)
@@ -6905,11 +7103,11 @@ private theorem checkCbNode_sound {k₀ : Nat} {G : NormalGraph ι} {images : In
                       have hB_holds := sctx.hbound cb.cbVar B_entry hB
                         (instantiate 0 ρ recv) (argTms.map (instantiate 0 ρ)) sh h'
                         ⟨hst.owned, hst.interleaved⟩ (hst.boundsSame B_entry (List.mem_of_getElem? hB)) hI
-                      have hB_at : cb.boundAtNode.Holds (isConfined W₀) ρ sh h' :=
+                      have hB_at : cb.boundAtNode.Holds (CallEffects.WorldPreds.ofWorld W₀) ρ sh h' :=
                         (mapEffectSpec_holds_iff hmapB (fun _ _ hs => selfNodeSlot_env hst.links hs)).mpr hB_holds
                       exact ⟨hB_at, hst.interleaved.cbStep hcbVar_lt hI,
                         boundsSame_of_totalSpec_mod (s := ⟨n' + 1, sW, sh, spos, sadm, sok⟩)
-                          hρ hroles hst.links hold hst.boundsSame hpres (fun _ _ => rfl) hB_at⟩)
+                          hρ hroles hst.links hold hst.boundsSame hpres (fun _ _ => ⟨rfl, rfl⟩) hB_at⟩)
                     (fun _ _ _ _ _ _ => trivial) hsafe_c
                 refine ⟨hwfB, hpub, by rwa [hder, hexpr] at hnot_flag, ?_⟩
                 rw [hinst_eq]
@@ -7134,7 +7332,7 @@ private theorem modCallSpec_mentionsNone_of_tm {G : NormalGraph ι} {images : In
       ScopedCallbacks.effectRegionMentionsNone S R' = true := by
     intro R R' hR
     cases R with
-    | modState => cases hR; rfl
+    | modState | fields => cases hR; rfl
     | reach x acc =>
       simp only [CallEffects.EffectRegion.renameM, Option.map_eq_some_iff] at hR
       obtain ⟨y, hy, rfl⟩ := hR
@@ -7245,10 +7443,10 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
       (sp.pe.own.dflt = .keep → sp.pe.own.hasModState = false →
         ∀ loc, s.h.length ≤ loc → loc < s'.h.length → owned' loc) ∧
       CallEffects.InterleavedAt sp.pe.own sctx.I_outer sp.pe.bounds.length
-        (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
+        (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
         (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j))
         owned' s'.h ∧
-      ∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap s'.h := by
+      ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap s'.h := by
   let ρm := ScopedCallbacks.maskScoped S ρ
   have hval_lt : ∀ i < c.context.length, isVal (ρ i) = true := fun i hi => by
     cases hsi : S.contains i with
@@ -7260,10 +7458,10 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
   have hlen_step : s.h.length ≤ s'.h.length := steps_length_le_poly hsteps
   have hpack_add :
       CallEffects.InterleavedAt sp.pe.own sctx.I_outer sp.pe.bounds.length
-        (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
+        (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
         (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j))
         (fun loc => hst.owned loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) s'.h →
-      (∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap s'.h) →
+      (∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap s'.h) →
       ∃ owned',
         (∀ loc, hst.owned loc → owned' loc) ∧
         (∀ loc, owned' loc → ε.heap.length ≤ loc) ∧
@@ -7276,10 +7474,10 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
         (sp.pe.own.dflt = .keep → sp.pe.own.hasModState = false →
           ∀ loc, s.h.length ≤ loc → loc < s'.h.length → owned' loc) ∧
         CallEffects.InterleavedAt sp.pe.own sctx.I_outer sp.pe.bounds.length
-          (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
+          (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
           (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j))
           owned' s'.h ∧
-        ∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap s'.h :=
+        ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap s'.h :=
     fun hint hsame =>
       ⟨fun loc => hst.owned loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length),
        fun _ => .inl,
@@ -7331,9 +7529,13 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
              | some callSpec, some ownAtNode =>
                let entryPub := PolyCalls.isEntryPublicSlot conf.modHolders inputs.length (sp.links.at l).links
                let maybeOwn := PolyCalls.isMaybeOwnedCovered sp l inputs.length conf.modHolders
-               PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callSpec ownAtNode entryPub maybeOwn &&
+               let callWidened := PolyCalls.widenPublicNonKeep (conf.at l) callSpec
+               (PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callSpec ownAtNode entryPub maybeOwn ||
+                PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) (PolyCalls.canonEffectSpec (sp.links.at l) callSpec) ownAtNode entryPub maybeOwn) &&
                (!sp.pe.ownConfined ||
-                PolyCalls.specOnlyPublicOrPriv (conf.at l) callSpec entryPub ||
+                (PolyCalls.specOnlyPublicOrPriv (conf.at l) callSpec entryPub &&
+                  (PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callWidened ownAtNode entryPub maybeOwn ||
+                   PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) (PolyCalls.canonEffectSpec (sp.links.at l) callWidened) ownAtNode entryPub maybeOwn)) ||
                 ((ownAtNode.hasModState || ownAtNode.dflt != .keep) &&
                  PolyCalls.invokeNoLeak G c.context (sp.links.at l).links sp inputs.length node.expression)) &&
                (sp.pe.bounds.all fun B_j =>
@@ -7354,10 +7556,10 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
             (sp.pe.own.dflt = .keep → sp.pe.own.hasModState = false →
               ∀ loc, s.h.length ≤ loc → loc < s'.h.length → owned' loc) ∧
             CallEffects.InterleavedAt sp.pe.own sctx.I_outer sp.pe.bounds.length
-              (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
+              (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
               (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j))
               owned' s'.h ∧
-            ∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap s'.h := by
+            ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap s'.h := by
         intro hfb
         split at hfb
         · rename_i hcc
@@ -7378,10 +7580,10 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
                 instantiate_maskScoped_of_not_mentions hnm
               obtain ⟨_, hcs_holds_m⟩ := LocalConfinement.modCallSpec_sound hms hcodes hsums he hkS hv
                 (hinst_m.symm ▸ href) (hinst_m.symm ▸ hsteps) hkn
-              have hcs_holds : callSpec.Holds (isConfined s.W) ρ s.h s'.h :=
+              have hcs_holds : callSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h s'.h :=
                 (specMentionsNone_holds_maskScoped (modCallSpec_mentionsNone_of_tm hms hnm) _ _ _).mp hcs_holds_m
               have hownAt_nh := PolyCalls.mapSelfOwn_readsNoHeap sctx.hownNh hownMap
-              have hsame_out : ownAtNode.Same (isConfined W₀) ρ ε.heap s.h :=
+              have hsame_out : ownAtNode.Same (CallEffects.WorldPreds.ofWorld W₀) ρ ε.heap s.h :=
                 PolyCalls.effectSpec_same_of_noHeap hownAt_nh _ _ hm₀
               have ⟨hd_at_eq, hm_at_eq⟩ := PolyCalls.mapSelfOwn_dflt_hasModState hownMap
               have hentryPub : ∀ x,
@@ -7405,15 +7607,15 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
                 rw [hmh] at hpubEntry
                 exact (ModuleOwnership.oldPublic_of_entryPublic hok₀ hpubEntry).2 e he_lt he_nm
               have hown_bnd_le : ∀ loc, loc < ε.heap.length →
-                  (ownAtNode.bnd (isConfined W₀) ρ ε.heap loc).le
-                    (sp.pe.own.bnd (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc) = true := fun loc _ =>
-                PolyCalls.mapSelfOwn_bnd_le hownMap (fun _ _ hs => selfNodeSlot_env hst.links hs) (isConfined W₀) ε.heap loc
+                  (ownAtNode.bnd (CallEffects.WorldPreds.ofWorld W₀) ρ ε.heap loc).le
+                    (sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc) = true := fun loc _ =>
+                PolyCalls.mapSelfOwn_bnd_le hownMap (fun _ _ hs => selfNodeSlot_env hst.links hs) (CallEffects.WorldPreds.ofWorld W₀) ε.heap loc
               have hmaybe := fun R c' (hm : PolyCalls.isMaybeOwnedCovered sp l inputs.length conf.modHolders R c' = true) =>
-                PolyCalls.isMaybeOwnedCovered_sound (modLoc := isConfined s.W) (h₁ := s.h) hst.links hst.ownedGe hdirect hm
-              obtain ⟨hle_own, hkeep_own, hdflt_own⟩ := PolyCalls.checkOwnEmbed_sound s.ok hρ hm₀ hroles
-                hcf hst.privSub hold
+                PolyCalls.isMaybeOwnedCovered_sound (modLoc := CallEffects.WorldPreds.ofWorld s.W) (h₁ := s.h) hst.links hst.ownedGe hdirect hm
+              obtain ⟨hle_own, hkeep_own, hdflt_own⟩ := PolyCalls.checkOwnEmbed_canon_sound s.ok hρ hm₀ hroles
+                hcf hst.privSub hold hst.links
                 (fun hb hd hm loc hge hlt => hst.beforeCb hb (hd_at_eq.symm.trans hd) (hm_at_eq.symm.trans hm) loc hge hlt)
-                hsame_out (hwl.symm ▸ hcoe) hentryPub hown_bnd_le
+                hsame_out (hwl.symm ▸ Bool.or_eq_true_iff.mpr hcoe) hentryPub hown_bnd_le
                 (fun R c' hm loc hlt0 hRm => by
                   have h1 := (hmaybe R c' hm).1 loc hlt0 hRm
                   have henv : (if sp.receiverless = true then fun pos => match pos with | 0 => Tm.undef | i + 1 => envOf L d i else envOf L d) =
@@ -7424,28 +7626,28 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
               have hsame_end := boundsSame_of_totalSpec hρ hroles hst.links hold hst.boundsSame hpres hcs_holds
               have hmod_step : ∀ loc u, loc < ε.heap.length → s.h[loc]? = some u →
                   ∃ u', s'.h[loc]? = some u' ∧
-                    (sp.pe.own.bnd (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc).Holds ε.heap.length u u' := by
+                    (sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc).Holds ε.heap.length u u' := by
                 intro loc u hlt0 hu
                 obtain ⟨u', hu', hch⟩ := hcs_holds.2 loc u hu
-                have hch' : (sp.pe.own.bnd (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc).Holds s.h.length u u' :=
+                have hch' : (sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc).Holds s.h.length u u' :=
                   hch.mono (hle_own loc hlt0)
                 exact ⟨u', hu', Change.Holds.trans hm₀ (Change.Holds.refl _ _ _) hch'⟩
               have hkeep_step : ∀ loc, loc < s.h.length →
-                  (loc < ε.heap.length → sp.pe.own.bnd (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc = .keep) →
+                  (loc < ε.heap.length → sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc = .keep) →
                   sp.pe.own.dflt = .keep → sp.pe.own.hasModState = false → ¬ hst.owned loc →
                   s'.h[loc]? = s.h[loc]? := by
                 intro loc hlt1 hkp hd_o hms_o hno
                 obtain ⟨u, hu⟩ : ∃ u, s.h[loc]? = some u := ⟨s.h[loc], List.getElem?_eq_getElem hlt1⟩
                 obtain ⟨u', hu', hch⟩ := hcs_holds.2 loc u hu
-                have hcb_k : callSpec.bnd (isConfined s.W) ρ s.h loc = .keep := by
+                have hcb_k : callSpec.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc = .keep := by
                   by_cases hlt0 : loc < ε.heap.length
                   · have h1 := hle_own loc hlt0
                     rw [hkp hlt0] at h1
-                    cases hb : callSpec.bnd (isConfined s.W) ρ s.h loc <;> simp [hb, Change.le, Change.rank] at h1 ⊢
+                    cases hb : callSpec.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc <;> simp [hb, Change.le, Change.rank] at h1 ⊢
                   · exact hkeep_own loc (Nat.le_of_not_lt hlt0) hlt1 hno (.inl (hm_at_eq.trans hms_o))
                 rw [hcb_k] at hch; simp only [Change.Holds] at hch; rw [hu', hch, hu]
-              rcases hleak with (hnc | honly) | ⟨hms_or, hinl⟩
-              · have hownStep : sp.pe.own.OwnStep (isConfined W₀) (Target.selfCallEnv sp.receiverless L d)
+              rcases hleak with (hnc | ⟨honly, hcoe_w⟩) | ⟨hms_or, hinl⟩
+              · have hownStep : sp.pe.own.OwnStep (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d)
                     ε.heap hst.owned (fun loc => hst.owned loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) s.h s'.h
                     (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) := by
                   refine ⟨heapOk_scoped s.ok, hcs_holds.1, hmod_step, hkeep_step,
@@ -7454,15 +7656,26 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
                   simp only [Bool.not_eq_true'] at hnc
                   rw [hnc] at hnl; cases hnl.1
                 exact hpack_add (hst.interleaved.ownStep hownStep) hsame_end
-              · have hownStep : sp.pe.own.OwnStep (isConfined W₀) (Target.selfCallEnv sp.receiverless L d)
+              · obtain ⟨hle_own_w, _, _⟩ := PolyCalls.checkOwnEmbed_canon_sound s.ok hρ hm₀ hroles
+                  hcf hst.privSub hold hst.links
+                  (fun hb hd hm loc hge hlt => hst.beforeCb hb (hd_at_eq.symm.trans hd) (hm_at_eq.symm.trans hm) loc hge hlt)
+                  hsame_out (hwl.symm ▸ Bool.or_eq_true_iff.mpr hcoe_w) hentryPub hown_bnd_le
+                  (fun R c' hm loc hlt0 hRm => by
+                    have h1 := (hmaybe R c' hm).1 loc hlt0 hRm
+                    have henv : (if sp.receiverless = true then fun pos => match pos with | 0 => Tm.undef | i + 1 => envOf L d i else envOf L d) =
+                        Target.selfCallEnv sp.receiverless L d := by
+                      funext x; cases sp.receiverless <;> cases x <;> rfl
+                    rw [← henv]; exact h1)
+                  (fun R c' hm loc hge _ hno => (hmaybe R c' hm).2 loc hge hno)
+                have hownStep : sp.pe.own.OwnStep (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d)
                     ε.heap hst.owned (fun loc => hst.owned loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) s.h s'.h
                     (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) := by
                   refine ⟨heapOk_scoped s.ok, hcs_holds.1, hmod_step, hkeep_step,
                     fun _ => .inl, fun _ h => h, fun _ _ _ h1 h2 => .inr ⟨h1, h2⟩, ?_⟩
                   intro PrivE Extra _ _ hPcov _ hcl1 loc hlt2 hnot u hget
                   by_cases hlt1 : loc < s.h.length
-                  · have hcs_k : callSpec.bnd (isConfined s.W) ρ s.h loc = .keep :=
-                      specOnlyPublicOrPriv_keep hcf.2.2.1 hcf.2.2.2.1 hst.privSub hold hroles honly hle_own
+                  · have hcs_k : callSpec.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc = .keep :=
+                      specOnlyPublicOrPriv_keep hcf.2.2.1 hcf.2.2.2.1 hst.privSub hold hroles honly hle_own_w
                         hPcov (.inr rfl) (fun h => hnot (.inl h)) (fun h => hnot (.inr (.inl (.inl h)))) hentryPub
                     obtain ⟨u₀, hu₀⟩ : ∃ u₀, s.h[loc]? = some u₀ := ⟨s.h[loc], List.getElem?_eq_getElem hlt1⟩
                     obtain ⟨u', hu', hch⟩ := hcs_holds.2 loc u₀ hu₀
@@ -7503,7 +7716,7 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
                         (sums := sums) (stepK := stepK) drv hops (Bool.or_eq_true_iff.mp hdc.2)
                       rw [← hlen_c, ← hdc.1.1]; exact hsc_d
                     · cases hms
-                have hownStep : sp.pe.own.OwnStep (isConfined W₀) (Target.selfCallEnv sp.receiverless L d)
+                have hownStep : sp.pe.own.OwnStep (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d)
                     ε.heap hst.owned hst.owned s.h s'.h
                     (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) := by
                   refine ⟨heapOk_scoped s.ok, hcs_holds.1, hmod_step, hkeep_step,
@@ -7542,10 +7755,15 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
           obtain ⟨hx_lt, hy_lt⟩ := hxy
           have hx_v : isVal (ρ x) = true := hval_lt x hx_lt
           have hy_v : isVal (ρ y) = true := hval_lt y hy_lt
+          have hty_x_real : meaning G (c.context[x]) s.n s.W (ρ x) := by
+            have h1 := he.2 x _ (List.getElem?_eq_getElem hx_lt)
+            simp only [Nat.sub_zero] at hx_ns
+            rwa [ScopedCallbacks.maskScoped_not_mem hx_ns] at h1
           have hty_y_real : meaning G (c.context[y]) s.n s.W (ρ y) := by
             have h1 := he.2 y _ (List.getElem?_eq_getElem hy_lt)
             simp only [Nat.sub_zero] at hy_ns
             rwa [ScopedCallbacks.maskScoped_not_mem hy_ns] at h1
+          have hsn_pos : 0 < s.n := Nat.lt_of_le_of_lt (Nat.zero_le k) hkn
           simp only [instantiate, Nat.not_lt_zero, ↓reduceIte, Nat.sub_zero] at hsteps
           obtain ⟨fs, cd, oid, loc, hρx_eq, hlk, hloc_lt, hh'_eq, _⟩ := steps_writeAt_inv hx_v hy_v hv hsteps
           -- Case 2a: write to locally confined `owned` object
@@ -7564,23 +7782,22 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
           -- Case 2b: direct write to entry-linked param field covered by `sp.pe.own`
           · split at hchk
             · rename_i h2b
-              simp only [Bool.and_eq_true, Bool.or_eq_true] at h2b
-              obtain ⟨⟨hany_ln, hin_pub⟩, hpres_2b⟩ := h2b
+              simp only [Bool.and_eq_true] at h2b
+              obtain ⟨hany_ln, hpres_2b⟩ := h2b
               obtain ⟨⟨sx, origPos⟩, hln_mem, hpred_ln⟩ := List.any_eq_true.mp hany_ln
               simp only [Bool.and_eq_true, beq_iff_eq] at hpred_ln
               obtain ⟨hsx, hany_own⟩ := hpred_ln
-              subst sx
+              rw [hsx] at hln_mem
               obtain ⟨⟨R_o, ch_o⟩, hRo_mem, hRo_pred⟩ := List.any_eq_true.mp hany_own
-              simp only [Bool.and_eq_true, beq_iff_eq] at hRo_pred
-              obtain ⟨hch_o, hRo_match⟩ := hRo_pred
-              subst ch_o
+              simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hRo_pred
+              obtain ⟨hch_cond, hRo_match⟩ := hRo_pred
               cases R_o with
               | base r_o =>
                 cases r_o with
                 | field p fk =>
                   simp only [Bool.and_eq_true, beq_iff_eq] at hRo_match
                   obtain ⟨hsep_p, hfk⟩ := hRo_match
-                  subst fk
+                  rw [hfk] at hRo_mem
                   have hρx_entry : ρ x = envOf L d origPos := hst.links.1 x origPos hln_mem
                   have hself_p : Target.selfCallEnv sp.receiverless L d p = ρ x := by
                     rw [hρx_entry]
@@ -7593,29 +7810,27 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
                       | succ i => cases hsep_p; rfl
                   have hloc_lt0 : loc < ε.heap.length :=
                     refsOk_field_lt hok₀ (hρ₀ origPos) (by rw [← hρx_entry, hρx_eq]; exact hlk)
-                  have hRo_mem_loc : (EffectRegion.base (.field p f)).mem (isConfined W₀)
+                  have hRo_mem_loc : (EffectRegion.base (.field p f)).mem (CallEffects.WorldPreds.ofWorld W₀)
                       (Target.selfCallEnv sp.receiverless L d) ε.heap loc = true := by
                     simp [EffectRegion.mem, Region.mem, hself_p, hρx_eq, fieldsOf, hlk]
-                  have hown_any : sp.pe.own.bnd (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc = .any := by
-                    have hc_in : Change.any ∈ sp.pe.own.cov (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc :=
-                      List.mem_map.mpr ⟨(.base (.field p f), .any), List.mem_filter.mpr ⟨hRo_mem, hRo_mem_loc⟩, rfl⟩
+                  have hown_ge : ch_o.le (sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc) = true := by
+                    have hc_in : ch_o ∈ sp.pe.own.cov (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc :=
+                      List.mem_map.mpr ⟨(.base (.field p f), ch_o), List.mem_filter.mpr ⟨hRo_mem, hRo_mem_loc⟩, rfl⟩
                     unfold EffectSpec.bnd
-                    cases hcs : sp.pe.own.cov (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc with
+                    cases hcs : sp.pe.own.cov (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc with
                     | nil => rw [hcs] at hc_in; cases hc_in
-                    | cons d0 ds =>
-                      have hle := le_maxChanges_of_mem_poly (c := .any) (cs := d0 :: ds) (by rwa [← hcs])
-                      cases hm : CallEffects.maxChanges (d0 :: ds) <;> simp [hm, Change.le, Change.rank] at hle ⊢
-                  have hstep_spec : (⟨[(.base (.field x f), .any)], .keep⟩ : EffectSpec).Holds (isConfined s.W) ρ s.h s'.h := by
+                    | cons d0 ds => exact le_maxChanges_of_mem_poly (by rwa [← hcs])
+                  have hstep_spec : (⟨[(.base (.field x f), .any)], .keep⟩ : EffectSpec).Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h s'.h := by
                     refine ⟨by rw [hh'_eq, List.length_set]; exact Nat.le_refl _, fun m u hu => ?_⟩
                     by_cases hml : m = loc
                     · subst hml
-                      have hmem_xf : (EffectRegion.base (.field x f)).mem (isConfined s.W) ρ s.h m = true := by
+                      have hmem_xf : (EffectRegion.base (.field x f)).mem (CallEffects.WorldPreds.ofWorld s.W) ρ s.h m = true := by
                         simp [EffectRegion.mem, Region.mem, hρx_eq, fieldsOf, hlk]
-                      have hb_m : (⟨[(.base (.field x f), .any)], .keep⟩ : EffectSpec).bnd (isConfined s.W) ρ s.h m = .any := by
+                      have hb_m : (⟨[(.base (.field x f), .any)], .keep⟩ : EffectSpec).bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h m = .any := by
                         simp [EffectSpec.bnd, EffectSpec.cov, hmem_xf, CallEffects.maxChanges, Change.max, Change.le, Change.rank]
                       exact ⟨ρ y, by rw [hh'_eq, List.getElem?_set_self hloc_lt], by rw [hb_m]; trivial⟩
                     · exact ⟨u, by rw [hh'_eq, List.getElem?_set_ne (Ne.symm hml), hu], Change.Holds.refl _ _ _⟩
-                  have hownStep : sp.pe.own.OwnStep (isConfined W₀) (Target.selfCallEnv sp.receiverless L d)
+                  have hownStep : sp.pe.own.OwnStep (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d)
                       ε.heap hst.owned (fun loc => hst.owned loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) s.h s'.h
                       (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) := by
                     refine ⟨heapOk_scoped s.ok, by rw [hh'_eq, List.length_set]; exact Nat.le_refl _, ?_, ?_,
@@ -7623,32 +7838,45 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
                     · intro m u hlt0 hu
                       by_cases hml : m = loc
                       · subst hml
-                        exact ⟨ρ y, by rw [hh'_eq, List.getElem?_set_self hloc_lt], by rw [hown_any]; trivial⟩
+                        refine ⟨ρ y, by rw [hh'_eq, List.getElem?_set_self hloc_lt], ?_⟩
+                        rcases hch_cond with ⟨rfl, _⟩ | ⟨⟨rfl, hfi⟩, hiy⟩
+                        · cases hm : sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap m <;>
+                            simp [hm, Change.le, Change.rank, Change.Holds] at hown_ge ⊢
+                        · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hx_lt, Option.getD_some] at hfi
+                          rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hy_lt, Option.getD_some] at hiy
+                          have hsc : Footprints.ScalarStep u (ρ y) :=
+                            PolyCalls.fieldIsInert_scalar hfi hiy hsn_pos s.ok (hρx_eq ▸ hty_x_real) hlk hu hty_y_real
+                          exact Change.Holds.mono hown_ge (.inr hsc)
                       · exact ⟨u, by rw [hh'_eq, List.getElem?_set_ne (Ne.symm hml), hu], Change.Holds.refl _ _ _⟩
                     · intro m hlt1 hkp _ _ _
-                      have hne : loc ≠ m := fun hml => by subst hml; have := hkp hloc_lt0; rw [hown_any] at this; cases this
+                      have hne : loc ≠ m := fun hml => by
+                        subst hml; have hk := hkp hloc_lt0; rw [hk] at hown_ge
+                        rcases hch_cond with ⟨rfl, _⟩ | ⟨⟨rfl, _⟩, _⟩ <;> cases hown_ge
                       rw [hh'_eq, List.getElem?_set_ne hne]
                     · intro PrivE Extra _ _ hPcov hnl1 hcl1 m _ hnot u hget
                       by_cases hml : m = loc
                       · subst hml
                         rw [hh'_eq, List.getElem?_set_self hloc_lt] at hget; cases hget
-                        rcases hin_pub with (hnc_sp | hinert) | hpubx
-                        · rw [Bool.not_eq_true'] at hnc_sp; rw [hnc_sp] at hnl1; cases hnl1.1
+                        rcases hch_cond with ⟨rfl, hin_pub⟩ | ⟨⟨_, _⟩, hinert⟩
+                        · rcases hin_pub with (hnc_sp | hinert) | hpubx
+                          · rw [Bool.not_eq_true'] at hnc_sp; rw [hnc_sp] at hnl1; cases hnl1.1
+                          · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hy_lt, Option.getD_some] at hinert
+                            exact PolyCalls.isInertTy_noPrivRef hinert hty_y_real _
+                          · have hx_mem : x ∈ (conf.at l).publicSlots := List.contains_iff_mem.mp hpubx
+                            have hne_pub : (conf.at l).publicSlots ≠ [] := fun he => by rw [he] at hx_mem; cases hx_mem
+                            obtain ⟨hocl, hox⟩ := hold.1 hne_pub
+                            have hop : ModuleOwnership.OldPublic W₀ ε.heap m :=
+                              ModuleOwnership.oldPublic_region_mem hocl (hox x hx_mem) (.field x f) rfl
+                                (by simp [Region.mem, hρx_eq, fieldsOf, hlk])
+                            have hnc0 : isConfined W₀ m = false := by
+                              have := ModuleOwnership.oldPublic_not_isConfined hroles hop
+                              rwa [isConfined_of_roles_eq hroles hop.1] at this
+                            have hpe : PrivE m := Classical.byContradiction fun hnpE => by
+                              have hbad := change_le_trans_poly hown_ge (hPcov m hop.1 hnpE hnc0)
+                              cases hbad
+                            exact False.elim (hnot (.inl hpe))
                         · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hy_lt, Option.getD_some] at hinert
                           exact PolyCalls.isInertTy_noPrivRef hinert hty_y_real _
-                        · have hx_mem : x ∈ (conf.at l).publicSlots := List.contains_iff_mem.mp hpubx
-                          have hne_pub : (conf.at l).publicSlots ≠ [] := fun he => by rw [he] at hx_mem; cases hx_mem
-                          obtain ⟨hocl, hox⟩ := hold.1 hne_pub
-                          have hop : ModuleOwnership.OldPublic W₀ ε.heap m :=
-                            ModuleOwnership.oldPublic_region_mem hocl (hox x hx_mem) (.field x f) rfl
-                              (by simp [Region.mem, hρx_eq, fieldsOf, hlk])
-                          have hnc0 : isConfined W₀ m = false := by
-                            have := ModuleOwnership.oldPublic_not_isConfined hroles hop
-                            rwa [isConfined_of_roles_eq hroles hop.1] at this
-                          have hpe : PrivE m := Classical.byContradiction fun hnpE => by
-                            have := hPcov m hop.1 hnpE hnc0
-                            rw [hown_any] at this; cases this
-                          exact False.elim (hnot (.inl hpe))
                       · rw [hh'_eq, List.getElem?_set_ne (Ne.symm hml)] at hget
                         have hlt1 : m < s.h.length := (List.getElem?_eq_some_iff.mp hget).1
                         have hnp1 := hcl1 m hlt1 (fun h => hnot (by rcases h with h1 | h2 | h3 <;> simp_all)) u hget
@@ -7673,12 +7901,12 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
                   simp only [Bool.and_eq_true, beq_iff_eq] at hp0
                   obtain ⟨rfl, rfl⟩ := hp0; exact hm0
                 have hown_bnd_ms : ∀ m, isConfined W₀ m = true →
-                    sp.pe.own.bnd (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap m = .any := by
+                    sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap m = .any := by
                   intro m hm
-                  have hc_in : Change.any ∈ sp.pe.own.cov (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap m :=
+                  have hc_in : Change.any ∈ sp.pe.own.cov (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap m :=
                     List.mem_map.mpr ⟨(.modState, .any), List.mem_filter.mpr ⟨hown_ms, hm⟩, rfl⟩
                   unfold EffectSpec.bnd
-                  cases hcs : sp.pe.own.cov (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap m with
+                  cases hcs : sp.pe.own.cov (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap m with
                   | nil => rw [hcs] at hc_in; cases hc_in
                   | cons d0 ds =>
                     have hle := le_maxChanges_of_mem_poly (c := .any) (cs := d0 :: ds) (by rwa [← hcs])
@@ -7687,7 +7915,7 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
                   simp only [EffectSpec.hasModState]
                   exact List.any_eq_true.mpr ⟨(.modState, .any), hown_ms, by simp⟩
                 have hloc_disj := hcf_x f loc (by rw [hρx_eq]; exact lookup_mem_pair hlk)
-                have hownStep : sp.pe.own.OwnStep (isConfined W₀) (Target.selfCallEnv sp.receiverless L d)
+                have hownStep : sp.pe.own.OwnStep (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d)
                     ε.heap hst.owned (fun loc => hst.owned loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) s.h s'.h
                     (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) := by
                   refine ⟨heapOk_scoped s.ok, by rw [hh'_eq, List.length_set]; exact Nat.le_refl _, ?_, ?_,
@@ -7721,33 +7949,155 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
                 refine hpack_add (hst.interleaved.ownStep hownStep) ?_
                 by_cases hlt0 : loc < ε.heap.length
                 · have hconf0 : isConfined W₀ loc = true := hloc_disj.resolve_left (Nat.not_le.mpr hlt0)
-                  have hms_holds : CallEffects.EffectSpec.modStateOnly.Holds (isConfined W₀) ρ s.h s'.h := by
+                  have hms_holds : CallEffects.EffectSpec.modStateOnly.Holds (CallEffects.WorldPreds.ofWorld W₀) ρ s.h s'.h := by
                     refine ⟨by rw [hh'_eq, List.length_set]; exact Nat.le_refl _, fun m u hu => ?_⟩
                     by_cases hml : m = loc
                     · subst hml
-                      have hb : CallEffects.EffectSpec.modStateOnly.bnd (isConfined W₀) ρ s.h m = .any := by
-                        simp [EffectSpec.modStateOnly, EffectSpec.bnd, EffectSpec.cov, EffectRegion.mem, hconf0,
+                      have hb : CallEffects.EffectSpec.modStateOnly.bnd (CallEffects.WorldPreds.ofWorld W₀) ρ s.h m = .any := by
+                        simp [EffectSpec.modStateOnly, EffectSpec.bnd, EffectSpec.cov, EffectRegion.mem,
+                          CallEffects.WorldPreds.ofWorld, hconf0,
                           CallEffects.maxChanges, Change.max, Change.le, Change.rank]
                       exact ⟨ρ y, by rw [hh'_eq, List.getElem?_set_self hloc_lt], by rw [hb]; trivial⟩
                     · exact ⟨u, by rw [hh'_eq, List.getElem?_set_ne (Ne.symm hml), hu], Change.Holds.refl _ _ _⟩
                   exact boundsSame_of_totalSpec_mod hρ hroles hst.links hold hst.boundsSame hpres_2c
-                    (fun _ _ => rfl) hms_holds
-                · have hms_holds : CallEffects.EffectSpec.modStateOnly.Holds
-                      (fun m => isConfined W₀ m || decide (m = loc)) ρ s.h s'.h := by
+                    (fun _ _ => ⟨rfl, rfl⟩) hms_holds
+                · let wp_loc : CallEffects.WorldPreds := ⟨fun m => isConfined W₀ m || decide (m = loc), isFieldLoc W₀⟩
+                  have hms_holds : CallEffects.EffectSpec.modStateOnly.Holds wp_loc ρ s.h s'.h := by
                     refine ⟨by rw [hh'_eq, List.length_set]; exact Nat.le_refl _, fun m u hu => ?_⟩
                     by_cases hml : m = loc
                     · subst hml
-                      have hb : CallEffects.EffectSpec.modStateOnly.bnd
-                          (fun m' => isConfined W₀ m' || decide (m' = m)) ρ s.h m = .any := by
-                        simp [EffectSpec.modStateOnly, EffectSpec.bnd, EffectSpec.cov, EffectRegion.mem,
+                      have hb : CallEffects.EffectSpec.modStateOnly.bnd wp_loc ρ s.h m = .any := by
+                        simp [wp_loc, EffectSpec.modStateOnly, EffectSpec.bnd, EffectSpec.cov, EffectRegion.mem,
                           CallEffects.maxChanges, Change.max, Change.le, Change.rank]
                       exact ⟨ρ y, by rw [hh'_eq, List.getElem?_set_self hloc_lt], by rw [hb]; trivial⟩
                     · exact ⟨u, by rw [hh'_eq, List.getElem?_set_ne (Ne.symm hml), hu], Change.Holds.refl _ _ _⟩
                   exact boundsSame_of_totalSpec_mod hρ hroles hst.links hold hst.boundsSame hpres_2c
                     (fun m hm => by
                       have hne : m ≠ loc := fun heq => hlt0 (heq ▸ hm)
-                      simp [hne]) hms_holds
-              · cases hchk
+                      exact ⟨by simp [wp_loc, hne], rfl⟩) hms_holds
+              -- Case 2d: write to `maybeOwned` defaulted-param field covered by `sp.pe.own`
+              · split at hchk
+                · rename_i h2d
+                  simp only [Bool.and_eq_true, bne_iff_ne] at h2d
+                  obtain ⟨⟨hf_ne_sp, hmo_any⟩, hpres_2d⟩ := h2d
+                  obtain ⟨⟨s0, origPos⟩, hmo_mem, hmo_pred⟩ := List.any_eq_true.mp hmo_any
+                  simp only [Bool.and_eq_true, beq_iff_eq] at hmo_pred
+                  obtain ⟨hs0_eq, hown_any_f⟩ := hmo_pred
+                  rw [hs0_eq] at hmo_mem
+                  obtain ⟨⟨Ro, co⟩, hRo_mem, hRo_pred⟩ := List.any_eq_true.mp hown_any_f
+                  simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hRo_pred
+                  obtain ⟨hco_cond, hRo_match⟩ := hRo_pred
+                  cases Ro with
+                  | base rb =>
+                    cases rb with
+                    | field p fk =>
+                      simp only [Bool.and_eq_true, beq_iff_eq] at hRo_match
+                      obtain ⟨hsep_p, hfk_eq⟩ := hRo_match
+                      rw [hfk_eq] at hRo_mem
+                      have hstep_spec : (⟨[(.base (.field x f), .any)], .keep⟩ : EffectSpec).Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h s'.h := by
+                        refine ⟨by rw [hh'_eq, List.length_set]; exact Nat.le_refl _, fun m u hu => ?_⟩
+                        by_cases hml : m = loc
+                        · subst hml
+                          have hmem_xf : (EffectRegion.base (.field x f)).mem (CallEffects.WorldPreds.ofWorld s.W) ρ s.h m = true := by
+                            simp [EffectRegion.mem, Region.mem, hρx_eq, fieldsOf, hlk]
+                          have hb_m : (⟨[(.base (.field x f), .any)], .keep⟩ : EffectSpec).bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h m = .any := by
+                            simp [EffectSpec.bnd, EffectSpec.cov, hmem_xf, CallEffects.maxChanges, Change.max, Change.le, Change.rank]
+                          exact ⟨ρ y, by rw [hh'_eq, List.getElem?_set_self hloc_lt], by rw [hb_m]; trivial⟩
+                        · exact ⟨u, by rw [hh'_eq, List.getElem?_set_ne (Ne.symm hml), hu], Change.Holds.refl _ _ _⟩
+                      have hcl_2d : ∀ (PrivE Extra : Nat → Prop),
+                          (∀ loc', PrivE loc' → loc' < ε.heap.length) →
+                          (∀ loc', Extra loc' → ε.heap.length ≤ loc' ∧ loc' < s.h.length) →
+                          (∀ loc', loc' < ε.heap.length → ¬ PrivE loc' → isConfined W₀ loc' = false →
+                            (sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc').le .scalar = true) →
+                          (sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef PrivE (envOf L d j)) →
+                          CallEffects.ClosedOutRef s.h (fun loc' => PrivE loc' ∨ hst.owned loc' ∨ Extra loc') →
+                          CallEffects.ClosedOutRef s'.h (fun loc' => PrivE loc' ∨ (hst.owned loc' ∨ (s.h.length ≤ loc' ∧ loc' < s'.h.length)) ∨ Extra loc') := by
+                        intro PrivE Extra _ _ _ hnl1 hcl1 m _ hnot u hget
+                        by_cases hml : m = loc
+                        · subst hml
+                          rw [hh'_eq, List.getElem?_set_self hloc_lt] at hget; cases hget
+                          rcases hco_cond with ⟨_, hnc_sp | hinert⟩ | ⟨⟨_, _⟩, hinert⟩
+                          · rw [Bool.not_eq_true'] at hnc_sp; rw [hnc_sp] at hnl1; cases hnl1.1
+                          · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hy_lt, Option.getD_some] at hinert
+                            exact PolyCalls.isInertTy_noPrivRef hinert hty_y_real _
+                          · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hy_lt, Option.getD_some] at hinert
+                            exact PolyCalls.isInertTy_noPrivRef hinert hty_y_real _
+                        · rw [hh'_eq, List.getElem?_set_ne (Ne.symm hml)] at hget
+                          have hlt1 : m < s.h.length := (List.getElem?_eq_some_iff.mp hget).1
+                          have hnp1 := hcl1 m hlt1 (fun h => hnot (by rcases h with h1 | h2 | h3 <;> simp_all)) u hget
+                          intro z hz loc2 hdm hm2
+                          rcases hm2 with h1 | (h2 | ⟨hge1, _⟩) | h3
+                          · exact hnp1 z hz loc2 hdm (.inl h1)
+                          · exact hnp1 z hz loc2 hdm (.inr (.inl h2))
+                          · exact Nat.not_lt.mpr hge1 (heapOk_scoped s.ok m hlt1 u hget z hz loc2 hdm)
+                          · exact hnp1 z hz loc2 hdm (.inr (.inr h3))
+                      rcases hst.links.2.2 x origPos hmo_mem with hρx_entry | hρx_own
+                      · -- Entry-linked branch (same as Case 2b)
+                        have hself_p : Target.selfCallEnv sp.receiverless L d p = ρ x := by
+                          rw [hρx_entry]; unfold Target.selfCallEnv; unfold PolyCalls.selfEntryPos at hsep_p
+                          cases hr : sp.receiverless <;> simp only [hr, ↓reduceIte, Bool.false_eq_true] at hsep_p ⊢
+                          · cases hsep_p; rfl
+                          · cases p with
+                            | zero => cases hsep_p
+                            | succ i => cases hsep_p; rfl
+                        have hloc_lt0 : loc < ε.heap.length :=
+                          refsOk_field_lt hok₀ (hρ₀ origPos) (by rw [← hρx_entry, hρx_eq]; exact hlk)
+                        have hRo_mem_loc : (EffectRegion.base (.field p f)).mem (CallEffects.WorldPreds.ofWorld W₀)
+                            (Target.selfCallEnv sp.receiverless L d) ε.heap loc = true := by
+                          simp [EffectRegion.mem, Region.mem, hself_p, hρx_eq, fieldsOf, hlk]
+                        have hown_ge : co.le (sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc) = true := by
+                          have hc_in : co ∈ sp.pe.own.cov (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc :=
+                            List.mem_map.mpr ⟨(.base (.field p f), co), List.mem_filter.mpr ⟨hRo_mem, hRo_mem_loc⟩, rfl⟩
+                          unfold EffectSpec.bnd
+                          cases hcs : sp.pe.own.cov (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc with
+                          | nil => rw [hcs] at hc_in; cases hc_in
+                          | cons d0 ds => exact le_maxChanges_of_mem_poly (by rwa [← hcs])
+                        have hownStep : sp.pe.own.OwnStep (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d)
+                            ε.heap hst.owned (fun loc => hst.owned loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) s.h s'.h
+                            (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) := by
+                          refine ⟨heapOk_scoped s.ok, by rw [hh'_eq, List.length_set]; exact Nat.le_refl _, ?_, ?_,
+                            fun _ => .inl, fun _ h => h, fun _ _ _ h1 h2 => .inr ⟨h1, h2⟩, hcl_2d⟩
+                          · intro m u hlt0 hu
+                            by_cases hml : m = loc
+                            · subst hml
+                              refine ⟨ρ y, by rw [hh'_eq, List.getElem?_set_self hloc_lt], ?_⟩
+                              rcases hco_cond with ⟨rfl, _⟩ | ⟨⟨rfl, hfi⟩, hiy⟩
+                              · cases hm : sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap m <;>
+                                  simp [hm, Change.le, Change.rank, Change.Holds] at hown_ge ⊢
+                              · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hx_lt, Option.getD_some] at hfi
+                                rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hy_lt, Option.getD_some] at hiy
+                                have hsc : Footprints.ScalarStep u (ρ y) :=
+                                  PolyCalls.fieldIsInert_scalar hfi hiy hsn_pos s.ok (hρx_eq ▸ hty_x_real) hlk hu hty_y_real
+                                exact Change.Holds.mono hown_ge (.inr hsc)
+                            · exact ⟨u, by rw [hh'_eq, List.getElem?_set_ne (Ne.symm hml), hu], Change.Holds.refl _ _ _⟩
+                          · intro m hlt1 hkp _ _ _
+                            have hne : loc ≠ m := fun hml => by
+                              subst hml; have hk := hkp hloc_lt0; rw [hk] at hown_ge
+                              rcases hco_cond with ⟨rfl, _⟩ | ⟨⟨rfl, _⟩, _⟩ <;> cases hown_ge
+                            rw [hh'_eq, List.getElem?_set_ne hne]
+                        exact hpack_add (hst.interleaved.ownStep hownStep)
+                          (boundsSame_of_totalSpec hρ hroles hst.links hold hst.boundsSame hpres_2d hstep_spec)
+                      · -- Fresh owned branch (same as Case 2a)
+                        have hloc_own : hst.owned loc := hρx_own loc (by
+                          simp only [Footprints.fieldLocs, List.mem_map, List.mem_filter]
+                          exact ⟨(f, loc), ⟨by rw [hρx_eq]; exact lookup_mem_pair hlk, by simp [hf_ne_sp]⟩, rfl⟩)
+                        have hloc_ge0 : ε.heap.length ≤ loc := hst.ownedGe loc hloc_own
+                        have hownStep : sp.pe.own.OwnStep (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d)
+                            ε.heap hst.owned (fun loc => hst.owned loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) s.h s'.h
+                            (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) := by
+                          refine ⟨heapOk_scoped s.ok, by rw [hh'_eq, List.length_set]; exact Nat.le_refl _, ?_, ?_,
+                            fun _ => .inl, fun _ h => h, fun _ _ _ h1 h2 => .inr ⟨h1, h2⟩, hcl_2d⟩
+                          · intro m u hlt0 hu
+                            have hne : loc ≠ m := by omega
+                            exact ⟨u, by rw [hh'_eq, List.getElem?_set_ne hne, hu], Change.Holds.refl _ _ _⟩
+                          · intro m _ _ _ _ hno
+                            have hne : loc ≠ m := fun hml => hno (hml ▸ hloc_own)
+                            rw [hh'_eq, List.getElem?_set_ne hne]
+                        exact hpack_add (hst.interleaved.ownStep hownStep)
+                          (boundsSame_of_totalSpec hρ hroles hst.links hold hst.boundsSame hpres_2d hstep_spec)
+                    | _ => simp at hRo_match
+                  | _ => simp at hRo_match
+                · cases hchk
         · cases hchk
       · have hfb_eq : (match node.expression with
             | .writeAt f (.var x) (.var y) =>
@@ -7766,11 +8116,11 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
                 else if (sp.links.at l).links.any (fun (s, origPos) =>
                     s == x &&
                     sp.pe.own.entries.any (fun (R, ch) =>
-                      ch == .any &&
+                      ((ch == .any && (!sp.pe.ownConfined || PolyCalls.isInertTy G (c.context.getD y []) || (conf.at l).publicSlots.contains x)) ||
+                       (ch == .scalar && PolyCalls.fieldIsInert G (c.context.getD x []) f && PolyCalls.isInertTy G (c.context.getD y []))) &&
                       match R with
                       | .base (.field p fk) => PolyCalls.selfEntryPos sp.receiverless p == some origPos && fk == f
                       | _ => false)) &&
-                    (!sp.pe.ownConfined || PolyCalls.isInertTy G (c.context.getD y []) || (conf.at l).publicSlots.contains x) &&
                     (sp.pe.bounds.all fun B_j =>
                       PolyCalls.specReadsNoHeap B_j ||
                       match PolyCalls.mapEffectSpec (PolyCalls.selfNodeSlot sp l) B_j with
@@ -7784,6 +8134,20 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
                       match PolyCalls.mapEffectSpec (PolyCalls.selfNodeSlot sp l) B_j with
                       | none => false
                       | some B_jAt => PolyCalls.specPreservesSame CallEffects.EffectSpec.modStateOnly B_jAt (fun x => (conf.at l).publicSlots.contains x)) then true
+                else if f != CallArguments.arraySpineField &&
+                    (sp.links.at l).maybeOwned.any (fun (s, origPos) =>
+                      s == x &&
+                      sp.pe.own.entries.any (fun (R, ch) =>
+                        ((ch == .any && (!sp.pe.ownConfined || PolyCalls.isInertTy G (c.context.getD y []))) ||
+                         (ch == .scalar && PolyCalls.fieldIsInert G (c.context.getD x []) f && PolyCalls.isInertTy G (c.context.getD y []))) &&
+                        match R with
+                        | .base (.field p fk) => PolyCalls.selfEntryPos sp.receiverless p == some origPos && fk == f
+                        | _ => false)) &&
+                    (sp.pe.bounds.all fun B_j =>
+                      PolyCalls.specReadsNoHeap B_j ||
+                      match PolyCalls.mapEffectSpec (PolyCalls.selfNodeSlot sp l) B_j with
+                      | none => false
+                      | some B_jAt => PolyCalls.specPreservesSame ⟨[(.base (.field x f), .any)], .keep⟩ B_jAt (fun x => (conf.at l).publicSlots.contains x)) then true
                 else false
               else false
             | _ =>
@@ -7804,9 +8168,13 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
                 | some callSpec, some ownAtNode =>
                   let entryPub := PolyCalls.isEntryPublicSlot conf.modHolders inputs.length (sp.links.at l).links
                   let maybeOwn := PolyCalls.isMaybeOwnedCovered sp l inputs.length conf.modHolders
-                  PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callSpec ownAtNode entryPub maybeOwn &&
+                  let callWidened := PolyCalls.widenPublicNonKeep (conf.at l) callSpec
+                  (PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callSpec ownAtNode entryPub maybeOwn ||
+                   PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) (PolyCalls.canonEffectSpec (sp.links.at l) callSpec) ownAtNode entryPub maybeOwn) &&
                   (!sp.pe.ownConfined ||
-                   PolyCalls.specOnlyPublicOrPriv (conf.at l) callSpec entryPub ||
+                   (PolyCalls.specOnlyPublicOrPriv (conf.at l) callSpec entryPub &&
+                     (PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callWidened ownAtNode entryPub maybeOwn ||
+                      PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) (PolyCalls.canonEffectSpec (sp.links.at l) callWidened) ownAtNode entryPub maybeOwn)) ||
                    ((ownAtNode.hasModState || ownAtNode.dflt != .keep) &&
                     PolyCalls.invokeNoLeak G c.context (sp.links.at l).links sp inputs.length node.expression)) &&
                   (sp.pe.bounds.all fun B_j =>
@@ -7832,9 +8200,13 @@ private theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : I
                | some callSpec, some ownAtNode =>
                  let entryPub := PolyCalls.isEntryPublicSlot conf.modHolders inputs.length (sp.links.at l).links
                  let maybeOwn := PolyCalls.isMaybeOwnedCovered sp l inputs.length conf.modHolders
-                 PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callSpec ownAtNode entryPub maybeOwn &&
+                 let callWidened := PolyCalls.widenPublicNonKeep (conf.at l) callSpec
+                 (PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callSpec ownAtNode entryPub maybeOwn ||
+                  PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) (PolyCalls.canonEffectSpec (sp.links.at l) callSpec) ownAtNode entryPub maybeOwn) &&
                  (!sp.pe.ownConfined ||
-                  PolyCalls.specOnlyPublicOrPriv (conf.at l) callSpec entryPub ||
+                  (PolyCalls.specOnlyPublicOrPriv (conf.at l) callSpec entryPub &&
+                    (PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callWidened ownAtNode entryPub maybeOwn ||
+                     PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) (PolyCalls.canonEffectSpec (sp.links.at l) callWidened) ownAtNode entryPub maybeOwn)) ||
                   ((ownAtNode.hasModState || ownAtNode.dflt != .keep) &&
                    PolyCalls.invokeNoLeak G c.context (sp.links.at l).links sp inputs.length node.expression)) &&
                  (sp.pe.bounds.all fun B_j =>
@@ -8010,6 +8382,7 @@ private def polyPreA {k₀ : Nat} (G : NormalGraph ι) (w : Walk ι) (startNames
     ε.heap.length ≤ s.h.length ∧
     (∀ loc, loc < ε.heap.length → roleAt s.W loc = roleAt W₀ loc) ∧
     LocalConfinement.OldPublicAt conf l ρ W₀ ε.heap s.h ∧
+    LocalConfinement.DirectPublicAt conf l ρ W₀ ε.heap ∧
     PolyCalls.ClosureAt g.closures l ρ ∧
     ∃ Priv : Nat → Prop,
       LocalConfinement.ConfinedWith conf widthFn l ρ ε.heap.length s.h Priv ∧
@@ -8023,11 +8396,11 @@ private theorem polyPreA_adminClosed {k₀ : Nat} {G : NormalGraph ι} {w : Walk
     {sctx : match g.selfPoly with | none => PUnit | some sp => SelfPolyCtx G W₀ ε.heap inputs L d sp}
     {m : Nat} :
     AdminClosed (polyPreA G w startNames W₀ inputs L d ε ctx stated g conf widthFn sctx) m := by
-  intro l ρ s s' ha hh ⟨hmk, hsc, ⟨hle, hwext⟩, hlen, hroles, hold, hclos, Priv, hcf, hspSt⟩
+  intro l ρ s s' ha hh ⟨hmk, hsc, ⟨hle, hwext⟩, hlen, hroles, hold, hdir, hclos, Priv, hcf, hspSt⟩
   have hmk' : marked (passPreA G w startNames ε ctx stated) l (ScopedCallbacks.maskScoped (g.scopedSlots.at l) ρ) m s' :=
     ⟨passPreA_adminClosed l _ s s' ha hh hmk.1, Nat.le_trans hmk.2 ha.length_le⟩
   exact ⟨hmk', hsc, ⟨Nat.le_trans ha.1 hle, wext_compose hle ha.1 hwext ha.2⟩,
-    hh ▸ hlen, roles_transfer_poly ha hlen hroles, hh ▸ hold, hclos, Priv, hh ▸ hcf,
+    hh ▸ hlen, roles_transfer_poly ha hlen hroles, hh ▸ hold, hdir, hclos, Priv, hh ▸ hcf,
     fun {sp} hsp => hh ▸ hspSt hsp⟩
 
 private theorem checkBeforeCbNode_normal {g : PolyCalls.Goal} {sp : PolyCalls.SelfPoly}
@@ -8075,7 +8448,7 @@ private def polyQres {k₀ : Nat} {G : NormalGraph ι} {W₀ : WorldT k₀} {inp
     Heap → Prop :=
   fun h' => ∀ {sp} (hsp : g.selfPoly = some sp),
     CallEffects.Interleaved sp.pe.own (hsp ▸ sctx).I_outer sp.pe.bounds.length
-      (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) h₀ h'
+      (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) h₀ h'
       (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j))
 
 /-- Combine two world-independent `SafePostExc` postconditions on the same deterministic term. -/
@@ -8223,11 +8596,11 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
     (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l true,
       ∃ ys,
         NodeYieldedR G w startNames ε ctx stated given edgesIn Tres m l r.node r.c r.entry r.st ys
-          (framedK (ε := ε) (framedFOf (SinglePass.combinedFramed conf (some g)))
+          (framedK (ε := ε) (HeapExpressionRules.stableContext G r.c.context) (framedFOf (SinglePass.combinedFramed conf (some g)))
             (framedSOf (SinglePass.combinedFramed conf (some g))) l r.st.stepK) ∧
         claims[l]? = some r.c ∧
         LocalConfinement.checkNode G images codes sums claims conf l r.node r.c r.st.stepK r.st.stepDeriv
-          (g.extraCallSpecAt l) g.selfPoly.isNone = true ∧
+          (g.extraCallSpecAt l) g.selfPoly.isNone r.st.stepEffect = true ∧
         PolyCalls.checkGoalNode G images codes sums inputs polyCodes g conf l r.node r.c r.st.stepK r.st.stepDeriv = true ∧
         ScopedCallbacks.checkGoalScopedNode G images codes sums claims polyCodes g conf l r.node r.c r.st.stepK r.st.stepDeriv r.st.stepEffect = true) :
     NodesChecked P
@@ -8236,7 +8609,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
       (excOf G) Tres (polyQres sctx) (fun _ => True) m := by
   let widthFn : Nat → Nat := fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0
   let fr := SinglePass.combinedFramed conf (some g)
-  intro l ρ s ⟨⟨hp, hm⟩, hsc_at, ⟨hle_n, hwext⟩, hm₀, hroles, hold, hclos, Priv, hcf, hspSt_ne⟩
+  intro l ρ s ⟨⟨hp, hm⟩, hsc_at, ⟨hle_n, hwext⟩, hm₀, hroles, hold, hdir, hclos, Priv, hcf, hspSt_ne⟩
   let S := g.scopedSlots.at l
   let ρm := ScopedCallbacks.maskScoped S ρ
   obtain ⟨na, ys, hY, hcl, hchk_conf, hchk_goal, hchk_sc⟩ := hacc l hp.1.1.1
@@ -8283,6 +8656,8 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
     ScopedCallbacks.confinedWith_maskScoped hS_own_b hS_arr_b hS_sp_b hcf
   have hold_m : LocalConfinement.OldPublicAt conf l ρm W₀ ε.heap s.h :=
     ScopedCallbacks.oldPublicAt_maskScoped hS_ff_b hold
+  have hdir_m : LocalConfinement.DirectPublicAt conf l ρm W₀ ε.heap :=
+    ScopedCallbacks.directPublicAt_maskScoped hdir
   -- Helper: finish `NodeObligations` from a real-`ρ` `SafePostExc` and step callbacks on `ρm`.
   have hfinish_real : ∀ {Qpost : Heap → Val → Prop}
       (hkS : HeapKnowledge.Holds na.st.stepK ε ρm s.h)
@@ -8309,7 +8684,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
       (hsp_ex_of : ∀ (s' : IndexedHeap) v k, isVal v = true →
         Steps k s.h (instantiate 0 ρ na.node.expression) s'.h v → k < s.n →
         ∀ sp_ex, g.extraCallSpecAt l = some sp_ex →
-          ∃ modLoc, (∀ loc, loc < ε.heap.length → modLoc loc = isConfined W₀ loc) ∧ sp_ex.Holds modLoc ρ s.h s'.h)
+          ∃ modLoc : CallEffects.WorldPreds, (∀ loc, loc < ε.heap.length → modLoc.modLoc loc = isConfined W₀ loc) ∧ sp_ex.Holds modLoc ρ s.h s'.h)
       (hextra_spec : ∀ (s' : IndexedHeap) v k, isVal v = true →
         Steps k s.h (instantiate 0 ρ na.node.expression) s'.h v → k < s.n →
         (LocalConfinement.isConfArrElemWrite na.c.context.length (conf.at l) na.node.expression = true →
@@ -8318,11 +8693,11 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
           ∀ loc, loc < s.h.length → ¬ Priv loc → s'.h[loc]? = s.h[loc]?) →
         (∀ ci, g.callInsts.find? (·.node == l) = some ci →
           ci.resultSpec.wf = true ∧ ci.width = na.c.context.length ∧ ci.pubSlots.all (conf.at l).publicSlots.contains = true ∧
-          ∃ modLoc, (∀ loc, loc < ε.heap.length → modLoc loc = isConfined W₀ loc) ∧ ci.resultSpec.Holds modLoc ρ s.h s'.h) ∧
+          ∃ modLoc : CallEffects.WorldPreds, (∀ loc, loc < ε.heap.length → modLoc.modLoc loc = isConfined W₀ loc) ∧ modLoc.FieldOk s.W ∧ ci.resultSpec.Holds modLoc ρ s.h s'.h) ∧
         (∀ sp cb, g.callInsts.find? (·.node == l) = none → g.selfPoly = some sp →
           sp.cbNodes.find? (·.node == l) = some cb →
           cb.boundAtNode.wf = true ∧ cb.pubSlots.all (conf.at l).publicSlots.contains = true ∧
-          cb.boundAtNode.Holds (isConfined W₀) ρ s.h s'.h) ∧
+          cb.boundAtNode.Holds (CallEffects.WorldPreds.ofWorld W₀) ρ s.h s'.h) ∧
         (∀ {sp} (hsp : g.selfPoly = some sp),
           ∃ owned',
             (∀ loc, owned' loc → ε.heap.length ≤ loc) ∧
@@ -8337,9 +8712,9 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
               sp.isBeforeCb t.label = true → sp.pe.own.dflt = .keep → sp.pe.own.hasModState = false →
               ∀ loc, ε.heap.length ≤ loc → loc < s'.h.length → owned' loc) ∧
             CallEffects.InterleavedAt sp.pe.own (hsp ▸ sctx).I_outer sp.pe.bounds.length
-              (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
+              (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
               (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) owned' s'.h ∧
-            ∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap s'.h)),
+            ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap s'.h)),
       ∃ (Ξ T : Fam) (cn' ce' : Footprints.Closed) (Qn : Post) (Qe : Heap → Prop),
         SafePostExc Ξ T (fun h' v => cn'.Holds s.h h' ∧ Qn h' v) (fun h' => ce'.Holds s.h h' ∧ Qe h')
           s.n s.W s.h (instantiate 0 ρ na.node.expression) ∧
@@ -8454,7 +8829,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
               simp only [LocalConfinement.derivChecked, Bool.and_eq_true, beq_iff_eq] at hdc
               obtain ⟨⟨hterm, hctx⟩, htree⟩ := hdc
               have hsafe : SafePost (excOf G) (meaning G (ProgramCertificates.claim d).type)
-                  (eff.callPost (isConfined s.W) (ExpressionEffects.receiverOf (instantiate 0 ρm (ProgramCertificates.claim d).term))
+                  (eff.callPost (CallEffects.WorldPreds.ofWorld s.W) (ExpressionEffects.receiverOf (instantiate 0 ρm (ProgramCertificates.claim d).term))
                     (ExpressionEffects.actualsOf (instantiate 0 ρm (ProgramCertificates.claim d).term)) s.h) s.n s.W s.h
                   (instantiate 0 ρm (ProgramCertificates.claim d).term) := by
                 rcases Bool.or_eq_true_iff.mp htree with htree | hreq
@@ -8465,8 +8840,22 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
                   exact hs (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) hkS s.adm s.ok (by rw [hterm]; exact hinst_eq.symm ▸ hr)
               rw [hterm] at hsafe
               have hcp := GraphCode.returnsPost_of_safePost hsafe k s'.h v hkn (hinst_eq.symm ▸ hsteps) hv
-              have hpf := PromiseCalls.callerFrame_post (CallEffects.Effect.callPost_within hcp)
-              have hcf_call := LocalConfinement.frameConfined_sound hfc hpf s.ok s'.ok hcf_m.2.2.1 hcf_m.2.2.2.1 hρ_m (RootsOk.admissible hadm hρ_m)
+              have hcf_call : (∀ m, m < s.h.length → ¬ Priv m → s'.h[m]? = s.h[m]?) ∧
+                  Confinement.OwnedArrays s'.h ρm (conf.at l).ownedArr (fun loc => Priv loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) := by
+                rcases Bool.or_eq_true_iff.mp hfc with hfr | hsp
+                · have hpf := PromiseCalls.callerFrame_post (CallEffects.Effect.callPost_within hcp)
+                  exact LocalConfinement.frameConfined_sound hfr hpf s.ok s'.ok hcf_m.2.2.1 hcf_m.2.2.2.1 hρ_m (RootsOk.admissible hadm hρ_m)
+                · cases hcs : PromiseCalls.callerSpec eff na.node.expression with
+                  | none => rw [hcs] at hsp; cases hsp
+                  | some sp =>
+                    rw [hcs] at hsp
+                    simp only [Option.any_some, LocalConfinement.specConfined] at hsp
+                    cases hconv : LocalConfinement.specToFootprint sp with
+                    | none => rw [hconv] at hsp; cases hsp
+                    | some Φ =>
+                      rw [hconv] at hsp
+                      have hholds := PromiseCalls.callerSpec_holds hcs hcp
+                      exact LocalConfinement.frameConfined_sound hsp (LocalConfinement.specToFootprint_post hconv hholds) s.ok s'.ok hcf_m.2.2.1 hcf_m.2.2.2.1 hρ_m (RootsOk.admissible hadm hρ_m)
               refine ⟨hcf_call.1, ?_⟩
               intro x hx
               have hmx : ρm x = ρ x := ScopedCallbacks.maskScoped_not_mem (hS_arr x hx)
@@ -8496,7 +8885,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
               simp only [LocalConfinement.derivChecked, Bool.and_eq_true, beq_iff_eq] at hdc
               obtain ⟨⟨hterm, hctx⟩, htree⟩ := hdc
               have hsafe : SafePost (excOf G) (meaning G (ProgramCertificates.claim d).type)
-                  (eff.callPost (isConfined s.W) (ExpressionEffects.receiverOf (instantiate 0 ρm (ProgramCertificates.claim d).term))
+                  (eff.callPost (CallEffects.WorldPreds.ofWorld s.W) (ExpressionEffects.receiverOf (instantiate 0 ρm (ProgramCertificates.claim d).term))
                     (ExpressionEffects.actualsOf (instantiate 0 ρm (ProgramCertificates.claim d).term)) s.h) s.n s.W s.h
                   (instantiate 0 ρm (ProgramCertificates.claim d).term) := by
                 rcases Bool.or_eq_true_iff.mp htree with htree | hreq
@@ -8522,7 +8911,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
                     (fun l' hp => (hcf_m.1 l' hp).1) hcf_m.2.2.1 hcf_m.2.2.2.1 hold_m.2 hlr hrm'))
       have hmodCall_gen : ∀ sp_m, LocalConfinement.modCallSpec G images codes sums na.c na.node na.st.stepK na.st.stepDeriv = some sp_m →
           LocalConfinement.specKeepsOldPublic (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields sp_m = true →
-          sp_m.Holds (isConfined s.W) ρ s.h s'.h := by
+          sp_m.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h s'.h := by
         intro sp_m hmsp hksp
         cases hm_b : ScopedCallbacks.tmMentionsAny S 0 na.node.expression with
         | true =>
@@ -8538,10 +8927,73 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
             hv (hinst_eq.symm ▸ hr) (hinst_eq.symm ▸ hsteps) hkn).2
           have hns_sp := modCallSpec_mentionsNone_of_tm hmsp hm_b
           exact (specMentionsNone_holds_maskScoped hns_sp _ _ _).mp hsp_m
+      have hFreshArr_gen : LocalConfinement.freshArrCallNormal G images codes sums na.c na.node na.st.stepK na.st.stepDeriv (conf.at l) = true →
+          (∀ loc, loc < s.h.length → ¬ Priv loc → s'.h[loc]? = s.h[loc]?) ∧
+          Confinement.OwnedArrays s'.h ρ (conf.at l).ownedArr (fun loc => Priv loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) ∧
+          (∀ loc, HeapKnowledge.elementsOf v = some loc → s.h.length ≤ loc ∧ loc < s'.h.length) ∧
+          (∀ loc, some loc ∈ Footprints.spineCells s'.h v → s.h.length ≤ loc ∧ loc < s'.h.length) := by
+        intro hfa
+        cases hm_b : ScopedCallbacks.tmMentionsAny S 0 na.node.expression with
+        | true =>
+          dsimp only [S] at hm_b; rw [hm_b] at hconfDisj
+          simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true,
+            Bool.not_eq_true'] at hconfDisj
+          have hcc_f := hconfDisj.1.1.1
+          unfold LocalConfinement.freshArrCallNormal at hfa
+          unfold LocalConfinement.confinedCallNormal at hcc_f
+          cases hd : na.st.stepDeriv with
+          | none => rw [hd] at hfa; cases hfa
+          | some d =>
+            rw [hd] at hfa hcc_f
+            dsimp only at hcc_f
+            simp only [Bool.and_eq_true] at hfa
+            cases heff : ExpressionEffects.selectedEffect d with
+            | none => rw [heff] at hfa; cases hfa.2
+            | some eff =>
+              rw [heff] at hfa hcc_f
+              simp only [Bool.and_eq_true] at hfa
+              simp [hfa.1.1, hfa.1.2, hfa.2.1] at hcc_f
+        | false =>
+          have hinst_eq := instantiate_maskScoped_of_not_mentions (ρ := ρ) hm_b
+          unfold LocalConfinement.freshArrCallNormal at hfa
+          cases hd : na.st.stepDeriv with
+          | none => rw [hd] at hfa; cases hfa
+          | some d =>
+            rw [hd] at hfa; simp only [Bool.and_eq_true] at hfa
+            obtain ⟨⟨hdc, hops⟩, hfc⟩ := hfa
+            cases heff : ExpressionEffects.selectedEffect d with
+            | none => rw [heff] at hfc; cases hfc
+            | some eff =>
+              rw [heff] at hfc
+              simp only [Bool.and_eq_true] at hfc
+              obtain ⟨hfc, hfr⟩ := hfc
+              simp only [LocalConfinement.derivChecked, Bool.and_eq_true, beq_iff_eq] at hdc
+              obtain ⟨⟨hterm, hctx⟩, htree⟩ := hdc
+              have hsafe : SafePost (excOf G) (meaning G (ProgramCertificates.claim d).type)
+                  (eff.callPost (CallEffects.WorldPreds.ofWorld s.W) (ExpressionEffects.receiverOf (instantiate 0 ρm (ProgramCertificates.claim d).term))
+                    (ExpressionEffects.actualsOf (instantiate 0 ρm (ProgramCertificates.claim d).term)) s.h) s.n s.W s.h
+                  (instantiate 0 ρm (ProgramCertificates.claim d).term) := by
+                rcases Bool.or_eq_true_iff.mp htree with htree | hreq
+                · exact ExpressionEffects.selected_sound d htree hops heff hcodes hsums
+                    (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) s.adm s.ok (by rw [hterm]; exact hinst_eq.symm ▸ hr)
+                · obtain ⟨eff', heff', hs⟩ := PromiseCalls.requiresTree_sound hcodes hsums d hreq
+                  rw [heff] at heff'; cases heff'
+                  exact hs (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) hkS s.adm s.ok (by rw [hterm]; exact hinst_eq.symm ▸ hr)
+              rw [hterm] at hsafe
+              have hcp := GraphCode.returnsPost_of_safePost hsafe k s'.h v hkn (hinst_eq.symm ▸ hsteps) hv
+              have hpf := PromiseCalls.callerFrame_post (CallEffects.Effect.callPost_within hcp)
+              have hcf_call := LocalConfinement.frameConfined_sound hfc hpf s.ok s'.ok hcf_m.2.2.1 hcf_m.2.2.2.1 hρ_m (RootsOk.admissible hadm hρ_m)
+              obtain ⟨hel_v, hcells_v⟩ := LocalConfinement.freshArrResult_owned hfr hsafe (hinst_eq.symm ▸ hsteps) hv hkn
+              refine ⟨hcf_call.1, ?_, hel_v, hcells_v⟩
+              intro x hx
+              have hmx : ρm x = ρ x := ScopedCallbacks.maskScoped_not_mem (hS_arr x hx)
+              exact ⟨fun loc hloc => (hcf_call.2 x hx).1 loc (hmx ▸ hloc),
+                     fun loc hloc => (hcf_call.2 x hx).2 loc (hmx ▸ hloc)⟩
       obtain ⟨hfr_cf, hout_cf, harrKeep, hconfCallKeep, Priv', hPriv'_sub, hexits_cf⟩ :=
         LocalConfinement.checkNode_sound_normal_with_gen hchk_conf hwl hρ_val_lt hscoped_ρ hinert_v
           hρ hρ' hm₀ htb hcf hv hsteps hCallKeep_gen
           (fun _ sp_ex hsp => by obtain ⟨modLoc, _, hholds⟩ := hsp_ex sp_ex hsp; exact ⟨modLoc, hholds⟩)
+          hFreshArr_gen
       obtain ⟨hci_sp, hcb_sp, hself_next⟩ :=
         hextra_spec s' v k hv hsteps hkn harrKeep hconfCallKeep
       have hretAlias_not_in_S : ∀ {a : Nat},
@@ -8638,7 +9090,28 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
       have hexits_old := LocalConfinement.checkNode_sound_oldPublic_extra_gen hchk_conf
         hρ_val_lt hinert_v hwrite_inert hρ hm₀ hroles ⟨Priv, hcf⟩ hold hv hsteps
         holdPubCall_gen hmodCall_gen hsp_ex hretAliasPub_gen
-      have hK : framedK (ε := ε) (framedFOf fr) (framedSOf fr) l na.st.stepK (push v_m ρm) s'.h := by
+      have hreadStable_gen : ∀ f i, na.node.expression = .readAt (.str f) (.var i) →
+          i < na.c.context.length → i ∈ (conf.at l).directPublic →
+          HeapExpressionRules.stableAtOf G na.c.context i [] f = true →
+          ModuleOwnership.OldPublicClosed W₀ ε.heap ε.heap →
+          (∀ y ∈ (conf.at l).directPublic, ModuleOwnership.DirectOldPublic W₀ ε.heap (ρ y)) →
+          ModuleOwnership.DirectOldPublic W₀ ε.heap v := by
+        intro f i hex hilt hidir hst hcl₀ hdir_p
+        have hm_f : ScopedCallbacks.tmMentionsAny S 0 na.node.expression = false := by
+          cases hm_b : ScopedCallbacks.tmMentionsAny S 0 na.node.expression with
+          | false => rfl
+          | true =>
+            unfold ScopedCallbacks.checkScopedExpr at hce; dsimp only at hce
+            dsimp only [S] at hm_b; rw [hm_b, hex] at hce; simp at hce
+        have hinst_eq := instantiate_maskScoped_of_not_mentions (ρ := ρ) hm_f
+        have hns_i : S.contains i = false := by
+          rw [hex] at hm_f; simpa [ScopedCallbacks.tmMentionsAny] using hm_f
+        have hρm_i : ρm i = ρ i := ScopedCallbacks.maskScoped_not_mem hns_i
+        exact LocalConfinement.readStable_directOldPublic hok₀ hle_n hwext he hilt hst hcl₀
+          (hρm_i.symm ▸ hdir_p i hidir) hv (hex ▸ hinst_eq.symm ▸ hsteps)
+      have hexits_dir := LocalConfinement.checkNode_sound_directPublic_exits_gen hchk_conf
+        hρ_val_lt hinert_v hold hdir hv hsteps hretAliasPub_gen hreadStable_gen
+      have hK : framedK (ε := ε) (HeapExpressionRules.stableContext G na.c.context) (framedFOf fr) (framedSOf fr) l na.st.stepK (push v_m ρm) s'.h := by
         intro hFl
         unfold framedFOf at hFl
         cases hfa : SinglePass.framedAt fr l with
@@ -8660,8 +9133,8 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
                 exact absurd rfl (hconfDisj.1.2 (l, sp0) hmem_mod)
               | false =>
                 have hinst_eq := instantiate_maskScoped_of_not_mentions (ρ := ρ) hm_b
-                have hmod_m := LocalConfinement.checkNode_sound_oldPublic_extra hchk_conf hcodes hsums he he'
-                  hρ_m (RootsOk.admissible hadm hρ_m) hkS hm₀ hroles ⟨Priv, hcf_m⟩ hold_m
+                have hmod_m := LocalConfinement.checkNode_sound_directPublic_mod hchk_conf hcodes hsums hok₀ hle_n hwext he
+                  hρ_m hkS hroles ⟨Priv, hcf_m⟩ hold_m hdir_m
                   hv_m (hinst_eq.symm ▸ hr) (by
                     cases hres_b : resScoped with
                     | false => simp only [v_m, hres_b, Bool.false_eq_true, ↓reduceIte]; exact hinst_eq.symm ▸ hsteps
@@ -8685,7 +9158,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
                         exfalso
                         simp only [LocalConfinement.checkNode, Bool.and_eq_true, Bool.or_eq_true,
                           Bool.not_eq_true'] at hchk_conf
-                        have hmod_ok := hchk_conf.1.1.2
+                        have hmod_ok := hchk_conf.1.1.1.1.2
                         have hany : conf.modOutsideNodes.any (·.1 == l) = true :=
                           List.any_eq_true.mpr ⟨(l, sp0), hmem_mod, beq_self_eq_true l⟩
                         rw [hany] at hmod_ok; simp only [Bool.true_eq_false, false_or, List.all_eq_true] at hmod_ok
@@ -8709,22 +9182,13 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
                         rw [hmk_b] at hce; simp only [Bool.false_eq_true, ↓reduceIte] at hce
                         obtain ⟨_, hres_eq⟩ := hite_opt0 hce
                         cases hres_eq) hkn
-                  (fun sp_ex hex => by
-                    obtain ⟨modLoc, hml, hholds⟩ := hsp_ex sp_ex hex
-                    simp only [PolyCalls.Goal.extraCallSpecAt] at hex
-                    cases hci_f : g.callInsts.find? (·.node == l) with
-                    | none => rw [hci_f] at hex; cases hex
-                    | some ci_e =>
-                      rw [hci_f] at hex hci_sp_sc
-                      simp only [Option.map_some, Option.some.injEq] at hex; subst hex
-                      exact ⟨modLoc, hml, (specMentionsNone_holds_maskScoped hci_sp_sc _ _ _).mpr hholds⟩)
-                exact hmod_m.1 sp0 hmem_mod hne
-            · obtain ⟨hwf_c, hci_w, hpub_c, modLoc, hmod_c, hsp_c⟩ := hci_sp ci0 hci_find
+                exact hmod_m sp0 hmem_mod hne
+            · obtain ⟨hwf_c, hci_w, hpub_c, modLoc, hmod_c, hwp_c, hsp_c⟩ := hci_sp ci0 hci_find
               rw [hci_find] at hci_sp_sc
               have hsp_cm : ci0.resultSpec.Holds modLoc ρm s.h s'.h :=
                 (specMentionsNone_holds_maskScoped hci_sp_sc _ _ _).mpr hsp_c
               rcases hci_s with rfl | ⟨hpo, rfl⟩
-              · exact modSpec_supportedIn_of_holds hwf_c hsp_cm hmod_c hpub_c hkS hρ_m hcf_m hold_m
+              · exact modSpec_supportedIn_of_holds hwf_c hsp_cm hmod_c hwp_c hpub_c hkS hρ_m hcf_m hold_m
               · rw [hci_w, ← hwl]
                 exact outside_supportedIn_of_privOwned hpo hsp_cm hcf_m na.st.stepK
             · obtain ⟨hwf_b, hpub_b, hsp_b⟩ := hcb_sp sp0 cb0 hci_none hsp0 hcb_find
@@ -8757,10 +9221,10 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
                       exact hcb_sp_sc
                     | _ => rw [hx] at hself_ok; cases hself_ok
                   | _ => rw [hx] at hself_ok; cases hself_ok
-              have hsp_bm : cb0.boundAtNode.Holds (isConfined W₀) ρm s.h s'.h :=
+              have hsp_bm : cb0.boundAtNode.Holds (CallEffects.WorldPreds.ofWorld W₀) ρm s.h s'.h :=
                 (specMentionsNone_holds_maskScoped hcb_ns_sp _ _ _).mpr hsp_b
-              exact modSpec_supportedIn_of_holds hwf_b hsp_bm (fun _ _ => rfl) hpub_b hkS hρ_m hcf_m hold_m
-          exact framedKept_holds hkS hsupp
+              exact modSpec_supportedIn_of_holds hwf_b hsp_bm (fun _ _ => rfl) (worldPreds_fieldOk_of_roles_eq hok₀ hroles) hpub_b hkS hρ_m hcf_m hold_m
+          exact framedKept_holds (HeapExpressionRules.stableContext_holds he hadm) hkS hsupp
       have hm' : m ≤ s'.h.length := Nat.le_trans hm hadm.length_le
       have hm₀' : ε.heap.length ≤ s'.h.length := Nat.le_trans hm₀ hadm.length_le
       have hroles' := roles_transfer_poly hadm hm₀ hroles
@@ -8842,6 +9306,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
         have hne_ex := mem_normalExits_of_exit_poly hmem
         have hcf' := hexits_cf t pushed hne_ex
         have hold' := hexits_old t pushed hne_ex
+        have hdir' := hexits_dir t pushed hne_ex
         have hclos' := PolyCalls.checkClosureNode_sound_normal hclos_chk hclos hv hsteps t pushed hne_ex
         have hsp_next : ∀ {sp} (hsp : g.selfPoly = some sp),
             Nonempty (SelfPolyState (hsp ▸ sctx) t.label ρ_next s'.h Priv') := by
@@ -8978,7 +9443,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
             interleaved := hint'
             boundsSame := hsame'
           }⟩
-        exact ⟨⟨hpa_m, hm'⟩, hsc_next, hwext', hm₀', hroles', hold', hclos', Priv', hcf', hsp_next⟩
+        exact ⟨⟨hpa_m, hm'⟩, hsc_next, hwext', hm₀', hroles', hold', hdir', hclos', Priv', hcf', hsp_next⟩
       -- Dispatch on `na.node.continuation`.
       cases hck : na.node.continuation with
       | ret =>
@@ -9094,11 +9559,12 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
         have hpa_m := passPreA_env_congr hpa hwidth_t hagree hsc_mnext hassert_eq
         have hcf' := LocalConfinement.checkNode_sound_handler_with hchk_conf hh (m₀ := ε.heap.length) (h := s'.h) (ρ := ρ_next)
         have hold' := LocalConfinement.checkNode_sound_oldPublic_handler hchk_conf hh (W₀ := W₀) (h₀ := ε.heap) (h := s'.h) (ρ := ρ_next)
+        have hdir' := LocalConfinement.checkNode_sound_directPublic_handler hchk_conf hh (W₀ := W₀) (h₀ := ε.heap) (ρ := ρ_next)
         have hclos' := PolyCalls.checkClosureNode_sound_handler hclos_chk hh (ρ' := ρ_next)
         exact ⟨⟨hpa_m, Nat.le_trans hm hadm.length_le⟩, hsc_next,
           ⟨Nat.le_trans hadm.1 hle_n, wext_compose hle_n hadm.1 hwext hadm.2⟩,
           Nat.le_trans hm₀ hadm.length_le,
-          roles_transfer_poly hadm hm₀ hroles, hold', hclos', fun _ => False, hcf',
+          roles_transfer_poly hadm hm₀ hroles, hold', hdir', hclos', fun _ => False, hcf',
           fun {sp} hsp => by
             rw [hsp] at hself_meta
             simp only [Bool.and_eq_true, PolyCalls.checkBeforeCbNode, hh] at hself_meta
@@ -9112,9 +9578,9 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
         LocalConfinement.isConfArrElemWrite na.c.context.length (conf.at l) na.node.expression ||
         LocalConfinement.confinedCallNormal G images codes sums na.c na.node na.st.stepK na.st.stepDeriv (conf.at l)) = false ∧
       SafePostExcV (excOf G) (meaning G na.c.type)
-        (fun k' U' h' _ =>
-          ci.resultSpec.Holds (isConfined s.W) ρ s.h h' ∧
-          ∀ {sp} (hsp : g.selfPoly = some sp),
+        (fun k' U' h' u =>
+          ci.resultSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h' ∧
+          (∀ {sp} (hsp : g.selfPoly = some sp),
             ∃ owned',
               (∀ loc, owned' loc → ε.heap.length ≤ loc) ∧
               (∀ loc, owned' loc → loc < h'.length) ∧
@@ -9124,10 +9590,15 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
                 sp.pe.own.dflt = .keep → sp.pe.own.hasModState = false →
                 ∀ loc, ε.heap.length ≤ loc → loc < h'.length → owned' loc) ∧
               CallEffects.InterleavedAt sp.pe.own (hsp ▸ sctx).I_outer sp.pe.bounds.length
-                (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
+                (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
                 (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j))
                 owned' h' ∧
-              ∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap h')
+              ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap h') ∧
+          (0 < s.n - 1 → 0 < k' → WorldAdm U' → HeapOk k' U' h' →
+            ∀ (drv' : ProgramCertificates.Evidence ι) (eff' : CallEffects.Effect),
+              na.st.stepDeriv = some drv' → ExpressionEffects.selectedEffect drv' = some eff' →
+              HeapKnowledge.IndexHolds ε (PromiseCalls.ensuresAtoms eff' na.node.expression)
+                (push u (ScopedCallbacks.maskScoped (g.scopedSlots.at l) ρ)) h'))
         (fun _ _ _ _ => True) s.n s.W s.h (instantiate 0 ρ na.node.expression) := by
     intro ci hci_f hkS
     have hci_eq : ci.node = l := by simpa using List.find?_some hci_f
@@ -9138,7 +9609,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
       (fun hsp => Classical.choice (hspSt_ne hsp))
   -- Now dispatch on `stepChecked_poly_split` and `checkScopedExpr`!
   rcases stepChecked_poly_split na.hstep hS na.wf na.below na.width he na.sums with
-      hord | ⟨_, hkS, hO_poly, ⟨drv, eff_p, hdrv, hsel_p, hpe_p⟩, hpush_poly, hthrow_poly, hord_holds⟩ |
+      hord | ⟨_, hkS, ⟨drv, eff_p, hdrv, hsel_p, hpe_p, hO_poly, hpush_poly, hthrow_poly, hord_holds⟩⟩ |
       ⟨_, hkS, hmk_step, _, hO_mk, hder_mk, heff_mk, _, hpush_mk, hthrow_mk⟩
   · -- Branch 1: `StepChecked ... false` (ordinary step)
     cases hm_b : ScopedCallbacks.tmMentionsAny S 0 na.node.expression with
@@ -9198,14 +9669,14 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
             exact ⟨hF, hout, .inl ⟨k, hkn, hinst_eq.symm ▸ hsteps⟩⟩)
           (fun s' hadm => stateHolds_throw hS na.wf hadm)
           (fun s' v k hv hsteps hkn sp_ex hex => by
-            obtain ⟨_, _, hres_h, _⟩ := safePostExcV_run_post hsafe_c hsteps hkn hv
+            obtain ⟨_, _, hres_h, _, _⟩ := safePostExcV_run_post hsafe_c hsteps hkn hv
             simp only [PolyCalls.Goal.extraCallSpecAt, hci_f, Option.map_some, Option.some.injEq] at hex; subst hex
-            exact ⟨isConfined s.W, fun loc hlt => isConfined_of_roles_eq hroles hlt, hres_h⟩)
+            exact ⟨CallEffects.WorldPreds.ofWorld s.W, fun loc hlt => isConfined_of_roles_eq hroles hlt, hres_h⟩)
           (fun s' v k hv hsteps hkn _ _ => by
-            obtain ⟨_, _, hres_h, hsp_fin⟩ := safePostExcV_run_post hsafe_c hsteps hkn hv
+            obtain ⟨_, _, hres_h, hsp_fin, _⟩ := safePostExcV_run_post hsafe_c hsteps hkn hv
             refine ⟨fun ci' hci' => ?_, fun _ _ hc _ _ => ?_, fun {sp} hsp => ?_⟩
             · rw [hci_f] at hci'; cases hci'
-              exact ⟨hwf_c, hci_w, hpub_c, isConfined s.W, fun loc hlt => isConfined_of_roles_eq hroles hlt, hres_h⟩
+              exact ⟨hwf_c, hci_w, hpub_c, CallEffects.WorldPreds.ofWorld s.W, fun loc hlt => isConfined_of_roles_eq hroles hlt, CallEffects.WorldPreds.fieldOk_ofWorld s.W, hres_h⟩
             · rw [hci_f] at hc; cases hc
             · obtain ⟨owned', hge', hlt', hsub', hbef', hint', hsame'⟩ := hsp_fin hsp
               refine ⟨owned', hge', hlt', hsub', fun _ _ _ hfl => ?_,
@@ -9544,12 +10015,12 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
                           hcodes hsums he hkS hρ hr hle_n hwext hm₀ hroles hcf hold hst_prev
                       have hsafe_cb : SafePostExcV (excOf G) (meaning G na.c.type)
                           (fun _ _ h' _ =>
-                            cb.boundAtNode.Holds (isConfined W₀) ρ s.h h' ∧
+                            cb.boundAtNode.Holds (CallEffects.WorldPreds.ofWorld W₀) ρ s.h h' ∧
                             CallEffects.InterleavedAt sp.pe.own (hsp_cb ▸ sctx).I_outer sp.pe.bounds.length
-                              (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
+                              (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
                               (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j))
                               hst_prev.owned h' ∧
-                            ∀ B ∈ sp.pe.bounds, B.Same (isConfined W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap h')
+                            ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap h')
                           (fun _ _ _ _ => True) s.n s.W s.h (instantiate 0 ρ na.node.expression) :=
                         SafePostExcV.consequence_below' (fun _ _ _ _ h => h)
                           (fun k' _ U' u hu => hd2_ty ▸ hu d2 hder2)
@@ -9710,21 +10181,28 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
         ⟨by simp [hexpr], by simp [hexpr, GraphCode.ArgumentRegionGraph.allocSpine],
          by simp [hdrv, hsel_p, hpe_p, hexpr]⟩
       refine hfinish_real hkS hsafe_top
-        (fun s' v k hadm hv _ _ _ => by
-          have hout := hord_holds v s'.h
+        (fun s' v k hadm hv hkn hsteps _ => by
+          obtain ⟨U_c, _, hUadm_c, hUok_c, _, _, _, hens_c⟩ := safePostExcV_run_post_world s.adm s.ok hsafe_c hsteps hkn hv
+          have hk_pos : 0 < k := by
+            generalize hh'_e : s'.h = h'_e at hsteps
+            generalize ht_e : instantiate 0 ρ na.node.expression = t_e at hsteps
+            cases hsteps with
+            | refl => rw [← ht_e, hexpr] at hv; simp [instantiate, isVal] at hv
+            | next _ _ => exact Nat.succ_pos _
+          have hout := hord_holds v s'.h (hens_c (by omega) (Nat.sub_pos_of_lt hkn) hUadm_c hUok_c drv eff_p hdrv hsel_p)
           obtain ⟨hF0, _⟩ := hpush_poly s' v hadm hv (fun _ h => by rw [hexpr] at h; cases h)
             (fun _ _ h => by rw [hexpr] at h; cases h) hout
           exact ⟨hF0, hO_poly ▸ hout, .inr hnf⟩)
         (fun s' hadm => hthrow_poly s' hadm)
         (fun s' v k hv hsteps hkn sp_ex hex => by
-          obtain ⟨_, _, hres_h, _⟩ := safePostExcV_run_post hsafe_c hsteps hkn hv
+          obtain ⟨_, _, hres_h, _, _⟩ := safePostExcV_run_post hsafe_c hsteps hkn hv
           simp only [PolyCalls.Goal.extraCallSpecAt, hci_f, Option.map_some, Option.some.injEq] at hex; subst hex
-          exact ⟨isConfined s.W, fun loc hlt => isConfined_of_roles_eq hroles hlt, hres_h⟩)
+          exact ⟨CallEffects.WorldPreds.ofWorld s.W, fun loc hlt => isConfined_of_roles_eq hroles hlt, hres_h⟩)
         (fun s' v k hv hsteps hkn _ _ => by
-          obtain ⟨_, _, hres_h, hsp_fin⟩ := safePostExcV_run_post hsafe_c hsteps hkn hv
+          obtain ⟨_, _, hres_h, hsp_fin, _⟩ := safePostExcV_run_post hsafe_c hsteps hkn hv
           refine ⟨fun ci' hci' => ?_, fun _ _ hc _ _ => ?_, fun {sp} hsp => ?_⟩
           · rw [hci_f] at hci'; cases hci'
-            exact ⟨hwf_c, hci_w, hpub_c, isConfined s.W, fun loc hlt => isConfined_of_roles_eq hroles hlt, hres_h⟩
+            exact ⟨hwf_c, hci_w, hpub_c, CallEffects.WorldPreds.ofWorld s.W, fun loc hlt => isConfined_of_roles_eq hroles hlt, CallEffects.WorldPreds.fieldOk_ofWorld s.W, hres_h⟩
           · rw [hci_f] at hc; cases hc
           · obtain ⟨owned', hge', hlt', hsub', hbef', hint', hsame'⟩ := hsp_fin hsp
             refine ⟨owned', hge', hlt', hsub', fun _ _ _ hfl => ?_,
@@ -9891,7 +10369,7 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
     (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l true,
       claims[l]? = some r.c ∧
       LocalConfinement.checkNode G images codes sums claims conf l r.node r.c r.st.stepK r.st.stepDeriv
-        (g.extraCallSpecAt l) g.selfPoly.isNone = true ∧
+        (g.extraCallSpecAt l) g.selfPoly.isNone r.st.stepEffect = true ∧
       PolyCalls.checkGoalNode G images codes sums inputs polyCodes g conf l r.node r.c r.st.stepK r.st.stepDeriv = true ∧
       ScopedCallbacks.checkGoalScopedNode G images codes sums claims polyCodes g conf l r.node r.c r.st.stepK r.st.stepDeriv r.st.stepEffect = true ∧
       ReturnChecked r goal ens (SinglePass.framedAt (SinglePass.combinedFramed conf (some g)) l)) :
@@ -9903,7 +10381,7 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
       (fun _ => True) m := by
   let widthFn : Nat → Nat := fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0
   let fr := SinglePass.combinedFramed conf (some g)
-  intro l ρ s ⟨⟨hp, _⟩, hsc_at, ⟨hle_n, hwext⟩, hm₀, hroles, hold, hclos, Priv, hcf, hspSt_ne⟩ _
+  intro l ρ s ⟨⟨hp, _⟩, hsc_at, ⟨hle_n, hwext⟩, hm₀, hroles, hold, hdir, hclos, Priv, hcf, hspSt_ne⟩ _
   let S := g.scopedSlots.at l
   let ρm := ScopedCallbacks.maskScoped S ρ
   obtain ⟨na, hcl, hchk_conf, hchk_goal, hchk_sc, hrc⟩ := hacc l hp.1.1.1
@@ -9971,21 +10449,23 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
     ScopedCallbacks.confinedWith_maskScoped hS_own_b hS_arr_b hS_sp_b hcf
   have hold_m : LocalConfinement.OldPublicAt conf l ρm W₀ ε.heap s.h :=
     ScopedCallbacks.oldPublicAt_maskScoped hS_ff_b hold
+  have hdir_m : LocalConfinement.DirectPublicAt conf l ρm W₀ ε.heap :=
+    ScopedCallbacks.directPublicAt_maskScoped hdir
   have hret_step : ∃ (s' : IndexedHeap), Admissible s s' ∧ s'.h = h' ∧
       meaning G na.c.type s'.n s'.W t' ∧
       HeapKnowledge.Holds na.st.stepK ε ρm s.h ∧
       StateHolds G ⟨na.st.result :: na.entry.names, na.st.store, na.entry.fresh⟩ (w.implies l) startNames ε (push t' ρm) m s' ∧
       (∀ sp_ex, g.extraCallSpecAt l = some sp_ex →
-        ∃ modLoc, (∀ loc, loc < ε.heap.length → modLoc loc = isConfined W₀ loc) ∧ sp_ex.Holds modLoc ρ s.h s'.h) ∧
+        ∃ modLoc : CallEffects.WorldPreds, (∀ loc, loc < ε.heap.length → modLoc.modLoc loc = isConfined W₀ loc) ∧ sp_ex.Holds modLoc ρ s.h s'.h) ∧
       (∀ ci, g.callInsts.find? (·.node == l) = some ci →
         ci.resultSpec.wf = true ∧ ci.width = na.c.context.length ∧ ci.pubSlots.all (conf.at l).publicSlots.contains = true ∧
-        ∃ modLoc, (∀ loc, loc < ε.heap.length → modLoc loc = isConfined W₀ loc) ∧ ci.resultSpec.Holds modLoc ρ s.h s'.h) ∧
+        ∃ modLoc : CallEffects.WorldPreds, (∀ loc, loc < ε.heap.length → modLoc.modLoc loc = isConfined W₀ loc) ∧ modLoc.FieldOk s.W ∧ ci.resultSpec.Holds modLoc ρ s.h s'.h) ∧
       (∀ sp cb, g.callInsts.find? (·.node == l) = none → g.selfPoly = some sp →
         sp.cbNodes.find? (·.node == l) = some cb →
         cb.boundAtNode.wf = true ∧ cb.pubSlots.all (conf.at l).publicSlots.contains = true ∧
-        cb.boundAtNode.Holds (isConfined W₀) ρ s.h s'.h) := by
+        cb.boundAtNode.Holds (CallEffects.WorldPreds.ofWorld W₀) ρ s.h s'.h) := by
     rcases stepChecked_poly_split na.hstep hS na.wf na.below na.width he na.sums with
-        hord | ⟨_, hkS, _, ⟨drv, eff_p, hdrv, hsel_p, hpe_p⟩, hpush_poly, _, hord_holds⟩ |
+        hord | ⟨_, hkS, ⟨drv, eff_p, hdrv, hsel_p, hpe_p, _, hpush_poly, _, hord_holds⟩⟩ |
         ⟨_, _, hmk_step, _, _, _, heff_mk, _, _, _⟩
     · cases hm_b : ScopedCallbacks.tmMentionsAny S 0 na.node.expression with
       | false =>
@@ -10005,16 +10485,16 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
             obtain ⟨_, _, _, _, hsafe_c⟩ := checkCallInst_sound sctx hci_f hinst_ok hchk_sc0
               hcodes hpolyCodes hsums hwl hok₀ hρ₀ he hkS hsc_at hρ hr
               hle_n hwext hm₀ hroles hcf hold hpubEntry hclos (fun hsp => Classical.choice (hspSt_ne hsp))
-            obtain ⟨_, _, hres_h, _⟩ := safePostExcV_run_post hsafe_c (hh ▸ hst) hk hv
-            exact ⟨isConfined s.W, fun loc hlt => isConfined_of_roles_eq hroles hlt, hres_h⟩
+            obtain ⟨_, _, hres_h, _, _⟩ := safePostExcV_run_post hsafe_c (hh ▸ hst) hk hv
+            exact ⟨CallEffects.WorldPreds.ofWorld s.W, fun loc hlt => isConfined_of_roles_eq hroles hlt, hres_h⟩
         · intro ci hci_f
           have hci_eq : ci.node = l := by simpa using List.find?_some hci_f
           subst hci_eq; rw [hci_f] at hinst_ok
           obtain ⟨hwf_c, hci_w, hpub_c, _, hsafe_c⟩ := checkCallInst_sound sctx hci_f hinst_ok hchk_sc0
             hcodes hpolyCodes hsums hwl hok₀ hρ₀ he hkS hsc_at hρ hr
             hle_n hwext hm₀ hroles hcf hold hpubEntry hclos (fun hsp => Classical.choice (hspSt_ne hsp))
-          obtain ⟨_, _, hres_h, _⟩ := safePostExcV_run_post hsafe_c (hh ▸ hst) hk hv
-          exact ⟨hwf_c, hci_w, hpub_c, isConfined s.W, fun loc hlt => isConfined_of_roles_eq hroles hlt, hres_h⟩
+          obtain ⟨_, _, hres_h, _, _⟩ := safePostExcV_run_post hsafe_c (hh ▸ hst) hk hv
+          exact ⟨hwf_c, hci_w, hpub_c, CallEffects.WorldPreds.ofWorld s.W, fun loc hlt => isConfined_of_roles_eq hroles hlt, CallEffects.WorldPreds.fieldOk_ofWorld s.W, hres_h⟩
         · intro sp cb hci_none hsp hcb_f
           have hcb_eq : cb.node = l := by simpa using List.find?_some hcb_f
           subst hcb_eq
@@ -10191,18 +10671,24 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
         obtain ⟨hwf_c, hci_w, hpub_c, _, hsafe_c⟩ := checkCallInst_sound sctx hci_f hinst_ok hchk_sc0
           hcodes hpolyCodes hsums hwl hok₀ hρ₀ he hkS hsc_at hρ hr
           hle_n hwext hm₀ hroles hcf hold hpubEntry hclos (fun hsp => Classical.choice (hspSt_ne hsp))
-        obtain ⟨U, hUext, hUadm, hUok, hT, hres_h, _⟩ := safePostExcV_run_post_world s.adm s.ok hsafe_c hst hk hv
+        obtain ⟨U, hUext, hUadm, hUok, hT, hres_h, _, hens_c⟩ := safePostExcV_run_post_world s.adm s.ok hsafe_c hst hk hv
+        have hk_pos : 0 < k := by
+          generalize ht_e : instantiate 0 ρ na.node.expression = t_e at hst
+          cases hst with
+          | refl => rw [← ht_e, hexpr] at hv; simp [instantiate, isVal] at hv
+          | next _ _ => exact Nat.succ_pos _
         let s' : IndexedHeap := ⟨s.n - k, U, h', Nat.sub_pos_of_lt hk, hUadm, hUok⟩
         have hadm : Admissible s s' := ⟨Nat.sub_le _ _, hUext⟩
         have hF := (hpush_poly s' t' hadm hv (fun _ h => by rw [hexpr] at h; cases h)
-          (fun _ _ h => by rw [hexpr] at h; cases h) (hord_holds t' h')).1
+          (fun _ _ h => by rw [hexpr] at h; cases h)
+          (hord_holds t' h' (hens_c (by omega) (Nat.sub_pos_of_lt hk) hUadm hUok drv eff_p hdrv hsel_p))).1
         refine ⟨s', hadm, rfl, hT, hkS, hF,
           fun sp_ex hex_s => by
             simp only [PolyCalls.Goal.extraCallSpecAt, hci_f, Option.map_some, Option.some.injEq] at hex_s; subst hex_s
-            exact ⟨isConfined s.W, fun loc hlt => isConfined_of_roles_eq hroles hlt, hres_h⟩,
+            exact ⟨CallEffects.WorldPreds.ofWorld s.W, fun loc hlt => isConfined_of_roles_eq hroles hlt, hres_h⟩,
           fun ci' hci' => by
             cases hci'
-            exact ⟨hwf_c, hci_w, hpub_c, isConfined s.W, fun loc hlt => isConfined_of_roles_eq hroles hlt, hres_h⟩,
+            exact ⟨hwf_c, hci_w, hpub_c, CallEffects.WorldPreds.ofWorld s.W, fun loc hlt => isConfined_of_roles_eq hroles hlt, CallEffects.WorldPreds.fieldOk_ofWorld s.W, hres_h⟩,
           fun _ _ hc _ _ => by cases hc⟩
     · -- `isScopedMake` has `resScoped = true`, contradicting `resScoped = false`!
       exact absurd (checkScopedExpr_of_isScopedMake hmk_step (heff_mk ▸ hce)) (by decide)
@@ -10240,7 +10726,76 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
           simp only [LocalConfinement.derivChecked, Bool.and_eq_true, beq_iff_eq] at hdc
           obtain ⟨⟨hterm, hctx⟩, htree⟩ := hdc
           have hsafe : SafePost (excOf G) (meaning G (ProgramCertificates.claim d).type)
-              (eff.callPost (isConfined s.W) (ExpressionEffects.receiverOf (instantiate 0 ρm (ProgramCertificates.claim d).term))
+              (eff.callPost (CallEffects.WorldPreds.ofWorld s.W) (ExpressionEffects.receiverOf (instantiate 0 ρm (ProgramCertificates.claim d).term))
+                (ExpressionEffects.actualsOf (instantiate 0 ρm (ProgramCertificates.claim d).term)) s.h) s.n s.W s.h
+              (instantiate 0 ρm (ProgramCertificates.claim d).term) := by
+            rcases Bool.or_eq_true_iff.mp htree with htree | hreq
+            · exact ExpressionEffects.selected_sound d htree hops heff hcodes hsums
+                (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) s.adm s.ok (by rw [hterm]; exact hinst_eq.symm ▸ hr)
+            · obtain ⟨eff', heff', hs⟩ := PromiseCalls.requiresTree_sound hcodes hsums d hreq
+              rw [heff] at heff'; cases heff'
+              exact hs (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) hkS s.adm s.ok (by rw [hterm]; exact hinst_eq.symm ▸ hr)
+          rw [hterm] at hsafe
+          have hcp := GraphCode.returnsPost_of_safePost hsafe k s'.h t' hk (hinst_eq.symm ▸ hsteps) hv
+          have hcf_call : (∀ m, m < s.h.length → ¬ Priv m → s'.h[m]? = s.h[m]?) ∧
+              Confinement.OwnedArrays s'.h ρm (conf.at l).ownedArr (fun loc => Priv loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) := by
+            rcases Bool.or_eq_true_iff.mp hfc with hfr | hsp
+            · have hpf := PromiseCalls.callerFrame_post (CallEffects.Effect.callPost_within hcp)
+              exact LocalConfinement.frameConfined_sound hfr hpf s.ok s'.ok hcf_m.2.2.1 hcf_m.2.2.2.1 hρ_m (RootsOk.admissible hadm hρ_m)
+            · cases hcs : PromiseCalls.callerSpec eff na.node.expression with
+              | none => rw [hcs] at hsp; cases hsp
+              | some sp =>
+                rw [hcs] at hsp
+                simp only [Option.any_some, LocalConfinement.specConfined] at hsp
+                cases hconv : LocalConfinement.specToFootprint sp with
+                | none => rw [hconv] at hsp; cases hsp
+                | some Φ =>
+                  rw [hconv] at hsp
+                  have hholds := PromiseCalls.callerSpec_holds hcs hcp
+                  exact LocalConfinement.frameConfined_sound hsp (LocalConfinement.specToFootprint_post hconv hholds) s.ok s'.ok hcf_m.2.2.1 hcf_m.2.2.2.1 hρ_m (RootsOk.admissible hadm hρ_m)
+          refine ⟨hcf_call.1, fun x hx => ?_⟩
+          have hmx : ρm x = ρ x := ScopedCallbacks.maskScoped_not_mem (hS_arr x hx)
+          exact ⟨fun loc hloc => (hcf_call.2 x hx).1 loc (hmx ▸ hloc),
+                 fun loc hloc => (hcf_call.2 x hx).2 loc (hmx ▸ hloc)⟩
+  have hFreshArr_gen : LocalConfinement.freshArrCallNormal G images codes sums na.c na.node na.st.stepK na.st.stepDeriv (conf.at l) = true →
+      (∀ loc, loc < s.h.length → ¬ Priv loc → s'.h[loc]? = s.h[loc]?) ∧
+      Confinement.OwnedArrays s'.h ρ (conf.at l).ownedArr (fun loc => Priv loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) ∧
+      (∀ loc, HeapKnowledge.elementsOf t' = some loc → s.h.length ≤ loc ∧ loc < s'.h.length) ∧
+      (∀ loc, some loc ∈ Footprints.spineCells s'.h t' → s.h.length ≤ loc ∧ loc < s'.h.length) := by
+    intro hfa
+    cases hm_b : ScopedCallbacks.tmMentionsAny S 0 na.node.expression with
+    | true =>
+      dsimp only [S] at hm_b; rw [hm_b] at hconfDisj
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true, Bool.not_eq_true'] at hconfDisj
+      have hcc_f := hconfDisj.1.1.1
+      unfold LocalConfinement.freshArrCallNormal at hfa
+      unfold LocalConfinement.confinedCallNormal at hcc_f
+      cases hd : na.st.stepDeriv with
+      | none => rw [hd] at hfa; cases hfa
+      | some d =>
+        rw [hd] at hfa hcc_f; dsimp only at hcc_f; simp only [Bool.and_eq_true] at hfa
+        cases heff : ExpressionEffects.selectedEffect d with
+        | none => rw [heff] at hfa; cases hfa.2
+        | some eff =>
+          rw [heff] at hfa hcc_f; simp only [Bool.and_eq_true] at hfa
+          simp [hfa.1.1, hfa.1.2, hfa.2.1] at hcc_f
+    | false =>
+      have hinst_eq := instantiate_maskScoped_of_not_mentions (ρ := ρ) hm_b
+      unfold LocalConfinement.freshArrCallNormal at hfa
+      cases hd : na.st.stepDeriv with
+      | none => rw [hd] at hfa; cases hfa
+      | some d =>
+        rw [hd] at hfa; simp only [Bool.and_eq_true] at hfa
+        obtain ⟨⟨hdc, hops⟩, hfc⟩ := hfa
+        cases heff : ExpressionEffects.selectedEffect d with
+        | none => rw [heff] at hfc; cases hfc
+        | some eff =>
+          rw [heff] at hfc; simp only [Bool.and_eq_true] at hfc
+          obtain ⟨hfc, hfr⟩ := hfc
+          simp only [LocalConfinement.derivChecked, Bool.and_eq_true, beq_iff_eq] at hdc
+          obtain ⟨⟨hterm, hctx⟩, htree⟩ := hdc
+          have hsafe : SafePost (excOf G) (meaning G (ProgramCertificates.claim d).type)
+              (eff.callPost (CallEffects.WorldPreds.ofWorld s.W) (ExpressionEffects.receiverOf (instantiate 0 ρm (ProgramCertificates.claim d).term))
                 (ExpressionEffects.actualsOf (instantiate 0 ρm (ProgramCertificates.claim d).term)) s.h) s.n s.W s.h
               (instantiate 0 ρm (ProgramCertificates.claim d).term) := by
             rcases Bool.or_eq_true_iff.mp htree with htree | hreq
@@ -10253,7 +10808,8 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
           have hcp := GraphCode.returnsPost_of_safePost hsafe k s'.h t' hk (hinst_eq.symm ▸ hsteps) hv
           have hpf := PromiseCalls.callerFrame_post (CallEffects.Effect.callPost_within hcp)
           have hcf_call := LocalConfinement.frameConfined_sound hfc hpf s.ok s'.ok hcf_m.2.2.1 hcf_m.2.2.2.1 hρ_m (RootsOk.admissible hadm hρ_m)
-          refine ⟨hcf_call.1, fun x hx => ?_⟩
+          obtain ⟨hel_v, hcells_v⟩ := LocalConfinement.freshArrResult_owned hfr hsafe (hinst_eq.symm ▸ hsteps) hv hk
+          refine ⟨hcf_call.1, fun x hx => ?_, hel_v, hcells_v⟩
           have hmx : ρm x = ρ x := ScopedCallbacks.maskScoped_not_mem (hS_arr x hx)
           exact ⟨fun loc hloc => (hcf_call.2 x hx).1 loc (hmx ▸ hloc),
                  fun loc hloc => (hcf_call.2 x hx).2 loc (hmx ▸ hloc)⟩
@@ -10261,7 +10817,8 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
     LocalConfinement.checkNode_sound_normal_with_gen hchk_conf hwl hρ_val_lt hscoped_ρ hinert_v
       hρ hρ' hm₀ htb hcf hv hsteps hCallKeep_gen
       (fun _ sp_ex hsp => by obtain ⟨modLoc, _, hholds⟩ := hsp_ex sp_ex hsp; exact ⟨modLoc, hholds⟩)
-  have hK : framedK (ε := ε) (framedFOf fr) (framedSOf fr) l na.st.stepK (push t' ρm) s'.h := by
+      hFreshArr_gen
+  have hK : framedK (ε := ε) (HeapExpressionRules.stableContext G na.c.context) (framedFOf fr) (framedSOf fr) l na.st.stepK (push t' ρm) s'.h := by
     intro hFl
     unfold framedFOf at hFl
     cases hfa : SinglePass.framedAt fr l with
@@ -10283,24 +10840,15 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
             exact absurd rfl (hconfDisj.1.2 (l, sp0) hmem_mod)
           | false =>
             have hinst_eq := instantiate_maskScoped_of_not_mentions (ρ := ρ) hm_b
-            have hmod_m := LocalConfinement.checkNode_sound_oldPublic_extra hchk_conf hcodes hsums he he_push
-              hρ_m (RootsOk.admissible hadm hρ_m) hkS hm₀ hroles ⟨Priv, hcf_m⟩ hold_m
+            have hmod_m := LocalConfinement.checkNode_sound_directPublic_mod hchk_conf hcodes hsums hok₀ hle_n hwext he
+              hρ_m hkS hroles ⟨Priv, hcf_m⟩ hold_m hdir_m
               hv (hinst_eq.symm ▸ hr) (hinst_eq.symm ▸ hsteps) hk
-              (fun sp_ex hex => by
-                obtain ⟨modLoc, hml, hholds⟩ := hsp_ex sp_ex hex
-                simp only [PolyCalls.Goal.extraCallSpecAt] at hex
-                cases hci_f : g.callInsts.find? (·.node == l) with
-                | none => rw [hci_f] at hex; cases hex
-                | some ci_e =>
-                  rw [hci_f] at hex hci_sp_sc
-                  simp only [Option.map_some, Option.some.injEq] at hex; subst hex
-                  exact ⟨modLoc, hml, (specMentionsNone_holds_maskScoped hci_sp_sc _ _ _).mpr hholds⟩)
-            exact hmod_m.1 sp0 hmem_mod hne
-        · obtain ⟨hwf_c, hci_w, hpub_c, modLoc, hmod_c, hsp_c⟩ := hci_sp ci0 hci_find
+            exact hmod_m sp0 hmem_mod hne
+        · obtain ⟨hwf_c, hci_w, hpub_c, modLoc, hmod_c, hwp_c, hsp_c⟩ := hci_sp ci0 hci_find
           rw [hci_find] at hci_sp_sc
           have hsp_cm := (specMentionsNone_holds_maskScoped hci_sp_sc _ _ _).mpr hsp_c
           rcases hci_s with rfl | ⟨hpo, rfl⟩
-          · exact modSpec_supportedIn_of_holds hwf_c hsp_cm hmod_c hpub_c hkS hρ_m hcf_m hold_m
+          · exact modSpec_supportedIn_of_holds hwf_c hsp_cm hmod_c hwp_c hpub_c hkS hρ_m hcf_m hold_m
           · rw [hci_w, ← hwl]; exact outside_supportedIn_of_privOwned hpo hsp_cm hcf_m na.st.stepK
         · obtain ⟨hwf_b, hpub_b, hsp_b⟩ := hcb_sp sp0 cb0 hci_none hsp0 hcb_find
           rw [hsp0] at hcb_sp_sc; dsimp only at hcb_sp_sc; rw [hcb_find] at hcb_sp_sc
@@ -10329,10 +10877,11 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
                 | _ => rw [hx] at hself_ok; cases hself_ok
               | _ => rw [hx] at hself_ok; cases hself_ok
           have hsp_bm := (specMentionsNone_holds_maskScoped hcb_ns_sp _ _ _).mpr hsp_b
-          exact modSpec_supportedIn_of_holds hwf_b hsp_bm (fun _ _ => rfl) hpub_b hkS hρ_m hcf_m hold_m
-      exact framedKept_holds hkS hsupp
+          exact modSpec_supportedIn_of_holds hwf_b hsp_bm (fun _ _ => rfl) (worldPreds_fieldOk_of_roles_eq hok₀ hroles) hpub_b hkS hρ_m hcf_m hold_m
+      exact framedKept_holds (HeapExpressionRules.stableContext_holds he hadm) hkS hsupp
   have hF_kept : StateHolds G ⟨na.st.result :: na.entry.names,
-      (SinglePass.keptStep (SinglePass.framedAt fr l) na.entry na.st).store, na.entry.fresh⟩
+      (SinglePass.keptStep (HeapExpressionRules.stableContext G na.c.context)
+        (SinglePass.framedAt fr l) na.entry na.st).store, na.entry.fresh⟩
       (w.implies l) startNames ε (push t' ρm) m s' :=
     stateHolds_keep hF (keptHolds_of_framedK hK)
   rcases returnCheck_ensures hr' with hnil | hempty | hctxe | hc
@@ -10358,7 +10907,7 @@ private theorem checkNode_of_walkEffectSpec_extra {G : NormalGraph ι} {I : Inst
     EffectSpecCheck.checkStartEntry es.table start es.confined = true ∧
     ∃ cl, claims[l]? = some cl ∧
       EffectSpecCheck.checkNode G I codes sums es.spec es.onThrow es.freshRegion es.table l
-        node cl st.stepK st.stepDeriv (fun _ => false) (extraSpec l) = true := by
+        node cl st.stepK st.stepDeriv (fun _ => false) (extraSpec l) (freshObj := es.freshObj) = true := by
   simp only [SinglePass.checkWalkEffectSpec, Bool.and_eq_true] at h
   obtain ⟨⟨hwf, hstart⟩, hall⟩ := h
   have hlt : l < P.length := by
@@ -10376,7 +10925,7 @@ private theorem checkNode_of_walkEffectSpec_extra {G : NormalGraph ι} {I : Inst
     exact ⟨hwf, hstart, cl, rfl, h1⟩
 
 /-- `NodesKeep` for checked closed `EffectSpec` on a polymorphic caller (`g.selfPoly = none`). -/
-private theorem effectSpecKept_poly {k₀ : Nat} {G : NormalGraph ι} {images : InstanceImageCheck G}
+private theorem effectSpecKept_poly {k₀ : Nat} {G : NormalGraph ι} {images images_es : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {pc : PassChecker G images} {P : Program}
     {claims : List (PointClaim ι)} {w : Walk ι} {startNames : List Nat}
     {ctx : Nat → List (Ty ι)} {stated : Nat → Option HeapKnowledge.Knowledge}
@@ -10389,29 +10938,31 @@ private theorem effectSpecKept_poly {k₀ : Nat} {G : NormalGraph ι} {images : 
     (hcodes : CodesSound G codes)
     (hpolyCodes : PolyCodesSoundAt G polyCodes)
     (hsums : SummariesSound G images sums)
+    (hsums_es : SummariesSound G images_es sums)
     (hok₀ : HeapOk k₀ W₀ ε.heap)
     (hρ₀ : RootsOk W₀ ε.env)
     (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l true,
       claims[l]? = some r.c ∧
       PolyCalls.checkGoalNode G images codes sums inputs polyCodes g conf l r.node r.c r.st.stepK r.st.stepDeriv = true ∧
       ScopedCallbacks.checkGoalScopedNode G images codes sums claims polyCodes g conf l r.node r.c r.st.stepK r.st.stepDeriv r.st.stepEffect = true ∧
-      EffectSpecCheck.checkNode G images codes sums es.spec es.onThrow es.freshRegion es.table l
-        r.node r.c r.st.stepK r.st.stepDeriv (fun _ => false) (g.extraCallSpecAt l) = true) :
+      EffectSpecCheck.checkNode G images_es codes sums es.spec es.onThrow es.freshRegion es.table l
+        r.node r.c r.st.stepK r.st.stepDeriv (fun _ => false) (g.extraCallSpecAt l) (freshObj := es.freshObj) = true) :
     NodesKeep P
       (fun l ρ m s =>
         polyPreA G w startNames W₀ inputs [] .nul ε ctx stated g conf
           (fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0) (by rw [hnone]; exact PUnit.unit) l ρ m s ∧
         EffectSpecCheck.RolesPreserved W₀ s.W)
       (fun l ρ h => EffectSpecCheck.SpecAt es.spec W₀ es.table ε.env ε.heap l ρ h)
-      (fun h' v => es.spec.Holds (isConfined W₀) ε.env ε.heap h' ∧
-        (es.freshRegion = true → Footprints.FreshRegionAt ε.heap.length h' v))
-      (fun h' => es.onThrow = true → es.spec.Holds (isConfined W₀) ε.env ε.heap h')
+      (fun h' v => es.spec.Holds (CallEffects.WorldPreds.ofWorld W₀) ε.env ε.heap h' ∧
+        (es.freshRegion = true → Footprints.FreshRegionAt ε.heap.length h' v) ∧
+        (es.freshObj = true → Footprints.FreshObjectAt ε.heap.length v))
+      (fun h' => es.onThrow = true → es.spec.Holds (CallEffects.WorldPreds.ofWorld W₀) ε.env ε.heap h')
       ε.heap.length := by
   let widthFn : Nat → Nat := fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0
   let sctx0 : match g.selfPoly with | none => PUnit | some sp => SelfPolyCtx G W₀ ε.heap inputs [] .nul sp :=
     by rw [hnone]; exact PUnit.unit
   have hρ_nil : RootsOk W₀ (envOf [] .nul) := fun _ r hr => by simp [envOf, refs] at hr
-  intro l ρ s ⟨⟨⟨hp, _⟩, hsc_at, ⟨hle_n, hwext⟩, hm₀, hroles_w, hold, hclos, Priv, hcf, _⟩, hroles⟩ hsat
+  intro l ρ s ⟨⟨⟨hp, _⟩, hsc_at, ⟨hle_n, hwext⟩, hm₀, hroles_w, hold, _, hclos, Priv, hcf, _⟩, hroles⟩ hsat
   let S := g.scopedSlots.at l
   let ρm := ScopedCallbacks.maskScoped S ρ
   obtain ⟨na, hcl, hchk_goal, hchk_sc, hchk_es⟩ := hacc l hp.1.1.1
@@ -10586,9 +11137,9 @@ private theorem effectSpecKept_poly {k₀ : Nat} {G : NormalGraph ι} {images : 
           s.n s.W s.h (instantiate 0 ρ na.node.expression)),
       ∀ (j : Nat) (h' : Heap) (v : Val), isVal v = true →
         Steps j s.h (instantiate 0 ρ na.node.expression) h' v → j < s.n →
-        ∀ csp, g.extraCallSpecAt l = some csp → csp.Holds (isConfined s.W) ρ s.h h' := by
+        ∀ csp, g.extraCallSpecAt l = some csp → csp.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h' := by
     rcases stepChecked_poly_split na.hstep hS na.wf na.below na.width he na.sums with
-        hord | ⟨_, hkS, _, ⟨drv, eff_p, hdrv, hsel_p, hpe_p⟩, _⟩ | ⟨_, hkS, hmk_step, _, _, _, heff_mk, _, _, _⟩
+        hord | ⟨_, hkS, ⟨drv, eff_p, hdrv, hsel_p, hpe_p, _⟩⟩ | ⟨_, hkS, hmk_step, _, _, _, heff_mk, _, _, _⟩
     · cases hm_b : ScopedCallbacks.tmMentionsAny S 0 na.node.expression with
       | false =>
         have hres_f : resScoped = false := by
@@ -10631,7 +11182,7 @@ private theorem effectSpecKept_poly {k₀ : Nat} {G : NormalGraph ι} {images : 
             obtain ⟨_, _, _, _, hsafe_c⟩ := checkCallInst_sound sctx0 hci_f hinst_ok hchk_sc0
               hcodes hpolyCodes hsums hwl hok₀ hρ_nil he hkS hsc_at hρ href
               hle_n hwext hm₀ hroles_w hcf hold (fun _ hsp => by rw [hnone] at hsp; cases hsp) hclos (fun hsp => by rw [hnone] at hsp; cases hsp)
-            obtain ⟨_, _, hres_h, _⟩ := safePostExcV_run_post hsafe_c hsteps hjn hv
+            obtain ⟨_, _, hres_h, _, _⟩ := safePostExcV_run_post hsafe_c hsteps hjn hv
             exact hres_h
       | true =>
         obtain ⟨-, hkS, -, _, _, hparts⟩ := stepChecked_parts hord hS na.wf na.below na.width he hcodes na.sums
@@ -10801,7 +11352,7 @@ private theorem effectSpecKept_poly {k₀ : Nat} {G : NormalGraph ι} {images : 
         refine ⟨hkS, by simpa [hres_f] using SafePostW.erase (SafePostExcV.post hsafe_c),
           fun j h' v hv hsteps hjn csp hcsp => ?_⟩
         simp only [PolyCalls.Goal.extraCallSpecAt, hci_f, Option.map_some, Option.some.injEq] at hcsp; subst hcsp
-        obtain ⟨_, _, hres_h, _⟩ := safePostExcV_run_post hsafe_c hsteps hjn hv
+        obtain ⟨_, _, hres_h, _, _⟩ := safePostExcV_run_post hsafe_c hsteps hjn hv
         exact hres_h
     · have hres_t : resScoped = true := checkScopedExpr_of_isScopedMake hmk_step (heff_mk ▸ hce)
       have hci_none : g.callInsts.find? (·.node == l) = none := by
@@ -10817,7 +11368,24 @@ private theorem effectSpecKept_poly {k₀ : Nat} {G : NormalGraph ι} {images : 
   intro j h' t' hsteps hjn
   refine ⟨fun hval => ?_, fun e hraise => ?_⟩
   · obtain ⟨hholds', hret', hexits'⟩ := EffectSpecCheck.checkNode_sound_normal_extra_gen
-      hchk_es hwf hcodes hsums hok₀ hρ₀ hroles he hρ hkS hρ_val_lt hscoped_ρ hnonPure_normal hsat hsafe href hval hsteps hjn
+      hchk_es hwf hcodes hsums_es hok₀ hρ₀ hroles he hρ hkS hρ_val_lt hscoped_ρ hnonPure_normal
+      (fun _ f j0 hx => by
+        have hnot_m : ScopedCallbacks.tmMentionsAny S 0 na.node.expression = false := by
+          cases hm_b : ScopedCallbacks.tmMentionsAny S 0 na.node.expression with
+          | false => rfl
+          | true =>
+            unfold ScopedCallbacks.checkScopedExpr at hce; dsimp only at hce; dsimp only [S] at hm_b
+            rw [hm_b] at hce; simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hce
+            rw [hx] at hce; cases hce
+        rw [hx] at hnot_m
+        simp only [ScopedCallbacks.tmMentionsAny, Nat.zero_le, decide_true, Nat.sub_zero, Bool.true_and] at hnot_m
+        exact ScopedCallbacks.maskScoped_not_mem hnot_m)
+      hsat
+      (fun {mU U w} hTw hin => by
+        cases resScoped with
+        | false => exact EffectSpecCheck.inert_fields_view (LocalConfinement.inertTy_sound hin hTw)
+        | true => exact EffectSpecCheck.inert_fields_view (ScopedCallbacks.inertTy_maskVal hin hTw).1)
+      hsafe href hval hsteps hjn
       (hextra_h j h' t' hval hsteps hjn)
     cases hk : na.node.continuation with
     | ret => exact ⟨hholds', hret' hk⟩
@@ -10837,7 +11405,7 @@ private theorem effectSpecKept_poly {k₀ : Nat} {G : NormalGraph ι} {images : 
       · simp only [ContKeeps, ht]
         exact hexits' n true (by simp [LocalConfinement.normalExits, hk])
   · obtain ⟨hexc', hhand'⟩ := EffectSpecCheck.checkNode_sound_handler_extra_gen
-      hchk_es hwf hcodes hsums hok₀ hρ₀ hroles he hkS hρ_val_lt hnonPure_handler hsat hsafe href hraise hsteps hjn
+      hchk_es hwf hcodes hsums_es hok₀ hρ₀ hroles he hρ hkS hρ_val_lt hnonPure_handler hsat hsafe href hraise hsteps hjn
     cases hh : na.node.handler with
     | none => exact fun hot => hexc' (.inl hot)
     | some tgt => exact hhand' tgt hh
@@ -10877,8 +11445,9 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
   obtain ⟨r, hchk⟩ := hrun G I c after hacc hsums
   obtain ⟨dead, hd, hgiven, hmerging, σ, reach, hw, hweq, hst_eq⟩ := hchk
   obtain ⟨hfr_eq, hwc⟩ := confinement_of_accepts hacc hconf hw
+  have hstart_dir := startDirectPublic_of_accepts_any hacc hconf hw
   obtain ⟨hassert_gate, hwp⟩ := poly_of_accepts hacc hpoly hconf hw
-  simp only [hpoly] at hfr_eq hwc
+  simp only [hpoly, Option.isSome_some, ↓reduceIte] at hfr_eq hwc
   have hpt : c.poly.isSome = true := by simp [hpoly]
   have hstart_conf := start_ok_of_walkConfinement_extra hwc
   obtain ⟨hstart_poly, hstart_sc⟩ := start_ok_of_walkPoly hwp
@@ -10939,7 +11508,7 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
       c.claims[l]? = some (r.node l hl).c ∧
       LocalConfinement.checkNode G I c.codes after.summaries.toList c.claims conf l
         (r.node l hl).node (r.node l hl).c (r.node l hl).st.stepK (r.node l hl).st.stepDeriv
-        (g.extraCallSpecAt l) g.selfPoly.isNone = true ∧
+        (g.extraCallSpecAt l) g.selfPoly.isNone (r.node l hl).st.stepEffect = true ∧
       PolyCalls.checkGoalNode G I c.codes after.summaries.toList c.inputs c.polyCodes g conf l
         (r.node l hl).node (r.node l hl).c (r.node l hl).st.stepK (r.node l hl).st.stepDeriv = true ∧
       ScopedCallbacks.checkGoalScopedNode G I c.codes after.summaries.toList c.claims c.polyCodes g conf l
@@ -10995,7 +11564,7 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
     · rw [hfr_eq] at hY; exact hY
     · exact (LocalConfinement.checkNode_reassign G η I c.codes after.summaries.toList c.claims conf l
         (r.node l hl).node (r.node l hl).c (r.node l hl).st.stepK (r.node l hl).st.stepDeriv
-        (g.extraCallSpecAt l) g.selfPoly.isNone).trans hchk_c
+        (g.extraCallSpecAt l) g.selfPoly.isNone (r.node l hl).st.stepEffect).trans hchk_c
     · exact (PolyCalls.checkGoalNode_reassign G η I c.codes after.summaries.toList c.inputs c.polyCodes g conf l
         (r.node l hl).node (r.node l hl).c (r.node l hl).st.stepK (r.node l hl).st.stepDeriv).trans hchk_g
     · exact (ScopedCallbacks.checkGoalScopedNode_reassign G η I c.codes after.summaries.toList c.claims c.polyCodes g conf l
@@ -11022,7 +11591,7 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
     refine ⟨(nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpt, hcl, ?_, ?_, ?_, ?_⟩
     · exact (LocalConfinement.checkNode_reassign G η I c.codes after.summaries.toList c.claims conf l
         (r.node l hl).node (r.node l hl).c (r.node l hl).st.stepK (r.node l hl).st.stepDeriv
-        (g.extraCallSpecAt l) g.selfPoly.isNone).trans hchk_c
+        (g.extraCallSpecAt l) g.selfPoly.isNone (r.node l hl).st.stepEffect).trans hchk_c
     · exact (PolyCalls.checkGoalNode_reassign G η I c.codes after.summaries.toList c.inputs c.polyCodes g conf l
         (r.node l hl).node (r.node l hl).c (r.node l hl).st.stepK (r.node l hl).st.stepDeriv).trans hchk_g
     · exact (ScopedCallbacks.checkGoalScopedNode_reassign G η I c.codes after.summaries.toList c.claims c.polyCodes g conf l
@@ -11058,6 +11627,7 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
         ⟨Nat.le_refl _, by rw [trunc_id]; exact WExt_refl _⟩,
         Nat.le_refl _, (fun _ _ => rfl),
         oldPublicAt_of_start_poly hstart_conf s.ok hpub,
+        directPublicAt_of_start_poly hstart_dir s.ok hpub,
         PolyCalls.closureAt_of_start hclos_start,
         (fun _ => False), confinedWith_of_start hstart_conf,
         (fun hsp => by rw [hsp_case] at hsp; cases hsp)⟩
@@ -11085,7 +11655,7 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
             (fun hq ha' ho' => hstartA η hη (s := ⟨n, W, h, hq, ha', ho'⟩) hv hs hi hpub (by simp))
             (by simp [StateKeeps])).post
         regionally := fun _ _ _ hr => by cases hr
-        specd := fun sp onThrow freshRegion ce hsp E K hP η hη n W h L d _ he hpub hce hgo => by
+        specd := fun sp onThrow freshRegion freshObj ce hsp E K hP η hη n W h L d _ he hpub hce hgo => by
           cases hes : c.effectSpec with
           | none => simp [Target.specOf, hes] at hsp
           | some es =>
@@ -11101,9 +11671,11 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
             have htbP : ∀ node ∈ c.P, Confinement.TmRefsBelow h.length node.expression :=
               fun node hm => Confinement.refsOk_tmRefsBelow ho ((GraphCode.goto_refs hgo).1 node.expression (mem_program_expr_poly (hP.symm ▸ hm)))
             obtain ⟨pc', hpc, hpc_ok⟩ := hpc_of_scope η hη
-            have hkeep_es := effectSpecKept_poly (pc := pc') (stated := r.stated) (W₀ := W) (ε := ⟨envOf L d, h⟩)
+            have hkeep_es := effectSpecKept_poly (pc := pc') (images_es := (after.images I).reassign η) (stated := r.stated) (W₀ := W) (ε := ⟨envOf L d, h⟩)
               hsp_case hpc_ok hwf (codesSound_reassign hcodes η) (polyCodesSound_at hpolyCodes η)
-              (Parametricity.summariesSound_reassign G η I hsums) ho (GraphCode.goto_refs hgo).2
+              (Parametricity.summariesSound_reassign G η I hsums)
+              (Parametricity.summariesSound_reassign G η (after.images I) (ProgramCertificates.summariesSound_knownExt (after.images_knownExt I) hsums))
+              ho (GraphCode.goto_refs hgo).2
               (fun l hl => by
                 obtain ⟨hcl, _, hchk_g, hchk_s⟩ := hnode_checks l hl
                 have hl' : (ofPass σ.walk (passHeads c)).visited l := hweq ▸ hl
@@ -11117,9 +11689,9 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
                     (r.node l hl).node (r.node l hl).c (r.node l hl).st.stepK (r.node l hl).st.stepDeriv).trans hchk_g
                 · exact (ScopedCallbacks.checkGoalScopedNode_reassign G η I c.codes after.summaries.toList c.claims c.polyCodes g conf l
                     (r.node l hl).node (r.node l hl).c (r.node l hl).st.stepK (r.node l hl).st.stepDeriv (r.node l hl).st.stepEffect).trans hchk_s
-                · exact (EffectSpecCheck.checkNode_reassign G η I c.codes after.summaries.toList
+                · exact (EffectSpecCheck.checkNode_reassign G η (after.images I) c.codes after.summaries.toList
                     es.spec es.onThrow es.freshRegion es.table l (r.node l hl).node (r.node l hl).c
-                    (r.node l hl).st.stepK (r.node l hl).st.stepDeriv (fun _ => false) (g.extraCallSpecAt l)).trans hchk_es)
+                    (r.node l hl).st.stepK (r.node l hl).st.stepDeriv (fun _ => false) (g.extraCallSpecAt l) (freshObj := es.freshObj)).trans hchk_es)
             have hq_true : polyQres (G := reassign G η) (sctx0 (η := η) W h) = fun _ => True := by
               funext _; simp [polyQres, hsp_case]
             have hwalk_tr : NodesChecked c.P
@@ -11160,7 +11732,8 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
             · have hSl : g.scopedSlots.at l = [] := scopedAt_nil_of_all_empty hall_emp l
               have hA := hp'.1.1.2
               rw [hSl, maskScoped_nil] at hA
-              exact he' ▸ hA k (hlabelled l k hl hp'.1.1.1.1.1) }
+              exact he' ▸ hA k (hlabelled l k hl hp'.1.1.1.1.1)
+        preservesPub := fun _ h => by cases h }
   | some sp =>
     have hsp_start : sp.pe.own.wf = true ∧ PolyCalls.specReadsNoHeap sp.pe.own = true ∧
         sp.pe.bounds.all (·.wf) = true ∧
@@ -11306,6 +11879,7 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
         ⟨Nat.le_refl _, by rw [trunc_id]; exact WExt_refl _⟩,
         Nat.le_refl _, fun _ _ => rfl,
         oldPublicAt_of_start_poly hstart_conf ho' hpub,
+        directPublicAt_of_start_poly hstart_dir ho' hpub,
         PolyCalls.closureAt_of_start hclos_start,
         fun _ => False, confinedWith_of_start hstart_conf,
         fun {sp'} hsp' => by

@@ -35,13 +35,17 @@ theorem main_guarantee {G : NormalGraph ι} {I : InstanceImageCheck G} {r : Sour
     {a after : Answered G} {admits : MixedAssignment ι → Prop}
     (hm : MainCall r c codes checker a) (hscope : CheckerScope G I checker admits)
     (hcodes : ProgramCertificates.CodesSound G codes)
+    (hfc : EffectSpecCheck.FreshCodesSound G c.freshCodes)
     (hacc : c.Accepts after) (hsums : ProgramCertificates.SummariesSound G I after.summaries.toList)
     (hreg : ∀ Φ regions exc, regionOf c.regional = some (Φ, regions, exc) →
       GraphCode.ArgumentPathTracking.checkEntryFields G r.inputs regions = true) :
     GraphGuarantee G admits r.program r.start r.goal r.inputs r.entrySeparation r.entryIndices r.assertions
-      c.bound r.ensures (regionOf c.regional) (specOf c.effectSpec) (Verification.TolerantFrames.Target.publicEntryOf c.confinement) := by
+      c.bound r.ensures (regionOf c.regional) (specOf c.effectSpec)
+      (Verification.TolerantFrames.Target.publicEntryOf c.confinement)
+      (Verification.TolerantFrames.Target.preservesPublicOf c.confinement)
+      (Verification.TolerantFrames.Target.modConfinedOf c.confinement) := by
   obtain ⟨hP, -, hst, hin, hgoal, has, hidx, hc, hchk, -, hens, hsep, -⟩ := hm
-  have hg := hrun G I c after admits hacc (hchk ▸ hscope) (hc ▸ hcodes) hsums (hin ▸ hreg)
+  have hg := hrun G I c after admits hacc (hchk ▸ hscope) (hc ▸ hcodes) hfc hsums (hin ▸ hreg)
   rw [hP, hst, hin, hgoal, hsep, hidx, has, hens] at hg
   exact hg
 
@@ -73,8 +77,8 @@ theorem gotoOf_refsOk {P : Program} {start : Nat} {n : Nat} {W : WorldT n} {L : 
 omit [Labels ι] [StoreView σ ι] in
 /-- A guarantee's safety, as the term running the graph. -/
 theorem guarantee_goto {G : NormalGraph ι} {admits : MixedAssignment ι → Prop} {P : Program} {start : Nat}
-    {goal : Goal ι} {inputs sep idx assertions bound ensures regional effectSpec publicEntry} {comp : ComponentTag}
-    (g : GraphGuarantee G admits P start goal inputs sep idx assertions bound ensures regional effectSpec publicEntry)
+    {goal : Goal ι} {inputs sep idx assertions bound ensures regional effectSpec publicEntry preservesPublic modConfined} {comp : ComponentTag}
+    (g : GraphGuarantee G admits P start goal inputs sep idx assertions bound ensures regional effectSpec publicEntry preservesPublic modConfined)
     {η} (hη : admits η) {n W h L d}
     (he : EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h)
     (hpub : ModuleOwnership.PublicEntryHolds publicEntry inputs.length (envOf L d) W h)
@@ -89,9 +93,9 @@ theorem guarantee_goto {G : NormalGraph ι} {admits : MixedAssignment ι → Pro
 /-- **A request's footprint from its main run** (proved): a guarantee at
 `mainBound` gives the claimed footprint, the bound's own clause where the
 run had one, the purity of the graph otherwise. -/
-theorem footprint_of_bound {G : NormalGraph ι} {r : SourceRequest σ ι} {regional effectSpec publicEntry}
+theorem footprint_of_bound {G : NormalGraph ι} {r : SourceRequest σ ι} {regional effectSpec publicEntry preservesPublic modConfined}
     (g : GraphGuarantee G (fun _ => True) r.program r.start r.goal r.inputs r.entrySeparation r.entryIndices
-      r.assertions (mainBound r) r.ensures regional effectSpec publicEntry)
+      r.assertions (mainBound r) r.ensures regional effectSpec publicEntry preservesPublic modConfined)
     (heffect : r.footprint ≠ .top ∨ r.onThrow = true ∨ r.fresh = true)
     (η : MixedAssignment ι) (n : Nat) (W : WorldT n) (h : Heap) (L : List Tm) (d : Tm)
     (he : EntryHolds (reassign G η) r.inputs r.entrySeparation r.entryIndices (envOf L d) n W h)
@@ -150,9 +154,9 @@ theorem footprint_of_bound {G : NormalGraph ι} {r : SourceRequest σ ι} {regio
 
 /-- **A request's footprint from the regional fallback** (proved): a run
 within the claimed footprint off no region is within it everywhere. -/
-theorem footprint_of_fallback {G : NormalGraph ι} {r : SourceRequest σ ι} {bound effectSpec publicEntry}
+theorem footprint_of_fallback {G : NormalGraph ι} {r : SourceRequest σ ι} {bound effectSpec publicEntry preservesPublic modConfined}
     (g : GraphGuarantee G (fun _ => True) r.program r.start r.goal r.inputs r.entrySeparation r.entryIndices
-      r.assertions bound r.ensures (some (r.footprint, [], r.onThrow)) effectSpec publicEntry)
+      r.assertions bound r.ensures (some (r.footprint, [], r.onThrow)) effectSpec publicEntry preservesPublic modConfined)
     (hfr : r.fresh = false)
     (η : MixedAssignment ι) (n : Nat) (W : WorldT n) (h : Heap) (L : List Tm) (d : Tm)
     (he : EntryHolds (reassign G η) r.inputs r.entrySeparation r.entryIndices (envOf L d) n W h)

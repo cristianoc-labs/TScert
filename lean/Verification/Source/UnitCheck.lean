@@ -159,19 +159,27 @@ def encodeQualifiedEffect (q : QualifiedEffect) : Json :=
     ("exits", toJson q.1.exits),
     ("resultExits", toJson (EffectJson.classExits q.2 false))
   ] ++ (match q.1.spec with | some sp => [("spec", EffectCodec.effectSpecJ sp)] | none => [])
-    ++ (match q.1.poly with | some pe => [("poly", EffectCodec.polyEffectJ pe)] | none => []))
+    ++ (match q.1.poly with | some pe => [("poly", EffectCodec.polyEffectJ pe)] | none => [])
+    ++ (if q.1.preservesPublic then [("preservesPublic", toJson true)] else []))
 
 def decodeQualifiedEffect (j : Json) : Except String QualifiedEffect := do
   let hasSpec := (j.getObjVal? "spec").isOk
   let hasPoly := (j.getObjVal? "poly").isOk
+  let hasPreservesPublic := (j.getObjVal? "preservesPublic").isOk
   fieldsExactly j (["exits", "resultExits"] ++
-    (if hasSpec then ["spec"] else []) ++ (if hasPoly then ["poly"] else []))
+    (if hasSpec then ["spec"] else []) ++ (if hasPoly then ["poly"] else []) ++
+    (if hasPreservesPublic then ["preservesPublic"] else []))
   let s ← EffectJson.StatedEffect.ofExits (← fromJson? (← jField j "exits"))
   let spec ← if hasSpec then some <$> EffectCodec.decodeSpec (← jField j "spec") else pure none
   let poly ← if hasPoly then some <$> EffectCodec.decodePoly (← jField j "poly") else pure none
-  let s := { s with spec, poly }
-  let (ret, rt, ra, rf, rfr) ← EffectJson.classOfExits (← fromJson? (← jField j "resultExits"))
-  if rt || ra.isSome || rf || rfr then throw "a returned function's exits bound no throw"
+  let preservesPublic ← if hasPreservesPublic then do
+      let b ← (fromJson? (← jField j "preservesPublic") : Except String Bool)
+      if !b then throw "preservesPublic: must be true when present"
+      pure b
+    else pure false
+  let s := { s with spec, poly, preservesPublic }
+  let (ret, rt, ra, rf, rfr, rfo) ← EffectJson.classOfExits (← fromJson? (← jField j "resultExits"))
+  if rt || ra.isSome || rf || rfr || rfo then throw "a returned function's exits bound no throw"
   return (s, ret)
 
 def decodeBindingKind (j : Json) : Except String BindingKind := do
@@ -447,7 +455,7 @@ private def applyCalleeAssumptionToStub (fn : Json) : Option CalleeAssumption �
     | .obj m =>
       let s := eff.1
       let statedJson : Json :=
-        if s.regions.isEmpty && s.closed == .top && !s.fresh && !s.freshRegion && s.spec.isNone then Json.null
+        if s.regions.isEmpty && s.closed == .top && !s.fresh && !s.freshRegion && !s.freshObj && s.spec.isNone then Json.null
         else toJson ({ s with retAlias := if s.regions.isEmpty then none else s.retAlias } : EffectJson.StatedEffect).exits
       let guardJson : Json := match promise with
         | none => Json.null
@@ -557,8 +565,8 @@ theorem unitPlan_overStore {u : UnitInput} {imports : GroupImports} {est : Estab
   exact PassUnit.refuseCalleeRows_overStore (PassUnit.groupImportsPlan_overStore h1)
 
 private def standInOfEffect (name : String) (eff : QualifiedEffect) : Option StandIn :=
-  if eff.1.regions.isEmpty && (eff.1.spec.isNone || eff.1.poly.isSome) then
-    some (StandIn.ofFormat name eff.1.closed eff.1.onThrow eff.2 eff.1.retAlias eff.1.fresh eff.1.freshRegion eff.1.poly)
+  if eff.1.regions.isEmpty && (eff.1.spec.isNone || eff.1.poly.isSome || eff.1.freshRegion || eff.1.freshObj || eff.1.preservesPublic) then
+    some (StandIn.ofFormat name eff.1.closed eff.1.onThrow eff.2 eff.1.retAlias eff.1.fresh eff.1.freshRegion eff.1.freshObj eff.1.poly eff.1.preservesPublic)
   else none
 
 /-- Partitioned callee inputs computed from `u.callees` and `fr`. -/
@@ -903,6 +911,19 @@ private partial def isNonCallableReturn (j : Json) : Bool :=
     | .error _ => false
   | _ => false
 
+private partial def isPrimitiveReturn (j : Json) : Bool :=
+  match j.getObjValAs? String "k" with
+  | .ok "atom" =>
+    match j.getObjValAs? String "name" with
+    | .ok n => ["number", "string", "boolean", "void", "undefined", "null", "never", "bigint", "symbol"].contains n
+    | .error _ => false
+  | .ok "literal" => true
+  | .ok "union" =>
+    match j.getObjValAs? (Array Json) "parts" with
+    | .ok ms => !ms.isEmpty && ms.all isPrimitiveReturn
+    | .error _ => false
+  | _ => false
+
 /-- Partition of a module's top-level initialization statements `0 .. count - 1`:
 statements with `isSeparable[k] = true` are verified as standalone
 `UnitRef.initStmt k` units communicating via `BindingInterface`; all remaining
@@ -1238,7 +1259,8 @@ private def inspectPreparedModule (pm : PreparedModule) (location : String) (has
       -- explicit `stated` at `keepAll` or with spine regions, and a return type
       -- that cannot expand to a callable (`isNonCallableReturn`).
       let statedTight := fn.stated.any fun s =>
-        (s.closed == ⟨.keep, .keep, .keep⟩ && !s.fresh) || !s.regions.isEmpty || s.spec.isSome
+        (s.closed == ⟨.keep, .keep, .keep⟩ && !s.fresh && isPrimitiveReturn fn.ret) ||
+        (!s.regions.isEmpty && s.spec.isNone)
       let parallelEligible := tps.isEmpty && !fn.async && !fn.params.any (·.rest) &&
         fn.effectParams.isEmpty && statedTight && isNonCallableReturn fn.ret
       Json.mkObj [

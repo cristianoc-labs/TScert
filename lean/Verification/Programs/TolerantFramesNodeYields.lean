@@ -31,6 +31,39 @@ section Yields
 variable {ι : Type} [DecidableEq ι] [Hashable ι]
 
 omit [DecidableEq ι] [Hashable ι] in
+/-- **Move a world-indexed normal postcondition into the result family** while
+exposing `0 < j`, `WorldAdm U`, and `HeapOk j U h'` at the reached world `U`
+for every terminating run `Steps k h t h' v`. -/
+theorem safePostExcV_into_result_ok {Ξ T : Fam} {Q : WPost} {R : WExcV} :
+    ∀ {n} {W : WorldT n} {h t},
+    WorldAdm W → HeapOk n W h →
+    SafePostExcV Ξ T Q R n W h t →
+    SafePost Ξ (fun j U v => T j U v ∧ ∀ h', isVal v = true → (∃ k, Steps k h t h' v) →
+        0 < j ∧ WorldAdm U ∧ HeapOk j U h' ∧ Q j U h' v)
+      (fun _ _ => True) n W h t := by
+  intro n; induction n with
+  | zero => intro _ _ _ _ _ hs; exact hs
+  | succ n ih =>
+    intro W h t hwa hh hs
+    obtain ⟨hrf, hs⟩ := hs
+    refine ⟨hrf, ?_⟩
+    rcases hs with (⟨hv, hT, hQ⟩ | ⟨v, hra, hsc, hx, _⟩) | ⟨U, h', t', hx, hu, step, hh', hs⟩
+    · refine .inl (.inl ⟨hv, ⟨hT, fun h1 _ ⟨k, hst⟩ => ?_⟩, trivial⟩)
+      cases hst with
+      | refl => exact ⟨Nat.succ_pos _, hwa, hh, hQ⟩
+      | next st _ => exact absurd st (value_no_step hv)
+    · exact .inl (.inr ⟨v, hra, hsc, hx⟩)
+    · refine .inr ⟨U, h', t', hx, hu, step, hh', ?_⟩
+      exact HeapObservations.consequence
+        (fun j V v ⟨hTv, hQv⟩ => ⟨hTv, fun h1 hv ⟨k, hst⟩ => by
+          cases hst with
+          | refl => exact absurd step (value_no_step hv)
+          | next st rest =>
+            obtain ⟨rfl, rfl⟩ := Step_det step st
+            exact hQv h1 hv ⟨_, rest⟩⟩)
+        (fun _ _ h => h) (ih hu hh' hs)
+
+omit [DecidableEq ι] [Hashable ι] in
 /-- **Two safety statements of one run combine**: the value property of the
 second, the normal and throw postconditions of the first, at the second's
 worlds. -/
@@ -177,6 +210,53 @@ theorem nodeObligationsR_of_partsY {G : NormalGraph ι} {A : Ty ι} {Γ : List (
     exact hraise s' e ha.1 (hx s' ha) (envOk_admissible ha.1 he) hsc hΞ' hR
 
 omit [DecidableEq ι] [Hashable ι] [Instantiates ι] in
+/-- **A node's obligations from its step's parts, with its yields and an extra
+world-indexed property `Extra`**, passing the witness world `U` (truncating to
+`s'.W`) with `Extra (s'.n + 1) U v` to `hnormal`. -/
+theorem nodeObligationsR_of_partsY_extra {G : NormalGraph ι} {A : Ty ι} {Γ : List (Ty ι)} {cn ce : Footprints.Closed}
+    {t : Tm} {out : HeapKnowledge.Knowledge} {Fn Fe : Assertion} {ρ : Env} {m : Nat} {s : IndexedHeap}
+    {ys : List (PromiseCalls.Yield ι)} {Extra : Fam}
+    {pre : Nat → Assertion} {Ξres Tres : Fam} {Qres Rres : Heap → Prop} {k : Continuation} {x : Option Target}
+    {Rn Re : Heap → Prop}
+    (hp : StepParts G A cn ce t out ε Fn Fe ρ m s) (he : EnvOk G Γ ρ s.n s.W)
+    (hjY : SafePostExc (excOf G) (fun j U u => (meaning G A j U u ∧ PromiseCalls.YieldsOk G ys ρ j U u) ∧ Extra j U u)
+      (fun h' v => cn.Holds s.h h' ∧ HeapKnowledge.Holds out ε (push v ρ) h') (fun h' => ce.Holds s.h h' ∧ True)
+      s.n s.W s.h (instantiate 0 ρ t))
+    (hshape : ∀ j (U : WorldT (j + 1)) v, meaning G A (j + 1) U v → ShapeOk v k)
+    (hnormal : ∀ (s' : IndexedHeap) v, Admissible s s' → isVal v = true → Fn (push v ρ) m s' →
+      PromiseCalls.YieldsOk G ys ρ s'.n s'.W v →
+      (∃ U : WorldT (s'.n + 1), trunc s'.n (Nat.le_succ _) U = s'.W ∧ Extra (s'.n + 1) U v) →
+      EnvOk G (A :: Γ) (push v ρ) s'.n s'.W → HeapKnowledge.Holds out ε (push v ρ) s'.h →
+      (∃ j, j < s.n ∧ Steps j s.h (instantiate 0 ρ t) s'.h v) → Rn s'.h →
+      NormalTarget pre Tres Qres ρ m s' v k)
+    (hraise : ∀ (s' : IndexedHeap) e, Admissible s s' → Fe ρ m s' → EnvOk G Γ ρ s'.n s'.W → Scoped 0 e →
+      excOf G s'.n s'.W e → Re s'.h → RaiseTarget pre Ξres Rres ρ m s' e x) :
+    SafePostExc (excOf G) (fun j U u => (meaning G A j U u ∧ PromiseCalls.YieldsOk G ys ρ j U u) ∧ Extra j U u)
+      (fun h' v => cn.Holds s.h h' ∧ (HeapKnowledge.Holds out ε (push v ρ) h' ∧
+        ∃ k, k < s.n ∧ Steps k s.h (instantiate 0 ρ t) h' v))
+      (fun h' => ce.Holds s.h h' ∧ True) s.n s.W s.h (instantiate 0 ρ t) ∧
+    NodeObligationsR pre Ξres Tres Qres Rres (excOf G)
+      (fun j U u => (meaning G A j U u ∧ PromiseCalls.YieldsOk G ys ρ j U u) ∧ Extra j U u) cn ce
+      (fun h' v => HeapKnowledge.Holds out ε (push v ρ) h' ∧ ∃ k, k < s.n ∧ Steps k s.h (instantiate 0 ρ t) h' v)
+      (fun _ => True) Rn Re ρ m s k x := by
+  obtain ⟨-, hn, hx⟩ := hp
+  refine ⟨SafePostExc.weaken (fun _ _ ⟨⟨hc, ho⟩, hk⟩ => ⟨hc, ho, hk⟩) (fun _ h => h) (safePostExc_trace_lt hjY),
+    ⟨fun j U h v _ hT _ _ => hshape j U v hT.1.1, ?_, ?_⟩⟩
+  · intro s' v ha hv ⟨U, hU, ⟨hT, hY⟩, hEx⟩ ⟨ho, k', hlt, hk⟩ hR
+    have hT' : meaning G A s'.n s'.W v := by
+      have := (meaning_adm G A).down_le (s'.n + 1) s'.n (Nat.le_succ _) U v hT
+      rwa [hU] at this
+    have hY' : PromiseCalls.YieldsOk G ys ρ s'.n s'.W v :=
+      hY.transfer s'.n (Nat.le_succ _) s'.W (by rw [hU]; exact WExt_refl _)
+    exact hnormal s' v ha.1 hv (hn k' s'.h v s' hk hv ha rfl ho) hY' ⟨U, hU, hEx⟩ ((envOk_admissible ha.1 he).push hT') ho
+      ⟨k', hlt, hk⟩ hR
+  · intro s' e ha hsc ⟨U, hU, hΞ⟩ _ hR
+    have hΞ' : excOf G s'.n s'.W e := by
+      have := (builtinExc_adm G _).down_le (s'.n + 1) s'.n (Nat.le_succ _) U e hΞ
+      rwa [hU] at this
+    exact hraise s' e ha.1 (hx s' ha) (envOk_admissible ha.1 he) hsc hΞ' hR
+
+omit [DecidableEq ι] [Hashable ι] [Instantiates ι] in
 /-- **A node's obligations from its step's parts, with its yields**
 (`nodeObligationsR_of_partsY` with no return premise). -/
 theorem nodeObligations_of_partsY {G : NormalGraph ι} {A : Ty ι} {Γ : List (Ty ι)} {cn ce : Footprints.Closed}
@@ -246,7 +326,9 @@ def StepNonFresh (node : Node) (entry : SinglePass.State) (st : SinglePass.Stepp
 /-- A step whose kept yields `ys` are guaranteed empty (e.g. scoped closure
 allocations, polymorphic calls, or ordinary callback calls). -/
 def StepYieldsEmpty (G : NormalGraph ι) (node : Node) (st : SinglePass.Stepped ι) : Prop :=
-  (match node.expression with | .makeAt (.graph ..) .. => true | .invoke .. => true | _ => false) = true ∧
+  (match node.expression with
+    | .makeAt .. | .arrLit .. | .letE .. | .writeAt .. | .setElem .. | .construct .. | .invoke .. => true
+    | _ => false) = true ∧
   ((st.stepDeriv.bind (PromiseCalls.promiseOf G)).isNone = true ∨
    (st.stepDeriv.bind ExpressionEffects.selectedEffect).any (·.poly.isSome) = true)
 

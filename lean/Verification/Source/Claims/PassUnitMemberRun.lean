@@ -187,11 +187,11 @@ private theorem checkPolyCodeOne_accepted {σ ι : Type} [Labels ι] [StoreView 
     let table := EffectSpecCheck.proposeTable G rq.program rq.claims rq.start codeSpec
     let specG : EffectSpecCheck.Goal := { spec := codeSpec, onThrow := false, freshRegion := false, table := table }
     let conf := LocalConfinement.propose G rq.program rq.claims rq.start none
-    let fr' := if conf.modHolders.isNone then conf.framed else []
+    let fr' := if conf.modHolders.isNone then conf.framedFull else []
     let conf' := if conf.modHolders.isNone then some conf else none
-    have hpair_eq : (if conf.modHolders.isNone then (conf.framed, some conf) else ([], none)) = (fr', conf') := by
+    have hpair_eq : (if conf.modHolders.isNone then (conf.framedFull, some conf) else ([], none)) = (fr', conf') := by
       dsimp only [fr', conf']; cases conf.modHolders <;> rfl
-    change (let (fr'', conf'') := if conf.modHolders.isNone then (conf.framed, some conf) else ([], none)
+    change (let (fr'', conf'') := if conf.modHolders.isNone then (conf.framedFull, some conf) else ([], none)
       let (o, _, a₁, _) := SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs
         q.entry.goal hints.requirements hints.cuts hints.candidates (rq.entryIndices ++ entryFacts) [] knownEv
         codes r.aliases .ordinary a #[] 1000000000 none #[] #[] [] #[] {} none false false none false
@@ -223,7 +223,7 @@ private theorem checkPolyCodeOne_accepted {σ ι : Type} [Labels ι] [StoreView 
           bound := none, givenImplies := #[], givenArgs := #[], ensures := [], givenInputs := #[],
           entrySeparation := {}, observe := none, tracing := false, observeEntry := false, regional := none,
           framed := fr', confinement := conf', givenFresh := #[], effectSpec := some specG }
-        hsp harity hpre hprom rfl rfl rfl (by simp [rq, CodeRequest.asRequest, hsp]) rfl (by simp [rq, CodeRequest.asRequest]) rfl rfl rfl rfl rfl rfl rfl rfl hpub
+        hsp harity hpre hprom rfl rfl rfl (by simp [rq, CodeRequest.asRequest, hsp]) rfl (by simp [rq, CodeRequest.asRequest]) rfl rfl rfl rfl rfl rfl rfl rfl hpub rfl
         ⟨⟨cnt, tr, ?_⟩, hfr_or, rfl⟩
       unfold RunCall.result
       exact hrun
@@ -308,6 +308,110 @@ private theorem checkPolyCodes_accepted {σ ι : Type} [Labels ι] [StoreView σ
       dsimp only at hacc1 ⊢
       exact ⟨a₁, hacc1, hrest⟩
 
+private theorem checkFreshCodeOne_accepted {σ ι : Type} [Labels ι] [StoreView σ ι]
+    {G : NormalGraph ι} {I : PositiveCertificates.InstanceImageCheck G}
+    (r : SourceRequest σ ι) (vocabBase : CertificateProducer.VocabularyBase ι) (fuel : Nat)
+    (knownEv : List (ProgramCertificates.Evidence ι)) (codes : CodeEntry ι → Bool)
+    (a : CertificateProducer.Answered G) (x : CodeRequest ι × Nat)
+    {ce? : Option (CodeEntry ι)} {a' : CertificateProducer.Answered G}
+    (h : SourceClaimJson.checkFreshCodeOne G I r vocabBase fuel knownEv codes a x = (ce?, a')) :
+    match ce? with
+    | none => a' = a
+    | some ce => FreshCodeRunAccepted G I codes ce a a' := by
+  obtain ⟨q, ci⟩ := x
+  unfold SourceClaimJson.checkFreshCodeOne at h
+  dsimp only at h
+  split at h
+  · cases h; rfl
+  rename_i hpre0
+  simp only [Bool.or_eq_true, not_or, Bool.not_eq_true, Bool.not_eq_false', decide_eq_true_eq,
+    Option.isNone_iff_eq_none, List.isEmpty_iff] at hpre0
+  obtain ⟨⟨⟨hsp, harity⟩, hpre⟩, _⟩ := hpre0
+  let rq := q.asRequest r.toRequest
+  let hints := (r.codeHints[ci]?).getD {}
+  let codePool := CertificateProducer.vocabularyFrom vocabBase rq.claims rq.inputs
+  let codeSpec := EffectSpecCheck.captureFieldsSpec q.entry
+  let table := EffectSpecCheck.proposeTable G rq.program rq.claims rq.start codeSpec
+  let specG : EffectSpecCheck.Goal := { spec := codeSpec, onThrow := false, freshRegion := false, table := table }
+  let conf := LocalConfinement.propose G rq.program rq.claims rq.start none
+  let fr' := if conf.modHolders.isNone then conf.framedFull else []
+  let conf' := if conf.modHolders.isNone then some conf else none
+  have hpair_eq : (if conf.modHolders.isNone then (conf.framedFull, some conf) else ([], none)) = (fr', conf') := by
+    dsimp only [fr', conf']; cases conf.modHolders <;> rfl
+  change (let (fr'', conf'') := if conf.modHolders.isNone then (conf.framedFull, some conf) else ([], none)
+    let (o, _, a₁, _) := SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs
+      q.entry.goal hints.requirements hints.cuts hints.candidates rq.entryIndices [] knownEv
+      codes r.aliases .ordinary a #[] 1000000000 none #[] #[] [] #[] {} none false false none false
+      fr'' conf'' #[] (some specG)
+    match o with
+    | .accepted => (some q.entry, a₁)
+    | _ => (none, a)) = (ce?, a') at h
+  rw [hpair_eq] at h
+  dsimp only at h
+  generalize hrun : SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs
+    q.entry.goal hints.requirements hints.cuts hints.candidates rq.entryIndices [] knownEv
+    codes r.aliases .ordinary a #[] 1000000000 none #[] #[] [] #[] {} none false false none false
+    fr' conf' #[] (some specG) = runRes at h
+  obtain ⟨o, cnt, a₁, tr⟩ := runRes
+  cases o with
+  | accepted =>
+    cases h
+    have hpub : Verification.TolerantFrames.Target.publicEntryOf conf' = none := by
+      dsimp only [conf', Verification.TolerantFrames.Target.publicEntryOf]
+      cases hmh : conf.modHolders <;> simp [hmh]
+    have hfr_or : conf'.isSome ∨ fr' = [] := by
+      dsimp only [conf', fr']
+      cases conf.modHolders <;> simp
+    refine ⟨{
+      pool := codePool, fuel, P := rq.program, claims := rq.claims, start := rq.start, inputs := rq.inputs,
+      goal := q.entry.goal, assertions := hints.requirements, cuts := hints.cuts, candidates := hints.candidates,
+      entryIndices := rq.entryIndices, suggestions := [], known := knownEv, codes := codes,
+      aliases := r.aliases, passChecker := .ordinary, answers := a, reference := #[], debugNode := 1000000000,
+      bound := none, givenImplies := #[], givenArgs := #[], ensures := [], givenInputs := #[],
+      entrySeparation := {}, observe := none, tracing := false, observeEntry := false, regional := none,
+      framed := fr', confinement := conf', givenFresh := #[], effectSpec := some specG
+    },
+      hsp, harity, hpre, rfl, rfl, (by simp [rq, CodeRequest.asRequest, hsp]), rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hpub, rfl,
+      ⟨⟨cnt, tr, ?_⟩, hfr_or, rfl⟩⟩
+    unfold RunCall.result
+    exact hrun
+  | _ => cases h; rfl
+
+private theorem checkFreshCodes_accepted {σ ι : Type} [Labels ι] [StoreView σ ι]
+    {G : NormalGraph ι} {I : PositiveCertificates.InstanceImageCheck G}
+    (r : SourceRequest σ ι) (vocabBase : CertificateProducer.VocabularyBase ι) (fuel : Nat)
+    (knownEv : List (ProgramCertificates.Evidence ι)) (codes : CodeEntry ι → Bool) :
+    ∀ (cands : List (CodeRequest ι × Nat)) (a : CertificateProducer.Answered G),
+      let res := SourceClaimJson.checkFreshCodes (SourceClaimJson.checkFreshCodeOne G I r vocabBase fuel knownEv codes) cands a
+      FreshCodesAccepted G I codes res.1 a res.2
+  | [], _ => rfl
+  | x :: rest, a => by
+    dsimp only [SourceClaimJson.checkFreshCodes]
+    generalize h1 : SourceClaimJson.checkFreshCodeOne G I r vocabBase fuel knownEv codes a x = p1
+    obtain ⟨ce?, a₁⟩ := p1
+    have hacc1 := checkFreshCodeOne_accepted r vocabBase fuel knownEv codes a x h1
+    have hrest := checkFreshCodes_accepted (I := I) r vocabBase fuel knownEv codes rest a₁
+    cases ce? with
+    | none =>
+      dsimp only at hacc1 ⊢
+      subst hacc1
+      exact hrest
+    | some ce =>
+      dsimp only at hacc1 ⊢
+      exact ⟨a₁, hacc1, hrest⟩
+
+private theorem computeFreshCodes_accepted {σ ι : Type} [Labels ι] [StoreView σ ι]
+    {G : NormalGraph ι} {I : PositiveCertificates.InstanceImageCheck G}
+    (r : SourceRequest σ ι) (vocabBase : CertificateProducer.VocabularyBase ι) (fuel : Nat)
+    (knownEv : List (ProgramCertificates.Evidence ι)) (codes : CodeEntry ι → Bool)
+    (a : CertificateProducer.Answered G) :
+    let res := SourceClaimJson.computeFreshCodes G I r vocabBase fuel knownEv codes a
+    FreshCodesAccepted G I codes res.1 a res.2 := by
+  unfold SourceClaimJson.computeFreshCodes
+  split
+  · exact checkFreshCodes_accepted r vocabBase fuel knownEv codes r.codes.zipIdx a
+  · rfl
+
 private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ ι]
     {G : NormalGraph ι} {I : PositiveCertificates.InstanceImageCheck G}
     (name : String) (r : SourceRequest σ ι) (vocabBase : CertificateProducer.VocabularyBase ι) (pool : List (Ty ι))
@@ -326,12 +430,12 @@ private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ
   split at hacc
   · simp [SourceClaimJson.MemberRun.accepted] at hacc
   rename_i hcond1
-  have hcond1' : (r.footprint == .top && !r.onThrow && !r.fresh && r.regional.isNone) = true := by
-    cases h : (r.footprint == .top && !r.onThrow && !r.fresh && r.regional.isNone)
+  have hcond1' : (r.footprint == .top && !r.onThrow && !r.fresh && r.regional.isNone && !r.preservesPublic) = true := by
+    cases h : (r.footprint == .top && !r.onThrow && !r.fresh && r.regional.isNone && !r.preservesPublic)
     · exact absurd (by simp [h]) hcond1
     · rfl
   simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', Option.isNone_iff_eq_none] at hcond1'
-  obtain ⟨⟨⟨hfp, hot⟩, hfr⟩, hreg⟩ := hcond1'
+  obtain ⟨⟨⟨⟨hfp, hot⟩, hfr⟩, hreg⟩, hppFalse⟩ := hcond1'
   split at hacc
   · simp [SourceClaimJson.MemberRun.accepted] at hacc
   rename_i hcond2
@@ -376,7 +480,7 @@ private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ
        if !confOk || !matchOk then
          ({ name, codes := codeRuns, outcome := .refused "effect polymorphism" } : SourceClaimJson.MemberRun ι (CertificateProducer.Answered G))
        else
-         let specG := if r.poly.isNone then SourceClaimJson.buildSpecGoal G r else none
+         let specG := if r.poly.isNone then SourceClaimJson.buildSpecGoal G r (skipNodes := fun l => gPoly.callInsts.any (·.node == l)) (polyMode := true) else none
          let (o, counts, after, trace) := SinglePass.run G I pool fuel r.program r.claims r.start r.inputs
            r.goal r.assertions r.cuts r.candidates r.entryIndices [] (e ++ rendered) codes r.aliases
            (SinglePass.PassChecker.ofLayer none name r.inputs.length (SourceClaimJson.layerSites r.program r.claims r.sourceMap))
@@ -403,7 +507,7 @@ private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ
       polyAnswers reference debugNode none givenImplies givenArgs r.ensures givenInputs r.entrySeparation
       none false false none false
       (SinglePass.combinedFramed confPoly (some gPoly)) (some confPoly) givenFresh
-      (if r.poly.isNone then SourceClaimJson.buildSpecGoal G r else none)
+      (if r.poly.isNone then SourceClaimJson.buildSpecGoal G r (skipNodes := fun l => gPoly.callInsts.any (·.node == l)) (polyMode := true) else none)
       (some gPoly) polyCodes = runRes at hacc
   obtain ⟨o, counts, after, trace⟩ := runRes
   cases hconfOk : (confPoly.modHolders.isNone || confPoly.modHolders == r.publicEntry) with
@@ -411,12 +515,12 @@ private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ
   | true =>
   simp only [hconfOk, Bool.not_true, Bool.false_or] at hacc
   have hstep : (match r.poly, gPoly.selfPoly with
-      | none, none => specOf (if r.poly.isNone then SourceClaimJson.buildSpecGoal G r else none) = SourceClaimJson.specGoalOf r
+      | none, none => specOf (if r.poly.isNone then SourceClaimJson.buildSpecGoal G r (skipNodes := fun l => gPoly.callInsts.any (·.node == l)) (polyMode := true) else none) = SourceClaimJson.specGoalOf r
       | some pe, some sp =>
           sp.pe = pe ∧ sp.confined = r.confinedEntry ∧ sp.receiverless = !r.receiver ∧
           sp.nParams = r.inputs.length - r.siblings.length ∧
           sp.cbEntrySlots = pe.callbacks.map (fun cb => (cb.effectVar, if !r.receiver then cb.param else cb.param + 1)) ∧
-          r.effectSpec = none ∧ r.freshRegion = false
+          r.effectSpec = none ∧ r.freshRegion = false ∧ r.freshObj = false
       | _, _ => False) ∧
       (o = .accepted ∧ SourceClaimJson.summariesChecked r after.summaries.toList = true) := by
     have hbody : (match (match o.asRefusal with
@@ -466,7 +570,7 @@ private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ
           simp only [Bool.and_eq_true, beq_iff_eq] at hm
           simp only [hrp, Option.isSome_some, Bool.true_and, Bool.or_eq_true, not_or, Bool.not_eq_true,
             Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hcond2
-          exact ⟨hm.1.1.1.1, hm.1.1.1.2, hm.1.1.2, hm.1.2, hm.2, hcond2.1, hcond2.2⟩
+          exact ⟨hm.1.1.1.1, hm.1.1.1.2, hm.1.1.2, hm.1.2, hm.2, hcond2.1.1, hcond2.1.2, hcond2.2⟩
   obtain ⟨hmatchProp, rfl, hsok⟩ := hstep
   have hpubSub : Verification.TolerantFrames.Target.publicEntryOf (some confPoly) = none ∨
       Verification.TolerantFrames.Target.publicEntryOf (some confPoly) = r.publicEntry := by
@@ -485,10 +589,10 @@ private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ
       observe := none, tracing := false, observeEntry := false, regional := none,
       framed := SinglePass.combinedFramed confPoly (some gPoly), confinement := some confPoly,
       givenFresh := givenFresh,
-      effectSpec := if r.poly.isNone then SourceClaimJson.buildSpecGoal G r else none,
+      effectSpec := if r.poly.isNone then SourceClaimJson.buildSpecGoal G r (skipNodes := fun l => gPoly.callInsts.any (·.node == l)) (polyMode := true) else none,
       poly := some gPoly, polyCodes := polyCodes }
-    after polyAnswers hfp hot hfr hreg
-    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hpubSub⟩
+    after polyAnswers hfp hot hfr hreg hppFalse
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hpubSub, fun h => by rw [hppFalse] at h; cases h⟩
     rfl rfl rfl rfl hmatchProp hpcAcc ⟨counts, trace, ?_⟩ hsok⟩
   unfold RunCall.result
   dsimp only [SinglePass.PassChecker.ofLayer] at hrun ⊢
@@ -524,7 +628,7 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
   split at h
   rename_i name' pos' r' heq
   cases heq
-  extract_lets bounded bound labels vocabBase pool main givenImplies givenArgs givenInputs givenFresh G' I' pool' observed regionalOf regional fallback claimAt place at h
+  extract_lets bounded bound labels vocabBase pool main givenImplies givenArgs givenInputs givenFresh G' I' pool' observed regionalOf regional confProp confOwned confOwnedArr fallback claimAt place at h
   by_cases hdecl : (!(RequestJson.asyncEffects r.async r.footprint && (!r.async || !r.fresh) &&
       RequestJson.statedWithin r.async r.footprint r.onThrow r.fresh r.stated)) = true
   · rw [ite_eq_left_of hdecl] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h; simp [MemberRun.accepted, MemberRun.before] at hacc
@@ -578,7 +682,7 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
     simp only [Bool.not_eq_true, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hreg
     simp only [Bool.or_eq_true, not_or, Bool.not_eq_true, Option.isSome_eq_false_iff,
       Option.isNone_iff_eq_none] at hspfr
-    obtain ⟨hspNone, hfrReg⟩ := hspfr
+    obtain ⟨⟨⟨hspNone, hfrReg⟩, hfrObj⟩, hppQ⟩ := hspfr
     have hpolyNoneQ : r.poly = none := by
       simpa only [Bool.not_eq_true, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] using hpolyQ
     simp only [Bool.not_eq_true', List.isEmpty_eq_false_iff, ne_eq, Decidable.not_not] at hcodes
@@ -594,8 +698,8 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
         reference := #[], debugNode, bound := none, givenImplies := givenImplies, givenArgs := givenArgs,
         ensures := r.ensures, givenInputs := givenInputs, entrySeparation := r.entrySeparation, observe := none,
         tracing := false, observeEntry := false, regional := none, effectSpec := none }
-      _ after hplanAt hq hdecl' hfp hot hfr hens hreg hspNone hfrReg hpolyNoneQ hcodes
-      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, Or.inl rfl⟩ rfl rfl rfl ⟨⟨counts, tr, ?_⟩, Or.inr rfl, rfl⟩ hsok
+      _ after hplanAt hq hdecl' hfp hot hfr hens hreg hspNone hfrReg hfrObj hppQ hpolyNoneQ hcodes
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, Or.inl rfl, fun h => by rw [hppQ] at h; cases h⟩ rfl rfl rfl rfl ⟨⟨counts, tr, ?_⟩, Or.inr rfl, rfl⟩ hsok
     unfold RunCall.result
     dsimp only
     exact hrun
@@ -646,7 +750,7 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
           reference := #[], debugNode := 1000000000, bound := codeBound', givenImplies := codeImplies,
           givenArgs := codeArgs, ensures := [], givenInputs := #[], entrySeparation := {}, observe := none,
           tracing := false, observeEntry := false, regional := none, effectSpec := none },
-        rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, ⟨⟨cnt, tr, ?_⟩, Or.inr rfl, rfl⟩⟩
+        rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, ⟨⟨cnt, tr, ?_⟩, Or.inr rfl, rfl⟩⟩
       unfold RunCall.result
       dsimp only
       exact hrun
@@ -669,7 +773,7 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hcio
         obtain ⟨hca, ht⟩ := codesInOrder_accepted (I := I) r codeStep hstep _ _ _ _ _ _ hc0 hall
         exact ⟨hca, by rwa [List.nil_append] at ht, fun p hp => .inl hp⟩
-    extract_lets codes walk jp at h
+    extract_lets codes freshPair walk jp at h
     split at h
     · have := except_pure_ok h; subst this; simp [MemberRun.accepted] at hacc
     obtain ⟨u, hfor, h⟩ := except_bind_ok h
@@ -734,42 +838,83 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
           mainRun.fallbackAfter.all (fun a => SourceClaimJson.summariesChecked r a.summaries.toList) = true := by
         simpa only [sumsOk, Bool.and_eq_true] using hsok
       have hcodesEq : codes = GraphCode.admits (accCodes.map (·.1.entry)) := by simp only [codes, htable']
-      have mk : ∀ k bnd rg sg, ∃ c : RunCall G I,
-          MainCall r c (GraphCode.admits (accCodes.map (·.1.entry))) .ordinary sumsAnswers ∧
-          c.bound = bnd ∧ c.regional = rg ∧ c.effectSpec = sg ∧ c.poly = none ∧
+      have hfreshAcc : FreshCodesAccepted G I (GraphCode.admits (accCodes.map (·.1.entry))) freshPair.1 sumsAnswers freshPair.2 := by
+        rw [← hcodesEq]
+        exact computeFreshCodes_accepted r vocabBase fuel (e ++ rendered) codes sumsAnswers
+      have mk : ∀ k bnd rg sg, (walk k bnd rg sg).1 = .accepted → ∃ c : RunCall G I,
+          MainCall r c (GraphCode.admits (accCodes.map (·.1.entry))) .ordinary freshPair.2 ∧
+          c.bound = bnd ∧ c.regional = rg ∧ c.effectSpec = sg ∧ c.poly = none ∧ c.freshCodes = freshPair.1 ∧
           (c.confinement.isSome ∨ c.framed = fr) ∧ c.result = walk k bnd rg sg := by
-        intro k bnd rg sg
+        intro k bnd rg sg hwalkAcc
         let mkCall : List (Nat × List Confinement.FrameSpec) → Option LocalConfinement.Table → RunCall G I :=
           fun fr' conf' =>
             { pool := pool, fuel := fuel, P := r.program, claims := r.claims, start := r.start, inputs := r.inputs,
               goal := r.goal, assertions := r.assertions, cuts := r.cuts, candidates := r.candidates,
               entryIndices := r.entryIndices, suggestions := [], known := e ++ rendered, codes := codes,
-              aliases := r.aliases, passChecker := .ordinary, answers := sumsAnswers, reference := reference, debugNode := debugNode,
+              aliases := r.aliases, passChecker := .ordinary, answers := freshPair.2, reference := reference, debugNode := debugNode,
               bound := bnd, givenImplies := givenImplies, givenArgs := givenArgs, ensures := r.ensures,
               givenInputs := givenInputs,
               entrySeparation := r.entrySeparation, observe := SourceClaimJson.observedIn observe k observed, tracing := tracing, observeEntry := false,
-              regional := rg, framed := fr', confinement := conf', givenFresh := givenFresh, effectSpec := sg }
+              regional := rg, framed := fr', confinement := conf', givenFresh := givenFresh, effectSpec := sg,
+              freshCodes := freshPair.1 }
         have hmain : ∀ fr' conf',
             (Verification.TolerantFrames.Target.publicEntryOf conf' = none ∨
               Verification.TolerantFrames.Target.publicEntryOf conf' = r.publicEntry) →
-            MainCall r (mkCall fr' conf') (GraphCode.admits (accCodes.map (·.1.entry))) .ordinary sumsAnswers :=
-          fun _ _ hpe => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcodesEq, rfl, rfl, rfl, rfl, hpe⟩
+            (r.preservesPublic = true →
+              Verification.TolerantFrames.Target.preservesPublicOf conf' = some (r.inputs.length - r.siblings.length) ∧
+              ∀ i ∈ Verification.TolerantFrames.Target.modConfinedOf conf', i ∈ r.confinedEntry.modOwned) →
+            MainCall r (mkCall fr' conf') (GraphCode.admits (accCodes.map (·.1.entry))) .ordinary freshPair.2 :=
+          fun _ _ hpe hpp => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcodesEq, rfl, rfl, rfl, rfl, hpe, hpp⟩
         have hwalk_eq : walk k bnd rg sg = SourceClaimJson.runWithConfinement
-            (fun fr' conf' => (mkCall fr' conf').result) fr []
-            (SourceClaimJson.proposeConfinement (f.fr.isInitialization j) G r.program r.claims r.start fr r.publicEntry) := by
+            (fun fr' conf' => (mkCall fr' conf').result) fr [] confProp r.preservesPublic := by
           simp only [walk, SinglePass.work, SinglePass.runRecorded, probeTrace_nil, mkCall, RunCall.result,
-            SinglePass.PassChecker.ofLayer]
-        rw [hwalk_eq]
-        unfold SourceClaimJson.runWithConfinement
-        cases hcf : SourceClaimJson.proposeConfinement (f.fr.isInitialization j) G r.program r.claims r.start fr r.publicEntry with
+            SinglePass.PassChecker.ofLayer, freshPair]
+        rw [hwalk_eq] at hwalkAcc ⊢
+        unfold SourceClaimJson.runWithConfinement at hwalkAcc ⊢
+        cases hcf : confProp with
         | none =>
-          exact ⟨mkCall fr none, hmain fr none (Or.inl rfl), rfl, rfl, rfl, rfl, Or.inr rfl, by simp only [List.append_nil]⟩
+          rw [hcf] at hwalkAcc
+          dsimp only at hwalkAcc ⊢
+          cases hpp : r.preservesPublic with
+          | true => simp [hpp] at hwalkAcc
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte]
+            exact ⟨mkCall fr none, hmain fr none (Or.inl rfl) (fun h => by rw [hpp] at h; cases h), rfl, rfl, rfl, rfl, rfl, Or.inr rfl, by simp only [List.append_nil]⟩
         | some conf =>
-          simp only [List.append_nil]
+          rw [hcf] at hwalkAcc
+          dsimp only at hwalkAcc ⊢
+          simp only [List.append_nil] at hwalkAcc ⊢
           have hpe := SourceClaimJson.proposeConfinement_modHolders hcf
-          split
-          · exact ⟨mkCall fr none, hmain fr none (Or.inl rfl), rfl, rfl, rfl, rfl, Or.inr rfl, rfl⟩
-          · exact ⟨mkCall conf.framed (some conf), hmain conf.framed (some conf) hpe, rfl, rfl, rfl, rfl, Or.inl rfl, rfl⟩
+          have hppConf := SourceClaimJson.proposeConfinement_preservesPublicParams hcf
+          have hmcConf := SourceClaimJson.proposeConfinement_modConfinedEntry hcf
+          have hppGoal : r.preservesPublic = true →
+              Verification.TolerantFrames.Target.preservesPublicOf (some conf) = some (r.inputs.length - r.siblings.length) ∧
+              ∀ i ∈ Verification.TolerantFrames.Target.modConfinedOf (some conf), i ∈ r.confinedEntry.modOwned := by
+            intro h
+            exact ⟨by simpa [Verification.TolerantFrames.Target.preservesPublicOf, h] using hppConf,
+              fun i hi => by simpa [Verification.TolerantFrames.Target.modConfinedOf, h] using hmcConf i hi⟩
+          generalize hres : (mkCall conf.framedFull (some conf)).result = res at hwalkAcc ⊢
+          rcases res with ⟨res1, res2⟩
+          dsimp only at hwalkAcc ⊢
+          cases res1 with
+          | refused w l p =>
+            by_cases hlc : w = "local confinement" ∧ l = none ∧ p = none
+            · obtain ⟨rfl, rfl, rfl⟩ := hlc
+              cases hpp : r.preservesPublic with
+              | true =>
+                simp only [hpp, Bool.true_or, ↓reduceIte] at hwalkAcc
+                cases hwalkAcc
+              | false =>
+                have hppNone : conf.preservesPublicParams = none := by simpa [hpp] using hppConf
+                simp only [hppNone, Option.isSome_none, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+                exact ⟨mkCall fr none, hmain fr none (Or.inl rfl) (fun h => by rw [hpp] at h; cases h), rfl, rfl, rfl, rfl, rfl, Or.inr rfl, rfl⟩
+            · refine ⟨mkCall conf.framedFull (some conf), hmain conf.framedFull (some conf) hpe hppGoal, rfl, rfl, rfl, rfl, rfl, Or.inl rfl, ?_⟩
+              rw [hres]
+              split
+              · rename_i heq; injection heq with hw hl hp; exact absurd ⟨hw, hl, hp⟩ hlc
+              · rfl
+          | _ =>
+            exact ⟨mkCall conf.framedFull (some conf), hmain conf.framedFull (some conf) hpe hppGoal, rfl, rfl, rfl, rfl, rfl, Or.inl rfl, hres⟩
       have hrof : ∀ k Φ R ex, regionOf (some (regionalOf k Φ R ex)) = some (Φ, R, ex) := by
         intro k Φ R ex; simp only [regionOf, regionalOf, Option.map_some]
       have hspec : regionOf regional = regionalSpec r := by
@@ -777,12 +922,12 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
         cases r.regional with
         | none => rfl
         | some p => obtain ⟨Φ, R⟩ := p; exact hrof _ _ _ _
-      have hsof : specOf (buildSpecGoal G r) = specGoalOf r := by
+      have hsof : specOf (buildSpecGoal G r confOwned freshPair.1 true confOwnedArr) = specGoalOf r := by
         simp only [buildSpecGoal, specOf, Option.map_map]
         cases specGoalOf r with
         | none => rfl
         | some x => rfl
-      have hrun0 : walk .footprint bound regional (buildSpecGoal G r) = (o₀, counts₀, after₀, trace₀) := hwalk
+      have hrun0 : walk .footprint bound regional (buildSpecGoal G r confOwned freshPair.1 true confOwnedArr) = (o₀, counts₀, after₀, trace₀) := hwalk
       refine GraphAccepted.ordinary name pos r accCodes _ sumsAnswers hplanAt hq' hdecl' hregs hcov hcodesAcc ?_
       have hs1 := hsok'.1
       have hs2 := hsok'.2
@@ -795,14 +940,15 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
         · rename_i hfr
           have hfr' : r.fresh = false := by simp only [Bool.and_eq_true, Bool.not_eq_true'] at hfr; exact hfr.1
           have hfb : fb = true := by simp only [Bool.and_eq_true] at hfr; exact hfr.2
-          obtain ⟨c₁, hm₁, hb₁, hrg₁, hsg₁, hp₁, hf₁, hres₁⟩ := mk .fallback none (some fallback) (buildSpecGoal G r)
-          have hreg₁ : regionOf c₁.regional = some (r.footprint, [], r.onThrow) := by
-            rw [hrg₁]; exact hrof _ _ _ _
-          have hsp₁ : specOf c₁.effectSpec = specGoalOf r := by rw [hsg₁]; exact hsof
-          generalize hw1 : walk .fallback none (some fallback) (buildSpecGoal G r) = W1
+          generalize hw1 : walk .fallback none (some fallback) (buildSpecGoal G r confOwned freshPair.1 true confOwnedArr) = W1
           obtain ⟨o1, n1, a1, t1⟩ := W1
           cases o1 with
           | accepted =>
+            obtain ⟨c₁, hm₁, hb₁, hrg₁, hsg₁, hp₁, hfc₁, hf₁, hres₁⟩ :=
+              mk .fallback none (some fallback) (buildSpecGoal G r confOwned freshPair.1 true confOwnedArr) (by rw [hw1])
+            have hreg₁ : regionOf c₁.regional = some (r.footprint, [], r.onThrow) := by
+              rw [hrg₁]; exact hrof _ _ _ _
+            have hsp₁ : specOf c₁.effectSpec = specGoalOf r := by rw [hsg₁]; exact hsof
             have hacc₁ : c₁.AcceptsAt a1 fr := ⟨⟨n1, t1, by rw [hres₁, hw1]⟩, hf₁, hp₁⟩
             generalize hR : regional = R at hspec ⊢
             cases R with
@@ -810,22 +956,41 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
               intro hs1 hs2 hmo'
               dsimp only at hs1 hs2 hmo'
               have ho2 := asRefusal_accepted hmo'
-              obtain ⟨c₂, hm₂, hb₂, hrg₂, hsg₂, hp₂, hf₂, hres₂⟩ := mk .regions none (some rg) (buildSpecGoal G r)
-              have hw2 : walk .regions none (some rg) (buildSpecGoal G r) = (.accepted, (walk .regions none (some rg) (buildSpecGoal G r)).2.1,
-                  (walk .regions none (some rg) (buildSpecGoal G r)).2.2.1,
-                  (walk .regions none (some rg) (buildSpecGoal G r)).2.2.2) := Prod.ext ho2 rfl
-              refine MainAcceptedAt.fallback c₁ a1 hfb hpolyNone hfr' hm₁ hb₁ hreg₁ hsp₁ hacc₁ ?_
-                (Or.inr ⟨c₂, _, hm₂, hb₂, by rw [hrg₂, ← hspec], by rw [hsg₂]; exact hsof,
+              obtain ⟨c₂, hm₂, hb₂, hrg₂, hsg₂, hp₂, hfc₂, hf₂, hres₂⟩ := mk .regions none (some rg) (buildSpecGoal G r confOwned freshPair.1 true confOwnedArr) ho2
+              have hw2 : walk .regions none (some rg) (buildSpecGoal G r confOwned freshPair.1 true confOwnedArr) = (.accepted, (walk .regions none (some rg) (buildSpecGoal G r confOwned freshPair.1 true confOwnedArr)).2.1,
+                  (walk .regions none (some rg) (buildSpecGoal G r confOwned freshPair.1 true confOwnedArr)).2.2.1,
+                  (walk .regions none (some rg) (buildSpecGoal G r confOwned freshPair.1 true confOwnedArr)).2.2.2) := Prod.ext ho2 rfl
+              refine MainAcceptedAt.fallback c₁ a1 freshPair.2 hfb hpolyNone hfr' (hfc₁ ▸ hfreshAcc) hm₁ hb₁ hreg₁ hsp₁ hacc₁ ?_
+                (Or.inr ⟨c₂, _, hfc₂.trans hfc₁.symm, hm₂, hb₂, by rw [hrg₂, ← hspec], by rw [hsg₂]; exact hsof,
                   ⟨⟨_, _, by rw [hres₂]; exact hw2⟩, hf₂, hp₂⟩, by rw [summariesChecked_eq]; exact hs1⟩)
               rw [summariesChecked_eq]; simpa only [Option.all_some] using hs2
             | none =>
               intro hs1 _ _
               dsimp only at hs1
-              refine MainAcceptedAt.fallback c₁ a1 hfb hpolyNone hfr' hm₁ hb₁ hreg₁ hsp₁ hacc₁ hs1 (Or.inl ?_)
+              refine MainAcceptedAt.fallback c₁ a1 freshPair.2 hfb hpolyNone hfr' (hfc₁ ▸ hfreshAcc) hm₁ hb₁ hreg₁ hsp₁ hacc₁ hs1 (Or.inl ?_)
               cases h' : r.regional with
               | none => rfl
               | some p => simp only [regional, h', Option.map_some, reduceCtorEq] at hR
-          | refused w => intro _ _ hmo'; simp at hmo'
+          | refused w =>
+            intro hs1 _ hmo'
+            unfold SourceClaimJson.tryClosedSpec at hs1 hmo'
+            by_cases hcond : (true && !r.fresh && r.confinedEntry == {} && r.effectSpec.isNone && r.regional.isNone) = true
+            · simp only [hcond, ↓reduceIte] at hs1 hmo'
+              simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, Option.isNone_iff_eq_none] at hcond
+              obtain ⟨⟨⟨⟨_, _⟩, hceEmpty⟩, hspNone⟩, hregNone⟩ := hcond
+              generalize hw2 : walk .fallback none none (some (closedSpecFallbackGoal G r confOwned freshPair.1 true confOwnedArr)) = W2 at hs1 hmo'
+              obtain ⟨o2, n2, a2, t2⟩ := W2
+              cases o2 with
+              | accepted =>
+                dsimp only at hs1
+                obtain ⟨c2, hm2, hb2, hrg2, hsg2, hp2, hfc2, hf2, hres2⟩ :=
+                  mk .fallback none none (some (closedSpecFallbackGoal G r confOwned freshPair.1 true confOwnedArr)) (by rw [hw2])
+                exact MainAcceptedAt.closedSpec c2 a2 freshPair.2 hfb hpolyNone hregNone hfr' hceEmpty hspNone (hfc2 ▸ hfreshAcc) hm2 hb2 hrg2
+                  (by rw [hsg2]; rfl) ⟨⟨n2, t2, by rw [hres2, hw2]⟩, hf2, hp2⟩ hs1
+              | refused _ lacks _ => cases lacks <;> simp at hmo'
+              | _ => simp at hmo'
+            · simp only [hcond] at hmo'
+              simp at hmo'
           | _ => intro _ _ hmo'; simp [SinglePass.Outcome.asRefusal] at hmo'
         · intro _ _ hmo'; simp [SinglePass.Outcome.asRefusal] at hmo'
       · rename_i o₀' hne
@@ -834,8 +999,8 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
         cases o₀ with
         | accepted =>
           dsimp only at hs1
-          obtain ⟨c, hm, hb, hrg, hsg, hp, hf, hres⟩ := mk .footprint bound regional (buildSpecGoal G r)
-          exact MainAcceptedAt.direct c after₀ hpolyNone hm (hb.trans rfl) (by rw [hrg]; exact hspec) (by rw [hsg]; exact hsof)
+          obtain ⟨c, hm, hb, hrg, hsg, hp, hfc, hf, hres⟩ := mk .footprint bound regional (buildSpecGoal G r confOwned freshPair.1 true confOwnedArr) (by rw [hrun0])
+          exact MainAcceptedAt.direct c after₀ freshPair.2 hpolyNone (hfc ▸ hfreshAcc) hm (hb.trans rfl) (by rw [hrg]; exact hspec) (by rw [hsg]; exact hsof)
             ⟨⟨counts₀, trace₀, by rw [hres, hrun0]⟩, hf, hp⟩ hs1
         | _ =>
           cases hrr : r.regional with
@@ -844,19 +1009,21 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
           | some p =>
             obtain ⟨Φ, regions⟩ := p
             simp only [hrr] at hs1 hmo'
-            by_cases hcond : (fb && !r.fresh && !r.freshRegion && r.effectSpec.isNone &&
+            by_cases hcond : (fb && !r.fresh && !r.freshRegion && !r.freshObj && r.effectSpec.isNone &&
                 r.footprint == Footprints.Closed.top && !r.onThrow) = true
             · simp only [hcond, ↓reduceIte] at hs1 hmo'
               simp only [Bool.and_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none, beq_iff_eq] at hcond
-              obtain ⟨⟨⟨⟨⟨hfb, hfr⟩, hfrReg⟩, hspNone⟩, hfp⟩, hot⟩ := hcond
-              obtain ⟨c, hm, hb, hrg, hsg, hp, hf, hres⟩ := mk .regions none none (some (regionalSpecFallbackGoal G r Φ regions))
-              generalize hw2 : walk .regions none none (some (regionalSpecFallbackGoal G r Φ regions)) = W2 at hs1 hmo'
+              obtain ⟨⟨⟨⟨⟨⟨hfb, hfr⟩, hfrReg⟩, hfrObj⟩, hspNone⟩, hfp⟩, hot⟩ := hcond
+              generalize hw2 : walk .regions none none (some (regionalSpecFallbackGoal G r Φ regions confOwned freshPair.1 true confOwnedArr)) = W2 at hs1 hmo'
               obtain ⟨o2, n2, a2, t2⟩ := W2
               cases o2 with
               | accepted =>
                 dsimp only at hs1
-                exact MainAcceptedAt.regionalSpec Φ regions c a2 hfb hpolyNone hrr hfr hfrReg hspNone hfp hot hm hb hrg
+                obtain ⟨c, hm, hb, hrg, hsg, hp, hfc, hf, hres⟩ :=
+                  mk .regions none none (some (regionalSpecFallbackGoal G r Φ regions confOwned freshPair.1 true confOwnedArr)) (by rw [hw2])
+                exact MainAcceptedAt.regionalSpec Φ regions c a2 freshPair.2 hfb hpolyNone hrr hfr hfrReg hfrObj hspNone hfp hot (hfc ▸ hfreshAcc) hm hb hrg
                   (by rw [hsg]; rfl) ⟨⟨n2, t2, by rw [hres, hw2]⟩, hf, hp⟩ hs1
+              | refused _ lacks _ => cases lacks <;> simp [SinglePass.Outcome.asRefusal] at hmo'
               | _ =>
                 simp [SinglePass.Outcome.asRefusal] at hmo'
             · simp [hcond, SinglePass.Outcome.asRefusal] at hmo'
@@ -881,8 +1048,8 @@ theorem passMemberGraph_sound (f : FilePlans) (fuel : Nat) (compare : Bool) (deb
     MemberAccepted f j := by
   cases passMemberGraph_accepted f fuel compare debugNode repeats given observe counting j [] true m h hacc with
   | ordinary name pos r accCodes a₀ a₁ hp hq hd hr hcov hc hm => exact .ordinary name pos r accCodes a₀ a₁ hp hq hd hr hcov hc hm
-  | qualified name pos r q c a₀ after hp hq hd hf ho hfr he hr hsp hfrReg hpoly hc hm hb hrg hspC hacc hs =>
-    exact .qualified name pos r q c a₀ after hp hq hd hf ho hfr he hr hsp hfrReg hpoly hc hm hb hrg hspC hacc hs
+  | qualified name pos r q c a₀ after hp hq hd hf ho hfr he hr hsp hfrReg hfrObj hpp hpoly hc hm hb hrg hspC hfc hacc hs =>
+    exact .qualified name pos r q c a₀ after hp hq hd hf ho hfr he hr hsp hfrReg hfrObj hpp hpoly hc hm hb hrg hspC hfc hacc hs
 
 /-- **What an accepted member run establishes** (proved): a member's run
 is `passMemberGraph`'s. -/

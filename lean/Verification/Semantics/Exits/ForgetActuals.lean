@@ -194,7 +194,7 @@ theorem FormulaF.readsNoActual_independent {F : FormulaSchema} (hno : F.readsNoA
 it reads the receiver alone, `⊤` otherwise, and its postconditions reading no
 actual. -/
 def ExitSchema.forgetActuals (q : ExitSchema) : ExitSchema :=
-  ⟨if effectScoped 1 q.frame then q.frame else topEffect, q.ensures.filter FormulaF.readsNoActual⟩
+  dropClosedPublicOps ⟨if effectScoped 1 q.frame then q.frame else topEffect, q.ensures.filter FormulaF.readsNoActual⟩
 
 /-- **A specification with what it states of the actuals forgotten**, on
 both exits. -/
@@ -223,8 +223,8 @@ theorem ExitSchema.forgetActuals_holds {q : ExitSchema} {ι ι' : CallInstantiat
     (q.forgetActuals.instantiate ι').Holds AssertionArena.empty (callState r other v m s s') := by
   obtain ⟨hind, hinc⟩ := q.forgetActuals_frame
   refine ExitSchema.consequence (hinc.independent hind) (fun G hG hall => ?_) h
-  obtain ⟨hGq, hno⟩ := List.mem_filter.mp hG
-  exact FormulaF.readsNoActual_independent hno ι ι' r args other v m s s' hι hι' (hall G hGq)
+  simp only [ExitSchema.forgetActuals, dropClosedPublicOps, List.mem_filter] at hG
+  exact FormulaF.readsNoActual_independent hG.1.2 ι ι' r args other v m s s' hι hι' (hall G hG.1.1)
 
 /-- **Forgetting the actuals is consequence on both exits** (the note's
 Call, then consequence): a completion's guarantee at the evaluated actuals
@@ -245,21 +245,28 @@ preconditions its own. -/
 def Effect.withoutActuals (e : Effect) : Effect :=
   { e with
     exits := e.exits.forgetActuals
-    spec := e.spec.map (·.renameM fun x => if x == 0 then some 0 else none) }
+    spec := none
+    preservesPublic := false
+    publicResult := false }
+
+theorem Effect.withoutActuals_preservesClosedPublic (e : Effect) :
+    e.withoutActuals.preservesClosedPublic = false := by
+  simp only [Effect.preservesClosedPublic, Effect.withoutActuals, Effect.schema,
+    Bool.false_or, Bool.and_eq_false_iff]
+  right
+  simp only [List.any_eq_false]
+  intro F hF
+  simp only [Exits.forgetActuals, Exits.map, ExitSchema.forgetActuals, dropClosedPublicOps, List.mem_filter] at hF
+  cases F with
+  | operation p => cases p <;> simp_all
+  | _ => simp
 
 theorem Effect.withoutActuals_exitPost {e : Effect} {c : Completion} {r : Tm} {args other : List Tm}
     {s s' : IndexedHeap} {v : Tm} (hp : e.exitPost c r args s s' v) :
-    e.withoutActuals.exitPost c r other s s' v := by
-  refine ⟨Exits.forgetActuals_sound hp.1, fun hc sp hsp => ?_⟩
-  simp only [Effect.withoutActuals, Option.map_eq_some_iff] at hsp
-  obtain ⟨sp₀, hsp₀, rfl⟩ := hsp
-  refine EffectSpec.holds_renameM (fun x y hxy => ?_) (hp.2 hc sp₀ hsp₀)
-  split at hxy
-  · rename_i hx0
-    simp only [beq_iff_eq] at hx0
-    simp only [Option.some.injEq] at hxy
-    subst hx0 hxy
-    rfl
-  · cases hxy
+    e.withoutActuals.exitPost c r other s s' v :=
+  ⟨Exits.forgetActuals_sound hp.1,
+    (fun _ _ hsp => by simp [Effect.withoutActuals] at hsp),
+    (fun _ h => by rw [Effect.withoutActuals_preservesClosedPublic] at h; cases h),
+    fun _ h => by simp [Effect.withoutActuals] at h⟩
 
 end Verification.CallEffects

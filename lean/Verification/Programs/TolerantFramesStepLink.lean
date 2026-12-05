@@ -169,11 +169,11 @@ def StepAccepted (G : NormalGraph ι) (images : InstanceImageCheck G) (pc : Pass
         st.fresh = (resultOf node.expression entry.names entry.store fresh).2 ∧
         st.copied = false ∧ st.stepEffect = some effect ∧ st.stepDeriv = some p ∧
         st.store = applyDelta (entry.store.dropHeap (handedSet (materialize entry c.context.length ms true).2.1).contains)
-          (materialize entry c.context.length ms true).2.1 (HeapExpressionRules.ordinaryOutput (kOf G c entry ms true)) true
+          (materialize entry c.context.length ms true).2.1 (PolyCalls.polyStepOutput node.expression (kOf G c entry ms true) p) true
           (passBack (materialize entry c.context.length ms true).2.2 entry.names st.result) ∧
         st.stepK = (if ctxOfStep G c entry ms node.expression == c.context then kOf G c entry ms true
           else PromiseCalls.withInts (kOf G c entry ms true) (kOf G c entry ms (wholeOf G c.context entry.store node.expression))) ∧
-        st.stepOut = HeapExpressionRules.ordinaryOutput (kOf G c entry ms true)) ∨
+        st.stepOut = PolyCalls.polyStepOutput node.expression (kOf G c entry ms true) p) ∨
      (PolyCalls.isScopedMake G c node = true ∧
         st.result = (resultOf node.expression entry.names entry.store fresh).1 ∧
         st.fresh = (resultOf node.expression entry.names entry.store fresh).2 ∧

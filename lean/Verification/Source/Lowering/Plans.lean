@@ -319,7 +319,7 @@ source writes. -/
   -- signature naming the receiver passed.
   let receives (p : Arrow (Ty ι)) := Rr.all p.receiver.contains
   let pick (choices : List (Arrow (Ty ι))) :=
-    (choices.find? fun p => covers p && receives p) <|> (choices.find? covers) <|> choices.head?
+    (choices.find? fun p => covers p && receives p) <|> (choices.find? covers) <|> (choices.find? receives) <|> choices.head?
   let exact := L.filter fun p => p.arguments.length == As.length
   let short := L.filter fun p =>
     As.length < p.arguments.length && (p.arguments.drop As.length).all (admitsUndefined G)

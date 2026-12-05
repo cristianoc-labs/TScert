@@ -872,15 +872,16 @@ after a heap of length `b`. -/
 def FreshRegionAt (b : Nat) (h : Heap) (v : Tm) : Prop :=
   ∃ s ls, spineOf v = some s ∧ b ≤ s ∧ h[s]? = some (.arr ls) ∧ ∀ l, some l ∈ ls → b ≤ l
 
-/-- A typed-array view whose backing buffer was allocated at or after a heap
-of length `b`. -/
+/-- A typed-array view whose backing buffer and element cells were allocated at
+or after a heap of length `b`. -/
 def FreshBufferAt (b : Nat) (h : Heap) (v : Tm) : Prop :=
-  ∃ buf, HeapKnowledge.viewBufferOf h v = some buf ∧ b ≤ buf
+  (∃ buf, HeapKnowledge.viewBufferOf h v = some buf ∧ b ≤ buf) ∧
+  ∀ l, some l ∈ spineCells h v → b ≤ l
 
 theorem FreshBufferAt.lower {b b' : Nat} {h : Heap} {v : Tm} (hb : b ≤ b')
     (hf : FreshBufferAt b' h v) : FreshBufferAt b h v := by
-  obtain ⟨buf, hbuf, hle⟩ := hf
-  exact ⟨buf, hbuf, Nat.le_trans hb hle⟩
+  obtain ⟨⟨buf, hbuf, hle⟩, hcells⟩ := hf
+  exact ⟨⟨buf, hbuf, Nat.le_trans hb hle⟩, fun l hl => Nat.le_trans hb (hcells l hl)⟩
 
 /-- Every element cell listed by any spine of `v` in `h` is at or above `b`. -/
 def FreshCells (b : Nat) (h : Heap) (v : Tm) : Prop :=

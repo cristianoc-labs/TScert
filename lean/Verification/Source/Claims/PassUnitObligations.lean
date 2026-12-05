@@ -112,7 +112,7 @@ theorem codes_async {f : FilePlans} {j : Nat} {name : String} {pos : Span} {r : 
       · exact has
     simp only [RequestJson.asyncAdmits, ha, Bool.not_true, Bool.false_or] at h
     exact h
-  | qualified name' pos' r' _ _ _ _ hplan _ _ _ _ _ _ _ _ _ _ hcodes _ _ _ _ _ _ =>
+  | qualified name' pos' r' _ _ _ _ hplan _ _ _ _ _ _ _ _ _ _ _ _ hcodes _ _ _ _ _ _ _ =>
     rw [← planAt_unique hp hplan] at hcodes
     rw [hcodes] at hq; cases hq
 

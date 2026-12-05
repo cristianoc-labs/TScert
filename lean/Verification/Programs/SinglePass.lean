@@ -3114,25 +3114,29 @@ structure Stepped (ι : Type) where
 def footprintSupportedIn (Ss : List Confinement.FrameSpec) (k : Knowledge) (T : Footprints.Footprint) : Bool :=
   Confinement.FrameSpec.coversUnion Ss k T
 
-/-- A fact's produced support (`IndexFact.support?`, no stable key) is covered
-by one of the support specs `Ss`. -/
-def supportedIn (Ss : List Confinement.FrameSpec) (k : Knowledge) (F : HeapKnowledge.IndexFact) : Bool :=
-  match F.support? {} with
+/-- A fact's produced support (`IndexFact.support?` under read context `rc`) is
+covered by one of the support specs `Ss`. -/
+def supportedIn (rc : Footprints.ReadContext) (Ss : List Confinement.FrameSpec) (k : Knowledge) (F : HeapKnowledge.IndexFact) : Bool :=
+  match F.support? rc with
   | some T => footprintSupportedIn Ss k T
   | none => false
 
 /-- **The facts a framed node's return keeps** (the draft "Framed
 acceptance", "The graph at framed returns"): the heap facts of its entry's
-knowledge (cells, links, elements, and index atoms) whose support is covered
-by a support spec it keeps (`footprintSupportedIn`, `supportedIn`), renamed past
-the node's result. -/
-def framedKept (Ss : List Confinement.FrameSpec) (k : Knowledge) : List Atom :=
-  (HeapFacts.shift (k.cells.filter fun f => footprintSupportedIn Ss k (Footprints.FactKind.cell f).support)).map Atom.cell ++
-  (HeapLinks.pull (k.links.filter fun g => footprintSupportedIn Ss k (Footprints.FactKind.link g).support)
+knowledge (cells, links, elements, and index atoms) whose support under `rc`
+is covered by a support spec it keeps (`footprintSupportedIn`, `supportedIn`),
+renamed past the node's result. -/
+def framedKept (rc : Footprints.ReadContext) (Ss : List Confinement.FrameSpec) (k : Knowledge) : List Atom :=
+  let covers := Confinement.FrameSpec.compileFor Ss k
+  (HeapFacts.shift (k.cells.filter fun f => covers ((Footprints.FactKind.cell f).supportIn rc))).map Atom.cell ++
+  (HeapLinks.pull (k.links.filter fun g => covers ((Footprints.FactKind.link g).supportIn rc))
     (fun i => [i + 1])).map Atom.link ++
   (HeapKnowledge.shiftElems (k.elems.filter fun a =>
-    footprintSupportedIn Ss k (Footprints.FactKind.elems a.slot a.pred).support)).map Atom.elem ++
-  (HeapKnowledge.shiftIndices (k.indices.filter fun a => supportedIn Ss k a.fact)).map Atom.index
+    covers ((Footprints.FactKind.elems a.slot a.pred).supportIn rc))).map Atom.elem ++
+  (HeapKnowledge.shiftIndices (k.indices.filter fun a =>
+    match a.fact.support? rc with
+    | some T => covers T
+    | none => false)).map Atom.index
 
 /-- The support specs a framed node keeps, among the framed nodes `framed`
 with their support specs; none at a node no entry names. -/
@@ -3147,11 +3151,11 @@ def keepStore (names : List Nat) (kept : List Atom) (s : Store) : Store :=
     | none => s) s
 
 /-- **The step a framed node's exits read**: the step `st` from the entry
-`entry`, its store holding, at a framed node keeping the support specs `kept`,
-the facts of the step's input those support specs keep (`framedKept`) over the
-names after the step; the step itself at another node. -/
-def keptStep (kept : Option (List Confinement.FrameSpec)) (entry : State) (st : Stepped ι) : Stepped ι :=
-  let keep := (kept.map (fun Ss => framedKept Ss st.stepK)).getD []
+`entry`, its store holding, at a framed node keeping the support specs `kept`
+under read context `rc`, the facts of the step's input those support specs keep
+(`framedKept`) over the names after the step; the step itself at another node. -/
+def keptStep (rc : Footprints.ReadContext) (kept : Option (List Confinement.FrameSpec)) (entry : State) (st : Stepped ι) : Stepped ι :=
+  let keep := (kept.map (fun Ss => framedKept rc Ss st.stepK)).getD []
   { st with store := keepStore (st.result :: entry.names) keep st.store }
 
 /-- `b`'s answers with `a`'s read-summary table as their table's prefix:
@@ -3343,7 +3347,7 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
         | some p =>
           if !PolyCalls.polyTree G (answers.images images) kE codes sums p then
             return (.error s!"expression at node {l} over every fact: its derivation", stats, answers)
-          pure (HeapExpressionRules.ordinaryOutput kE)
+          pure (PolyCalls.polyStepOutput node.expression kE p)
         | none =>
           -- A tree only its precondition accepted, checked at every fact.
           if let some p := preconditioned then
@@ -4274,7 +4278,7 @@ def returnRun (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEn
     Option (Option String × Answered G × Option Nat) :=
   match (env.nodes[l]!).continuation with
   | .ret =>
-    let stK := keptStep (framedAt env.framed l) entry st
+    let stK := keptStep (HeapExpressionRules.stableContext G (env.claimed[l]!).context) (framedAt env.framed l) entry st
     let (refusal, a, queried) := returnCheck G images env.goal env.ensures env.claimed[l]! l entry stK.store st.result
       env.start env.startNames env.argName yields env.debugNode answers
     some (refusal, keepSummaries answers a, queried)
@@ -4405,7 +4409,7 @@ def visitStep (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEn
             match refusal with
             | some why => .error (WalkStop.mk (.refused why none (if env.ensures.isEmpty then none else
                 some (Thunk.mk fun _ => some (.postcondition (returnFactsAt G env.ensures env.claimed[l]! entry
-                  (keptStep (framedAt env.framed l) entry st).store st.result env.startNames)))))
+                  (keptStep (HeapExpressionRules.stableContext G (env.claimed[l]!).context) (framedAt env.framed l) entry st).store st.result env.startNames)))))
                 counts a2 trace)
             | none =>
               .ok { stepAnswers := σ.answers, steppedAnswers := a, yieldAnswers := a1, answers := a2, counts, trace,
@@ -4997,7 +5001,7 @@ def pushRecord (visits : Array VisitRecord) : Option VisitRecord → Array Visit
 holds the facts its return keeps. -/
 def keptDone {G : NormalGraph ι} {images : InstanceImageCheck G} (env : WalkEnv ι G images) (l : Nat) (en : Entered ι)
     (sd : StepDone ι G) : StepDone ι G :=
-  { sd with st := keptStep (framedAt env.framed l) en.entry sd.st }
+  { sd with st := keptStep (HeapExpressionRules.stableContext G (env.claimed[l]!).context) (framedAt env.framed l) en.entry sd.st }
 
 omit [Instantiates ι] in
 /-- The step the exits read differs from the step in its store alone. -/
@@ -5220,19 +5224,48 @@ def checkWalkConfinement (G : NormalGraph ι) (images : InstanceImageCheck G)
         if lw.visited then
           match P[l]?, claims[l]?, lw.stepped with
           | some node, some c, some st =>
-              LocalConfinement.checkNode G images codes sums claims conf l node c st.stepK st.stepDeriv (extraCallSpec l) extraConf
+              LocalConfinement.checkNode G images codes sums claims conf l node c st.stepK st.stepDeriv (extraCallSpec l) extraConf st.stepEffect
           | _, _, _ => false
         else true
     | none => true
 
+/-- Check the start node's `directPublic` list: empty when `modHolders = none`
+(and `modOutsidePaths` empty), or consists only of non-holder entry slots
+`< inputsLen` when `modHolders = some mh`. -/
+def checkStartDirectPublic (inputsLen start : Nat) (conf : LocalConfinement.Table) : Bool :=
+  let st := conf.at start
+  match conf.modHolders with
+  | none => st.directPublic.isEmpty && conf.modOutsidePaths.isEmpty
+  | some mh => st.directPublic.all fun i => i < inputsLen && !mh.contains i
+
+/-- Check the start node's `noConfined` list: when `modHolders = some mh`, every
+start slot is a non-holder entry slot `< inputsLen` (discharged by `EntryPublic`,
+and united with `Cl₀` under `preservesPublicParams = some np`); when
+`modHolders = none`, every start slot is `< np ≤ inputsLen` when
+`preservesPublicParams = some np`, and empty otherwise. -/
+def checkStartNoConfined (inputsLen start : Nat) (conf : LocalConfinement.Table) : Bool :=
+  let st := conf.at start
+  st.modConfined.all (fun i => i < inputsLen && conf.modConfinedEntry.contains i) &&
+  match conf.preservesPublicParams with
+  | some np =>
+      decide (np ≤ inputsLen) &&
+      match conf.modHolders with
+      | none => st.noConfined.all (fun i => i < np)
+      | some mh => st.noConfined.all (fun i => i < inputsLen && !mh.contains i)
+  | none =>
+      conf.modConfinedEntry.isEmpty &&
+      match conf.modHolders with
+      | none => st.noConfined.isEmpty
+      | some mh => st.noConfined.all fun i => i < inputsLen && !mh.contains i
+
 /-- Combined per-node `FrameSpec` list from `conf` and an optional `PolyCalls.Goal`.
-Reduces identically to `conf.framed` when `poly = none`. -/
+Reduces to `conf.framedFull` when `poly = none`. -/
 def combinedFramed (conf : LocalConfinement.Table) (poly : Option PolyCalls.Goal) :
     List (Nat × List Confinement.FrameSpec) :=
   match poly with
-  | none => conf.framed
+  | none => conf.framedFull
   | some g =>
-    let base := conf.framed
+    let base := conf.framedPolyBase
     let polyF := g.framed (some conf)
     let ls := (base.map (·.1) ++ polyF.map (·.1)).eraseDups
     ls.filterMap fun l =>
@@ -5293,6 +5326,27 @@ def polyRefusalMsg (G : NormalGraph ι) (images : InstanceImageCheck G)
       | none => none
     bad.getD "poly effect"
 
+/-- Whether `sp` keeps every array spine outside module state unchanged (so any
+non-confined slot in `noConfined` retains its array spine across a call with
+spec `sp`). -/
+def specSpinesKeepNonConfined (sp : CallEffects.EffectSpec) : Bool :=
+  sp.dflt == .keep &&
+  sp.entries.all fun (R, ch) =>
+    ch == .keep || R == .modState || R.disjointBase (.spine 0 [])
+
+/-- The local-confinement slots whose array spine is known preserved at label `l`:
+either `ownedArr` at a `framedNodes` step, or `noConfined` at a `modOutsideNodes`
+step whose spec keeps all non-confined array spines. -/
+def specConfOwnedArr (conf : Option LocalConfinement.Table) : Nat → List Nat :=
+  match conf with
+  | some tbl => fun l =>
+      (if tbl.framedNodes.contains l then (tbl.at l).ownedArr else []) ++
+      (if tbl.modHolders.isSome && tbl.modConfinedEntry.isEmpty &&
+          tbl.modOutsideNodes.any (fun p => p.1 == l && specSpinesKeepNonConfined p.2) then
+        (tbl.at l).noConfined
+      else [])
+  | none => fun _ => []
+
 /-- Check a closed effect-spec goal `g` (and optional `freshRegion` return
 obligation) against a completed walk `w`: `g.spec` is well-formed, the start
 entry holds trivially, and every visited node passes `EffectSpecCheck.checkNode`
@@ -5301,7 +5355,14 @@ def checkWalkEffectSpec (G : NormalGraph ι) (images : InstanceImageCheck G)
     (codes : CodeEntry ι → Bool) (sums : List (ProgramCertificates.ReadSummary ι))
     (P : Program) (claims : List (PointClaim ι)) (start : Nat)
     (g : EffectSpecCheck.Goal) (w : Walk ι)
-    (extraSpec : Nat → Option CallEffects.EffectSpec := fun _ => none) : Bool :=
+    (extraSpec : Nat → Option CallEffects.EffectSpec := fun _ => none)
+    (pub : Option (List Nat) := none) (inWidth : Nat := 0)
+    (ce : EffectSpecCheck.ConfinedEntry := {})
+    (confOwned : Nat → List Nat := fun _ => [])
+    (freshCodes : List (CodeEntry ι) := [])
+    (useThrowOnly : Bool := false)
+    (inTys : List (Ty ι) := [])
+    (confOwnedArr : Nat → List Nat := fun _ => []) : Bool :=
   g.spec.wf &&
   EffectSpecCheck.checkStartEntry g.table start g.confined &&
   (List.range P.length).all fun l =>
@@ -5311,7 +5372,7 @@ def checkWalkEffectSpec (G : NormalGraph ι) (images : InstanceImageCheck G)
           match P[l]?, claims[l]?, lw.stepped with
           | some node, some c, some st =>
               EffectSpecCheck.checkNode G images codes sums g.spec g.onThrow g.freshRegion g.table l node c st.stepK st.stepDeriv
-                (fun _ => false) (extraSpec l)
+                (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys (confOwnedArr l) g.freshObj
           | _, _, _ => false
         else true
     | none => true
@@ -5322,22 +5383,30 @@ def effectSpecRefusalMsg (G : NormalGraph ι) (images : InstanceImageCheck G)
     (codes : CodeEntry ι → Bool) (sums : List (ProgramCertificates.ReadSummary ι))
     (P : Program) (claims : List (PointClaim ι))
     (g : EffectSpecCheck.Goal) (w : Walk ι)
-    (extraSpec : Nat → Option CallEffects.EffectSpec := fun _ => none) : String :=
-  let bad := (List.range P.length).find? fun l =>
+    (extraSpec : Nat → Option CallEffects.EffectSpec := fun _ => none)
+    (pub : Option (List Nat) := none) (inWidth : Nat := 0)
+    (ce : EffectSpecCheck.ConfinedEntry := {})
+    (confOwned : Nat → List Nat := fun _ => [])
+    (freshCodes : List (CodeEntry ι) := [])
+    (useThrowOnly : Bool := false)
+    (inTys : List (Ty ι) := [])
+    (confOwnedArr : Nat → List Nat := fun _ => []) : String :=
+  let bad := (List.range P.length).findSome? fun l =>
     match w.labels[l]? with
     | some lw =>
       if lw.visited then
         match P[l]?, claims[l]?, lw.stepped with
         | some node, some cl, some st =>
-          !EffectSpecCheck.checkNode G images codes sums
-            g.spec g.onThrow g.freshRegion g.table l node cl st.stepK st.stepDeriv
-            (fun _ => false) (extraSpec l)
-        | _, _, _ => true
-      else false
-    | none => false
-  match bad with
-  | some l => s!"effect spec at node {l}"
-  | none => "effect spec"
+          if EffectSpecCheck.checkNode G images codes sums
+              g.spec g.onThrow g.freshRegion g.table l node cl st.stepK st.stepDeriv
+              (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys (confOwnedArr l) g.freshObj then none
+          else some (EffectSpecCheck.diagnoseNode G images codes sums
+              g.spec g.onThrow g.freshRegion g.table l node cl st.stepK st.stepDeriv
+              (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys (confOwnedArr l) g.freshObj)
+        | _, _, _ => some s!"effect spec at node {l}: unstepped"
+      else none
+    | none => none
+  bad.getD "effect spec"
 
 /-- The pass over one graph: its verdict a function of the walk's record
 (`Walk.outcome`), plus `checkWalkConfinement` when `confinement` is supplied
@@ -5361,7 +5430,8 @@ def run (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty ι
     (givenFresh : Array (List Nat) := #[])
     (effectSpec : Option EffectSpecCheck.Goal := none)
     (poly : Option PolyCalls.Goal := none)
-    (polyCodes : List (PolyCalls.PolyCodeEntry ι) := []) : Outcome ι × Counts × Answered G × Trace :=
+    (polyCodes : List (PolyCalls.PolyCodeEntry ι) := [])
+    (freshCodes : List (CodeEntry ι) := []) : Outcome ι × Counts × Answered G × Trace :=
   match runWalk G images pool fuel P claims start inputs goal assertions cuts candidates entryIndices suggestions known
       codes aliases passChecker answers reference debugNode bound givenImplies givenArgs ensures givenInputs
       entrySeparation observe tracing observeEntry regional grading framed givenFresh poly.isSome with
@@ -5379,17 +5449,30 @@ def run (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty ι
           if poly.isSome then .refused "poly goal requires local confinement"
           else σ.walk.outcome reachable
       | some conf =>
+          let confImages := if poly.isSome then images else σ.answers.images images
           if framed == combinedFramed conf poly &&
-             checkWalkConfinement G images codes σ.answers.summaries.toList P claims start inputs.length conf σ.walk extraSpec extraConf then
+             checkWalkConfinement G confImages codes σ.answers.summaries.toList P claims start inputs.length conf σ.walk extraSpec extraConf &&
+             checkStartDirectPublic inputs.length start conf &&
+             checkStartNoConfined inputs.length start conf then
             σ.walk.outcome reachable
-          else
-            .refused "local confinement"
+          else .refused "local confinement"
+    let specPub : Option (List Nat) := if poly.isSome then none else confinement.bind (·.modHolders)
+    let specInWidth : Nat := if poly.isSome then 0 else inputs.length
+    let specOwned : Nat → List Nat := if poly.isSome then fun _ => [] else
+      match confinement with
+      | some conf => fun l => if conf.framedNodes.contains l then (conf.at l).owned else []
+      | none => fun _ => []
+    let specOwnedArr : Nat → List Nat := if poly.isSome then fun _ => [] else specConfOwnedArr confinement
+    let specFreshCodes : List (CodeEntry ι) := if poly.isSome then [] else freshCodes
+    let specUseThrowOnly : Bool := !poly.isSome
+    let specInTys : List (Ty ι) := if poly.isSome then [] else inputs
     let out : Outcome ι := match out, effectSpec with
       | .accepted, some g =>
-          if checkWalkEffectSpec G images codes σ.answers.summaries.toList P claims start g σ.walk extraSpec then
+          let specCe := if poly.isSome then {} else g.confined
+          if checkWalkEffectSpec G (σ.answers.images images) codes σ.answers.summaries.toList P claims start g σ.walk extraSpec specPub specInWidth specCe specOwned specFreshCodes specUseThrowOnly specInTys specOwnedArr then
             .accepted
           else
-            .refused (effectSpecRefusalMsg G images codes σ.answers.summaries.toList P claims g σ.walk extraSpec)
+            .refused (effectSpecRefusalMsg G (σ.answers.images images) codes σ.answers.summaries.toList P claims g σ.walk extraSpec specPub specInWidth specCe specOwned specFreshCodes specUseThrowOnly specInTys specOwnedArr)
       | out, _ => out
     let out : Outcome ι := match out, poly, confinement with
       | .accepted, some g, some conf =>

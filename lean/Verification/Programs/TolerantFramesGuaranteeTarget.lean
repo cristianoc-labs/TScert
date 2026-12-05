@@ -82,8 +82,10 @@ structure GraphGuarantee (G : NormalGraph ι) (admits : MixedAssignment ι → P
     (idx : List HeapKnowledge.IndexAtom) (assertions : List (Nat × HeapKnowledge.Knowledge))
     (bound : Option RunBound) («ensures» : List HeapKnowledge.IndexFact)
     (regional : Option (Footprints.Closed × List Footprints.ArgumentSpineRegion × Bool))
-    (effectSpec : Option (CallEffects.EffectSpec × Bool × Bool × EffectSpecCheck.ConfinedEntry) := none)
-    (publicEntry : Option (List Nat) := none) : Prop where
+    (effectSpec : Option (CallEffects.EffectSpec × Bool × Bool × Bool × EffectSpecCheck.ConfinedEntry) := none)
+    (publicEntry : Option (List Nat) := none)
+    (preservesPublic : Option Nat := none)
+    (modConfinedEntry : List Nat := []) : Prop where
   /-- The graph's node expressions mention no location
   (`ObjectCoherence.sourceTerm`): their references are valid in every world
   (`ControlFlow.program_source_refsOk`). -/
@@ -119,22 +121,37 @@ structure GraphGuarantee (G : NormalGraph ι) (admits : MixedAssignment ι → P
       (fun h' _ => Footprints.ArgumentSpineRegionsWithin Φ regions (envOf L d) h h')
       (fun h' => exc = true → Footprints.ArgumentSpineRegionsWithin Φ regions (envOf L d) h h')
       n W h (.goto E K start L d comp)
-  specd : ∀ sp onThrow freshRegion ce, effectSpec = some (sp, onThrow, freshRegion, ce) →
+  specd : ∀ sp onThrow freshRegion freshObj ce, effectSpec = some (sp, onThrow, freshRegion, freshObj, ce) →
     ∀ E K, GraphCode.program E K = P → ∀ η, admits η → ∀ n W h L d comp,
     EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h →
     ModuleOwnership.PublicEntryHolds publicEntry inputs.length (envOf L d) W h →
-    ce.Holds h W (envOf L d) →
+    ce.HoldsAlways h W (envOf L d) →
     RefsOk W (.goto E K start L d comp) →
     HeapObservations.SafePostExc (excOf (reassign G η))
       (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
-      (fun h' v => sp.Holds (isConfined W) (envOf L d) h h' ∧ (freshRegion = true → Footprints.FreshRegionAt h.length h' v))
-      (fun h' => onThrow = true → sp.Holds (isConfined W) (envOf L d) h h')
+      (fun h' v => sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h' ∧
+        (freshRegion = true → Footprints.FreshRegionAt h.length h' v) ∧
+        (freshObj = true → Footprints.FreshObjectAt h.length v))
+      (fun h' => onThrow = true → sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h')
       n W h (.goto E K start L d comp)
   asserted : ∀ η, admits η → ∀ n W h ρ, EntryHolds (reassign G η) inputs sep idx ρ n W h →
     ModuleOwnership.PublicEntryHolds publicEntry inputs.length ρ W h →
     (∀ node ∈ P, RefsOk W node.expression) → (∀ i, RefsOk W (ρ i)) →
     ∀ l k, (l, k) ∈ assertions → ∀ j h' ρ', j < n → ReachesIn P j h (.at start ρ) h' (.at l ρ') →
       HeapKnowledge.Holds k ⟨ρ, h⟩ ρ' h'
+  preservesPub : ∀ np, preservesPublic = some np →
+    ∀ E K, GraphCode.program E K = P → ∀ η, admits η → ∀ n W h L d comp,
+    EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h →
+    ModuleOwnership.PublicEntryHolds publicEntry inputs.length (envOf L d) W h →
+    (∀ i ∈ modConfinedEntry, ∀ k loc, (k, loc) ∈ Footprints.fieldsOf (envOf L d i) → isConfined W loc = true) →
+    RefsOk W (.goto E K start L d comp) →
+    HeapObservations.SafePostExcV (excOf (reassign G η))
+      (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
+      (fun _ V h' v => ∀ Cl₀ : Nat → Prop, ModuleOwnership.ClosedPublic W h Cl₀ →
+        (∀ i, i < np → ModuleOwnership.DirectIn Cl₀ (envOf L d i)) →
+        ∃ Cl' : Nat → Prop, (∀ m, Cl₀ m → Cl' m) ∧
+          ModuleOwnership.ClosedPublic V h' Cl' ∧ ModuleOwnership.DirectIn Cl' v)
+      (fun _ _ _ _ => True) n W h (.goto E K start L d comp)
 
 /-- The assignments a pass checker's acceptance covers: every one for the
 ordinary checker, a qualified body's admitted instances for its checker
@@ -192,6 +209,8 @@ structure RunCall (G : NormalGraph ι) (I : InstanceImageCheck G) where
   poly : Option PolyCalls.Goal := none
   /-- Verified inline closures for polymorphic call instantiation; empty by default. -/
   polyCodes : List (PolyCalls.PolyCodeEntry ι) := []
+  /-- Verified fresh-capture local closures for `EffectSpecCheck`; empty by default. -/
+  freshCodes : List (CodeEntry ι) := []
 
 /-- The call's result. -/
 def RunCall.result {G : NormalGraph ι} {I : InstanceImageCheck G} (c : RunCall G I) :
@@ -199,7 +218,7 @@ def RunCall.result {G : NormalGraph ι} {I : InstanceImageCheck G} (c : RunCall 
   SinglePass.run G I c.pool c.fuel c.P c.claims c.start c.inputs c.goal c.assertions c.cuts c.candidates
     c.entryIndices c.suggestions c.known c.codes c.aliases c.passChecker c.answers c.reference c.debugNode
     c.bound c.givenImplies c.givenArgs c.ensures c.givenInputs c.entrySeparation c.observe c.tracing
-    c.observeEntry c.regional false c.framed c.confinement c.givenFresh c.effectSpec c.poly c.polyCodes
+    c.observeEntry c.regional false c.framed c.confinement c.givenFresh c.effectSpec c.poly c.polyCodes c.freshCodes
 
 /-- The call's walk accepted, leaving the answers `after`, its framed
 nodes' exits reading the facts their returns keep. -/
@@ -227,15 +246,23 @@ def regionOf (rg : Option SinglePass.Regional) :
     Option (Footprints.Closed × List Footprints.ArgumentSpineRegion × Bool) :=
   rg.map fun g => (g.Φ, g.regions, g.exc)
 
-/-- An effect-spec goal's spec, throw flag, fresh-region return flag, and confined entry seed. -/
+/-- An effect-spec goal's spec, throw flag, fresh-region return flag, fresh-object return flag, and confined entry seed. -/
 def specOf (es : Option EffectSpecCheck.Goal) :
-    Option (CallEffects.EffectSpec × Bool × Bool × EffectSpecCheck.ConfinedEntry) :=
-  es.map fun g => (g.spec, g.onThrow, g.freshRegion, g.confined)
+    Option (CallEffects.EffectSpec × Bool × Bool × Bool × EffectSpecCheck.ConfinedEntry) :=
+  es.map fun g => (g.spec, g.onThrow, g.freshRegion, g.freshObj, g.confined)
 
 /-- The entry-publicness assumption of a confinement table (`none` when no
 caller-side `@state` framing is active). -/
 def publicEntryOf (cf : Option LocalConfinement.Table) : Option (List Nat) :=
   cf.bind (·.modHolders)
+
+/-- The callee-side `PreservesClosedPublic` parameter count of a confinement table. -/
+def preservesPublicOf (cf : Option LocalConfinement.Table) : Option Nat :=
+  cf.bind (·.preservesPublicParams)
+
+/-- The module-confined entry slots of a confinement table. -/
+def modConfinedOf (cf : Option LocalConfinement.Table) : List Nat :=
+  (cf.map (·.modConfinedEntry)).getD []
 
 /-- **The graph-level hypothesis** (the tolerant-frames lane's target): an
 accepted call of the pass, whose checker covers `admits`, run with sound
@@ -250,11 +277,13 @@ def RunSound (ι : Type) [Labels ι] : Prop :=
   ∀ (G : NormalGraph ι) (I : InstanceImageCheck G) (c : RunCall G I) (after : Answered G)
     (admits : MixedAssignment ι → Prop),
     c.Accepts after → CheckerScope G I c.passChecker admits →
-    ProgramCertificates.CodesSound G c.codes → ProgramCertificates.SummariesSound G I after.summaries.toList →
+    ProgramCertificates.CodesSound G c.codes → EffectSpecCheck.FreshCodesSound G c.freshCodes →
+    ProgramCertificates.SummariesSound G I after.summaries.toList →
     (∀ Φ regions exc, regionOf c.regional = some (Φ, regions, exc) →
       GraphCode.ArgumentPathTracking.checkEntryFields G c.inputs regions = true) →
     GraphGuarantee G admits c.P c.start c.goal c.inputs c.entrySeparation c.entryIndices c.assertions c.bound
       c.ensures (regionOf c.regional) (specOf c.effectSpec) (publicEntryOf c.confinement)
+      (preservesPublicOf c.confinement) (modConfinedOf c.confinement)
 
 /-- The call environment viewed in callee row positions (`0` = receiver, `i + 1` = param `i`)
 for a `SelfPoly` unit: shifts `L` by 1 when `receiverless = true`, or uses `envOf L d` directly. -/
@@ -284,22 +313,22 @@ structure PolyGraphGuarantee (G : NormalGraph ι) (admits : MixedAssignment ι �
         (∀ p ∈ sp.cbEntrySlots, CallEffects.Anchored (I p.1) (envOf L d p.2)) →
         (∀ idx B, sp.pe.bounds[idx]? = some B →
           ∀ r_c args_c h₁ h₂,
-            CallEffects.Interleaved sp.pe.own I sp.pe.bounds.length (isConfined W)
+            CallEffects.Interleaved sp.pe.own I sp.pe.bounds.length (CallEffects.WorldPreds.ofWorld W)
               (selfCallEnv sp.receiverless L d) h h₁
               (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) →
-            B.Same (isConfined W) (selfCallEnv sp.receiverless L d) h h₁ →
+            B.Same (CallEffects.WorldPreds.ofWorld W) (selfCallEnv sp.receiverless L d) h h₁ →
             I idx r_c args_c h₁ h₂ →
-            B.Holds (isConfined W) (selfCallEnv sp.receiverless L d) h₁ h₂) →
+            B.Holds (CallEffects.WorldPreds.ofWorld W) (selfCallEnv sp.receiverless L d) h₁ h₂) →
         (∀ p ∈ sp.cbEntrySlots,
           let cb := envOf L d p.2
           cb ≠ .undef → cb ≠ .nul →
           ∀ (m : Nat) (hm : m < n) (V : WorldT m), WExt (trunc m (Nat.le_of_lt hm) W) V →
             WorldAdm V → ∀ (h₁ : Heap), HeapOk m V h₁ → RefsOk V cb →
-              CallEffects.Interleaved sp.pe.own I sp.pe.bounds.length (isConfined W)
+              CallEffects.Interleaved sp.pe.own I sp.pe.bounds.length (CallEffects.WorldPreds.ofWorld W)
                 (selfCallEnv sp.receiverless L d) h h₁
                 (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) →
               (∀ B, sp.pe.bounds[p.1]? = some B →
-                B.Same (isConfined W) (selfCallEnv sp.receiverless L d) h h₁) →
+                B.Same (CallEffects.WorldPreds.ofWorld W) (selfCallEnv sp.receiverless L d) h h₁) →
               ∀ r_c, isVal r_c = true → (cbSigs p.2).1 m V r_c → RefsOk V r_c →
               ∀ args_c, CallArguments.Values args_c → (∀ a ∈ args_c, RefsOk V a) →
                 (cbSigs p.2).2.1 m V args_c →
@@ -311,7 +340,7 @@ structure PolyGraphGuarantee (G : NormalGraph ι) (admits : MixedAssignment ι �
         HeapObservations.SafePostExcV (excOf (reassign G η))
           (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
           (fun _ _ h' v =>
-            CallEffects.Interleaved sp.pe.own I sp.pe.bounds.length (isConfined W)
+            CallEffects.Interleaved sp.pe.own I sp.pe.bounds.length (CallEffects.WorldPreds.ofWorld W)
               (selfCallEnv sp.receiverless L d) h h'
               (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) ∧
             («ensures» ≠ [] → GraphCode.EnsuresAt «ensures» ⟨envOf L d, h⟩ h' (push v (envOf L d))))

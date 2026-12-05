@@ -236,6 +236,7 @@ inductive LocalEffectRegion where
   | all
   | allFields
   | modState
+  | fields
   | cls (sel : Footprints.Selector)
   | path (root : String) (fields : List String) (key : PropKey)
   | pathFields (root : String) (fields : List String)
@@ -806,6 +807,7 @@ def decodeLocalEffectRegion (j : Json) : Except String LocalEffectRegion := do
   | .str "all" => pure .all
   | .str "allFields" => pure .allFields
   | .str "modState" => pure .modState
+  | .str "fields" => pure .fields
   | .obj _ =>
     if (j.getObjVal? "cls").isOk then
       fieldsExactly j ["cls"]
@@ -997,7 +999,7 @@ def decodeStated (j : Json) (specJ : Option Json := none) : Except String (Optio
         throw "a stated effect with regions states distinct positions"
       pure (some s)
     else if s.regions.isEmpty then
-      if s.closed == .top && !s.fresh then
+      if s.closed == .top && !s.fresh && !s.freshRegion && !s.freshObj then
         throw "a stated effect states a footprint below `top` or a fresh result"
       pure (some s)
     else

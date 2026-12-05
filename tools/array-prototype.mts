@@ -143,7 +143,7 @@ const guarded: TypeTerm = { k: "binder", name: "S", span: at };
  * receiver's spine (`receiverSpine`). */
 const receiverSpineEffect: CallEffect = frameEffect(
   [{ region: { cells: { x: 0 } }, change: "any" }],
-  { receiverSpine: true },
+  { receiverSpine: true, preservesPublic: true },
 );
 /** `sort`'s at a comparator whose spine changes are at most `grow`: its
  * writeback grows the receiver's spine over the whole call (`sort_grow`) and
@@ -214,14 +214,14 @@ export const overlay: readonly OverlayEntry[] = [
       ...stableForDensity.map((footprint) => ({
         receiver: arrayOf(element, true, "dense"),
         params: [callback(element, mappedElement, footprintEffect(footprint))],
-        result: arrayOf(mappedElement, false), effect: footprintEffect(footprint, { fresh: true, ensures: mapEnsures(footprint.spine) }) })),
+        result: arrayOf(mappedElement, false), effect: footprintEffect(footprint, { fresh: true, freshRegion: true, ensures: mapEnsures(footprint.spine) }) })),
       { params: [callback(element, mappedElement, ordinaryEffect)],
-        result: arrayOf(mappedElement, false, "sparse"), effect: footprintEffect(topFootprint, { fresh: true }) },
+        result: arrayOf(mappedElement, false, "sparse"), effect: footprintEffect(topFootprint, { fresh: true, freshRegion: true }) },
       ...closedFootprints.map((footprint) => ({
         receiver: arrayOf(element, true, "sparse"),
         params: [callback(element, mappedElement, footprintEffect(footprint), "sparse")],
         result: arrayOf(mappedElement, false, "sparse"),
-        effect: footprintEffect(footprint, { fresh: true, ensures: mapEnsures(footprint.spine) }) })),
+        effect: footprintEffect(footprint, { fresh: true, freshRegion: true, ensures: mapEnsures(footprint.spine) }) })),
       // At a receiver whose present elements all have the predicate's kind
       // when the call starts (`requires`), and a callback within the empty
       // footprint, every element `map` passes has it: the callback changes
@@ -232,11 +232,11 @@ export const overlay: readonly OverlayEntry[] = [
       // is the receiver's.
       ...elementPredicates.flatMap(({ kind, type }) => [
         { receiver: arrayOf(element, true, "dense"), params: [callback(type, mappedElement, emptyEffect)],
-          result: arrayOf(mappedElement, false), effect: footprintEffect(emptyFootprint, { fresh: true, requires: [kind], ensures: mapEnsures("keep") }) },
+          result: arrayOf(mappedElement, false), effect: footprintEffect(emptyFootprint, { fresh: true, freshRegion: true, requires: [kind], ensures: mapEnsures("keep") }) },
         { params: [callback(type, mappedElement, emptyEffect)],
-          result: arrayOf(mappedElement, false, "sparse"), effect: footprintEffect(emptyFootprint, { fresh: true, requires: [kind], ensures: mapEnsures("keep") }) },
+          result: arrayOf(mappedElement, false, "sparse"), effect: footprintEffect(emptyFootprint, { fresh: true, freshRegion: true, requires: [kind], ensures: mapEnsures("keep") }) },
         { receiver: arrayOf(element, true, "sparse"), params: [callback(type, mappedElement, emptyEffect, "sparse")],
-          result: arrayOf(mappedElement, false, "sparse"), effect: footprintEffect(emptyFootprint, { fresh: true, requires: [kind], ensures: mapEnsures("keep") }) },
+          result: arrayOf(mappedElement, false, "sparse"), effect: footprintEffect(emptyFootprint, { fresh: true, freshRegion: true, requires: [kind], ensures: mapEnsures("keep") }) },
       ]),
     ] },
   // `flatMap` calls the callback at each position still present when
@@ -377,10 +377,10 @@ export const overlay: readonly OverlayEntry[] = [
   // presence and length (ECMA-262, `Array.prototype.slice`, audited).
   // With arguments it copies a range, its result readable.
   { name: "slice", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.slice", "top"), signature: "slice(start?: number, end?: number): T[];",
-    effect: footprintEffect(emptyFootprint, { fresh: true }),
+    effect: footprintEffect(emptyFootprint, { fresh: true, preservesPublic: true }),
     stated: [
       ...presences.map((presence): StatedSignature => ({ receiver: arrayOf(element, true, presence), params: [],
-        result: arrayOf(element, false, presence), effect: footprintEffect(emptyFootprint, { fresh: true, freshRegion: true, shallowCopy: true, ensures: [
+        result: arrayOf(element, false, presence), effect: footprintEffect(emptyFootprint, { fresh: true, freshRegion: true, shallowCopy: true, preservesPublic: true, ensures: [
           { linear: { fact: { le: { form: [[{ kind: "length", slot: 0, path: [] }, 1],
             [{ kind: "length", slot: 1, path: [] }, -1]], bound: 0 } } } },
           { linear: { fact: { le: { form: [[{ kind: "length", slot: 0, path: [] }, -1],
@@ -495,11 +495,11 @@ export const overlay: readonly OverlayEntry[] = [
   // specification steps (FootprintNatives.lean); that each native changes
   // nothing but its spine and element contents is this entry's audit.
   { name: "push", from: "Array", trust: withinB("ECMA-262 sec-array.prototype.push", "top"), signature: "push(...items: T[]): number;",
-    effect: frameEffect(receiverExtendFrame, { receiverGrows: true }) },
+    effect: frameEffect(receiverExtendFrame, { receiverGrows: true, preservesPublic: true }) },
   { name: "pop", from: "Array", trust: withinB("ECMA-262 sec-array.prototype.pop", "top"), signature: "pop(): T | undefined;", effect: receiverSpineEffect },
   { name: "shift", from: "Array", trust: withinB("ECMA-262 sec-array.prototype.shift", "top"), signature: "shift(): T | undefined;", effect: receiverSpineEffect },
   { name: "unshift", from: "Array", trust: withinB("ECMA-262 sec-array.prototype.unshift", "top"), signature: "unshift(...items: T[]): number;",
-    effect: frameEffect([{ region: { field: { x: 0, key: "[]" } }, change: "grow" }, { region: { cells: { x: 0 } }, change: "any" }]) },
+    effect: frameEffect([{ region: { field: { x: 0, key: "[]" } }, change: "grow" }, { region: { cells: { x: 0 } }, change: "any" }], { preservesPublic: true }) },
   { name: "reverse", from: "Array", trust: withinB("ECMA-262 sec-array.prototype.reverse", "top"), signature: "reverse(): T[];", effect: receiverSpineEffect },
   // `splice` converts primitive numeric offsets, copies the removed range
   // with its holes to fresh array storage, shifts the remaining indices and
@@ -756,7 +756,8 @@ const primitiveOverlay: Readonly<Record<string, readonly OverlayEntry[]>> &
  * `forEach`, which calls its callback, states none (SOURCE-CONTRACTS.md,
  * "Native footprints"). */
 const changesValues = footprintEffect({ value: "scalar", spine: "keep" });
-const changesSize = frameEffect([{ region: { field: { x: 0, key: "size" } }, change: "scalar" }]);
+const changesSize = frameEffect([{ region: { field: { x: 0, key: "size" } }, change: "scalar" }], { preservesPublic: true });
+const emptyPublicEffect = footprintEffect(emptyFootprint, { preservesPublic: true });
 export const interfaceOverlay: Map<string, readonly OverlayEntry[]> = new Map<string, readonly OverlayEntry[]>([
   ["Set", [
     { name: "add", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.add", "top"), signature: "add(value: T): this;", resultIsReceiver: true, effect: changesSize },
@@ -790,11 +791,11 @@ export const interfaceOverlay: Map<string, readonly OverlayEntry[]> = new Map<st
   // the empty footprint, as `%ByteSet%` does (SOURCE-CONTRACTS.md, "Weak
   // tables").
   ["WeakMap", [
-    { name: "get", from: "WeakMap", trust: withinB("ECMA-262 sec-weakmap.prototype.get", "top"), signature: "get(key: K): V | undefined;", effect: emptyEffect },
-    { name: "has", from: "WeakMap", trust: withinB("ECMA-262 sec-weakmap.prototype.has", "top"), signature: "has(key: K): boolean;", effect: emptyEffect },
+    { name: "get", from: "WeakMap", trust: withinB("ECMA-262 sec-weakmap.prototype.get", "top"), signature: "get(key: K): V | undefined;", effect: emptyPublicEffect },
+    { name: "has", from: "WeakMap", trust: withinB("ECMA-262 sec-weakmap.prototype.has", "top"), signature: "has(key: K): boolean;", effect: emptyPublicEffect },
     { name: "set", from: "WeakMap", trust: withinB("ECMA-262 sec-weakmap.prototype.set", "top"), signature: "set(key: K, value: V): this;", resultIsReceiver: true,
-      effect: emptyEffect },
-    { name: "delete", from: "WeakMap", trust: withinB("ECMA-262 sec-weakmap.prototype.delete", "top"), signature: "delete(key: K): boolean;", effect: emptyEffect },
+      effect: emptyPublicEffect },
+    { name: "delete", from: "WeakMap", trust: withinB("ECMA-262 sec-weakmap.prototype.delete", "top"), signature: "delete(key: K): boolean;", effect: emptyPublicEffect },
     { name: "[Symbol.toStringTag]", from: "WeakMap", trust: withinB("ECMA-262 sec-weakmap.prototype-%symbol.tostringtag%", "top"), signature: "readonly [Symbol.toStringTag]: string;" },
   ]],
   ["Map", [

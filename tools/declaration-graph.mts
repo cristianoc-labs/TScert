@@ -23,7 +23,7 @@ import { wildcardReadings, classInstance, isAmbientClass, computedAlias, emptyOb
 import { arrayPrototype, functionPrototype, functionPrototypeName, interfaceOverlay, mergeMessage, mergeRefusal, overlay, primitiveKinds, primitivePrototype,
   primitivePrototypeName, collectionIteratorMark, nativeCollectionIterator, nativeCollectionIteratorDefinition, nativeCollectionView, nativeCollectionViewDefinition, type CollectionKind, type OverlayEntry, splitSeparators, type OverlayLibrary, type PrimitiveKind } from "./array-prototype.mts";
 import { intrinsics, intrinsicModule, resolutionIntrinsics, resolvableDeclaration, stableDefinition, iterateIteratorName, iterateName, unionIterationName, unionIterationParts, iterateRegExpStringName, iterateSegmentsName, iterateMapName, iterateSetName, iterateStringName,
-  iterationIntrinsic, hasPropertyName, openReadIntrinsic, elementAtName, freezeName, byteAtName, byteLengthName, byteSetName, byteSubarrayName, nonThenable, restFromIntrinsic, spreadName, enumIntrinsic, enumMembersTerm,
+  iterationIntrinsic, hasPropertyName, openReadIntrinsic, elementAtName, freezeName, byteAtName, byteLengthName, byteSetName, byteSubarrayName, byteFillName, byteCopyWithinName, byteCopyName, nonThenable, restFromIntrinsic, spreadName, enumIntrinsic, enumMembersTerm,
   literalTerm, assertionFailureName, type EnumMemberValue, type EnumReverse } from "./intrinsics.mts";
 import { compareTags, familyTable, footprintReading, type FamilyArm, type FamilyDescription, type FamilyGraph, type FamilyTable, type FlatMember, type GuardEntry, type TagValue } from "./host-families.mts";
 import { type BrandPredicate, compilerApiFamily, statedGuards, brandedTypes, hostBrands, hostEnums, hostNodeBuilders, hostNodeList, hostTypeRoots, nodeListMembers, hostViews, readsAsOptionalUnknown, requestReading, tableReading } from "./compiler-api.mts";
@@ -716,6 +716,10 @@ export interface OperationRequests {
    * receiver TypeScript types as views of bytes only is reported to
    * `byteRead` with `%ByteSubarray%`, which joins the values. */
   subarrayCalls?: readonly Span[];
+  /** The client's calls `e.fill(...)`, `e.copyWithin(...)`, and `e.set(...)`.
+   * Each whose receiver TypeScript types as views of bytes only is reported to
+   * `byteRead` with `%ByteFill%`, `%ByteCopyWithin%`, or `%ByteCopy%`. */
+  viewMethodCalls?: readonly Span[];
   /** The client's element writes `e[k] = v`, by their targets: each whose
    * object TypeScript types as views of bytes only and whose key as a number
    * is reported to `byteRead` with `%ByteSet%`, which writes it and joins
@@ -1351,14 +1355,14 @@ function graphScanCallbackEffectVar(
   g: GraphState,
   typeNode: TypeNode,
   varMap: ReadonlyMap<string, number>,
-  seen: Set<TypeAliasDeclaration> = new Set(),
+  seen: readonly TypeAliasDeclaration[] = [],
 ): Answered<number | null> {
-  const mentionsAny = (node: Node, names: ReadonlySet<string>): string | null => {
+  const mentionsAny = (node: Node): string | null => {
     let found: string | null = null;
     const visit = (n: Node): void => {
       if (found !== null) return;
       if (ts.isTypeReferenceNode(n) && ts.isIdentifier(n.typeName) && !n.typeArguments?.length &&
-          names.has(n.typeName.text)) {
+          varMap.has(n.typeName.text)) {
         found = n.typeName.text;
         return;
       }
@@ -1367,7 +1371,6 @@ function graphScanCallbackEffectVar(
     visit(node);
     return found;
   };
-  const keySet = new Set(varMap.keys());
   let cur: TypeNode = typeNode;
   while (ts.isParenthesizedTypeNode(cur)) cur = cur.type;
   if (ts.isUnionTypeNode(cur)) {
@@ -1381,7 +1384,7 @@ function graphScanCallbackEffectVar(
     }
     if (nonNullish.length === 1 && nonNullish[0])
       return graphScanCallbackEffectVar(g, nonNullish[0], varMap, seen);
-    const bad = mentionsAny(cur, keySet);
+    const bad = mentionsAny(cur);
     if (bad !== null)
       return { ok: false, refused: `effect parameter \`${bad}\` in a union other than \`Callback | undefined | null\` is outside the fragment` };
     return { ok: true, value: null };
@@ -1391,7 +1394,7 @@ function graphScanCallbackEffectVar(
       if (!cur.typeArguments?.length && varMap.has(cur.typeName.text))
         return { ok: false, refused: `effect parameter \`${cur.typeName.text}\` cannot be used directly as a parameter type` };
       const decl = targetOf(g.checker, cur.typeName)?.declarations[0]?.resolve();
-      if (decl && isTypeAlias(decl) && !seen.has(decl)) {
+      if (decl && isTypeAlias(decl) && !seen.includes(decl)) {
         const tps = decl.typeParameters ?? [];
         const targs = cur.typeArguments ?? [];
         const innerMap = new Map<string, number>();
@@ -1407,18 +1410,17 @@ function graphScanCallbackEffectVar(
             const idx = varMap.get(a.typeName.text);
             if (idx !== undefined) innerMap.set(tp.name.text, idx);
           } else {
-            const nested = mentionsAny(arg, keySet);
+            const nested = mentionsAny(arg);
             if (nested !== null)
               return { ok: false, refused: `effect parameter \`${nested}\` nested inside a type argument is outside the fragment` };
           }
         }
         if (innerMap.size === 0) return { ok: true, value: null };
-        const nextSeen = new Set(seen);
-        nextSeen.add(decl);
+        const nextSeen: readonly TypeAliasDeclaration[] = [...seen, decl];
         return graphScanCallbackEffectVar(g, decl.type, innerMap, nextSeen);
       }
     }
-    const bad = mentionsAny(cur, keySet);
+    const bad = mentionsAny(cur);
     if (bad !== null)
       return { ok: false, refused: `effect parameter \`${bad}\` in a non-callback type reference is outside the fragment` };
     return { ok: true, value: null };
@@ -1426,7 +1428,7 @@ function graphScanCallbackEffectVar(
   if (ts.isFunctionTypeNode(cur)) {
     for (const p of cur.parameters) {
       if (p.type) {
-        const bad = mentionsAny(p.type, keySet);
+        const bad = mentionsAny(p.type);
         if (bad !== null)
           return { ok: false, refused: `effect parameter \`${bad}\` in a callback parameter type is outside the fragment` };
       }
@@ -1439,7 +1441,7 @@ function graphScanCallbackEffectVar(
       if (alias === "Modifies" || alias === "Effects") {
         const [first, second] = ret.typeArguments ?? [];
         if (second) {
-          const bad = mentionsAny(second, keySet);
+          const bad = mentionsAny(second);
           if (bad !== null)
             return { ok: false, refused: `effect parameter \`${bad}\` in a callback result type is outside the fragment` };
         }
@@ -1450,19 +1452,19 @@ function graphScanCallbackEffectVar(
             const idx = varMap.get(f.typeName.text);
             if (idx !== undefined) return { ok: true, value: idx };
           }
-          const bad = mentionsAny(first, keySet);
+          const bad = mentionsAny(first);
           if (bad !== null)
             return { ok: false, refused: `effect parameter \`${bad}\` in a compound callback effect is outside the fragment` };
         }
         return { ok: true, value: null };
       }
     }
-    const bad = mentionsAny(ret, keySet);
+    const bad = mentionsAny(ret);
     if (bad !== null)
       return { ok: false, refused: `effect parameter \`${bad}\` in a callback return type must appear as \`Modifies<${bad}, T>\`` };
     return { ok: true, value: null };
   }
-  const bad = mentionsAny(cur, keySet);
+  const bad = mentionsAny(cur);
   if (bad !== null)
     return { ok: false, refused: `effect parameter \`${bad}\` cannot appear in this parameter type` };
   return { ok: true, value: null };
@@ -4458,6 +4460,20 @@ function collectByteAndContextOps(g: GraphState): void {
       viewRead(span, byteSubarrayName);
     }
   }
+  for (const span of operationsRequested.viewMethodCalls ?? []) {
+    const raw = expressionAt(client, span);
+    const call = raw && ts.isExpressionStatement(raw) ? raw.expression : raw;
+    if (!call || !ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression) ||
+        !ts.isIdentifier(call.expression.name))
+      throw declarationError(span, "TypeScript view method call missing");
+    const object = checker.getTypeAtLocation(call.expression.expression);
+    if (bytesOnly(object && isUnionType(object) ? object.getTypes() : object ? [object] : [])) {
+      graphDefineOverlay(g, bufferDefinition);
+      const name = call.expression.name.text;
+      const intrinsic = name === "fill" ? byteFillName : name === "copyWithin" ? byteCopyWithinName : byteCopyName;
+      viewRead(span, intrinsic);
+    }
+  }
 }
 
 function collectOpenReads(g: GraphState): void {
@@ -4599,7 +4615,7 @@ function collectRegexpAndLibraryOps(g: GraphState): void {
       try {
         g.outputs.values.push({ binding: { local: name, imported: name, specifier: intrinsicModule, span },
           declaration: { module: intrinsicModule, name, span: [0, 0] }, construct: false, typeParams: [],
-          type: { k: "function", effect: emptyEffect, receiver: null, params: [], rest: null,
+          type: { k: "function", effect: footprintEffect(emptyFootprint, { freshObject: true }), receiver: null, params: [], rest: null,
             result: nativeRegExp(shape, graphNativeMatches(g), callback), span: [0, 0] } });
       } catch (error) {
         refuseGraphAt(span, error);
@@ -5821,7 +5837,8 @@ function collectEnumsAndTypeAnswers(g: GraphState): void {
       const declaration = only && !others.length ? only.declaration?.resolve() : undefined;
       if (declaration) {
         report(graphKindsOf(g, [declaration]));
-        if (ts.isCallExpression(node) && typeAnswers.effectArgPositions) {
+        const onEffectArgPositions = typeAnswers.effectArgPositions;
+        if (ts.isCallExpression(node) && onEffectArgPositions) {
           const tps = childrenOf(declaration, "typeParameters").filter(ts.isTypeParameterDeclaration);
           const positions: number[] = [];
           for (let i = 0; i < tps.length; i++) {
@@ -5829,23 +5846,29 @@ function collectEnumsAndTypeAnswers(g: GraphState): void {
             if (tp && graphAtMostConstraint(g, tp) !== null) positions.push(i);
           }
           if (positions.length > 0)
-            typeAnswers.effectArgPositions([node.getStart(client), node.end], positions);
+            onEffectArgPositions([node.getStart(client), node.end], positions);
         }
       }
     }
-    if (ts.isFunctionDeclaration(node) && node.typeParameters?.length && typeAnswers.effectCallback) {
-      const varMap = new Map<string, number>();
-      let effectIdx = 0;
-      for (const tp of node.typeParameters) {
-        if (graphAtMostConstraint(g, tp) !== null) {
-          varMap.set(tp.name.text, effectIdx);
-          effectIdx++;
+    const onEffectCallback = typeAnswers.effectCallback;
+    if (ts.isFunctionDeclaration(node) && onEffectCallback) {
+      const tps = node.typeParameters;
+      if (tps && tps.length > 0) {
+        const varMap = new Map<string, number>();
+        let effectIdx = 0;
+        for (const tp of tps) {
+          if (graphAtMostConstraint(g, tp) !== null) {
+            varMap.set(tp.name.text, effectIdx);
+            effectIdx++;
+          }
         }
-      }
-      if (varMap.size > 0) {
-        for (const p of node.parameters) {
-          if (p.type) {
-            typeAnswers.effectCallback([p.getStart(client), p.end], graphScanCallbackEffectVar(g, p.type, varMap));
+        if (varMap.size > 0) {
+          const params = node.parameters;
+          for (const p of params) {
+            const pType = p.type;
+            if (pType) {
+              onEffectCallback([p.getStart(client), p.end], graphScanCallbackEffectVar(g, pType, varMap));
+            }
           }
         }
       }
@@ -7865,7 +7888,19 @@ function mergedClass(instance: TypeTerm, interfaces: TypeTerm[], fail: (at: Node
  * region instead of binding and closing it (`Effect.drop`). */
 function effectUsesReceiver(effect: CallEffect | undefined): boolean {
   if (!effect) return false;
-  return [...effect.exits.normal.frame, ...effect.exits.exceptional.frame].some(f => regionPosition(f.region) === 0);
+  if (effect.preservesPublic === true || effect.publicResult === true) return true;
+  const ensures = effect.exits.normal.ensures;
+  for (const f of ensures) {
+    if (typeof f === "object" && f.operation !== undefined) {
+      const p = f.operation.post;
+      if (p.freshObject !== undefined || p.freshRegion !== undefined || p.push !== undefined) return true;
+    }
+  }
+  const normal = effect.exits.normal.frame;
+  const exc = effect.exits.exceptional.frame;
+  for (const f of normal) if (regionPosition(f.region) === 0) return true;
+  for (const f of exc) if (regionPosition(f.region) === 0) return true;
+  return false;
 }
 
 /** The argument position a region is rooted at, by cases over every form of

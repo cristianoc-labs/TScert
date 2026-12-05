@@ -12,7 +12,7 @@ import type { Expr, LambdaParamAst, PatternAst, Stmt, ArithOp, BinaryOp, UnaryOp
 import { CHAIN, OBJECT } from "./fragment.mts";
 import type { Span } from "./span.mts";
 import { nameOf, isTypeAlias, namedAccess, unparenthesized } from "./syntax.mts";
-import { asyncReturnName, elementAtName, hasPropertyName, literalTerm, ordinaryHasInstanceName } from "./intrinsics.mts";
+import { asyncReturnName, byteCopyName, byteCopyWithinName, byteFillName, elementAtName, hasPropertyName, literalTerm, ordinaryHasInstanceName } from "./intrinsics.mts";
 import { guardResult } from "./fragment-guards.mts";
 import { FUNCTION_TO_STRING, GENERATOR, HAS_INSTANCE, booleanForm, booleanReturn, TAG_WRITE, INSTANCE_STATIC, type ObjectPart, STATIC_INIT_CLASS, STATIC_INIT_CLOSURE, bindingScope, callableAssign, classKey, completes, firstOptional, inKey, literalExpr, parameterName, propertyKeyText, prototypeName, elementBracket, wrappedMemberCallee, WRAPPED_MEMBER_CALL, skipParentheses, staticFieldOf, staticMethodOf, staticName, fileClasses, TYPEOF_SHAPES } from "./fragment-support.mts";
 import { closureRequiresTags, plainParameter } from "./bound-annotations.mts";
@@ -755,12 +755,19 @@ export function expr(this: Gate, node: Expression): Expr {
     // which a static initializer has not yet.
     if (staticOwner !== undefined && !isStatic && gate.staticInitOf(target)?.cls === staticOwner)
       gate.fail(node, STATIC_INIT_CLASS);
-    // `b.subarray(begin, end)` of a view of bytes is `%ByteSubarray%(b, begin, end)`
-    // (`intrinsics.mts`), the intrinsic read at the member's name.
-    const byteSubarray = gate.byteReads.get(gate.span(node).join(":"));
-    if (byteSubarray !== undefined && ts.isPropertyAccessExpression(target))
-      return gate.intrinsic(byteSubarray, gate.span(node), gate.span(target.name),
+    // `b.subarray(begin, end)` of a view of bytes is `%ByteSubarray%(b, begin, end)`,
+    // and `b.fill(...)`, `b.copyWithin(...)`, `b.set(...)` are `callWithReceiver`
+    // of `%ByteFill%`, `%ByteCopyWithin%`, `%ByteCopy%` (`intrinsics.mts`).
+    const byteCall = gate.byteReads.get(gate.span(node).join(":"));
+    if (byteCall !== undefined && ts.isPropertyAccessExpression(target)) {
+      if (byteCall === byteFillName || byteCall === byteCopyWithinName || byteCall === byteCopyName)
+        return { k: "callWithReceiver", pos: gate.span(node),
+          callee: { k: "id", pos: gate.span(target.name), name: byteCall },
+          receiver: gate.expr(target.expression),
+          args: mapExprs(gate, node.arguments) };
+      return gate.intrinsic(byteCall, gate.span(node), gate.span(target.name),
         [gate.expr(target.expression), ...mapExprs(gate, node.arguments)]);
+    }
     // `s.m(o, …)`, a string method dispatching to its object argument's
     // well-known-symbol method: `%Dispatch:m%(s, o, …)`, evaluated as
     // written (`regexp.mts`), the intrinsic read at the member's name.

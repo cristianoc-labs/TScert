@@ -33,7 +33,8 @@ def lackingMain (f : FilePlans) (fuel i : Nat) («given» : Option (Std.HashMap 
     (known : List (ProgramCertificates.Evidence (EquationStore.CheckedLabel f.F.equations f.F.primitive)))
     (table : List (CodeEntry (EquationStore.CheckedLabel f.F.equations f.F.primitive)))
     (sumsAnswers : CertificateProducer.Answered (StoreView.graph f.F.store))
-    (framed : List (Nat × List Confinement.FrameSpec)) :
+    (framed : List (Nat × List Confinement.FrameSpec))
+    (allowPoly : Bool := false) :
     List (Nat × SinglePass.LeftOut) :=
   let G : NormalGraph (EquationStore.CheckedLabel f.F.equations f.F.primitive) := StoreView.graph f.F.store
   let I : PositiveCertificates.InstanceImageCheck G := StoreView.images f.F.store
@@ -51,12 +52,13 @@ def lackingMain (f : FilePlans) (fuel i : Nat) («given» : Option (Std.HashMap 
       | some j => (regionalFromJson r.program.length j).toOption.getD ([], #[])
       | none => ([], #[])
     ({ Φ, regions, exc := r.stated.any (·.onThrow), names, heads } : SinglePass.Regional)
+  let givenFresh := proposeFreshHeads G r.program r.claims r.start
   SinglePass.runRecorded "diagnose" (if regional.isSome then "regions" else "direct")
     (runDigests r line "main" (boundText bound regional)) (fun _ => 0) fun _ =>
   SinglePass.lackingFacts G I droppable true pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts
     r.candidates r.entryIndices [] known (GraphCode.admits table) r.aliases
     (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap)) sumsAnswers bound
-    main.implies main.args r.ensures main.inputs r.entrySeparation regional framed
+    main.implies main.args r.ensures main.inputs r.entrySeparation regional framed givenFresh allowPoly
 
 /-- **Member `i`'s lacking proposals**, by head (facts, or one of the
 head's implications, `SinglePass.LeftOut`): the main graph's diagnosing
@@ -105,8 +107,15 @@ def FilePlans.lackingAt (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Opti
       ({ index := ci, outcome := o.asRefusal, answers := a, line := "" } : CodeRun _ _)
     let (codeRuns, table, sumsAnswers) := codesInOrder (·.1.entry) codeStep [] next r.codes.zipIdx
     if anyCodeFailed codeRuns then [] else
-    lackingMain f fuel i given droppable layer name r pool (e ++ rendered) table sumsAnswers
-      (((proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry).map (·.framed)).getD [])
+    if isPolyUnit G r then
+      let nParams := r.inputs.length - r.siblings.length
+      let (gPoly, confPoly) := PolyCalls.proposePolyGoal G r.program r.claims r.start
+        r.poly (!r.receiver) r.confinedEntry r.publicEntry [] none nParams
+      lackingMain f fuel i given droppable layer name r pool (e ++ rendered) table sumsAnswers
+        (SinglePass.combinedFramed confPoly (some gPoly)) true
+    else
+      lackingMain f fuel i given droppable layer name r pool (e ++ rendered) table sumsAnswers
+        (((proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry (r.effectSpec.isSome && r.publicEntry.isSome) (if r.preservesPublic then some (r.inputs.length - r.siblings.length) else none) r.confinedEntry.modOwned).map (·.framedFull)).getD [])
   | _ => []
 
 /-- `lackingAt` at `layer := none` reusing a precomputed `MemberPrep`. -/
@@ -119,7 +128,7 @@ def FilePlans.lackingAtPrepared (f : FilePlans) (fuel : Nat) (i : Nat)
     if r.qualification.isSome then [] else
     if anyCodeFailed prep.codeRuns then [] else
     lackingMain f fuel i given droppable none name r prep.pool (prep.e ++ prep.rendered) prep.table prep.sumsAnswers
-      ((prep.confinement.map (·.framed)).getD [])
+      ((prep.confinement.map (·.framedFull)).getD [])
   | _ => []
 
 private theorem codesInOrder_outcome_eq {κ ε ι α : Type} {entry : κ → ε}
@@ -222,6 +231,10 @@ theorem lackingAtPrepared_eq {f g : FilePlans} {fuel i : Nat}
     have hps := congrArg MemberPrep.sumsAnswers hprepEq
     dsimp only at hpe hpr hpp hpc hpcr hpt hps
     have hq : r₁.qualification = none := Option.eq_none_iff_forall_ne_some.mpr fun _ hx => h4 (by simp [hx])
+    have hnp : isPolyUnit (StoreView.graph Fg.store) { r₁ with qualification := none, candidates := cs } = false := by
+      have : isPolyUnit (StoreView.graph Fg.store) { r₁ with qualification := none, candidates := cs } =
+          isPolyUnit (StoreView.graph Fg.store) r₁ := by rfl
+      rw [this]; exact Bool.eq_false_iff.mpr h5
     unfold FilePlans.lackingAtPrepared FilePlans.lackingAt
     dsimp only
     rw [hg]
@@ -229,6 +242,7 @@ theorem lackingAtPrepared_eq {f g : FilePlans} {fuel i : Nat}
     rw [hr]
     simp only [hq, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, he, SinglePass.runRecorded]
     rw [← hpe, ← hpr, ← hpp, ← hpc]
+    simp only [hnp, Bool.false_eq_true, ↓reduceIte]
     apply if_eq_of_outcome (r₁ := (prep.codeRuns, prep.table, prep.sumsAnswers))
       (fun table sumsAnswers =>
         lackingMain ⟨pg, frg, Fg, plansg, slotsg, prg, pdg⟩ fuel i gv droppable none n₁
@@ -237,7 +251,7 @@ theorem lackingAtPrepared_eq {f g : FilePlans} {fuel i : Nat}
           (en.1 ++ (ExpressionClaims.renderKnownUsing (StoreView.graph Fg.store) (StoreView.images Fg.store)
             r₁.searchLabels (StoreView.valid r₁.types) r₁.nodePlans en.2).1)
           table sumsAnswers
-          (((proposeConfinement (frg.isInitialization i) (StoreView.graph Fg.store) r₁.program r₁.claims r₁.start [] r₁.publicEntry).map (·.framed)).getD []))
+          (((proposeConfinement (frg.isInitialization i) (StoreView.graph Fg.store) r₁.program r₁.claims r₁.start [] r₁.publicEntry (r₁.effectSpec.isSome && r₁.publicEntry.isSome) (if r₁.preservesPublic then some (r₁.inputs.length - r₁.siblings.length) else none) r₁.confinedEntry.modOwned).map (·.framedFull)).getD []))
     dsimp only
     rw [← hpcr, ← hpt, ← hps]
     apply codesInOrder_outcome_eq

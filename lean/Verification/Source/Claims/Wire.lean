@@ -340,9 +340,15 @@ structure Function (ι : Type) where
   /-- Whether the pass proposes that every normal return yields a fresh array
   region (`ExitSchema.freshRegionResult`). -/
   freshRegion : Bool := false
+  /-- Whether the pass proposes that every normal return yields a fresh object
+  (`ExitSchema.freshObjectResult`). -/
+  freshObj : Bool := false
   /-- Bounded effect-polymorphic contract (`PolyEffect`) proposed or imported for
   this function (`Effect.poly`). -/
   poly : Option CallEffects.PolyEffect := none
+  /-- Whether the pass proposes that every call preserves closed public heap
+  partitions (`Effect.preservesPublic`). -/
+  preservesPublic : Bool := false
   /-- Omitted by a document whose closures each advertise one signature. -/
   arrows : Option (List (ArrowClaims ι)) := none
 
@@ -353,15 +359,18 @@ instance [FromJson ι] : FromJson (Function ι) where
   fromJson? j := do
     let name ← j.getObjValAs? String "name"
     let at_ := fun (field : String) (m : String) => s!"the claims of {name}: {field}: {m}"
-    let (footprint, onThrow, returnAlias, fresh, freshRegion) ←
+    let (footprint, onThrow, returnAlias, fresh, freshRegion, freshObj) ←
       (do EffectJson.classOfExits (← fromJson? (← j.getObjVal? "exits"))).mapError (at_ "exits")
-    let (resultFootprint, resultThrow, resultAlias, resultFresh, resultFreshRegion) ←
+    let (resultFootprint, resultThrow, resultAlias, resultFresh, resultFreshRegion, resultFreshObj) ←
       (do EffectJson.classOfExits (← fromJson? (← j.getObjVal? "resultExits"))).mapError (at_ "resultExits")
-    if resultThrow || resultAlias.isSome || resultFresh || resultFreshRegion then
+    if resultThrow || resultAlias.isSome || resultFresh || resultFreshRegion || resultFreshObj then
       throw (at_ "resultExits" "a returned function's proposed exits bound no throw")
     let poly ← match j.getObjVal? "poly" with
       | .ok pj => some <$> (EffectCodec.decodePoly pj).mapError (at_ "poly")
       | .error _ => pure none
+    let preservesPublic ← match j.getObjVal? "preservesPublic" with
+      | .ok pj => (fromJson? pj).mapError (at_ "preservesPublic")
+      | .error _ => pure false
     let arrows ← match j.getObjVal? "arrows" with
       | .ok a => some <$> fromJson? a
       | .error _ => pure none
@@ -372,7 +381,7 @@ instance [FromJson ι] : FromJson (Function ι) where
     let expressions ← fromJson? (← j.getObjVal? "expressions")
     let contracts ← fromJson? (← j.getObjVal? "contracts")
     return ⟨name, namePos, params, result, entries, expressions, contracts, footprint, onThrow, resultFootprint,
-      returnAlias, fresh, freshRegion, poly, arrows⟩
+      returnAlias, fresh, freshRegion, freshObj, poly, preservesPublic, arrows⟩
 
 /-- Absence asserts nothing: a document whose closures each advertise one
 signature states no per-arrow claims, and no producer writes an empty list. -/
@@ -381,11 +390,12 @@ instance [ToJson ι] : ToJson (Function ι) where
     ("params", toJson f.params), ("result", toJson f.result),
     ("entries", toJson f.entries), ("expressions", toJson f.expressions),
     ("contracts", toJson f.contracts),
-    ("exits", toJson (EffectJson.classExits f.footprint f.onThrow f.returnAlias f.fresh f.freshRegion)),
+    ("exits", toJson (EffectJson.classExits f.footprint f.onThrow f.returnAlias f.fresh f.freshRegion f.freshObj)),
     ("resultExits", toJson (EffectJson.classExits f.resultFootprint false))] ++
     (match f.poly with
      | none => []
      | some pe => [("poly", EffectCodec.polyEffectJ pe)]) ++
+    (if f.preservesPublic then [("preservesPublic", toJson true)] else []) ++
     (match f.arrows with
      | none | some [] => []
      | some rows => [("arrows", toJson rows)]))
@@ -473,7 +483,9 @@ def Function.normalized (f : Function ι) : SourceClaims.Function ι :=
     returnAlias := f.returnAlias
     fresh := f.fresh
     freshRegion := f.freshRegion
+    freshObj := f.freshObj
     poly := f.poly
+    preservesPublic := f.preservesPublic
     arrowClaims := (f.arrows.getD []).map fun a => (a.pos, a.rows.map fun row =>
       { toPointData := pointData row.entries row.expressions
         points := pointTable row.entries row.expressions

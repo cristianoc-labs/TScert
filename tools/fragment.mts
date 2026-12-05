@@ -396,6 +396,7 @@ export type LambdaParamAst = { name: string; type: TypeTerm; default?: Expr; res
 export type LocalEffectRegion =
   | "all"
   | "allFields"
+  | "fields"
   | "modState"
   | { readonly cls: Selector }
   | { readonly path: { readonly root: string; readonly fields: readonly string[]; readonly key: Key } }

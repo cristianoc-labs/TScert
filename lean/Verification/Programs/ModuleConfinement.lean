@@ -153,6 +153,16 @@ def isFreshTypedArrayAlloc (shadowed : List String) (e : Fragment.Expr) : Bool :
     | _ => false
   | _ => false
 
+/-- Whether `e` is a fresh `WeakMap` allocation (`new WeakMap(...)`),
+provided `WeakMap` is not locally shadowed. -/
+def isFreshWeakMapAlloc (shadowed : List String) (e : Fragment.Expr) : Bool :=
+  match unwrapCast e with
+  | .construct _ callee _ _ _ =>
+    match unwrapCast callee with
+    | .var _ ctor => ctor == "WeakMap" && !shadowed.contains ctor
+    | _ => false
+  | _ => false
+
 /-- Whether `e` is a fresh container allocation (`{}`, `[]`, `new Map()`,
 `new WeakMap()`, `new Set()`, `new TypedArray(...)`, etc.), provided the
 constructor name is not locally shadowed. -/
@@ -1603,7 +1613,8 @@ def classifyModule (init : List Fragment.Stmt) (fns : List Fragment.Fn)
         if scanFns.containerEscapes then
           if !isConst then some ⟨n, .cell⟩ else none
         else if !scanFns.anyLoadedMutated then
-          some ⟨n, .container⟩
+          if isFreshWeakMapAlloc shadowed b.init then none
+          else some ⟨n, .container⟩
         else if !scanFns.nonFreshStore && !scanFns.anyLoadedEscapes && !scanFns.deepLoadedMutated then
           some ⟨n, .nestedContainer⟩
         else if !isConst then

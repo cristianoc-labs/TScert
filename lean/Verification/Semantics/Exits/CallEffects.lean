@@ -91,8 +91,8 @@ def Anchored (I : Val → List Val → Heap → Heap → Prop) (cb : Val) : Prop
 
 /-- Two heaps `h₀` and `h` assign the exact same bound `spec.bnd` to every
 `h₀`-old location (`Same` of the paper's `Bound` rule). -/
-def EffectSpec.Same (spec : EffectSpec) (modLoc : Nat → Bool) (ρ : Env) (h₀ h : Heap) : Prop :=
-  h₀.length ≤ h.length ∧ ∀ l, l < h₀.length → spec.bnd modLoc ρ h l = spec.bnd modLoc ρ h₀ l
+def EffectSpec.Same (spec : EffectSpec) (wp : WorldPreds) (ρ : Env) (h₀ h : Heap) : Prop :=
+  h₀.length ≤ h.length ∧ ∀ l, l < h₀.length → spec.bnd wp ρ h l = spec.bnd wp ρ h₀ l
 
 /-- Every value stored in `h` references only locations `< h.length` (automatically
 satisfied by every `HeapOk` heap). -/
@@ -104,18 +104,18 @@ def HeapScoped (h : Heap) : Prop :=
 own effect `own`, already-allocated own-step locations `owned`, and caller-private
 disjointness predicate `noLeak` (e.g. `NoPrivRef Priv callee`): `h₁` is
 well-scoped, the heap grows, every `h₀`-old location changes within
-`own.bnd modLoc ρ h₀ l`, every `h₁`-old location outside `owned` that `own`
+`own.bnd wp ρ h₀ l`, every `h₁`-old location outside `owned` that `own`
 keeps at `h₀` is unchanged, and `ClosedOutRef` is preserved for every
 caller-private set `Priv ⊆ [0, h₀.length)` satisfying `noLeak Priv` whose
-complement (outside `modLoc`) is kept by `own`. -/
-def EffectSpec.OwnStep (own : EffectSpec) (modLoc : Nat → Bool) (ρ : Env)
+complement (outside `wp.modLoc`) is kept by `own`. -/
+def EffectSpec.OwnStep (own : EffectSpec) (wp : WorldPreds) (ρ : Env)
     (h₀ : Heap) (owned owned' : Nat → Prop) (h₁ h₂ : Heap)
     (noLeak : (Nat → Prop) → Prop := fun _ => False) : Prop :=
   HeapScoped h₁ ∧
   h₁.length ≤ h₂.length ∧
   (∀ l v, l < h₀.length → h₁[l]? = some v →
-    ∃ v', h₂[l]? = some v' ∧ (own.bnd modLoc ρ h₀ l).Holds h₀.length v v') ∧
-  (∀ l, l < h₁.length → (l < h₀.length → own.bnd modLoc ρ h₀ l = .keep) →
+    ∃ v', h₂[l]? = some v' ∧ (own.bnd wp ρ h₀ l).Holds h₀.length v v') ∧
+  (∀ l, l < h₁.length → (l < h₀.length → own.bnd wp ρ h₀ l = .keep) →
     own.dflt = .keep → own.hasModState = false → ¬ owned l → h₂[l]? = h₁[l]?) ∧
   (∀ l, owned l → owned' l) ∧
   (∀ l, owned' l → owned l ∨ (h₁.length ≤ l ∧ l < h₂.length)) ∧
@@ -123,7 +123,7 @@ def EffectSpec.OwnStep (own : EffectSpec) (modLoc : Nat → Bool) (ρ : Env)
   (∀ (Priv Extra : Nat → Prop),
     (∀ l, Priv l → l < h₀.length) →
     (∀ l, Extra l → h₀.length ≤ l ∧ l < h₁.length) →
-    (∀ l, l < h₀.length → ¬ Priv l → modLoc l = false → own.bnd modLoc ρ h₀ l = .keep) →
+    (∀ l, l < h₀.length → ¬ Priv l → wp.modLoc l = false → (own.bnd wp ρ h₀ l).le .scalar = true) →
     noLeak Priv →
     ClosedOutRef h₁ (fun l => Priv l ∨ owned l ∨ Extra l) →
     ClosedOutRef h₂ (fun l => Priv l ∨ owned' l ∨ Extra l))
@@ -132,21 +132,21 @@ def EffectSpec.OwnStep (own : EffectSpec) (modLoc : Nat → Bool) (ρ : Env)
 locations allocated by own-steps, where each step is either an `OwnStep` of
 `own` (relative to `h₀`, `owned`, and `noLeak`) or a callback step `I k r_cb args_cb`. -/
 inductive InterleavedAt (own : EffectSpec) (I : Nat → Val → List Val → Heap → Heap → Prop) (nVars : Nat)
-    (modLoc : Nat → Bool) (ρ : Env) (h₀ : Heap)
+    (wp : WorldPreds) (ρ : Env) (h₀ : Heap)
     (noLeak : (Nat → Prop) → Prop := fun _ => False) : (Nat → Prop) → Heap → Prop where
-  | refl : InterleavedAt own I nVars modLoc ρ h₀ noLeak (fun _ => False) h₀
-  | ownStep {owned owned' h₁ h₂} : InterleavedAt own I nVars modLoc ρ h₀ noLeak owned h₁ →
-      own.OwnStep modLoc ρ h₀ owned owned' h₁ h₂ noLeak →
-      InterleavedAt own I nVars modLoc ρ h₀ noLeak owned' h₂
-  | cbStep {owned k r_cb args_cb h₁ h₂} : InterleavedAt own I nVars modLoc ρ h₀ noLeak owned h₁ →
+  | refl : InterleavedAt own I nVars wp ρ h₀ noLeak (fun _ => False) h₀
+  | ownStep {owned owned' h₁ h₂} : InterleavedAt own I nVars wp ρ h₀ noLeak owned h₁ →
+      own.OwnStep wp ρ h₀ owned owned' h₁ h₂ noLeak →
+      InterleavedAt own I nVars wp ρ h₀ noLeak owned' h₂
+  | cbStep {owned k r_cb args_cb h₁ h₂} : InterleavedAt own I nVars wp ρ h₀ noLeak owned h₁ →
       k < nVars → I k r_cb args_cb h₁ h₂ →
-      InterleavedAt own I nVars modLoc ρ h₀ noLeak owned h₂
+      InterleavedAt own I nVars wp ρ h₀ noLeak owned h₂
 
 /-- Existential projection of `InterleavedAt` forgetting the own-step allocation set. -/
 def Interleaved (own : EffectSpec) (I : Nat → Val → List Val → Heap → Heap → Prop) (nVars : Nat)
-    (modLoc : Nat → Bool) (ρ : Env) (h₀ h : Heap)
+    (wp : WorldPreds) (ρ : Env) (h₀ h : Heap)
     (noLeak : (Nat → Prop) → Prop := fun _ => False) : Prop :=
-  ∃ owned, InterleavedAt own I nVars modLoc ρ h₀ noLeak owned h
+  ∃ owned, InterleavedAt own I nVars wp ρ h₀ noLeak owned h
 
 /-- A scoped (non-escaping) callback argument: either satisfies the ordinary
 parameter contract `A` (including `undefined`/`null` when `A` admits them), or
@@ -335,16 +335,16 @@ def PolyPromiseWith (Ξ : Fam) (effect : Effect) (pe : PolyEffect) (Acc : ArgFam
             (∀ c ∈ pe.callbacks, Anchored (I c.effectVar) (args.getD c.param .undef)) →
             (∀ idx B, pe.bounds[idx]? = some B →
               ∀ r_cb args_cb h h',
-                Interleaved pe.own I pe.bounds.length (isConfined U) (callEnv r args) heap h (pe.noLeakOf v) →
-                B.Same (isConfined U) (callEnv r args) heap h →
-                I idx r_cb args_cb h h' → B.Holds (isConfined U) (callEnv r args) h h') →
+                Interleaved pe.own I pe.bounds.length (WorldPreds.ofWorld U) (callEnv r args) heap h (pe.noLeakOf v) →
+                B.Same (WorldPreds.ofWorld U) (callEnv r args) heap h →
+                I idx r_cb args_cb h h' → B.Holds (WorldPreds.ofWorld U) (callEnv r args) h h') →
             (∀ c ∈ pe.callbacks,
               let cb := args.getD c.param .undef
               cb ≠ .undef → cb ≠ .nul →
               ∀ (m : Nat) (hm : m < j) (V : WorldT m), WExt (trunc m (Nat.le_of_lt hm) U) V →
                 WorldAdm V → ∀ (h : Heap), HeapOk m V h → RefsOk V cb →
-                  Interleaved pe.own I pe.bounds.length (isConfined U) (callEnv r args) heap h (pe.noLeakOf v) →
-                  (∀ B, pe.bounds[c.effectVar]? = some B → B.Same (isConfined U) (callEnv r args) heap h) →
+                  Interleaved pe.own I pe.bounds.length (WorldPreds.ofWorld U) (callEnv r args) heap h (pe.noLeakOf v) →
+                  (∀ B, pe.bounds[c.effectVar]? = some B → B.Same (WorldPreds.ofWorld U) (callEnv r args) heap h) →
                   ∀ r_cb, isVal r_cb = true → (cbSigs c.param).1 m V r_cb → RefsOk V r_cb →
                   ∀ args_cb, CallArguments.Values args_cb → (∀ a ∈ args_cb, RefsOk V a) →
                     (cbSigs c.param).2.1 m V args_cb →
@@ -356,7 +356,7 @@ def PolyPromiseWith (Ξ : Fam) (effect : Effect) (pe : PolyEffect) (Acc : ArgFam
             ∃ result, CallArguments.Invoke ⟨v, r, args⟩ result ∧
               SafePostExcV Ξ (effect.result R (effect.promised args))
                 (fun k' V' h' u => effect.exitPostW .normal r args U heap k' V' h' u ∧
-                  Interleaved pe.own I pe.bounds.length (isConfined U) (callEnv r args) heap h' (pe.noLeakOf v))
+                  Interleaved pe.own I pe.bounds.length (WorldPreds.ofWorld U) (callEnv r args) heap h' (pe.noLeakOf v))
                 (effect.exitPostW .exceptional r args U heap) j U heap result
 
 /-- **The arrow equation** (the note's Call on both exits): for an ordinary
@@ -528,43 +528,59 @@ def Effect.specCovers (a b : Effect) : Bool :=
   | none => true
   | some sp₂ => a.specWf && sp₂.wf && a.effectiveSpec.covers sp₂
 
-theorem Effect.specCovers_sound {a b : Effect} (h : a.specCovers b = true)
+theorem Effect.specCovers_sound_heapOnly {a b : Effect} (h : a.specCovers b = true)
     {r : Tm} {args : List Tm} {s s' : TolerantFrames.IndexedHeap} {v : Tm}
-    (hr : RootsOk s.W (callEnv r args)) (ha : a.exitPost .normal r args s s' v) :
-    b.specHolds (isConfined s.W) r args s.h s'.h := by
+    (hr : RootsOk s.W (callEnv r args)) (ha : a.exitPostHeapOnly .normal r args s s' v) :
+    b.specHolds (WorldPreds.ofWorld s.W) r args s.h s'.h := by
   intro sp₂ hsp₂
   simp only [Effect.specCovers, hsp₂, Bool.and_eq_true] at h
   obtain ⟨⟨hwfa, hwfb⟩, hcov⟩ := h
   cases hspa : a.spec with
   | some sp₁ =>
     simp only [Effect.specWf, Effect.effectiveSpec, hspa] at hwfa hcov
-    exact EffectSpec.covers_sound s.ok hr hwfa hwfb hcov (ha.2 rfl sp₁ hspa)
+    exact EffectSpec.covers_sound s.ok hr (WorldPreds.fieldOk_ofWorld s.W) hwfa hwfb hcov (ha.2 rfl sp₁ hspa)
   | none =>
     simp only [Effect.effectiveSpec, hspa] at hcov
     have hwf1 : (EffectSpec.ofFootprint a.exits.normal.frame).wf = true := by
       simp [EffectSpec.ofFootprint, EffectSpec.wf, EffectRegion.wf]
-    have hholds : (EffectSpec.ofFootprint a.exits.normal.frame).Holds (isConfined s.W) (callEnv r args) s.h s'.h :=
-      (EffectSpec.holds_base_keep_iff a.exits.normal.frame (isConfined s.W) (callEnv r args) s.h s'.h).mpr
+    have hholds : (EffectSpec.ofFootprint a.exits.normal.frame).Holds (WorldPreds.ofWorld s.W) (callEnv r args) s.h s'.h :=
+      (EffectSpec.holds_base_keep_iff a.exits.normal.frame (WorldPreds.ofWorld s.W) (callEnv r args) s.h s'.h).mpr
         (Exits.exitPost_frame ha.1)
-    exact EffectSpec.covers_sound s.ok hr hwf1 hwfb hcov hholds
+    exact EffectSpec.covers_sound s.ok hr (WorldPreds.fieldOk_ofWorld s.W) hwf1 hwfb hcov hholds
+
+theorem Effect.specCovers_sound {a b : Effect} (h : a.specCovers b = true)
+    {r : Tm} {args : List Tm} {s s' : TolerantFrames.IndexedHeap} {v : Tm}
+    (hr : RootsOk s.W (callEnv r args)) (ha : a.exitPost .normal r args s s' v) :
+    b.specHolds (WorldPreds.ofWorld s.W) r args s.h s'.h :=
+  Effect.specCovers_sound_heapOnly h hr ⟨ha.1, ha.2.1⟩
 
 /-- Whether one signature covers another: its schema covers the other's
 (`Exits.covers`), its closed `EffectSpec` covers the other's (`Effect.specCovers`),
-the same promise, a weaker precondition, and matching `poly` (so a polymorphic
-callable never silently escapes into an unquantified arrow). -/
+the same promise, a weaker precondition, matching `poly`, and `preservesClosedPublic`
+entailment. -/
 def Effect.covers (a b : Effect) : Bool :=
   a.schema.covers b.schema && a.specCovers b && a.promise == b.promise &&
-    requiresCovers a.requires b.requires && preCovers a.pre b.pre && a.poly == b.poly
+    requiresCovers a.requires b.requires && preCovers a.pre b.pre && a.poly == b.poly &&
+    (!b.preservesClosedPublic || a.preservesClosedPublic) &&
+    (!b.publicResult || a.publicResult)
 
 theorem Effect.covers_sound {a b : Effect} (h : a.covers b = true) : a.Covers b := by
-  simp only [Effect.covers, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨hx, hsp⟩, hp⟩, hrq⟩, hpre⟩, hpoly⟩ := h
+  simp only [Effect.covers, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨hx, hsp⟩, hp⟩, hrq⟩, hpre⟩, hpoly⟩, hpcp⟩, hpr⟩ := h
   simp only [beq_iff_eq] at hp hpoly
-  refine ⟨fun c r args s s' v hr ha => ⟨Exits.covers_entails hx c r args s s' v hr ha.1, fun hc => ?_⟩,
+  refine ⟨fun c r args s s' v hr ha => ⟨Exits.covers_entails hx c r args s s' v hr ha.1, fun hc => ?_, fun hc hb => ?_, fun hc hb => ?_⟩,
     fun R args k W u hu => by simpa [Effect.result, Effect.promised, hp] using hu,
     fun r args heap hq => requiresCovers_sound hrq hpre hq, hpoly⟩
-  subst hc
-  exact Effect.specCovers_sound hsp hr ha
+  · subst hc
+    exact Effect.specCovers_sound hsp hr ha
+  · subst hc
+    rcases hpcp with hbf | hat
+    · rw [hbf] at hb; cases hb
+    · exact ha.2.2.1 rfl hat
+  · subst hc
+    rcases hpr with hbf | hat
+    · rw [hbf] at hb; cases hb
+    · exact ha.2.2.2 rfl hat
 
 /-- Whether binding `n` actuals of a signature keeps what it guarantees and
 the bound signature covers `b`. -/
@@ -671,8 +687,8 @@ theorem PromiseWith.weakenWith' {Ξ Ξ' : Fam} {effect effect' Acc Acc' Rc Rc' R
         cb ≠ .undef → cb ≠ .nul →
         ∀ (m : Nat) (hm : m < j) (V : WorldT m), WExt (trunc m (Nat.le_of_lt hm) U) V →
           WorldAdm V → ∀ (h : Heap), HeapOk m V h → RefsOk V cb →
-            Interleaved pe.own I pe.bounds.length (isConfined U) (callEnv r args) heap h (pe.noLeakOf v) →
-            (∀ B, pe.bounds[c.effectVar]? = some B → B.Same (isConfined U) (callEnv r args) heap h) →
+            Interleaved pe.own I pe.bounds.length (WorldPreds.ofWorld U) (callEnv r args) heap h (pe.noLeakOf v) →
+            (∀ B, pe.bounds[c.effectVar]? = some B → B.Same (WorldPreds.ofWorld U) (callEnv r args) heap h) →
             ∀ r_cb, isVal r_cb = true → (cbSigs c.param).1 m V r_cb → RefsOk V r_cb →
             ∀ args_cb, CallArguments.Values args_cb → (∀ a ∈ args_cb, RefsOk V a) →
               (cbSigs c.param).2.1 m V args_cb →
@@ -934,9 +950,9 @@ theorem PromiseWith.conj {effect other Acc Rc B C D k W v} {cbSig cbSig' : CbSig
     (hcross : ∀ n, n < k → CrossCompatUpTo n B C D) :
     NativeContract Ξ Acc Rc effect.Requires (fun _ args => effect.result D (effect.promised args))
       (fun r args _ U heap k' W' h' v' => effect.exitPostW .normal r args U heap k' W' h' v' ∧
-        other.exitPostW .normal r args U heap k' W' h' v')
+        other.exitPostHeapOnlyW .normal r args U heap k' W' h' v')
       (fun r args _ U heap k' W' h' v' => effect.exitPostW .exceptional r args U heap k' W' h' v' ∧
-        other.exitPostW .exceptional r args U heap k' W' h' v') k W v := by
+        other.exitPostHeapOnlyW .exceptional r args U heap k' W' h' v') k W v := by
   obtain ⟨hr2, hp2, hrq2, hpre2, hpa, hpb⟩ := Effect.sameResult_same hs
   simp only [PromiseWith, hpa] at hb
   simp only [PromiseWith, hpb] at hc
@@ -949,24 +965,29 @@ theorem PromiseWith.conj {effect other Acc Rc B C D k W v} {cbSig cbSig' : CbSig
   refine ⟨b, hib, ?_⟩
   dsimp only at hsb hsc ⊢
   rw [hr2, hp2] at hsc
+  have hsc' := SafePostExcV.weaken
+    (fun _ _ _ _ hp => Effect.exitPostW_to_heapOnly hp)
+    (fun _ _ _ _ hp => Effect.exitPostW_to_heapOnly hp) hsc
   cases j with
   | zero => exact hsb
   | succ i =>
     exact SafePostExcV.cross_independent ⟨i + 1, U, heap, Nat.succ_pos _, hu, hh⟩
       (Effect.cross_result effect (hcross (i + 1) hj))
-      (Effect.exitPostW_independent (Exits.exitHeapOnly_get hind .normal) r args _)
-      (Effect.exitPostW_independent (Exits.exitHeapOnly_get hind .exceptional) r args _) hsb hsc
+      (Effect.exitPostHeapOnlyW_independent (Exits.exitHeapOnly_get hind .normal) r args _)
+      (Effect.exitPostHeapOnlyW_independent (Exits.exitHeapOnly_get hind .exceptional) r args _) hsb hsc'
 
 /-- **Whether the conjunction of two signatures covers a third** (the
 note's rule Conj, then consequence): the conjunction of their schemas
 (`Exits.meet`) covers the third's (`Exits.covers`), either covers its optional
-closed `EffectSpec`, with the same promise, no polymorphic effect, and the
-third's precondition implies theirs. -/
+closed `EffectSpec`, with the same promise, no polymorphic effect,
+`preservesClosedPublic` supplied by `a`, and the third's precondition implies theirs. -/
 def Effect.meetCovers (a b q : Effect) : Bool :=
   b.schema.exitHeapOnly && a.schema.canonicalTransports && b.schema.canonicalTransports &&
   (a.schema.meet b.schema).covers q.schema && (a.specCovers q || b.specCovers q) &&
   a.promise == q.promise &&
-    requiresCovers a.requires q.requires && preCovers a.pre q.pre && q.poly.isNone
+    requiresCovers a.requires q.requires && preCovers a.pre q.pre &&
+    (!q.preservesClosedPublic || a.preservesClosedPublic) &&
+    (!q.publicResult || a.publicResult) && q.poly.isNone
 
 /-- **Combining two signatures of one value**: both guarantees at one exit
 (`PromiseWith.conj`) are the conjunction of their schemas
@@ -979,8 +1000,9 @@ theorem PromiseWith.combine {effect other target Acc Rc B C D k W v} {cbSig cbSi
     (hc : PromiseWith Ξ other Acc Rc C k W v cbSig')
     (hcross : ∀ n, n < k → CrossCompatUpTo n B C D) :
     PromiseWith Ξ target Acc Rc D k W v cbSig'' := by
-  simp only [Effect.meetCovers, Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at hm
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hind, hca⟩, hcb⟩, hcov⟩, hsp⟩, hp⟩, hrq⟩, hpre⟩, hqt⟩ := hm
+  simp only [Effect.meetCovers, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
+    beq_iff_eq, Option.isNone_iff_eq_none] at hm
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hind, hca⟩, hcb⟩, hcov⟩, hsp⟩, hp⟩, hrq⟩, hpre⟩, hpcp⟩, hpr⟩, hqt⟩ := hm
   simp only [PromiseWith, hqt]
   intro j hj U hx hu heap hh hvr r hrv hr hrr args hv har ha hq
   obtain ⟨res, hi, hsafe⟩ :=
@@ -995,13 +1017,19 @@ theorem PromiseWith.combine {effect other target Acc Rc B C D k W v} {cbSig cbSi
   have hmeet := @Exits.exitPost_meet _ _ hca hcb
   refine SafePostExcV.weaken
     (fun _ _ _ _ hp h1 h2 h3 h4 h5 h6 => ⟨hent _ _ _ _ _ _ (callEnv_rootsOk hrr har)
-      (hmeet.mpr ⟨(hp.1 h1 h2 h3 h4 h5 h6).1, (hp.2 h1 h2 h3 h4 h5 h6).1⟩), fun _ => ?_⟩)
+      (hmeet.mpr ⟨(hp.1 h1 h2 h3 h4 h5 h6).1, (hp.2 h1 h2 h3 h4 h5 h6).1⟩), fun _ => ?_, fun _ htp => ?_, fun _ htr => ?_⟩)
     (fun _ _ _ _ hp h1 h2 h3 h4 h5 h6 => ⟨hent _ _ _ _ _ _ (callEnv_rootsOk hrr har)
-      (hmeet.mpr ⟨(hp.1 h1 h2 h3 h4 h5 h6).1, (hp.2 h1 h2 h3 h4 h5 h6).1⟩), fun hc => by cases hc⟩)
+      (hmeet.mpr ⟨(hp.1 h1 h2 h3 h4 h5 h6).1, (hp.2 h1 h2 h3 h4 h5 h6).1⟩), (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc)⟩)
     hsafe
-  rcases Bool.or_eq_true_iff.mp hsp with hspA | hspB
-  · exact Effect.specCovers_sound hspA (callEnv_rootsOk hrr har) (hp.1 h1 h2 h3 h4 h5 h6)
-  · exact Effect.specCovers_sound hspB (callEnv_rootsOk hrr har) (hp.2 h1 h2 h3 h4 h5 h6)
+  · rcases hsp with hspA | hspB
+    · exact Effect.specCovers_sound hspA (callEnv_rootsOk hrr har) (hp.1 h1 h2 h3 h4 h5 h6)
+    · exact Effect.specCovers_sound_heapOnly hspB (callEnv_rootsOk hrr har) (hp.2 h1 h2 h3 h4 h5 h6)
+  · rcases hpcp with htf | hea
+    · rw [htf] at htp; cases htp
+    · exact (hp.1 h1 h2 h3 h4 h5 h6).2.2.1 rfl hea
+  · rcases hpr with htf | hea
+    · rw [htf] at htr; cases htr
+    · exact (hp.1 h1 h2 h3 h4 h5 h6).2.2.2 rfl hea
 
 /-- Binding saves a receiver and argument prefix, then forwards without
 changing the heap. This generic rule covers fixed and variadic signatures;
@@ -1076,7 +1104,9 @@ theorem PromiseWith.bound {effect : Effect} {Acc Rest : ArgFam} {Rt R Rc : Fam}
         have hq' := hq s0.pos s0.adm s0.ok h4 h5 h6
         have hdrop := Effect.drop_exits (r := r) (callEnv_rootsOk (RefsOk_trunc _ hobj.2.1) hall') hq'
         exact ⟨Exits.exitPost_entry (s := s0) (Effect.drop_arenaFree _ effect c) ⟨Nat.le_succ _, WExt_refl _⟩ rfl hdrop.1,
-          fun hc sp hsp => (EffectSpec.holds_modLoc_congr fun l _ => by simp [isConfined_trunc]).mp (hdrop.2 hc sp hsp)⟩
+          (fun _ _ hsp => by simp [Effect.drop] at hsp),
+          (fun _ hpcp => by rw [Effect.drop_preservesClosedPublic] at hpcp; cases hpcp),
+          fun _ hpr => by simp [Effect.drop] at hpr⟩
       exact SafePostExcV.weaken (back .normal) (back .exceptional) hsafe
 
 /-- **A call at a signature's exits from the invocation's entry** (the
@@ -1127,7 +1157,7 @@ theorem call_safe_exc {effect : Effect} {P : ArgFam} {Rc R : Fam} {cbSig : CbSig
     (hrv : isVal r = true) (hv : CallArguments.Values vs) (ha : P n W vs)
     (hw : WorldAdm W) (hh : HeapOk n W heap) (hq : effect.Requires r vs heap)
     (href : RefsOk W (.invoke f r vs)) :
-    SafePostExc Ξ (effect.result R (effect.promised vs)) (effect.callPost (isConfined W) r vs heap) (effect.callExc r vs heap)
+    SafePostExc Ξ (effect.result R (effect.promised vs)) (effect.callPost (WorldPreds.ofWorld W) r vs heap) (effect.callExc r vs heap)
       n W heap (.invoke f r vs) :=
   Effect.heldPosts_call (pad := []) (by simp) (.inl rfl) hw hh
     (SafePostExcV.weaken (R' := effect.heldExc _ _ W heap) (fun _ _ _ _ hp => by simpa using hp)
@@ -1140,7 +1170,7 @@ theorem call_safe {effect : Effect} {P : ArgFam} {Rc R : Fam} {cbSig : CbSigMap}
     (hrv : isVal r = true) (hv : CallArguments.Values vs) (ha : P n W vs)
     (hw : WorldAdm W) (hh : HeapOk n W heap) (hq : effect.Requires r vs heap)
     (href : RefsOk W (.invoke f r vs)) :
-    SafePost Ξ (effect.result R (effect.promised vs)) (effect.callPost (isConfined W) r vs heap) n W heap (.invoke f r vs) :=
+    SafePost Ξ (effect.result R (effect.promised vs)) (effect.callPost (WorldPreds.ofWorld W) r vs heap) n W heap (.invoke f r vs) :=
   (call_safe_exc hpoly hP hRc hf hr hrv hv ha hw hh hq href).post
 
 /-- Trailing `undefined` actuals change no precondition: a construction's

@@ -98,7 +98,8 @@ const equationReaders = [
 {
   const codec = read("lean/Verification/Source/EffectCodec.lean").replace(/\/-[\s\S]*?-\//g, "").replace(/--.*/g, "");
   const leanNames = new Set([...codecLists(codec).flatMap((m) => [...(m[1] ?? "").matchAll(/"(\w+)"/g)].flatMap(captured)),
-    ...[...codec.matchAll(/\btagged\s+"(\w+)"/g)].flatMap(captured)]);
+    ...[...codec.matchAll(/\btagged\s+"(\w+)"/g)].flatMap(captured),
+    ...[...codec.matchAll(/getObjVal\?\s+"(\w+)"/g)].flatMap(captured)]);
   const types = read("tools/declaration-types.mts");
   const typeNames = declared([], undefined, types.slice(types.indexOf("export type Change ="),
     types.indexOf("/** What a typed array's element write keeps")));

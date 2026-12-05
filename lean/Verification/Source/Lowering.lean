@@ -357,7 +357,7 @@ gives of the names it read. -/
         | .nestedContainer => { acc with modOwned := acc.modOwned ++ [slot], modNested := acc.modNested ++ [slot] }
         | .lazyContainer => { acc with modOwned := acc.modOwned ++ [slot], modLazy := acc.modLazy ++ [slot] }
         | .regex => { acc with modOwned := acc.modOwned ++ [slot] }
-        | .closure => acc
+        | .closure => { acc with modClosure := acc.modClosure ++ [slot] }
       | none => acc) {}
   let poly : Option CallEffects.PolyEffect :=
     fc.poly <|> f.basePolyEffect
@@ -378,6 +378,8 @@ gives of the names it read. -/
     regional := regional
     effectSpec := effectSpec
     freshRegion := fc.freshRegion
+    freshObj := fc.freshObj
+    preservesPublic := fc.preservesPublic
     confinedEntry := confinedEntry
     poly := poly
     polyCallArgs := source.polyCallArgs

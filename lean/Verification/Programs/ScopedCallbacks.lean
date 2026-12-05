@@ -336,6 +336,18 @@ theorem oldPublicAt_maskScoped {k₀ : Nat} {conf : LocalConfinement.Table} {l :
     rw [maskScoped_not_mem hns] at hfl
     exact hff x hx fk loc hfl
 
+theorem directPublicAt_maskScoped {k₀ : Nat} {conf : LocalConfinement.Table} {l : Nat}
+    {S : List Nat} {ρ : Env} {W₀ : WorldT k₀} {h₀ : Heap}
+    (hdir : LocalConfinement.DirectPublicAt conf l ρ W₀ h₀) :
+    LocalConfinement.DirectPublicAt conf l (maskScoped S ρ) W₀ h₀ := by
+  intro hne
+  obtain ⟨hcl, hd⟩ := hdir hne
+  refine ⟨hcl, fun x hx => ?_⟩
+  simp only [maskScoped]
+  split
+  · exact maskVal_directOldPublic (hd x hx)
+  · exact hd x hx
+
 /-- An inert type (`LocalConfinement.inertTy`) never contains `.objAt`, so if
 `maskVal v` inhabits an inert type then `v = maskVal v` and `v` is inert. -/
 theorem inertTy_maskVal {ι : Type} [DecidableEq ι] {G : NormalGraph ι} {A : Ty ι}
@@ -1154,6 +1166,7 @@ end
 /-- Whether an `EffectRegion` mentions no slot in `S`. -/
 def effectRegionMentionsNone (S : List Nat) : CallEffects.EffectRegion → Bool
   | .modState => true
+  | .fields => true
   | .base (.viewBuffer x _) => !S.contains x
   | .base r => match Confinement.regionRootOf r with
       | some x => !S.contains x
@@ -1167,10 +1180,11 @@ def specMentionsNone (S : List Nat) (sp : CallEffects.EffectSpec) : Bool :=
 theorem effectRegion_mem_congr {S : List Nat} {ρ₁ ρ₂ : Env}
     (hagree : ∀ x, S.contains x = false → ρ₁ x = ρ₂ x)
     {R : CallEffects.EffectRegion} (hR : effectRegionMentionsNone S R = true)
-    (modLoc : Nat → Bool) (h : Heap) (loc : Nat) :
-    R.mem modLoc ρ₁ h loc = R.mem modLoc ρ₂ h loc := by
+    (wp : CallEffects.WorldPreds) (h : Heap) (loc : Nat) :
+    R.mem wp ρ₁ h loc = R.mem wp ρ₂ h loc := by
   cases R with
   | modState => rfl
+  | fields => rfl
   | reach x acc =>
     simp only [effectRegionMentionsNone, Bool.not_eq_true'] at hR
     simp only [CallEffects.EffectRegion.mem, CallEffects.reachMem, hagree x hR]
@@ -1187,22 +1201,22 @@ theorem effectRegion_mem_congr {S : List Nat} {ρ₁ ρ₂ : Env}
 theorem specMentionsNone_bnd_eq {S : List Nat} {ρ₁ ρ₂ : Env}
     (hagree : ∀ x, S.contains x = false → ρ₁ x = ρ₂ x)
     {sp : CallEffects.EffectSpec} (hsp : specMentionsNone S sp = true)
-    (modLoc : Nat → Bool) (h : Heap) (loc : Nat) :
-    sp.bnd modLoc ρ₁ h loc = sp.bnd modLoc ρ₂ h loc := by
+    (wp : CallEffects.WorldPreds) (h : Heap) (loc : Nat) :
+    sp.bnd wp ρ₁ h loc = sp.bnd wp ρ₂ h loc := by
   unfold CallEffects.EffectSpec.bnd CallEffects.EffectSpec.cov
   congr 1; congr 1
   apply List.filter_congr
   intro ⟨R, c⟩ hmem
-  exact effectRegion_mem_congr hagree (List.all_eq_true.mp hsp (R, c) hmem) modLoc h loc
+  exact effectRegion_mem_congr hagree (List.all_eq_true.mp hsp (R, c) hmem) wp h loc
 
 theorem specMentionsNone_holds_iff {S : List Nat} {ρ₁ ρ₂ : Env}
     (hagree : ∀ x, S.contains x = false → ρ₁ x = ρ₂ x)
     {sp : CallEffects.EffectSpec} (hsp : specMentionsNone S sp = true)
-    (modLoc : Nat → Bool) (h h' : Heap) :
-    sp.Holds modLoc ρ₁ h h' ↔ sp.Holds modLoc ρ₂ h h' := by
+    (wp : CallEffects.WorldPreds) (h h' : Heap) :
+    sp.Holds wp ρ₁ h h' ↔ sp.Holds wp ρ₂ h h' := by
   unfold CallEffects.EffectSpec.Holds
   refine and_congr Iff.rfl (forall_congr' fun l => forall_congr' fun v => imp_congr_right fun _ => ?_)
-  simp only [specMentionsNone_bnd_eq hagree hsp modLoc h l]
+  simp only [specMentionsNone_bnd_eq hagree hsp wp h l]
 
 /-- Check that the start node's scoped-slot list matches `sp.scopedEntrySlots`
 (empty when `g.selfPoly = none`), lies in bounds, and every scoped entry slot
@@ -2096,7 +2110,7 @@ theorem checkKeptStep_sound {framed : List Confinement.FrameSpec} {stepK : HeapK
     simp only [hnalias, hnopt, Bool.false_eq_true, ↓reduceIte, hfld,
       maskScoped_not_mem hns_c, maskScoped_not_mem hns_v] at hl_holds
     obtain ⟨fs, cc, oid, loc, hobj, hlu, hget⟩ := hl_holds
-    have hsup := Confinement.FrameSpec.coversUnion_supported hfr hcov
+    have hsup := Confinement.FrameSpec.coversUnion_supported hfr hcov (Footprints.SepQuery.empty_sound _ _)
     have hmem : (Footprints.Region.field lk.cell (.str f)).mem (maskScoped S ρ) h loc = true := by
       simp only [Footprints.Region.mem, maskScoped_not_mem hns_c, hobj, Footprints.fieldsOf, hlu,
         beq_self_eq_true]
@@ -2136,7 +2150,7 @@ theorem checkKeptStep_sound {framed : List Confinement.FrameSpec} {stepK : HeapK
           | some w =>
             simp only [hget, Option.some.injEq] at hfr_holds
             subst hfr_holds
-            have hsup := Confinement.FrameSpec.coversUnion_supported hfr hcov
+            have hsup := Confinement.FrameSpec.coversUnion_supported hfr hcov (Footprints.SepQuery.empty_sound _ _)
             have hmem : (Footprints.Region.field c (.str fld)).mem (maskScoped S ρ) h loc = true := by
               simp only [Footprints.Region.mem, maskScoped_not_mem hns_c, hobj, Footprints.fieldsOf, hlu,
                 beq_self_eq_true]
@@ -2215,7 +2229,8 @@ def emptyReadContext : Footprints.ReadContext := Footprints.ReadContext.ofFirst 
 
 theorem emptyReadContext_holds (ρ : Env) (h h' : Heap) : emptyReadContext.Holds ρ h h' := by
   unfold Footprints.ReadContext.Holds emptyReadContext Footprints.ReadContext.ofFirst
-  exact ⟨fun _ k _ _ _ _ _ hk => by cases k <;> simp at hk, fun _ _ _ _ hk => by simp at hk⟩
+  exact ⟨fun _ k _ _ _ _ _ hk => by cases k <;> simp at hk, fun _ _ _ _ hk => by simp at hk,
+    fun _ _ _ _ _ _ _ _ _ hk => by cases hk⟩
 
 /-- Helper slot remapper from caller slots to inline closure capture slots. -/
 def scopedRemapCap (stepK : HeapKnowledge.Knowledge) (S : List Nat)
@@ -2351,7 +2366,7 @@ theorem checkScopedFactsAtCall_sound {framed : List Confinement.FrameSpec} {step
         | none => rw [hsup] at hsup_ok; cases hsup_ok
         | some sup =>
           rw [hsup] at hsup_ok
-          have hsup_h1 := Confinement.FrameSpec.coversUnion_supported hfr hsup_ok
+          have hsup_h1 := Confinement.FrameSpec.coversUnion_supported hfr hsup_ok (Footprints.SepQuery.empty_sound _ _)
           rcases hmap_or with hmap_eq | ⟨⟨haC_none, ha_none⟩, hreroot⟩
           · -- Direct / alias slot remap (`scopedRemapCap`)
             have hremap_eq : ∀ x t,
@@ -2593,52 +2608,57 @@ section WalkCheck
 `startSlots` and the scoped closure allocation nodes `scopedMkNodes`.
 Uses a fixed-point forward dataflow over the CFG. -/
 def proposeScopedTable {ι : Type} (P : Program) (claims : List (PointClaim ι))
-    (start : Nat) (startSlots : List Nat) (scopedMkNodes : List Nat) : PolyCalls.ScopedTable :=
-  let n := P.length
-  let init : Array (Option (List Nat)) := (Array.replicate n none).set! start (some startSlots.eraseDups)
-  let stepNode (tbl : Array (Option (List Nat))) (l : Nat) : Array (Option (List Nat)) × Bool :=
-    match tbl.getD l none, P[l]? with
-    | some S, some node =>
-      let resScoped :=
-        scopedMkNodes.contains l ||
-        match node.expression with
-        | .var s => S.contains s
-        | _ => false
-      let propEdge (acc : Array (Option (List Nat)) × Bool) (t : ControlFlow.Target) (pushed resSc : Bool) :
-          Array (Option (List Nat)) × Bool :=
-        match claims[t.label]? with
-        | none => acc
-        | some c' =>
-          let nextW := c'.context.length
-          let S' := (List.range nextW).filter fun y =>
-            let src := PointClaims.slot t.mapping y
-            if pushed then (if src == 0 then resSc else S.contains (src - 1)) else S.contains src
-          match acc.1.getD t.label none with
-          | none => (acc.1.set! t.label (some S'), true)
-          | some prev =>
-            let merged := (prev ++ S').eraseDups
-            if merged.length > prev.length then (acc.1.set! t.label (some merged), true)
-            else acc
-      let acc0 := (tbl, false)
-      let acc1 := match node.continuation with
-        | .ret => acc0
-        | .bind next => propEdge acc0 next true resScoped
-        | .effect next => propEdge acc0 next false false
-        | .branch yes no => propEdge (propEdge acc0 yes false false) no false false
-        | .branchBind yes no => propEdge (propEdge acc0 yes true false) no true false
-        | .tagBind _ yes no => propEdge (propEdge acc0 yes true resScoped) no true resScoped
-      match node.handler with
-      | none => acc1
-      | some t => propEdge acc1 t true false
-    | _, _ => (tbl, false)
-  let rec loop : Nat → Array (Option (List Nat)) → Array (Option (List Nat))
-    | 0, tbl => tbl
-    | fuel + 1, tbl =>
-      let (tbl', changed) := (List.range n).foldl (fun (t, ch) l =>
-        let (t', ch') := stepNode t l; (t', ch || ch')) (tbl, false)
-      if changed then loop fuel tbl' else tbl'
-  let final := loop (n * 4 + 4) init
-  ⟨final.map (·.getD [])⟩
+    (start : Nat) (startSlots : List Nat) (scopedMkNodes : List Nat) : PolyCalls.ScopedTable := Id.run do
+  let nodes := P.toArray
+  let cls := claims.toArray
+  let n := nodes.size
+  let mut tbl : Array (Option (List Nat)) := Array.replicate n none
+  let mut dirty : Array Bool := Array.replicate n false
+  if start < n then
+    tbl := tbl.set! start (some startSlots.eraseDups)
+    dirty := dirty.set! start true
+  let maxIters := n * 4 + 4
+  for _ in List.range maxIters do
+    let mut changed := false
+    for l in List.range n do
+      if dirty.getD l false then
+        dirty := dirty.set! l false
+        match tbl.getD l none, nodes[l]? with
+        | some S, some node =>
+          let resScoped :=
+            scopedMkNodes.contains l ||
+            match node.expression with
+            | .var s => S.contains s
+            | _ => false
+          let edges : List (ControlFlow.Target × Bool × Bool) :=
+            (match node.continuation with
+             | .ret => []
+             | .bind next => [(next, true, resScoped)]
+             | .effect next => [(next, false, false)]
+             | .branch yes no => [(yes, false, false), (no, false, false)]
+             | .branchBind yes no => [(yes, true, false), (no, true, false)]
+             | .tagBind _ yes no => [(yes, true, resScoped), (no, true, resScoped)]) ++
+            (match node.handler with | none => [] | some t => [(t, true, false)])
+          for (t, pushed, resSc) in edges do
+            if let some c' := cls[t.label]? then
+              let nextW := c'.context.length
+              let S' := (List.range nextW).filter fun y =>
+                let src := PointClaims.slot t.mapping y
+                if pushed then (if src == 0 then resSc else S.contains (src - 1)) else S.contains src
+              match tbl.getD t.label none with
+              | none =>
+                tbl := tbl.set! t.label (some S')
+                dirty := dirty.set! t.label true
+                changed := true
+              | some prev =>
+                let merged := (prev ++ S').eraseDups
+                if merged.length > prev.length then
+                  tbl := tbl.set! t.label (some merged)
+                  dirty := dirty.set! t.label true
+                  changed := true
+        | _, _ => pure ()
+    if !changed then break
+  return ⟨tbl.map (·.getD [])⟩
 
 /-- Fast syntactic pre-check for `PassProposals`: whether callback parameter
 at entry slot `entrySlot` can be safely marked `nonEscaping = true` in `P`

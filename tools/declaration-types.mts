@@ -37,18 +37,18 @@ export type Selector = { readonly value: boolean; readonly array: boolean; reado
  * `x`, a content class, every location, the same through the data fields
  * `fields`, and the spine the value through `fields` selects. */
 export type Region =
-  | { readonly field: { readonly x: number; readonly key: Key }; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never }
-  | { readonly fields: { readonly x: number }; readonly field?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never }
-  | { readonly cells: { readonly x: number }; readonly field?: never; readonly fields?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never }
-  | { readonly cls: Selector; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never }
+  | { readonly field: { readonly x: number; readonly key: Key }; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never; readonly reach?: never }
+  | { readonly fields: { readonly x: number }; readonly field?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never; readonly reach?: never }
+  | { readonly cells: { readonly x: number }; readonly field?: never; readonly fields?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never; readonly reach?: never }
+  | { readonly cls: Selector; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never; readonly reach?: never }
   | "allFields"
   | "all"
-  | { readonly path: { readonly x: number; readonly fields: readonly string[]; readonly key: Key }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never }
-  | { readonly pathFields: { readonly x: number; readonly fields: readonly string[] }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never }
-  | { readonly pathCells: { readonly x: number; readonly fields: readonly string[] }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never }
-  | { readonly spine: { readonly x: number; readonly fields: readonly string[] }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly elemSpines?: never; readonly viewBuffer?: never }
-  | { readonly elemSpines: { readonly x: number; readonly fields: readonly string[] }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly viewBuffer?: never }
-  | { readonly viewBuffer: { readonly x: number; readonly fields: readonly string[] }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never };
+  | { readonly path: { readonly x: number; readonly fields: readonly string[]; readonly key: Key }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never; readonly reach?: never }
+  | { readonly pathFields: { readonly x: number; readonly fields: readonly string[] }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never; readonly reach?: never }
+  | { readonly pathCells: { readonly x: number; readonly fields: readonly string[] }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly spine?: never; readonly elemSpines?: never; readonly viewBuffer?: never; readonly reach?: never }
+  | { readonly spine: { readonly x: number; readonly fields: readonly string[] }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly elemSpines?: never; readonly viewBuffer?: never; readonly reach?: never }
+  | { readonly elemSpines: { readonly x: number; readonly fields: readonly string[] }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly viewBuffer?: never; readonly reach?: never }
+  | { readonly viewBuffer: { readonly x: number; readonly fields: readonly string[] }; readonly field?: never; readonly fields?: never; readonly cells?: never; readonly cls?: never; readonly path?: never; readonly pathFields?: never; readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never; readonly reach?: never };
 /** A frame: the regions an exit may change, each with its change
  * (`Footprints.Footprint`). */
 export type Frame = readonly { readonly region: Region; readonly change: Change }[];
@@ -135,11 +135,13 @@ export type AccPath = {
 export type EffectRegion =
   | Region
   | "modState"
+  | "fields"
   | {
       readonly reach: { readonly x: number; readonly acc: readonly AccPath[] };
       readonly field?: never; readonly fields?: never; readonly cells?: never;
       readonly cls?: never; readonly path?: never; readonly pathFields?: never;
       readonly pathCells?: never; readonly spine?: never; readonly elemSpines?: never;
+      readonly viewBuffer?: never;
     };
 /** A closed effect specification (`CallEffects.EffectSpec`): a list of
  * `(region, change)` bindings with default `else` for locations outside every
@@ -184,6 +186,8 @@ export type CallEffect = {
   readonly pre: readonly IndexFact[];
   readonly spec?: EffectSpec;
   readonly poly?: PolyEffect;
+  readonly preservesPublic?: true;
+  readonly publicResult?: true;
 };
 /** What a typed array's element write keeps (`CallEffects.ElementWrite`):
  * every location holding no spine and every spine's length (`"spines"`);

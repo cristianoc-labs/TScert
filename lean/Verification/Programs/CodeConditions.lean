@@ -48,32 +48,38 @@ structure CodeObligations where
 its bound states one, the fresh array region where checked for one, and the
 index facts `facts` a run is checked to return with (a module row's stated
 postcondition). -/
-def codeEstablished (fresh : Bool) (facts : List HeapKnowledge.IndexFact) (freshRegion : Bool := false) :
+def codeEstablished (fresh : Bool) (facts : List HeapKnowledge.IndexFact)
+    (freshRegion : Bool := false) (freshObj : Bool := false) :
     List FormulaSchema :=
   (if fresh then [.operation (.freshSpine 0)] else []) ++
     (if freshRegion then [.operation (.freshRegion 0)] else []) ++
+    (if freshObj then [.operation (.freshObject 0)] else []) ++
     facts.map fun F => .operation (.fact .after 0 F)
 
 /-- **What a run establishes holds at its exit** (proved): a fresh result
-where it is checked for one, a fresh array region where checked for one, and
-each of `facts` at the call's positions. -/
-theorem codeEstablished_holds {fresh freshRegion : Bool} {facts : List HeapKnowledge.IndexFact}
+where it is checked for one, a fresh array region where checked for one,
+a fresh object where checked for one, and each of `facts` at the call's positions. -/
+theorem codeEstablished_holds {fresh freshRegion freshObj : Bool} {facts : List HeapKnowledge.IndexFact}
     {ι : CallInstantiation} {arena : AssertionArena} {r : Tm} {args : List Tm} {v : Tm} {m : Nat}
     {s s' : TolerantFrames.IndexedHeap}
     (hf : fresh = true → Footprints.FreshAt s.h.length v)
     (hfr : freshRegion = true → Footprints.FreshRegionAt s.h.length s'.h v)
+    (hfo : freshObj = true → Footprints.FreshObjectAt s.h.length v)
     (he : ∀ F ∈ facts, F.HoldsAt ⟨callEnv r args, s.h⟩ (ensuresEnv v r args) s'.h) :
-    ∀ F ∈ codeEstablished fresh facts freshRegion,
+    ∀ F ∈ codeEstablished fresh facts freshRegion freshObj,
       Parity.Holds arena (callState r args v m s s') (instantiateFormula ι F) := by
   intro F hF
   simp only [codeEstablished, List.mem_append, List.mem_map] at hF
-  rcases hF with (hF | hF) | ⟨G, hG, rfl⟩
+  rcases hF with ((hF | hF) | hF) | ⟨G, hG, rfl⟩
   · cases hf' : fresh <;> rw [hf'] at hF
     · cases hF
     · rw [List.mem_singleton.mp hF]; exact hf hf'
   · cases hfr' : freshRegion <;> rw [hfr'] at hF
     · cases hF
     · rw [List.mem_singleton.mp hF]; exact hfr hfr'
+  · cases hfo' : freshObj <;> rw [hfo'] at hF
+    · cases hF
+    · rw [List.mem_singleton.mp hF]; exact hfo hfo'
   · exact he G hG
 
 /-- **Membership in what a run establishes is consequence** (proved): an
@@ -81,21 +87,22 @@ exit of a schema whose every postcondition is among those a run establishes
 (`codeEstablished`) holds at an admissible transition within the class bound
 of its frame (`Footprint.classBound_sound`) at which the run established
 them. -/
-theorem Exits.exitPost_of_frame {x : Exits ExitSchema} {c : Completion} {fresh freshRegion : Bool}
+theorem Exits.exitPost_of_frame {x : Exits ExitSchema} {c : Completion} {fresh freshRegion freshObj : Bool}
     {facts : List HeapKnowledge.IndexFact} {r : Tm} {args : List Tm} {v : Tm} {s s' : TolerantFrames.IndexedHeap}
     (hadm : TolerantFrames.Admissible s s') (hframe : Footprints.Post (x.get c).frame (callEnv r args) s.h s'.h)
-    (hm : (x.get c).ensures.all (· ∈ codeEstablished fresh facts freshRegion) = true)
+    (hm : (x.get c).ensures.all (· ∈ codeEstablished fresh facts freshRegion freshObj) = true)
     (hf : fresh = true → Footprints.FreshAt s.h.length v)
     (hfr : freshRegion = true → Footprints.FreshRegionAt s.h.length s'.h v)
+    (hfo : freshObj = true → Footprints.FreshObjectAt s.h.length v)
     (he : ∀ F ∈ facts, F.HoldsAt ⟨callEnv r args, s.h⟩ (ensuresEnv v r args) s'.h) :
     x.exitPost c r args s s' v := by
-  have hm' : ∀ F ∈ (x.get c).ensures, F ∈ codeEstablished fresh facts freshRegion := by
+  have hm' : ∀ F ∈ (x.get c).ensures, F ∈ codeEstablished fresh facts freshRegion freshObj := by
     simpa only [List.all_eq_true, decide_eq_true_eq] using hm
   cases c <;>
   · refine ⟨⟨hadm, hframe⟩, ?_⟩
     simp only [Exits.atArity, Exits.map, Exits.get, ExitSchema.instantiate, List.mem_map]
     rintro _ ⟨F, hF, rfl⟩
-    exact codeEstablished_holds hf hfr he F (hm' F hF)
+    exact codeEstablished_holds hf hfr hfo he F (hm' F hF)
 
 theorem Exits.exitPost_of_established {x : Exits ExitSchema} {c : Completion} {fresh : Bool}
     {facts : List HeapKnowledge.IndexFact} {r : Tm} {args : List Tm} {v : Tm} {s s' : TolerantFrames.IndexedHeap}
@@ -104,7 +111,7 @@ theorem Exits.exitPost_of_established {x : Exits ExitSchema} {c : Completion} {f
     (hf : fresh = true → Footprints.FreshAt s.h.length v)
     (he : ∀ F ∈ facts, F.HoldsAt ⟨callEnv r args, s.h⟩ (ensuresEnv v r args) s'.h) :
     x.exitPost c r args s s' v :=
-  Exits.exitPost_of_frame hadm (Footprints.Footprint.classBound_sound hb) hm hf (by simp) he
+  Exits.exitPost_of_frame (freshRegion := false) (freshObj := false) hadm (Footprints.Footprint.classBound_sound hb) hm hf (by simp) (by simp) he
 
 /-- **The closed bounds of a signature's two exits**: the class bound of
 each exit's frame (`Footprint.classBound`), within which a run meets the
@@ -115,41 +122,82 @@ def exitBounds (e : Effect) : Exits Footprints.Closed :=
 /-- **Whether a run establishes every postcondition a signature exports**,
 given the facts `facts` it is checked to return with: each postcondition of
 the normal exit among `codeEstablished` at its fresh result, fresh array
-region, and `facts`, none on the exceptional exit. -/
+region, fresh object, and `facts`, none on the exceptional exit. -/
 def exportsEstablished (e : Effect) (facts : List HeapKnowledge.IndexFact) : Bool :=
   e.schema.normal.ensures.all
-      (· ∈ codeEstablished e.schema.normal.freshResult facts e.schema.normal.freshRegionResult) &&
-    e.schema.exceptional.ensures.all (· ∈ codeEstablished false [])
+      (· ∈ codeEstablished e.schema.normal.freshResult facts e.schema.normal.freshRegionResult e.schema.normal.freshObjectResult) &&
+    e.schema.exceptional.ensures.all (· ∈ codeEstablished false []) &&
+    !e.publicResult
 
 /-- **A run that establishes what a signature exports meets the signature on
 both exits** (proved): where every postcondition of each exit is among those
 the run establishes (`exportsEstablished`), a run from a well-formed entry
 returning within the normal exit's bound with its fresh result, fresh array
-region, and the facts `facts`, and throwing within the exceptional exit's
+region, fresh object, and the facts `facts`, and throwing within the exceptional exit's
 bound, is safe at the signature's exits (`Exits.exitPost_of_established` at
 every admissible state it reaches, `SafePostExcV.weaken_reached`). -/
-theorem exportsEstablished_frame_spec_sound {e : Effect} {facts : List HeapKnowledge.IndexFact}
+theorem exportsEstablished_frame_spec_soundV {e : Effect} {facts : List HeapKnowledge.IndexFact}
     (hx : exportsEstablished e facts = true) {Ξ T : Fam} {r : Tm} {args : List Tm} {j : Nat} {U : WorldT j}
+    {heap : Heap} {t : Tm} (hu : WorldAdm U) (hh : HeapOk j U heap)
+    (hs : HeapObservations.SafePostExcV Ξ T
+      (fun _ V h' v => Footprints.Post e.schema.normal.frame (callEnv r args) heap h' ∧
+        e.specHolds (CallEffects.WorldPreds.ofWorld U) r args heap h' ∧
+        (e.preservesClosedPublic = true → ModuleOwnership.PreservesClosedPublic U heap r args V h' v) ∧
+        (e.schema.normal.freshResult = true → Footprints.FreshAt heap.length v) ∧
+        (e.schema.normal.freshRegionResult = true → Footprints.FreshRegionAt heap.length h' v) ∧
+        (e.schema.normal.freshObjectResult = true → Footprints.FreshObjectAt heap.length v) ∧
+        ∀ F ∈ facts, F.HoldsAt ⟨callEnv r args, heap⟩ (ensuresEnv v r args) h')
+      (fun _ _ h' _ => Footprints.Post e.schema.exceptional.frame (callEnv r args) heap h') j U heap t) :
+    HeapObservations.SafePostExcV Ξ T (e.exitPostW .normal r args U heap)
+      (e.exitPostW .exceptional r args U heap) j U heap t := by
+  simp only [exportsEstablished, Bool.and_eq_true, Bool.not_eq_true'] at hx
+  obtain ⟨⟨hn, hexc⟩, hpr⟩ := hx
+  refine SafePostExcV.weaken_reached hu hh ?_ ?_ hs <;>
+    rintro s s' v rfl hW rfl hadm hp <;> cases eq_of_heq hW <;> rw [Effect.exitPostW_iff]
+  · exact ⟨Exits.exitPost_of_frame hadm hp.1 hn hp.2.2.2.1 hp.2.2.2.2.1 hp.2.2.2.2.2.1 hp.2.2.2.2.2.2,
+      (fun _ => hp.2.1), (fun _ => hp.2.2.1), fun _ h => by rw [hpr] at h; cases h⟩
+  · exact ⟨Exits.exitPost_of_frame (fresh := false) (freshRegion := false) (freshObj := false) (facts := [])
+      hadm hp hexc (by simp) (by simp) (by simp) (by simp), (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc)⟩
+
+theorem exportsEstablished_frame_spec_sound {e : Effect} {facts : List HeapKnowledge.IndexFact}
+    (hx : exportsEstablished e facts = true) (hpcp : e.preservesClosedPublic = false)
+    {Ξ T : Fam} {r : Tm} {args : List Tm} {j : Nat} {U : WorldT j}
     {heap : Heap} {t : Tm} (hu : WorldAdm U) (hh : HeapOk j U heap)
     (hs : HeapObservations.SafePostExc Ξ T
       (fun h' v => Footprints.Post e.schema.normal.frame (callEnv r args) heap h' ∧
-        e.specHolds (isConfined U) r args heap h' ∧
+        e.specHolds (CallEffects.WorldPreds.ofWorld U) r args heap h' ∧
         (e.schema.normal.freshResult = true → Footprints.FreshAt heap.length v) ∧
         (e.schema.normal.freshRegionResult = true → Footprints.FreshRegionAt heap.length h' v) ∧
+        (e.schema.normal.freshObjectResult = true → Footprints.FreshObjectAt heap.length v) ∧
         ∀ F ∈ facts, F.HoldsAt ⟨callEnv r args, heap⟩ (ensuresEnv v r args) h')
       (fun h' => Footprints.Post e.schema.exceptional.frame (callEnv r args) heap h') j U heap t) :
     HeapObservations.SafePostExcV Ξ T (e.exitPostW .normal r args U heap)
-      (e.exitPostW .exceptional r args U heap) j U heap t := by
-  simp only [exportsEstablished, Bool.and_eq_true] at hx
-  obtain ⟨hn, hexc⟩ := hx
-  refine SafePostExcV.weaken_reached hu hh ?_ ?_ (HeapObservations.SafePostExcV.iff_lift.mpr hs) <;>
-    rintro s s' v rfl hW rfl hadm hp <;> cases eq_of_heq hW <;> rw [Effect.exitPostW_iff]
-  · exact ⟨Exits.exitPost_of_frame hadm hp.1 hn hp.2.2.1 hp.2.2.2.1 hp.2.2.2.2, fun _ => hp.2.1⟩
-  · exact ⟨Exits.exitPost_of_frame (fresh := false) (freshRegion := false) (facts := [])
-      hadm hp hexc (by simp) (by simp) (by simp), fun hc => by cases hc⟩
+      (e.exitPostW .exceptional r args U heap) j U heap t :=
+  exportsEstablished_frame_spec_soundV hx hu hh
+    (HeapObservations.SafePostExcV.weaken
+      (fun _ _ _ _ hp => ⟨hp.1, hp.2.1, (fun h => by rw [hpcp] at h; cases h), hp.2.2⟩)
+      (fun _ _ _ _ h => h) (HeapObservations.SafePostExcV.iff_lift.mpr hs))
+
+theorem preservesClosedPublic_false_of_established {e : Effect} {facts : List HeapKnowledge.IndexFact}
+    (hx : exportsEstablished e facts = true) (hpp : e.preservesPublic = false) :
+    e.preservesClosedPublic = false := by
+  simp only [exportsEstablished, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, decide_eq_true_eq] at hx
+  simp only [Effect.preservesClosedPublic, hpp, Bool.false_or, Bool.and_eq_false_iff, List.any_eq_false]
+  right
+  intro F hF
+  have hm := hx.1.1 F hF
+  simp only [codeEstablished, List.mem_append, List.mem_map] at hm
+  rcases hm with (((hm | hm) | hm) | hm)
+  · split at hm <;> simp_all
+  · split at hm <;> simp_all
+  · split at hm <;> simp_all
+  · obtain ⟨_, _, rfl⟩ := hm; simp
 
 theorem exportsEstablished_frame_sound {e : Effect} {facts : List HeapKnowledge.IndexFact}
-    (hx : exportsEstablished e facts = true) (hsp : e.spec = none) (hfr : e.schema.normal.freshRegionResult = false)
+    (hx : exportsEstablished e facts = true) (hsp : e.spec = none)
+    (hfr : e.schema.normal.freshRegionResult = false)
+    (hfo : e.schema.normal.freshObjectResult = false)
+    (hpp : e.preservesPublic = false)
     {Ξ T : Fam} {r : Tm} {args : List Tm} {j : Nat} {U : WorldT j}
     {heap : Heap} {t : Tm} (hu : WorldAdm U) (hh : HeapOk j U heap)
     (hs : HeapObservations.SafePostExc Ξ T
@@ -159,13 +207,16 @@ theorem exportsEstablished_frame_sound {e : Effect} {facts : List HeapKnowledge.
       (fun h' => Footprints.Post e.schema.exceptional.frame (callEnv r args) heap h') j U heap t) :
     HeapObservations.SafePostExcV Ξ T (e.exitPostW .normal r args U heap)
       (e.exitPostW .exceptional r args U heap) j U heap t :=
-  exportsEstablished_frame_spec_sound hx hu hh
+  exportsEstablished_frame_spec_sound hx (preservesClosedPublic_false_of_established hx hpp) hu hh
     (HeapObservations.SafePostExc.weaken
-      (fun _ _ hp => ⟨hp.1, Effect.specHolds_none hsp _ _ _ _ _, hp.2.1, fun h => by simp [hfr] at h, hp.2.2⟩)
+      (fun _ _ hp => ⟨hp.1, Effect.specHolds_none hsp _ _ _ _ _, hp.2.1, fun h => by simp [hfr] at h, fun h => by simp [hfo] at h, hp.2.2⟩)
       (fun _ h => h) hs)
 
 theorem exportsEstablished_sound {e : Effect} {facts : List HeapKnowledge.IndexFact}
-    (hx : exportsEstablished e facts = true) (hsp : e.spec = none) (hfr : e.schema.normal.freshRegionResult = false)
+    (hx : exportsEstablished e facts = true) (hsp : e.spec = none)
+    (hfr : e.schema.normal.freshRegionResult = false)
+    (hfo : e.schema.normal.freshObjectResult = false)
+    (hpp : e.preservesPublic = false)
     {Ξ T : Fam} {r : Tm} {args : List Tm} {j : Nat} {U : WorldT j}
     {heap : Heap} {t : Tm} (hu : WorldAdm U) (hh : HeapOk j U heap)
     (hs : HeapObservations.SafePostExc Ξ T
@@ -174,17 +225,17 @@ theorem exportsEstablished_sound {e : Effect} {facts : List HeapKnowledge.IndexF
       (fun h' => (exitBounds e).exceptional.Holds heap h') j U heap t) :
     HeapObservations.SafePostExcV Ξ T (e.exitPostW .normal r args U heap)
       (e.exitPostW .exceptional r args U heap) j U heap t :=
-  exportsEstablished_frame_sound hx hsp hfr hu hh
+  exportsEstablished_frame_sound hx hsp hfr hfo hpp hu hh
     (HeapObservations.SafePostExc.weaken
       (fun _ _ hp => ⟨Footprints.Footprint.classBound_sound hp.1, hp.2.1, hp.2.2⟩)
       (fun _ hp => Footprints.Footprint.classBound_sound hp) hs)
 
 /-- **Whether a signature's frames read the heap at each location alone**
-(`Region.atLocation`), on both exits, with no closed `EffectSpec` or fresh
-array region. -/
+(`Region.atLocation`), on both exits, with no closed `EffectSpec`, fresh
+array region, fresh object, or `preservesPublic`. -/
 def framesAtLocation (e : Effect) : Bool :=
   e.schema.normal.frame.all (·.1.atLocation) && e.schema.exceptional.frame.all (·.1.atLocation) &&
-    e.spec.isNone && !e.schema.normal.freshRegionResult
+    e.spec.isNone && !e.schema.normal.freshRegionResult && !e.schema.normal.freshObjectResult && !e.preservesPublic
 
 /-- **A signature whose run establishes what it exports, its frames reading
 the heap at each location alone, carries its exits across an allocation
@@ -195,27 +246,34 @@ theorem allocStable_of_established {e : Effect} (hx : exportsEstablished e [] = 
     (hf : framesAtLocation e = true) : e.schema.AllocStable := by
   simp only [exportsEstablished, framesAtLocation, Bool.and_eq_true, Bool.not_eq_true',
     List.all_eq_true, decide_eq_true_eq] at hx hf
-  have hfr : e.schema.normal.freshRegionResult = false := hf.2
+  have hfr : e.schema.normal.freshRegionResult = false := hf.1.1.2
+  have hfo : e.schema.normal.freshObjectResult = false := hf.1.2
   have hm : ∀ c, ∀ F ∈ (e.schema.get c).ensures,
-      F ∈ codeEstablished e.schema.normal.freshResult [] false ∨ F ∈ codeEstablished false [] false := by
+      F ∈ codeEstablished e.schema.normal.freshResult [] false false ∨ F ∈ codeEstablished false [] false false := by
     intro c F hF
     cases c
-    · simpa [hfr] using Or.inl (hx.1 F hF)
-    · exact .inr (hx.2 F hF)
+    · simpa [hfr, hfo] using Or.inl (hx.1.1 F hF)
+    · exact .inr (hx.1.2 F hF)
   refine Exits.allocStable_of (fun c => ?_) (fun c F hF => ?_) ?_
   · cases c
-    · exact List.all_eq_true.mpr hf.1.1.1
-    · exact List.all_eq_true.mpr hf.1.1.2
+    · exact List.all_eq_true.mpr hf.1.1.1.1.1
+    · exact List.all_eq_true.mpr hf.1.1.1.1.2
   · rcases hm c F hF with hm | hm
     · simp only [codeEstablished, Bool.false_eq_true, ↓reduceIte, List.map_nil, List.append_nil] at hm
       split at hm <;> simp_all
     · simp [codeEstablished] at hm
   · refine List.eq_nil_iff_forall_not_mem.mpr fun F hF => ?_
-    have := hx.2 F hF
+    have := hx.1.2 F hF
     simp [codeEstablished] at this
 
 theorem framesAtLocation_spec_none {e : Effect} (hf : framesAtLocation e = true) : e.spec = none := by
-  simp only [framesAtLocation, Bool.and_eq_true, Option.isNone_iff_eq_none] at hf; exact hf.1.2
+  simp only [framesAtLocation, Bool.and_eq_true, Option.isNone_iff_eq_none] at hf; exact hf.1.1.1.2
+
+theorem framesAtLocation_preservesClosedPublic_false {e : Effect} {facts : List HeapKnowledge.IndexFact}
+    (hx : exportsEstablished e facts = true) (hf : framesAtLocation e = true) :
+    e.preservesClosedPublic = false := by
+  simp only [framesAtLocation, Bool.and_eq_true, Bool.not_eq_true'] at hf
+  exact preservesClosedPublic_false_of_established hx hf.2
 
 /-- **The closed bounds a code's run is checked within**: none where both
 exits are `⊤` and the result is not fresh, or where a pure body states no
@@ -239,7 +297,9 @@ heap at each location alone where it allocates a rest spine
 from the invocation's entry); then its run's bounds and fresh result. -/
 def codeObligations (c : CodeEntry ι) : Option CodeObligations :=
   if decide (c.arity ≤ c.row.arguments.length) && c.row.effect.belowRow c.arity && c.row.effect.requires.isNone &&
-      c.row.effect.spec.isNone && c.row.effect.poly.isNone && !c.row.effect.schema.normal.freshRegionResult &&
+      c.row.effect.spec.isNone && c.row.effect.poly.isNone &&
+      !c.row.effect.schema.normal.freshRegionResult && !c.row.effect.schema.normal.freshObjectResult &&
+      !c.row.effect.preservesPublic &&
       exportsEstablished c.row.effect [] &&
       (c.spine.isNone || framesAtLocation c.row.effect) then
     some ⟨runBounds c, c.row.effect.schema.normal.freshResult⟩
@@ -275,8 +335,8 @@ theorem codeConditions_spec {c : CodeEntry ι} (h : codeConditions c = true) :
   split at ho
   · rename_i hc
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-    refine ⟨hc.1.1.1.1.1.1.1, hc.1.1.1.1.1.1.2, Option.isNone_iff_eq_none.mp hc.1.1.1.1.1.2,
-      Option.isNone_iff_eq_none.mp hc.1.1.1.2, hc.1.2, fun hs => ?_⟩
+    refine ⟨hc.1.1.1.1.1.1.1.1.1, hc.1.1.1.1.1.1.1.1.2, Option.isNone_iff_eq_none.mp hc.1.1.1.1.1.1.1.2,
+      Option.isNone_iff_eq_none.mp hc.1.1.1.1.1.2, hc.1.2, fun hs => ?_⟩
     have h2 := hc.2
     rw [Option.isNone_eq_false_iff.mpr hs] at h2
     simpa using h2
@@ -303,7 +363,7 @@ theorem codeObligations_sound {c : CodeEntry ι} {o : CodeObligations} (hc : cod
     cases hc'
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at hx
     exact exportsEstablished_sound (facts := []) hx.1.2
-      (Option.isNone_iff_eq_none.mp hx.1.1.1.1.2) hx.1.1.2 hu hh
+      (Option.isNone_iff_eq_none.mp hx.1.1.1.1.1.1.2) hx.1.1.1.1.2 hx.1.1.1.2 hx.1.1.2 hu hh
       (HeapObservations.SafePostExc.weaken (fun _ _ hq => ⟨hq.1, hq.2, by simp⟩) (fun _ hq => hq) hs)
   · cases hc'
 

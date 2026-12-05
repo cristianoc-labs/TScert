@@ -3856,6 +3856,47 @@ where the native is modelled, and audited otherwise:
 | `Set` and `Map` `add`, `set`, `delete`, `clear` | `{this.size: scalar}` (closed bound `{value: scalar, spine: keep}`) | they compare keys by SameValueZero, run no code, and write only the receiver's internal slots, which no location of the model holds, and the receiver's own `size`, a location holding a number, which they set to the number of entries (ECMA-262, `Map.prototype.set`, `Set.prototype.add`, `get Map.prototype.size`): no other field, object or spine changes (audited) |
 | `Date` `setTime` | `{value: scalar, spine: keep}` | takes a number, runs no code, and writes only the receiver's internal time value, which no location of the model holds (ECMA-262, `Date.prototype.setTime`): no location holding an object or a spine changes (audited) |
 
+#### Natives preserving the public heap
+
+A location is **confined** when it belongs to a module's private state (the
+`@state` region, [footprints](FOOTPRINTS.md)), and a value is **public** when
+no confined location is reachable from it. A call effect may state two
+guarantees about confinement beside its footprint:
+
+- `preservesPublic`: when the receiver and every argument are public, the
+  call stores no reference to a confined location into a public location
+  and returns a public value.
+- `publicResult`: the returned value is public, whatever the arguments.
+
+A caller keeps a slot's "public" knowledge across a call only where the
+callee states one of them. A function of the program states
+`preservesPublic` only where its body is checked to establish it, step by
+step and at every return. A native states it by its contract. Each such
+contract is trusted input to acceptance, audited against the specification
+below. Each native reads its inputs, allocates only what it returns, and
+writes only its receiver's own state, so it can store no confined reference
+into a public location; the result is public because it is fresh, or because
+it is a value read from a public input.
+
+| Native | Guarantee | Argument |
+| --- | --- | --- |
+| `pop`, `shift`, `reverse`, `splice` (`receiverSpineEffect`); `push`; `unshift` | `preservesPublic` | each writes only its receiver's spine and element cells, with values that are its arguments or elements of the receiver, all public by the premise ([ECMA-262](REFERENCES.md#ecma-262), `Array.prototype.{pop,shift,reverse,splice,push,unshift}`; audited) |
+| `slice` | `preservesPublic` | allocates its result, a shallow copy of a public receiver's elements (`Array.prototype.slice`; audited) |
+| `new Array(n).fill(v)` (`%ArrayFilled%`) | `preservesPublic` | allocates an array of `n` copies of `v`, public by the premise (`Array`, `Array.prototype.fill`; audited) |
+| an array's element read (`%ElementAt%`, at an index below the length) | `preservesPublic` | writes nothing and returns an element of a public array, which is public |
+| `Set` and `Map` `add`, `set`, `delete`, `clear` (`changesSize`); `WeakMap` `get`, `has`, `set`, `delete` | `preservesPublic` | they write only the receiver's internal slots and its `size`, a number, storing arguments that are public by the premise; a `WeakMap` read returns a value the public receiver holds (ECMA-262 `Map.prototype`, `Set.prototype`, `WeakMap.prototype`; audited) |
+| `%Iterate%` and `%Iterate:String%`, `%Iterate:Set%`, `%Iterate:Map%`, `%Iterate:Segments%`, with their steps | `preservesPublic`, beside `freshObject` / `receiverFields` | each allocates a fresh iterator holding the public iterable; a step writes only that iterator's state and yields an element of the iterable or a fresh pair of them ([native footprints](#native-footprints); audited) |
+| `new Set`, `new Map`, `new WeakMap`, `new TypedArray` of a length or a number array, `new OffscreenCanvas`, `Intl.Segmenter` and its `segment` | `preservesPublic`, beside `freshObject` | each allocates a fresh host object from public inputs (ECMA-262, ECMA-402, WHATWG HTML; audited) |
+| a typed array's element write (`%ByteSet%`), `fill`, `copyWithin`, `set` (`%ByteFill%`, `%ByteCopyWithin%`, `%ByteCopy%`) | `preservesPublic` | each writes numbers into its receiver's buffer, which holds no reference (`%TypedArray%.prototype.{fill,copyWithin,set}`, TypedArraySetElement; audited) |
+| a canvas context's `measureText`, an element's `getBoundingClientRect`, a canvas's `getContext("2d")` | `preservesPublic` (`freshObject` for the first two) | each returns a fresh host object or the canvas's own context, and writes no location of the model (WHATWG HTML, CSSOM View; audited) |
+| `document.createElement("canvas")`, `document.createElement("span")` | `preservesPublic`, `publicResult`, `freshObject` | a fresh element no module's state holds (WHATWG DOM; audited) |
+| a native regex's `exec`, `test`, `[Symbol.match]`, `[Symbol.replace]` and the members dispatching to them | `publicResult` | each returns a fresh match array or a primitive, beside writing its regex's `lastIndex`, a number (as [above](#native-footprints); audited) |
+
+The `[Symbol.iterator]`, `keys`, `values`, and `entries` members of `Set` and
+`Map`, and `Map`'s `get` and `has`, state the empty effect alone: a `for...of`
+reaches `Set` and `Map` iteration through `%Iterate:Set%` and `%Iterate:Map%`
+above, and `ReadonlyMap` shares `Map`'s host-relative read members.
+
 
 #### Map result length
 

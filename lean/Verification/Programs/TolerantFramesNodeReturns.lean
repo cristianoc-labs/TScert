@@ -101,7 +101,7 @@ def ReturnChecked {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : 
     (kept : Option (List Confinement.FrameSpec) := none) : Prop :=
   r.node.continuation = .ret → ∃ (start : Nat) (argName : Option Nat) (yields : List (PromiseCalls.Yield ι))
     (debugNode : Nat) (answers : Answered G),
-    (returnCheck G images goal ensures r.c l r.entry (keptStep kept r.entry r.st).store r.st.result start startNames argName yields
+    (returnCheck G images goal ensures r.c l r.entry (keptStep (HeapExpressionRules.stableContext G r.c.context) kept r.entry r.st).store r.st.result start startNames argName yields
       debugNode answers).1 = none
 
 /-- **The return check at a reassigned graph** (`returnCheck_reassign`, the
@@ -117,7 +117,8 @@ theorem ReturnChecked.reassign {G : NormalGraph ι} {η : MixedAssignment ι} {i
   intro hret
   obtain ⟨start, argName, yields, debugNode, answers, hr⟩ := h hret
   refine ⟨start, argName, yields, debugNode, Answered.reassign answers η, ?_⟩
-  show (returnCheck (PositiveRules.reassign G η) (images.reassign η) goal ens r.c l r.entry (keptStep kept r.entry r.st).store
+  show (returnCheck (PositiveRules.reassign G η) (images.reassign η) goal ens r.c l r.entry
+    (keptStep (HeapExpressionRules.stableContext (PositiveRules.reassign G η) r.c.context) kept r.entry r.st).store
     r.st.result start startNames argName yields debugNode (Answered.reassign answers η)).1 = none
   rw [returnCheck_reassign]
   exact hr

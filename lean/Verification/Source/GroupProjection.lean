@@ -17,7 +17,8 @@ def answersWire (answers : List (String × Option StandIn)) : Json :=
     ("name", toJson v.name), ("normal", toJson (v.summary.normal.map footprint)),
     ("exceptional", toJson (v.summary.exceptional.map footprint)),
     ("result", footprint v.resultFootprint), ("alias", toJson v.returnAlias),
-    ("fresh", toJson v.fresh), ("freshRegion", toJson v.freshRegion)] ++
+    ("fresh", toJson v.fresh), ("freshRegion", toJson v.freshRegion), ("freshObj", toJson v.freshObj),
+    ("preservesPublic", toJson v.preservesPublic)] ++
     match v.poly with | some pe => [("poly", EffectCodec.polyEffectJ pe)] | none => [])))
 
 private def decodeFootprint (j : Json) : Except String Footprints.Closed := do
@@ -37,7 +38,8 @@ def decodeAnswers (wire : Json) : Except String (List (String × Option StandIn)
         | .error _ => pure none
       return (⟨← j.getObjValAs? String "name", ⟨← exit "normal", ← exit "exceptional"⟩,
         ← decodeFootprint (← j.getObjVal? "result"), ← j.getObjValAs? (Option Nat) "alias",
-        ← j.getObjValAs? Bool "fresh", ← j.getObjValAs? Bool "freshRegion", poly⟩ : StandIn)
+        ← j.getObjValAs? Bool "fresh", ← j.getObjValAs? Bool "freshRegion", ← j.getObjValAs? Bool "freshObj", poly,
+        ← j.getObjValAs? Bool "preservesPublic"⟩ : StandIn)
     return (name, value)
   unless answersWire answers == wire do throw "invalid group proposal encoding"
   return answers
@@ -383,7 +385,10 @@ def ownedIn (owned reads : List String) (code : Json) : List String :=
       (kindOf j == some "id" || j.getObjValD "early" == .bool true)) code
 
 /-- Member bodies, external signatures and the initializer statements that
-type the module bindings read by the members. Local indices follow file order. -/
+type the module bindings read by the members. Local indices follow file order.
+The exported bindings kept are those the kept initializer statements name:
+the module classification (`ModuleConfinement.classifyModule`) reads the
+exported set only at a binding of `init`. -/
 def sliceProgram (ast : Json) (bodies signatures statements : List Nat) : Except String Json := do
   let functions ← arr ast "functions"
   let init ← arr ast "init"
@@ -393,8 +398,12 @@ def sliceProgram (ast : Json) (bodies signatures statements : List Nat) : Except
   let ss ← statements.mapM fun j => do
     let some stmt := init[j]? | throw "missing initializer statement"
     return stmt
-  return ast.setObjVal! "functions" (.arr fs.toArray) |>.setObjVal! "init" (.arr ss.toArray)
+  let initJson := Json.arr ss.toArray
+  let exported := ((ast.getObjValAs? (List String) "exportedBindings").toOption.getD []).filter fun n =>
+    reaches (fun j => j.getObjValD "name" == .str n) initJson
+  return ast.setObjVal! "functions" (.arr fs.toArray) |>.setObjVal! "init" initJson
     |>.setObjVal! "modules" (.arr #[]) |>.setObjVal! "omittedMentions" (.arr #[])
+    |>.setObjVal! "exportedBindings" (toJson exported)
 
 def groupEnvironment (captures : List String) (imports : Except String GroupImports) (est : Established)
     (tables : List (String × RowTable)) : Except String GroupImports × Established × List (String × RowTable) := Id.run do

@@ -1946,6 +1946,7 @@ type OperationScans = {
   memberReadNodes: Node[];
   lengthReadNodes: Node[];
   subarrayCallNodes: Node[];
+  viewMethodCallNodes: Node[];
   openReadNodes: Node[];
   regexpNodes: Node[];
   dispatchNodes: Node[];
@@ -2635,6 +2636,7 @@ function scanOperations(source: SourceFile, ctx: FileOmissions, carriesContext: 
   const memberReadNodes: Node[] = [];
   const lengthReadNodes: Node[] = [];
   const subarrayCallNodes: Node[] = [];
+  const viewMethodCallNodes: Node[] = [];
   const openReadNodes: Node[] = [];
   const regexpNodes: Node[] = [];
   const dispatchNodes: Node[] = [];
@@ -2647,7 +2649,7 @@ function scanOperations(source: SourceFile, ctx: FileOmissions, carriesContext: 
     return {
       inKeyNodes, libraryNameNodes, libraryValueNodes, receiverTargetNodes,
       elementReadNodes, elementWriteNodes, memberWriteNodes, memberReadNodes,
-      lengthReadNodes, subarrayCallNodes, openReadNodes, regexpNodes,
+      lengthReadNodes, subarrayCallNodes, viewMethodCallNodes, openReadNodes, regexpNodes,
       dispatchNodes, keyNodes, receiverNodes, iterableNodes, spreadNodes, restTargets,
     };
   }
@@ -2695,10 +2697,17 @@ function scanOperations(source: SourceFile, ctx: FileOmissions, carriesContext: 
         !writtenElement(node) && !callTarget(node))
       memberReadNodes.push(node);
     if (ts.isCallExpression(node) && !node.questionDotToken && !node.typeArguments?.length &&
-        node.arguments.length === 2 && !node.arguments.some(arg => ts.isSpreadElement(arg)) &&
+        !node.arguments.some(arg => ts.isSpreadElement(arg)) &&
         ts.isPropertyAccessExpression(node.expression) && !node.expression.questionDotToken &&
-        ts.isIdentifier(node.expression.name) && node.expression.name.text === "subarray")
-      subarrayCallNodes.push(node);
+        ts.isIdentifier(node.expression.name)) {
+      const m = node.expression.name.text;
+      const n = node.arguments.length;
+      if (m === "subarray" && n === 2) subarrayCallNodes.push(node);
+      else if ((m === "fill" && n >= 1 && n <= 3) ||
+          (m === "copyWithin" && n >= 2 && n <= 3) ||
+          (m === "set" && n >= 1 && n <= 2))
+        viewMethodCallNodes.push(node);
+    }
     if (node.kind === ts.SyntaxKind.RegularExpressionLiteral) regexpNodes.push(node);
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
         isDispatchMethod(node.expression.name.text) && node.arguments.length > 0 && !node.questionDotToken &&
@@ -2744,7 +2753,7 @@ function scanOperations(source: SourceFile, ctx: FileOmissions, carriesContext: 
   return {
     inKeyNodes, libraryNameNodes, libraryValueNodes, receiverTargetNodes,
     elementReadNodes, elementWriteNodes, memberWriteNodes, memberReadNodes,
-    lengthReadNodes, subarrayCallNodes, openReadNodes, regexpNodes,
+    lengthReadNodes, subarrayCallNodes, viewMethodCallNodes, openReadNodes, regexpNodes,
     dispatchNodes, keyNodes, receiverNodes, iterableNodes, spreadNodes, restTargets,
   };
 }
@@ -3003,6 +3012,7 @@ function buildDeclarationOperationRequests(gate: Gate, ops: OperationScans): Ope
     memberReads: spansOf(gate, ops.memberReadNodes),
     lengthReads: spansOf(gate, ops.lengthReadNodes),
     subarrayCalls: spansOf(gate, ops.subarrayCallNodes),
+    viewMethodCalls: spansOf(gate, ops.viewMethodCallNodes),
     openReads: spansOf(gate, ops.openReadNodes),
     regexps: spansOf(gate, ops.regexpNodes),
     dispatchCalls: spansOf(gate, ops.dispatchNodes),

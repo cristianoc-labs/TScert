@@ -477,7 +477,7 @@ theorem graphRest_invoke {G : NormalGraph ι} {arity E K start Cs A vs n W}
   -- The code's exits carry across the rest's allocation
   -- (`Exits.AllocStable`): its exits from the heap after the allocation are
   -- its exits from the call's entry.
-  obtain ⟨hstable, hspecNone⟩ := hs.2.2.2.1 rfl
+  obtain ⟨hstable, hspecNone, hpcpFalse⟩ := hs.2.2.2.1 rfl
   have harr_r : RefsOk U (.arrLit (args.drop arity)) := fun x hx => href x (by
     simp only [refs, List.mem_append]; exact .inl hx)
   obtain ⟨hshort, hpack⟩ := ha
@@ -511,7 +511,7 @@ theorem graphRest_invoke {G : NormalGraph ι} {arity E K start Cs A vs n W}
     rintro s₀ s' val rfl hW rfl hadm hp
     cases eq_of_heq hW
     intro _ _ _ _ _ _
-    exact ⟨hstable.2 _ _ _ _ _ hadm hp, fun hc => by cases hc⟩
+    exact ⟨hstable.2 _ _ _ _ _ hadm hp, (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc)⟩
   apply HeapObservations.SafePostExcV.bind (.letE · _) .letC .letC (by ctx_refs) j U heap _ hu hh
     (fun x hx => href x (by rw [refs_letE] at hx ⊢; exact List.mem_append_right _ (by simpa [refs] using hx))) hspineV
   intro i hi V hy hv heap' a hh' hval harr' hprefix hvr
@@ -574,7 +574,9 @@ theorem graphRest_invoke {G : NormalGraph ι} {arity E K start Cs A vs n W}
       exact ⟨hstable.1 _ _ _ ⟨j, U, heap, hj0, hu0, hh0⟩ _ _ _
         (TolerantFrames.WorldReach.trans ⟨hi, hy⟩ ⟨Nat.le_succ _, by rw [eq_of_heq hW]; exact WExt_refl _⟩) hprefix
         ((CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mp hp).1,
-        fun _ => CallEffects.Effect.specHolds_none hspecNone _ _ _ _ _⟩
+        (fun _ => CallEffects.Effect.specHolds_none hspecNone _ _ _ _ _),
+        (fun _ hpc => by dsimp [RestArrow.fixed] at hpcpFalse; rw [hpcpFalse] at hpc; cases hpc),
+        ((CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mp hp).2.2.2⟩
 
 /-- **Graph code with a rest meets its variadic signatures**: the actuals past
 its fixed parameters are collected, not discarded (`restsT_of_graph` is the

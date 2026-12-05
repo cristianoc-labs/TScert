@@ -654,6 +654,13 @@ theorem viewPathOf_reassign :
   rw [pathTys_reassign]
   rfl
 
+theorem stableAtOf_reassign (Γ : List (List ι)) :
+    HeapExpressionRules.stableAtOf (reassign G η) Γ = HeapExpressionRules.stableAtOf G Γ := by
+  funext x p k
+  unfold HeapExpressionRules.stableAtOf
+  rw [pathTys_reassign]
+  rfl
+
 omit [DecidableEq ι] in
 theorem nonNumberSlot_reassign :
     HeapExpressionRules.nonNumberSlot (reassign G η) = HeapExpressionRules.nonNumberSlot G := rfl
@@ -734,7 +741,7 @@ theorem effectKept_reassign (stable : Nat → String → Bool) (arrayPath : Nat 
     (Γ : List (List ι)) (eff : CallEffects.Effect) (t : Tm) (k : HeapKnowledge.Knowledge) :
     PromiseCalls.effectKept (reassign G η) Γ stable arrayPath eff t k =
       PromiseCalls.effectKept G Γ stable arrayPath eff t k := by
-  simp only [PromiseCalls.effectKept, typeSpineQuery_reassign]
+  simp only [PromiseCalls.effectKept, typeSpineQuery_reassign, stableAtOf_reassign, callQuery_reassign]
 
 omit [DecidableEq ι] in
 theorem valuesAt_reassign (Γ : List (List ι)) (k : HeapKnowledge.Knowledge) (i : Nat) :
