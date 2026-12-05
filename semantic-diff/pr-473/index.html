@@ -1,0 +1,197 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commit Records</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@400;600&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<style>
+:root { --bg:#fbfcfd; --surface:#ffffff; --ink:#0b1a2e; --muted:#56627a; --rule:#d5dce6; --accent:#8a6410; --code-bg:#eef2f7; --math-bg:#f2f4f8; --ok:#2f6b47; --ok-bg:#e2efe4; --principled:#a0521a; --principled-bg:#f7e6d6; --gap:#6b6f78; --gap-bg:#ecebe6; --neutral:#2c4f7c; --neutral-bg:#e6ebf2; --trust:#7c2f4a; --trust-bg:#f2e1e7; --neg:#9b3524; --neg-bg:#f5e1da; --run:#7a5414; --run-bg:#f3e7cc; --brand-ink:#0b1a2e; --brand-gold:#b8840f;
+  --display:"Bricolage Grotesque","Helvetica Neue",Arial,sans-serif; --body:"Inter","Helvetica Neue",Arial,sans-serif; --mono:"Source Code Pro",Menlo,Consolas,monospace; --math:"STIX Two Text","STIX Two Math","STIXGeneral","Cambria Math","Apple Symbols",Georgia,serif; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#0e1626; --surface:#16213a; --ink:#efe7d4; --muted:#9aa3b5; --rule:#2a3756; --accent:#e0ac4a; --code-bg:#131d33; --math-bg:#1a2540; --ok:#7fd0a2; --ok-bg:#17322a; --principled:#f0a868; --principled-bg:#3a2a1c; --gap:#9aa3b5; --gap-bg:#1c2639; --neutral:#8fb4e8; --neutral-bg:#1b2b49; --trust:#e79bb6; --trust-bg:#3a2131; --neg:#f0907d; --neg-bg:#3a1f22; --run:#e0ac4a; --run-bg:#2e2a24; --brand-ink:#efe7d4; --brand-gold:#e0ac4a; color-scheme:dark } }
+:root[data-theme="dark"] { --bg:#0e1626; --surface:#16213a; --ink:#efe7d4; --muted:#9aa3b5; --rule:#2a3756; --accent:#e0ac4a; --code-bg:#131d33; --math-bg:#1a2540; --ok:#7fd0a2; --ok-bg:#17322a; --principled:#f0a868; --principled-bg:#3a2a1c; --gap:#9aa3b5; --gap-bg:#1c2639; --neutral:#8fb4e8; --neutral-bg:#1b2b49; --trust:#e79bb6; --trust-bg:#3a2131; --neg:#f0907d; --neg-bg:#3a1f22; --run:#e0ac4a; --run-bg:#2e2a24; --brand-ink:#efe7d4; --brand-gold:#e0ac4a; color-scheme:dark }
+* { box-sizing:border-box } body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 var(--body) }
+main { max-width:900px; margin:0 auto; padding-inline:20px; padding-block:32px 64px; display:flex; flex-direction:column; gap:22px }
+h1 { font:600 32px/1.15 var(--display); margin:0 } h2 { font:600 22px/1.2 var(--display); margin:12px 0 8px; padding-top:12px; border-top:2px solid var(--ink) }
+h3 { font:600 19px/1.3 var(--display); margin:2px 0 0; text-wrap:balance }
+h4 { font:600 11px/1 var(--body); letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:12px 0 4px }
+p { margin:2px 0; max-width:72ch } .lede { color:var(--muted) }
+code { font:13px/1.5 var(--mono); background:var(--code-bg); padding:1px 4px; border-radius:3px }
+pre { margin:4px 0; padding:12px 14px; border-radius:6px; overflow-x:auto }
+pre.code { font:13px/1.55 var(--mono); background:var(--code-bg) }
+.rules { display:flex; flex-direction:column; gap:14px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:14px 18px; overflow-x:auto; font:16px/1.6 var(--math) }
+.rules sub, .rules sup { font-size:.72em; line-height:0 }
+.formulas { display:flex; flex-direction:column; gap:4px }
+.formulas .row { display:flex; flex-wrap:wrap; gap:4px 28px } .formulas .row.cont { padding-left:2em }
+.infer { display:flex; align-items:center; gap:12px }
+.frac { display:inline-flex; flex-direction:column; align-items:center; min-width:0 }
+.premises { display:flex; flex-wrap:wrap; justify-content:center; gap:4px 26px; padding:0 6px 3px }
+.bar { align-self:stretch; border-top:1.5px solid var(--ink) }
+.conclusion { padding:3px 6px 0; text-align:center }
+.rule-name { font:15px/1 var(--math); font-variant:small-caps; letter-spacing:.02em; color:var(--accent); white-space:nowrap }
+.card { background:var(--surface); border:1px solid var(--rule); border-radius:8px; padding:20px 22px; display:flex; flex-direction:column; gap:6px; min-width:0 }
+.card > header { display:flex; justify-content:space-between; gap:12px; align-items:flex-start }
+.sha { font:12px/1.4 var(--mono); color:var(--muted) }
+.pill { font:600 11px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; padding:6px 9px; border-radius:99px; white-space:nowrap }
+.pill.ok { color:var(--ok); background:var(--ok-bg) } .pill.principled { color:var(--principled); background:var(--principled-bg) }
+.pill.gap { color:var(--gap); background:var(--gap-bg) } .pill.neutral { color:var(--neutral); background:var(--neutral-bg) }
+.units { display:flex; flex-wrap:wrap; gap:6px } .units span { font:12px/1 var(--mono); border:1px solid var(--rule); border-radius:4px; padding:5px 7px }
+dl.facts { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:6px 16px; margin:12px 0 0; padding-top:12px; border-top:1px solid var(--rule); font-size:13.5px }
+dt { font:600 11px/1.9 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted) }
+dd { margin:0; min-width:0; display:flex; flex-wrap:wrap; gap:5px; align-items:baseline }
+.chip { font:500 12px/1 var(--body); border:1px solid var(--rule); border-radius:4px; padding:4px 7px } .chip.strong { color:var(--accent); border-color:var(--accent) }
+.trust { color:var(--trust); background:var(--trust-bg); padding:2px 6px; border-radius:4px } .none { color:var(--muted) }
+.test { font:12px/1 var(--mono); padding:4px 7px; border-radius:4px }
+.test.pos { color:var(--ok); background:var(--ok-bg) } .test.pos::before { content:"✓ " }
+.test.neg { color:var(--neg); background:var(--neg-bg) } .test.neg::before { content:"✗ " }
+.test.forged { color:var(--principled); background:var(--principled-bg) } .test.forged::before { content:"forged " }
+.test.forced { color:var(--principled); background:var(--principled-bg) } .test.forced::before { content:"forced " }
+details { margin-top:8px; font-size:13px; color:var(--muted) } summary { cursor:pointer }
+.table-wrap { overflow-x:auto; border:1px solid var(--rule); border-radius:8px; background:var(--surface) }
+table { border-collapse:collapse; width:100%; font-size:13px } th, td { text-align:left; vertical-align:top; padding:8px 10px; border-bottom:1px solid var(--rule) }
+th { font:600 11px/1.2 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); white-space:nowrap } td.num { font-variant-numeric:tabular-nums }
+h4.change { display:flex; align-items:center; gap:8px; text-transform:none; letter-spacing:0; font:600 14px/1.3 var(--body); color:var(--ink); margin:16px 0 6px }
+h4.change .target { font-weight:400; color:var(--muted) }
+.act { font:600 10.5px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; padding:4px 7px; border-radius:4px }
+.act.added { color:var(--ok); background:var(--ok-bg) } .act.removed { color:var(--neg); background:var(--neg-bg) }
+.act.modified, .act.replaced { color:var(--principled); background:var(--principled-bg) }
+.versions { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px }
+.versions figure { margin:0; min-width:0 } .versions figcaption { font:600 11px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 0 4px }
+.versions .rules { height:calc(100% - 18px); box-sizing:border-box }
+pre.code .ln { display:block; white-space:pre } pre.code .ln.add { background:var(--ok-bg) } pre.code .ln.del { background:var(--neg-bg) }
+.tk-k { color:#7a3b8c } .tk-s { color:#2f6b47 } .tk-n { color:#a35a12 } .tk-c { color:var(--muted); font-style:italic } .tk-t { color:#2c4f7c }
+.prose p { margin:4px 0 }
+ul.effect, ul.summary { margin:4px 0; padding-left:20px } ul.effect li, ul.summary li { margin:3px 0 } ul.summary ul { padding-left:18px; color:var(--muted) }
+ul.effect .arrow { color:var(--accent); font-weight:600 }
+ul.effect details { margin:0; color:inherit; font-size:inherit } ul.effect summary { list-style-position:outside }
+ul.effect .kind { font-size:11px; text-transform:uppercase; letter-spacing:.04em; padding:1px 6px; border-radius:4px; background:var(--chip, #eee) }
+ul.effect .kind.negative { color:#8a3b12 } ul.effect .kind.positive { color:#22663a } ul.effect .kind.gap { color:#7a5b00 }
+ul.effect .was.unsound { color:#b3261e; font-weight:600 } ul.effect .now { font-weight:500 } ul.effect .why { color:var(--muted) }
+ul.effect mark { background:#ffe08a; color:inherit; border-radius:2px }
+@media (max-width:720px) { .versions { grid-template-columns:minmax(0,1fr) } }
+.lowering { display:flex; flex-direction:column; gap:6px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:12px 16px; overflow-x:auto }
+.lowering .map, .lowering .cond, .lowering .result { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 10px }
+.lowering .map:not(:has(.sem)) { flex-direction:column; align-items:stretch; gap:4px }
+.lowering .result { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:baseline; gap:2px 10px; padding-left:1em } .lowering .result .note { grid-column:2 }
+.m-intr { font:14px/1.5 var(--mono); color:#2c4f7c } .m-lit { font:13px/1.5 var(--mono); color:#7a3b8c }
+.lowering code.src { font:13px/1.5 var(--mono); background:var(--surface); border:1px solid var(--rule); padding:2px 6px; border-radius:4px }
+.lowering .to { color:var(--accent); font-weight:600; font-size:17px }
+.lowering .tgt { font:16px/1.5 var(--math) } .rules .lowering { background:none; border:0; padding:0 } .lowering .sem code.src { margin:0 2px }
+var { font-style:italic } .m-op { color:#2c4f7c; font-style:normal } .m-con { color:#8f6416; font-style:normal; font-variant:small-caps }
+.m-kw { color:#7a3b8c; font-weight:600; font-style:normal } .m-bind { color:#7a3b8c } .m-rel { color:var(--accent); padding:0 .12em }
+.m-text { font:14px/1.5 var(--body); color:var(--muted) } code.m-code { font:13px/1.5 var(--mono); background:var(--surface); border:1px solid var(--rule); padding:1px 5px; border-radius:4px }
+.refused { color:var(--neg); font-weight:600 }
+.lowering .refused { color:var(--neg); font-weight:600 }
+.lowering .label { font:600 11px/1 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted); min-width:7em }
+.lowering .cond { padding-left:1.5em } .lowering .note { color:var(--muted); font:italic 13px/1.4 var(--body) }
+.obligations { display:flex; flex-direction:column; gap:6px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:12px 16px; overflow-x:auto }
+.obligation { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px } .obligation .tgt { font:16px/1.5 var(--math) } .obligation .m-text { color:var(--ink) }
+.obligation .where { font:500 13px/1.5 var(--body); color:var(--muted) } .obligation .where::after { content:":" } .obligation .at { color:var(--accent); font-weight:600 }
+.control { border:1px solid var(--rule); border-left:3px solid var(--principled); border-radius:6px; padding:10px 14px; display:flex; flex-direction:column; gap:6px; background:var(--surface) }
+.control-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.control .outcomes { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px } .control .label { font:600 11px/1 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted) }
+.control .arrow { color:var(--accent); font-weight:600 } .control .why { color:var(--muted) }
+.unit { font:12px/1 var(--mono); border:1px solid var(--rule); border-radius:4px; padding:3px 6px }
+.verdict { font-weight:600 } .verdict.ok { color:var(--ok) } .verdict.principled { color:var(--principled) } .verdict.gap { color:var(--gap) }
+ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261e; font-weight:600 }
+a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">1 commit, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-473"><code>14c273b6d8de4b816a6e18c377eb182210fad091..pr-473</code></a><ul><li>1 commit</li><li>changes: 1 Rule</li><li>parts: <span class="chip">EffectSpec.lean,</span> <span class="chip">CallEffects.lean,</span> <span class="chip">ModuleOwnership.lean,</span> <span class="chip">Confinement.lean,</span> <span class="chip">LocalConfinement.lean,</span> <span class="chip">EffectSpecCheck.lean,</span> <span class="chip">PolyCalls.lean,</span> <span class="chip">ScopedCallbacks.lean,</span> <span class="chip">SinglePass.lean,</span> <span class="chip">TolerantFrames*.lean,</span> <span class="chip">Claims/*.lean,</span> <span class="chip">UnitCheck.lean,</span> <span class="chip">tools/*,</span> <span class="chip">pipeline/stage-execution.mts,</span> <span class="chip">docs/SOURCE-CONTRACTS.md,</span> <span class="chip">dev/paper-rules/pretext/*</span></li><li>new trust: <span class="trust">Effect.preservesPublic and Effect.publicResult audited on native contracts in tools/{array-prototype,intrinsics,library-globals,library-types,regexp}.mts and docs/SOURCE-CONTRACTS.md</span></li></ul></li></ul></section>
+<h2 id="g-pr-473"><code>14c273b6d8de4b816a6e18c377eb182210fad091..pr-473</code></h2><article class="card" id="c-eb27c4c16"><header><div><div class="sha">eb27c4c16 · Cristiano Calcagno · Dec 05, 05:48</div><h3>Checkpoint Pretext parity, WorldPreds/preservesPublic framing, and CI fixes</h3></div><span class="pill neutral">checkpoint</span></header>
+<h4 class="change">Why</h4><p>Pretext's 12 modules under proved <code>verifier</code> require role-based <code>fields</code> framing (<code>WorldPreds</code>), <code>ConfinedKind.closure</code>, <code>FreshRegion</code>/<code>FreshObject</code> and <code>preservesPublic</code>/<code>publicResult</code> heap-publicity certification, <code>TypedArray</code> view-spine framing, <code>LocalConfinement.propose</code> base-table handling when all allocations escape, and fixes for the 4 PR #469 CI failures.</p>
+<h4 class="change"><span class="act added">added</span>Rule <span class="target">EffectSpec, LocalConfinement, TolerantFrames, PassProposals, UnitCheck</span></h4><p>Add <code>WorldPreds</code> (<code>isFieldLoc</code>, <code>isConfined</code>, <code>sameBuf</code>) and <code>EffectRegion.fields</code> to <code>EffectSpec.lean</code>; prove <code>PreservesClosedPublic</code> / <code>PublicValue</code> / <code>modConfined</code> framing (<code>Effect.preservesPublic</code>, <code>Effect.publicResult</code>) across <code>ModuleOwnership</code>, <code>LocalConfinement</code>, <code>TolerantFramesConfined</code>, and <code>PassUnit</code>; add <code>FreshRegion</code>/<code>FreshObjArr</code> and <code>TypedArray</code> <code>SpineForm.view</code> / <code>Region.viewBuffer</code> support in <code>EffectSpecCheck.lean</code> and <code>SinglePass.lean</code>; fix <code>LocalConfinement.propose</code> (<code>chosen.isEmpty</code> base table + <code>O(W)</code> <code>mapOut</code>/<code>listInter</code> + FIFO worklist) and <code>EffectSpecCheck.mapOutSpec</code>; update <code>PassProposals</code> and <code>UnitCheck</code> (<code>GroupProjection.sliceProgram</code>, <code>parallelEligible</code>) plus <code>tools/</code> self-verification fixes and audited native contracts in <code>docs/SOURCE-CONTRACTS.md</code>.</p>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">EffectSpec.lean,</span> <span class="chip">CallEffects.lean,</span> <span class="chip">ModuleOwnership.lean,</span> <span class="chip">Confinement.lean,</span> <span class="chip">LocalConfinement.lean,</span> <span class="chip">EffectSpecCheck.lean,</span> <span class="chip">PolyCalls.lean,</span> <span class="chip">ScopedCallbacks.lean,</span> <span class="chip">SinglePass.lean,</span> <span class="chip">TolerantFrames*.lean,</span> <span class="chip">Claims/*.lean,</span> <span class="chip">UnitCheck.lean,</span> <span class="chip">tools/*,</span> <span class="chip">pipeline/stage-execution.mts,</span> <span class="chip">docs/SOURCE-CONTRACTS.md,</span> <span class="chip">dev/paper-rules/pretext/*</span></dd><dt>Lean</dt><dd>lake build verifier Verification.Tests.AxiomCheck (0 warnings, 0 sorry, 0 project axioms)</dd><dt>Trust</dt><dd><span class="trust">Effect.preservesPublic and Effect.publicResult audited on native contracts in tools/{array-prototype,intrinsics,library-globals,library-types,regexp}.mts and docs/SOURCE-CONTRACTS.md</span></dd><dt>Tests</dt><dd><span class="test plain">9/12 Pretext files (397/410 units, 96.8%) verified under proved verifier (checkpoint before closing measureAnalysisInto</span> <span class="test pos"> createLine)</span></dd></dl>
+<details><summary>95 files changed, 20614 insertions(+), 4045 deletions(-)</summary><pre class="code"> docs/SOURCE-CONTRACTS.md                           |   40 +
+ .../Paper/TolerantFrames/KindsModelRules.lean      |    2 +-
+ .../Paper/TolerantFrames/ParityEvidence.lean       |    2 +-
+ .../Programs/ArgumentRegionCertificates.lean       |    4 +-
+ lean/Verification/Programs/CodeConditions.lean     |  150 +-
+ lean/Verification/Programs/EffectSpecCheck.lean    | 9652 +++++++++++++++++---
+ lean/Verification/Programs/ExpressionEffects.lean  |    8 +-
+ lean/Verification/Programs/GraphCode.lean          |    4 +-
+ .../Verification/Programs/HeapExpressionRules.lean |  101 +-
+ lean/Verification/Programs/IndexWrites.lean        |   79 +-
+ lean/Verification/Programs/LocalConfinement.lean   | 3476 ++++++-
+ lean/Verification/Programs/ModuleConfinement.lean  |   13 +-
+ lean/Verification/Programs/Parametricity.lean      |    9 +-
+ lean/Verification/Programs/PolyCalls.lean          |  641 +-
+ lean/Verification/Programs/ProgramTyping.lean      |  821 +-
+ lean/Verification/Programs/PromiseCalls.lean       |  332 +-
+ lean/Verification/Programs/ScopedCallbacks.lean    |  136 +-
+ lean/Verification/Programs/SinglePass.lean         |  171 +-
+ .../Verification/Programs/SinglePassDiagnosis.lean |    5 +-
+ .../Programs/TolerantFramesComposeYields.lean      |   92 +-
+ .../Programs/TolerantFramesConfined.lean           | 1038 ++-
+ .../Programs/TolerantFramesDriverEntry.lean        |    2 +-
+ .../Programs/TolerantFramesDriverSettle.lean       |    3 +-
+ .../Programs/TolerantFramesDriverWalk.lean         |   68 +-
+ .../Programs/TolerantFramesExitsYield.lean         |   11 +-
+ .../Programs/TolerantFramesFootprint.lean          |    4 +-
+ .../Programs/TolerantFramesGuaranteeTarget.lean    |   63 +-
+ .../Programs/TolerantFramesNodeCallFresh.lean      |    2 +-
+ .../Programs/TolerantFramesNodeReturns.lean        |    5 +-
+ .../Programs/TolerantFramesNodeYieldChecks.lean    |    2 +-
+ .../Programs/TolerantFramesNodeYields.lean         |   84 +-
+ lean/Verification/Programs/TolerantFramesPoly.lean | 1748 ++--
+ .../Programs/TolerantFramesRunSound.lean           |   15 +-
+ lean/Verification/Programs/TolerantFramesSpec.lean |  206 +-
+ .../Programs/TolerantFramesStepLink.lean           |    4 +-
+ lean/Verification/Programs/TypingBasics.lean       |    2 +-
+ lean/Verification/Programs/VariadicTyping.lean     |    8 +-
+ lean/Verification/Semantics/Exits/CallEffects.lean |  144 +-
+ .../Semantics/Exits/ContractExits.lean             |  284 +-
+ .../Semantics/Exits/EffectSignatures.lean          |   14 +-
+ lean/Verification/Semantics/Exits/EffectSpec.lean  |  363 +-
+ .../Verification/Semantics/Exits/ExitRenaming.lean |    2 +-
+ .../Semantics/Exits/ExitSummaries.lean             |   13 +-
+ .../Semantics/Exits/ForgetActuals.lean             |   39 +-
+ .../Semantics/Footprints/ClosedFootprints.lean     |   11 +-
+ .../Semantics/Framing/KindsEffects.lean            |    4 +-
+ lean/Verification/Semantics/Framing/Survival.lean  |   90 +-
+ .../Semantics/Framing/SurvivalSeparation.lean      |    2 +-
+ lean/Verification/Semantics/Reach/Confinement.lean |  705 +-
+ .../Semantics/Reach/ModuleOwnership.lean           |  449 +-
+ .../Semantics/Safety/AllocationWorlds.lean         |   78 +-
+ .../Semantics/Safety/ExceptionalPosts.lean         |   31 +
+ lean/Verification/Semantics/Safety/Rules.lean      |  103 +-
+ lean/Verification/Semantics/Worlds/ViewSpines.lean |   10 +-
+ lean/Verification/Semantics/Worlds/Worlds.lean     |    2 +-
+ lean/Verification/Source/Claims/Elaboration.lean   |   39 +-
+ lean/Verification/Source/Claims/FragmentFront.lean |   63 +-
+ lean/Verification/Source/Claims/HeadDiagnosis.lean |   26 +-
+ lean/Verification/Source/Claims/Json.lean          |  364 +-
+ .../Source/Claims/ModuleInterfaces.lean            |   18 +-
+ lean/Verification/Source/Claims/PassProposals.lean |  198 +-
+ lean/Verification/Source/Claims/PassUnit.lean      |   45 +-
+ lean/Verification/Source/Claims/PassUnitCodes.lean |  123 +-
+ .../Source/Claims/PassUnitHeadline.lean            |  340 +-
+ .../Verification/Source/Claims/PassUnitMember.lean |   50 +-
+ .../Source/Claims/PassUnitMemberRun.lean           |  295 +-
+ .../Source/Claims/PassUnitObligations.lean         |    2 +-
+ .../Source/Claims/PassUnitRealize.lean             |  712 +-
+ lean/Verification/Source/Claims/PassUnitSafe.lean  |   20 +-
+ lean/Verification/Source/Claims/Wire.lean          |   22 +-
+ lean/Verification/Source/EffectCodec.lean          |  171 +-
+ lean/Verification/Source/EffectJson.lean           |   74 +-
+ lean/Verification/Source/Fragment.lean             |    4 +-
+ lean/Verification/Source/GroupProjection.lean      |   17 +-
+ lean/Verification/Source/Lowering.lean             |    4 +-
+ lean/Verification/Source/Lowering/Atoms.lean       |    1 +
+ lean/Verification/Source/Lowering/Plans.lean       |    2 +-
+ lean/Verification/Source/Lowering/Types.lean       |   15 +-
+ lean/Verification/Source/SourceClaims.lean         |    7 +
+ lean/Verification/Source/SourceRequests.lean       |   12 +-
+ lean/Verification/Source/UnitCheck.lean            |   40 +-
+ pipeline/cases.mts                                 |    4 +-
+ tests/json-field-names.mts                         |    3 +-
+ tools/array-prototype.mts                          |   33 +-
+ tools/declaration-graph.mts                        |   99 +-
+ tools/declaration-types.mts                        |   24 +-
+ tools/fragment-expressions.mts                     |   19 +-
+ tools/fragment-parse.mts                           |   20 +-
+ tools/fragment.mts                                 |    1 +
+ tools/intrinsics.mts                               |   51 +-
+ tools/library-globals.mts                          |    7 +-
+ tools/library-types.mts                            |   21 +-
+ tools/regexp.mts                                   |   21 +-
+ tools/type-graph.mts                               |  146 +-
+ tools/type-term.mts                                |  199 +-</pre></details>
+</article>
+</main></body></html>
