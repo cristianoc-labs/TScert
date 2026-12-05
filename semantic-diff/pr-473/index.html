@@ -93,17 +93,201 @@ var { font-style:italic } .m-op { color:#2c4f7c; font-style:normal } .m-con { co
 ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261e; font-weight:600 }
 a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
 @media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">1 commit, rendered from their records.</p></header>
-<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-473"><code>14c273b6d8de4b816a6e18c377eb182210fad091..pr-473</code></a><ul><li>1 commit</li><li>changes: 1 Rule</li><li>parts: <span class="chip">EffectSpec.lean,</span> <span class="chip">CallEffects.lean,</span> <span class="chip">ModuleOwnership.lean,</span> <span class="chip">Confinement.lean,</span> <span class="chip">LocalConfinement.lean,</span> <span class="chip">EffectSpecCheck.lean,</span> <span class="chip">PolyCalls.lean,</span> <span class="chip">ScopedCallbacks.lean,</span> <span class="chip">SinglePass.lean,</span> <span class="chip">TolerantFrames*.lean,</span> <span class="chip">Claims/*.lean,</span> <span class="chip">UnitCheck.lean,</span> <span class="chip">tools/*,</span> <span class="chip">pipeline/stage-execution.mts,</span> <span class="chip">docs/SOURCE-CONTRACTS.md,</span> <span class="chip">dev/paper-rules/pretext/*</span></li><li>new trust: <span class="trust">Effect.preservesPublic and Effect.publicResult audited on native contracts in tools/{array-prototype,intrinsics,library-globals,library-types,regexp}.mts and docs/SOURCE-CONTRACTS.md</span></li></ul></li></ul></section>
-<h2 id="g-pr-473"><code>14c273b6d8de4b816a6e18c377eb182210fad091..pr-473</code></h2><article class="card" id="c-eb27c4c16"><header><div><div class="sha">eb27c4c16 · Cristiano Calcagno · Dec 05, 05:48</div><h3>Checkpoint Pretext parity, WorldPreds/preservesPublic framing, and CI fixes</h3></div><span class="pill neutral">checkpoint</span></header>
-<h4 class="change">Why</h4><p>Pretext's 12 modules under proved <code>verifier</code> require role-based <code>fields</code> framing (<code>WorldPreds</code>), <code>ConfinedKind.closure</code>, <code>FreshRegion</code>/<code>FreshObject</code> and <code>preservesPublic</code>/<code>publicResult</code> heap-publicity certification, <code>TypedArray</code> view-spine framing, <code>LocalConfinement.propose</code> base-table handling when all allocations escape, and fixes for the 4 PR #469 CI failures.</p>
-<h4 class="change"><span class="act added">added</span>Rule <span class="target">EffectSpec, LocalConfinement, TolerantFrames, PassProposals, UnitCheck</span></h4><p>Add <code>WorldPreds</code> (<code>isFieldLoc</code>, <code>isConfined</code>, <code>sameBuf</code>) and <code>EffectRegion.fields</code> to <code>EffectSpec.lean</code>; prove <code>PreservesClosedPublic</code> / <code>PublicValue</code> / <code>modConfined</code> framing (<code>Effect.preservesPublic</code>, <code>Effect.publicResult</code>) across <code>ModuleOwnership</code>, <code>LocalConfinement</code>, <code>TolerantFramesConfined</code>, and <code>PassUnit</code>; add <code>FreshRegion</code>/<code>FreshObjArr</code> and <code>TypedArray</code> <code>SpineForm.view</code> / <code>Region.viewBuffer</code> support in <code>EffectSpecCheck.lean</code> and <code>SinglePass.lean</code>; fix <code>LocalConfinement.propose</code> (<code>chosen.isEmpty</code> base table + <code>O(W)</code> <code>mapOut</code>/<code>listInter</code> + FIFO worklist) and <code>EffectSpecCheck.mapOutSpec</code>; update <code>PassProposals</code> and <code>UnitCheck</code> (<code>GroupProjection.sliceProgram</code>, <code>parallelEligible</code>) plus <code>tools/</code> self-verification fixes and audited native contracts in <code>docs/SOURCE-CONTRACTS.md</code>.</p>
-<dl class="facts"><dt>Parts</dt><dd><span class="chip">EffectSpec.lean,</span> <span class="chip">CallEffects.lean,</span> <span class="chip">ModuleOwnership.lean,</span> <span class="chip">Confinement.lean,</span> <span class="chip">LocalConfinement.lean,</span> <span class="chip">EffectSpecCheck.lean,</span> <span class="chip">PolyCalls.lean,</span> <span class="chip">ScopedCallbacks.lean,</span> <span class="chip">SinglePass.lean,</span> <span class="chip">TolerantFrames*.lean,</span> <span class="chip">Claims/*.lean,</span> <span class="chip">UnitCheck.lean,</span> <span class="chip">tools/*,</span> <span class="chip">pipeline/stage-execution.mts,</span> <span class="chip">docs/SOURCE-CONTRACTS.md,</span> <span class="chip">dev/paper-rules/pretext/*</span></dd><dt>Lean</dt><dd>lake build verifier Verification.Tests.AxiomCheck (0 warnings, 0 sorry, 0 project axioms)</dd><dt>Trust</dt><dd><span class="trust">Effect.preservesPublic and Effect.publicResult audited on native contracts in tools/{array-prototype,intrinsics,library-globals,library-types,regexp}.mts and docs/SOURCE-CONTRACTS.md</span></dd><dt>Tests</dt><dd><span class="test plain">9/12 Pretext files (397/410 units, 96.8%) verified under proved verifier (checkpoint before closing measureAnalysisInto</span> <span class="test pos"> createLine)</span></dd></dl>
-<details><summary>95 files changed, 20614 insertions(+), 4045 deletions(-)</summary><pre class="code"> docs/SOURCE-CONTRACTS.md                           |   40 +
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-473"><code>14c273b6d8de4b816a6e18c377eb182210fad091..pr-473</code></a><ul><li>1 commit, units 5 verified</li><li>changes: 1 Semantics, 2 Check, 3 Proposal, 1 Docs</li><li>parts: <span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span></li><li>new trust: <span class="trust">native contracts stating `preservesPublic`, `publicResult` or `freshObject`, each listed in SOURCE-CONTRACTS.md</span></li><li>wire: call effects carry <code>preservesPublic</code> and <code>publicResult</code></li></ul></li></ul></section>
+<h2 id="g-pr-473"><code>14c273b6d8de4b816a6e18c377eb182210fad091..pr-473</code></h2><article class="card" id="c-2cc228cc1"><header><div><div class="sha">2cc228cc1 · Cristiano Calcagno · Dec 05, 06:30</div><h3>Prove fresh, public and module-confined framing for Pretext; fix PR #469 CI</h3></div><span class="pill ok">verified</span></header>
+<div class="units"><span>prepare.ts#alignSingleExtras</span><span>rich-inline.ts#adjustRichAdvances</span><span>rich-inline.ts#materializeRichInlineLineRange</span><span>gecko-line-breaks.ts#getGeckoLineBreaks</span><span>analysis.ts#analyzeCore</span></div>
+<h4 class="change">Why</h4><div class="prose"><p>Under the proved verifier, Pretext functions lost caller facts across calls that the paper's prototype keeps by its axiom <code>paperKeptFactsSurvive</code>. Three examples: - prepare.ts alignSingleExtras and rich-inline.ts adjustRichAdvances: &quot;footprint at node 12 / 7&quot;. - rich-inline.ts materializeRichInlineLineRange: the lengths of <code>sourceStarts</code> and <code>unitsTable</code> were dropped across <code>getGraphemeStart</code>. - gecko-line-breaks.ts getGeckoLineBreaks: <code>splitAndInitTextRun</code> refused <code>path(g, [&quot;isClusterStart&quot;], &quot;[]&quot;)</code> on a fresh typed-array view. Each needs one of three facts: a fresh array or view is never module-confined; a callee that keeps the heap's public part closed keeps a caller's public values public; a write to a confined array leaves every non-confined spine unchanged. The verifier had no certified form of any of them. Separately, PR #469's CI failed four checks: the builtin-model-push gap regexes, the importer-edit store control (an added export changed every importer unit's input), installed-cli / nullish-alias, and blocker-next-presence-snapshot.</p></div>
+<h4 class="change"><span class="act added">added</span>Semantics <span class="target">call effects: preserves the closed public heap, public result</span></h4><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">A call effect may state</span> <code class="m-code">preservesPublic</code><span class="m-rel">:</span> <span class="m-text">when the receiver and the</span></span></div><div class="row"><span><span class="m-text">arguments are public (reach no module-confined location), the call</span></span></div><div class="row"><span><span class="m-text">keeps the heap's public part closed and returns a public value</span>. <span class="m-text">It may</span></span></div><div class="row"><span><span class="m-text">also state</span> <code class="m-code">publicResult</code><span class="m-rel">:</span> <span class="m-text">the returned value is public whatever the</span></span></div><div class="row"><span><span class="m-text">arguments</span>. <span class="m-text">A function's interface states <code class="m-code">preservesPublic</code> only where</span></span></div><div class="row"><span><span class="m-text">its body is checked to establish it, at every step and at every return</span>.</span></div><div class="row"><span><span class="m-text">Every native contract stating it is listed</span> <span class="m-text">in</span> <span class="m-con">SOURCE-CONTRACTS</span>.<span class="m-op">md</span>.</span></div></div></div>
+<h4 class="change"><span class="act added">added</span>Check <span class="target">single pass: module-confined arrays under a kept spec</span></h4><div class="obligations"><div class="obligation"><span class="where"><span class="at">at</span> a call whose stated spec keeps every non-confined array spine</span><span class="tgt"><span class="m-text">a fresh array the caller owns keeps its fresh-array knowledge</span>.</span></div></div>
+<h4 class="change"><span class="act added">added</span>Check <span class="target">effect spec check: array spine key on a fresh view</span></h4><div class="obligations"><div class="obligation"><span class="where"><span class="at">at</span> a call entry <code>path(p, q, &quot;[]&quot;)</code> where <code>(slot(p), q)</code> is a fresh view or inert</span><span class="tgt"><span class="m-text">the entry selects no location (<code class="m-code"><span class="tk-t">FreshViewOrInert</span>.no_arraySpineKey</code>) and is discharged before rebasing</span>.</span></div></div>
+<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">local confinement: every allocation escapes</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="lowering"><div class="map"><code class="src">allocations all escape</code><div class="result"><span class="to">⇒</span><span class="tgt"><span class="m-text">the table that treats them all as owned</span></span></div></div></div></figure><figure><figcaption>After</figcaption><div class="lowering"><div class="map"><code class="src">allocations all escape</code><div class="result"><span class="to">⇒</span><span class="tgt"><span class="m-text">the table with no owned allocation, keeping the public-slot, direct-public and no-confined framing of <code class="m-code">@state</code> calls</span></span></div></div><div class="cond"><span class="tgt"><span class="m-text">The proposal decides nothing</span><span class="m-rel">:</span> <span class="m-text">the confinement check of the walk</span></span></div><div class="cond"><span class="tgt"><span class="m-text">refuses a wrong table</span>.</span></div></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">front: a TypedArray's <code>&quot;x[#]&quot;</code> in Effects</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="lowering"><div class="map"><code class="src"><span class="tk-s">&quot;x[#]&quot;</span>: c</code><div class="result"><span class="to">⇒</span><span class="tgt">{ <span class="m-op">pathCells</span>(<var>x</var>)<span class="m-rel">:</span> <var>c</var> }</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="lowering"><div class="map"><code class="src"><span class="tk-s">&quot;x[#]&quot;</span>: c</code><div class="result"><span class="to">⇒</span><span class="tgt"><span class="m-text">(no entry) where</span> <var>x</var> <span class="m-text">is a TypedArray, whose elements live in its buffer, a region <code class="m-code"><span class="tk-s">&quot;x[*]&quot;</span></code> already states</span> (<code class="m-code">viewBuffer(x)</code>)</span></div></div></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">front: the module-unit slice's exported bindings</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="lowering"><div class="map"><code class="src">slice</code><div class="result"><span class="to">⇒</span><span class="tgt"><span class="m-text">the file's exported bindings</span></span></div></div></div></figure><figure><figcaption>After</figcaption><div class="lowering"><div class="map"><code class="src">slice</code><div class="result"><span class="to">⇒</span><span class="tgt"><span class="m-text">the exported bindings its initializer statements name; the module classification reads that set only at a binding of</span> <code class="m-code">init</code></span></div></div></div></figure></div>
+<h4 class="change"><span class="act added">added</span>Docs <span class="target">SOURCE-CONTRACTS.md: natives preserving the public heap</span></h4><div class="prose"><p>Every native contract stating <code>preservesPublic</code> or <code>publicResult</code>, each with the specification argument audited for it.</p></div>
+<h4 class="change">Effect</h4><ul class="effect"><li><details><summary><code>bounds-pattern-two-field-guard-refused</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">two-field guarded bound holds</span></summary><pre class="code"><span class="tk-c">// Bounds pattern P18: a guarded fact through two fields.</span>
+<span class="tk-c">// Fact: p.items === null || p.items.insideExtras === null ||</span>
+<span class="tk-c">// p.items.insideExtras.length === p.widths.length at the loop head, both</span>
+<span class="tk-c">// fields `@stable`.</span>
+<span class="tk-c">// Pretext: line-break.ts stepPreparedSimpleLineGeometry (2 sites).</span>
+<span class="tk-c">// Gap: a guard is eliminated and kept only where its path is a slot or one</span>
+<span class="tk-c">// field; a guard of two fields is kept by no heap change.</span>
+<span class="tk-k">type</span> <span class="tk-t">Items</span> = { <span class="tk-c">/** @stable */</span> <span class="tk-k">readonly</span> insideExtras: number[] | <span class="tk-k">null</span> };
+<span class="tk-c">/** @invariant this.items === null || this.items.insideExtras === null || this.items.insideExtras.length === this.widths.length */</span>
+<span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">Prepared</span> = { <span class="tk-c">/** @stable */</span> <span class="tk-k">readonly</span> widths: number[]; <span class="tk-c">/** @stable */</span> <span class="tk-k">readonly</span> items: <span class="tk-t">Items</span> | <span class="tk-k">null</span> };
+<span class="tk-k">type</span> <span class="tk-t">Cursor</span> = { segment: number };
+
+<span class="tk-k">function</span> step(c: <span class="tk-t">Cursor</span>): <span class="tk-t">Modifies</span>&lt;{ values: <span class="tk-s">&quot;any&quot;</span> }, <span class="tk-k">void</span>&gt; {
+  c.segment++;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> acrossStep(p: <span class="tk-t">Prepared</span>, c: <span class="tk-t">Cursor</span>): number {
+  <span class="tk-k">let</span> s = <span class="tk-n">0</span>;
+  <span class="tk-c">/** @invariant safeInteger(i) &amp;&amp; 0 &lt;= i */</span>
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i = <span class="tk-n">0</span>; i &lt; p.widths.length; i++) {
+    step(c);
+    <span class="tk-k">const</span> items = p.items;
+    <span class="tk-k">if</span> (items !== <span class="tk-k">null</span>) {
+      <span class="tk-k">const</span> extras = items.insideExtras;
+      <span class="tk-k">if</span> (extras !== <span class="tk-k">null</span>) s += extras[i]!;
+    }
+  }
+  <span class="tk-k">return</span> s;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> noCall(p: <span class="tk-t">Prepared</span>): number {
+  <span class="tk-k">let</span> s = <span class="tk-n">0</span>;
+  <span class="tk-c">/** @invariant safeInteger(i) &amp;&amp; 0 &lt;= i */</span>
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i = <span class="tk-n">0</span>; i &lt; p.widths.length; i++) {
+    <span class="tk-k">const</span> items = p.items;
+    <span class="tk-k">if</span> (items !== <span class="tk-k">null</span>) {
+      <span class="tk-k">const</span> extras = items.insideExtras;
+      <span class="tk-k">if</span> (extras !== <span class="tk-k">null</span>) s += extras[i]!;
+    }
+  }
+  <span class="tk-k">return</span> s;
+}</pre></details></li><li><details><summary><code>builtin-model-push-refused</code> <span class="kind gap">gap</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">gap</span> <span class="why">the gate moves to the <code>@ensures</code> rest parameter <code>items</code></span></summary><pre class="code"><span class="tk-c">// `push` modelled as code, at its contract (ECMA-262, sec-array.prototype.push;</span>
+<span class="tk-c">// tools/array-prototype.mts):</span>
+<span class="tk-c">//   { name: &quot;push&quot;, from: &quot;Array&quot;, signature: &quot;push(...items: T[]): number;&quot;,</span>
+<span class="tk-c">//     effect: frameEffect(receiverExtendFrame, { receiverGrows: true }) }</span>
+<span class="tk-c">// On a normal return the receiver's spine changes by `extend` and every other</span>
+<span class="tk-c">// location keeps its contents; the receiver's length grows by the count of</span>
+<span class="tk-c">// `items`, which it appends. The specification sets each item at the next</span>
+<span class="tk-c">// index, then the length; at a length of 2^32 - 1 that write throws a</span>
+<span class="tk-c">// RangeError (ArraySetLength), thrown here before it.</span>
+<span class="tk-c">/** @ensures this.length === old(this.length) + items.length */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> push&lt;<span class="tk-t">T</span>&gt;(<span class="tk-k">this</span>: <span class="tk-t">T</span>[], ...items: <span class="tk-t">T</span>[]): <span class="tk-t">Modifies</span>&lt;{ <span class="tk-s">&quot;this[*]&quot;</span>: <span class="tk-s">&quot;extend&quot;</span> }, number&gt; {
+  <span class="tk-c">/** @invariant safeInteger(k) &amp;&amp; 0 &lt;= k &amp;&amp; k &lt;= items.length &amp;&amp; this.length === old(this.length) + k */</span>
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> k = <span class="tk-n">0</span>; k &lt; items.length; k++) {
+    <span class="tk-k">if</span> (<span class="tk-k">this</span>.length &gt;= <span class="tk-n">4294967295</span>) <span class="tk-k">throw</span> <span class="tk-k">new</span> <span class="tk-t">RangeError</span>(<span class="tk-s">&quot;Invalid array length&quot;</span>);
+    <span class="tk-k">this</span>[<span class="tk-k">this</span>.length] = items[k];
+  }
+  <span class="tk-k">return</span> <span class="tk-k">this</span>.length;
+}</pre></details></li><li><details><summary><code>invalid-builtin-model-push</code> <span class="kind gap">gap</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">gap</span> <span class="why">the same gate as its positive</span></summary><pre class="code"><span class="tk-c">// `push` modelled as code, at its contract (ECMA-262, sec-array.prototype.push;</span>
+<span class="tk-c">// tools/array-prototype.mts):</span>
+<span class="tk-c">//   { name: &quot;push&quot;, from: &quot;Array&quot;, signature: &quot;push(...items: T[]): number;&quot;,</span>
+<span class="tk-c">//     effect: frameEffect(receiverExtendFrame, { receiverGrows: true }) }</span>
+<span class="tk-c">// On a normal return the receiver's spine changes by `extend` and every other</span>
+<span class="tk-c">// location keeps its contents; the receiver's length grows by the count of</span>
+<span class="tk-c">// `items`, which it appends. The specification sets each item at the next</span>
+<span class="tk-c">// index, then the length; at a length of 2^32 - 1 that write throws a</span>
+<span class="tk-c">// RangeError (ArraySetLength), thrown here before it.</span>
+<span class="tk-c">// This body does not grow the receiver: `push` of one item returns the old</span>
+<span class="tk-c">// length and leaves the receiver as it was (run under Node).</span>
+<span class="tk-c">/** @ensures this.length === old(this.length) + items.length */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> push&lt;<span class="tk-t">T</span>&gt;(<span class="tk-k">this</span>: <span class="tk-t">T</span>[], ...items: <span class="tk-t">T</span>[]): <span class="tk-t">Modifies</span>&lt;{ <span class="tk-s">&quot;this[*]&quot;</span>: <span class="tk-s">&quot;extend&quot;</span> }, number&gt; {
+  <span class="tk-k">return</span> <span class="tk-k">this</span>.length;
+}</pre></details></li><li><details><summary><code>invalid-effects-spine-grow-pops</code> <span class="kind negative">negative</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why"><code>Effects</code> spine check states <code>effect</code> where closed frame stated <code>frame</code></span></summary><pre class="code"><span class="tk-c">// Negative: `xs.pop()` shrinks the spine, violating `Effects&lt;{ &quot;xs[*]&quot;: &quot;grow&quot; }, void&gt;`.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> popUnderGrow(
+  xs: number[],
+): <span class="tk-t">Effects</span>&lt;{ <span class="tk-s">&quot;xs[*]&quot;</span>: <span class="tk-s">&quot;grow&quot;</span> }, <span class="tk-k">void</span>&gt; {
+  xs.pop();
+}</pre></details></li><li><details><summary><code>invalid-poly-forward-join-mutates</code> <span class="kind negative">negative</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">polymorphic call keeps <code>@ensures</code> so <code>checkWalkPoly</code> refuses directly</span></summary><pre class="code"><span class="tk-k">type</span> <span class="tk-t">CursorVisitor</span>&lt;<span class="tk-t">E</span> <span class="tk-k">extends</span> <span class="tk-t">Footprint</span>&gt; = (
+  v: number,
+  seg: number,
+) =&gt; <span class="tk-t">Modifies</span>&lt;<span class="tk-t">E</span>, <span class="tk-k">void</span>&gt;;
+<span class="tk-c">/** @invariant this.ys.length === this.xs.length */</span>
+<span class="tk-k">type</span> <span class="tk-t">Handle</span> = { xs: number[]; ys: <span class="tk-t">Uint8Array</span> };
+<span class="tk-k">type</span> <span class="tk-t">Cursor</span> = { segmentIndex: number };
+<span class="tk-k">type</span> <span class="tk-t">Profile</span> = { eps: number };
+
+<span class="tk-k">let</span> cachedProfile: <span class="tk-t">Profile</span> | <span class="tk-k">null</span> = <span class="tk-k">null</span>;
+<span class="tk-k">function</span> getProfile(): <span class="tk-t">Effects</span>&lt;{ <span class="tk-s">&quot;@state&quot;</span>: <span class="tk-s">&quot;any&quot;</span> }, <span class="tk-t">Profile</span>&gt; {
+  <span class="tk-k">return</span> (cachedProfile ??= { eps: <span class="tk-n">1</span> });
+}
+
+<span class="tk-c">/** @requires safeInteger(cursor.segmentIndex) &amp;&amp; 0 &lt;= cursor.segmentIndex
+ *  @ensures safeInteger(cursor.segmentIndex) &amp;&amp; 0 &lt;= cursor.segmentIndex
+ *  @ensures result === false || cursor.segmentIndex &lt; h.xs.length */</span>
+<span class="tk-k">function</span> normalizeCursor(
+  h: <span class="tk-t">Handle</span>,
+  cursor: <span class="tk-t">Cursor</span>,
+): <span class="tk-t">Modifies</span>&lt;{ <span class="tk-s">&quot;cursor.segmentIndex&quot;</span>: <span class="tk-s">&quot;scalar&quot;</span> }, boolean&gt; {
+  <span class="tk-k">if</span> (cursor.segmentIndex &gt;= h.xs.length) <span class="tk-k">return</span> <span class="tk-k">false</span>;
+  <span class="tk-k">return</span> <span class="tk-k">true</span>;
+}
+
+<span class="tk-c">/** @requires safeInteger(cursor.segmentIndex) &amp;&amp; 0 &lt;= cursor.segmentIndex &amp;&amp; cursor.segmentIndex &lt; h.xs.length
+ *  @ensures safeInteger(cursor.segmentIndex) &amp;&amp; 0 &lt;= cursor.segmentIndex */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> walkCursor&lt;
+  <span class="tk-t">E</span> <span class="tk-k">extends</span> <span class="tk-t">AtMost</span>&lt;{
+    <span class="tk-s">&quot;h.**&quot;</span>: <span class="tk-s">&quot;keep&quot;</span>;
+    <span class="tk-s">&quot;cursor.segmentIndex&quot;</span>: <span class="tk-s">&quot;keep&quot;</span>;
+    <span class="tk-k">else</span>: <span class="tk-s">&quot;any&quot;</span>;
+  }&gt;,
+&gt;(h: <span class="tk-t">Handle</span>, cursor: <span class="tk-t">Cursor</span>, onStep?: <span class="tk-t">CursorVisitor</span>&lt;<span class="tk-t">E</span>&gt;): number {
+  <span class="tk-k">const</span> { xs, ys } = h;
+  <span class="tk-k">const</span> n = xs.length;
+  <span class="tk-k">const</span> profile = getProfile();
+  <span class="tk-k">let</span> total = profile.eps;
+  <span class="tk-c">/** @invariant safeInteger(cursor.segmentIndex) &amp;&amp; safeInteger(n) &amp;&amp; 0 &lt;= cursor.segmentIndex &amp;&amp; cursor.segmentIndex &lt; n &amp;&amp; ys.length === n &amp;&amp; xs.length === n */</span>
+  <span class="tk-k">while</span> (<span class="tk-k">true</span>) {
+    <span class="tk-k">const</span> start = cursor.segmentIndex;
+    <span class="tk-k">const</span> v = xs[start]!;
+    total += v;
+    cursor.segmentIndex = start + <span class="tk-n">1</span>;
+    onStep?.(v, cursor.segmentIndex);
+    <span class="tk-k">if</span> (!normalizeCursor(h, cursor)) <span class="tk-k">break</span>;
+  }
+  <span class="tk-k">return</span> total;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> outerForwardJoinMutates&lt;
+  <span class="tk-t">E</span> <span class="tk-k">extends</span> <span class="tk-t">AtMost</span>&lt;{ <span class="tk-s">&quot;h.**&quot;</span>: <span class="tk-s">&quot;keep&quot;</span>; <span class="tk-k">else</span>: <span class="tk-s">&quot;any&quot;</span> }&gt;,
+&gt;(h: <span class="tk-t">Handle</span>, onStep?: <span class="tk-t">CursorVisitor</span>&lt;<span class="tk-t">E</span>&gt;): number {
+  <span class="tk-k">const</span> cursor: <span class="tk-t">Cursor</span> = { segmentIndex: <span class="tk-n">0</span> };
+  <span class="tk-k">if</span> (!normalizeCursor(h, cursor)) <span class="tk-k">return</span> <span class="tk-n">0</span>;
+  <span class="tk-k">return</span> walkCursor&lt;<span class="tk-t">Join</span>&lt;<span class="tk-t">E</span>, { <span class="tk-s">&quot;cursor.segmentIndex&quot;</span>: <span class="tk-s">&quot;any&quot;</span> }&gt;&gt;(
+    h,
+    cursor,
+    (v, s) =&gt; {
+      cursor.segmentIndex = -<span class="tk-n">1</span>;
+      onStep?.(v, s);
+    },
+  );
+}</pre></details></li><li><details><summary><code>invalid-callback-inv-self-mutating</code> <span class="kind negative">negative</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">polymorphic call keeps <code>@ensures</code> so <code>checkWalkPoly</code> refuses directly</span></summary><pre class="code"><span class="tk-k">type</span> <span class="tk-t">Visitor</span>&lt;<span class="tk-t">E</span> <span class="tk-k">extends</span> <span class="tk-t">Footprint</span>&gt; = (i: number) =&gt; <span class="tk-t">Modifies</span>&lt;<span class="tk-t">E</span>, <span class="tk-k">void</span>&gt;;
+
+<span class="tk-c">/** @invariant this.segmentFlags.length === this.widths.length */</span>
+<span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">Prepared</span> = {
+  widths: number[];
+  segmentFlags: <span class="tk-t">Uint8Array</span>;
+};
+
+<span class="tk-k">function</span> readFlag(p: <span class="tk-t">Prepared</span>, i: number): <span class="tk-t">Effects</span>&lt;{}, number&gt; {
+  <span class="tk-k">return</span> <span class="tk-t">Number</span>.isSafeInteger(i) &amp;&amp; i &gt;= <span class="tk-n">0</span> &amp;&amp; i &lt; p.widths.length
+    ? p.segmentFlags[i]!
+    : <span class="tk-n">0</span>;
+}
+
+<span class="tk-k">function</span> walkPrepared&lt;<span class="tk-t">E</span> <span class="tk-k">extends</span> <span class="tk-t">AtMost</span>&lt;{ <span class="tk-s">&quot;p.**&quot;</span>: <span class="tk-s">&quot;keep&quot;</span>; <span class="tk-k">else</span>: <span class="tk-s">&quot;any&quot;</span> }&gt;&gt;(
+  p: <span class="tk-t">Prepared</span>,
+  onItem: <span class="tk-t">Visitor</span>&lt;<span class="tk-t">E</span>&gt;,
+): number {
+  <span class="tk-k">let</span> total = <span class="tk-n">0</span>;
+  <span class="tk-k">const</span> n = p.widths.length;
+  <span class="tk-c">/** @invariant safeInteger(i) &amp;&amp; safeInteger(n) &amp;&amp; 0 &lt;= i &amp;&amp; p.segmentFlags.length === n &amp;&amp; p.widths.length === n */</span>
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i = <span class="tk-n">0</span>; i &lt; n; i++) {
+    total += p.segmentFlags[i]!;
+    onItem(i);
+  }
+  <span class="tk-k">return</span> total;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> callSelfMutating(p: <span class="tk-t">Prepared</span>): number {
+  <span class="tk-k">return</span> walkPrepared&lt;{ <span class="tk-s">&quot;p.widths[*]&quot;</span>: <span class="tk-s">&quot;extend&quot;</span> }&gt;(p, (i) =&gt; {
+    readFlag(p, i);
+    p.widths.push(<span class="tk-n">0</span>);
+  });
+}</pre></details></li></ul>
+<h4 class="change">Soundness</h4><div class="prose"><p>Zero <code>sorry</code>, zero project axioms, zero warnings (both axiom checks). The statement of <code>mode8Accepted_sound</code> and its premise are unchanged; the call effects it reads gain <code>preservesPublic</code> and <code>publicResult</code>, each established by its definition's check before an application consumes it.</p></div>
+<h4 class="change">Gap</h4><div class="prose"><p>prepare.ts measureAnalysisInto (and 9 dependants in prepare.ts, layout.ts and rich-inline.ts) refuses after <code>getFontMeasurement(font, language, hasLetterSpacing)</code>, and measurement.ts getSegmentFit refuses after <code>measureFitAdvances</code> (which reads <code>measurement.metrics.get(seg)</code> in <code>getSegmentMetrics</code>). Both keep the public heap closed without certifying a public result, so they cannot state <code>preservesPublic</code> and clear caller no-confined knowledge; closing them needs heap preservation certified apart from result publicness. rich-inline.ts createLine exceeds 60 s. nullish-alias.ts useNullishNamed is refused under the ambient <code>Effects</code>, conservatively: it needs <code>ends ?? new Int32Array(n)</code> to rebase the callee's <code>viewBuffer(out)</code> to <code>viewBuffer(ends)</code>.</p></div>
+<h4 class="change">Validation</h4><div class="prose"><p>Pretext, solo under the ambient <code>Effects</code> (tools/resolvable.d.ts), with the three src/ edits applied in a copy outside the repository: checked 4/4, graphemes 5/5, line-text 6/6, han-kerning 26/26, analysis 43/43, line-breaks 98/98, gecko-line-breaks 34/34, measurement 70/71, line-break 18/18, prepare 44/47, layout 16/19, rich-inline 32/39 (396/410 units). The repository's Pretext sources, paper.d.ts and tsconfig.json stay as the prototype reads them until its removal.</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span></dd><dt>Lean</dt><dd>SinglePass.specConfOwnedArr · SinglePass.specSpinesKeepNonConfined · TolerantFramesConfined.specConfOwnedArr_sound · EffectSpecCheck.FreshViewOrInert.no_arraySpineKey · EffectSpecCheck.rewriteSpecEntry · LocalConfinement.propose · LocalConfinement.callEffectsOfNode · PolyCalls.proposeEntryLinks · GroupProjection.sliceProgram · PassProposals.interface</dd><dt>Wire</dt><dd>call effects carry <code>preservesPublic</code> and <code>publicResult</code></dd><dt>Trust</dt><dd><span class="trust">native contracts stating `preservesPublic`, `publicResult` or `freshObject`, each listed in SOURCE-CONTRACTS.md</span></dd><dt>Tests</dt><dd><span class="test plain">./test-all.sh (27 suites, 182 controls); node pipeline/run-cases.mts (all targeted regressions and PR #469 cases); dev/paper-rules.mts</span> <span class="test neg">-check (both sets); make census SHALLOW=1 on touched tools/ functions (100%)</span></dd></dl>
+<details><summary>95 files changed, 20630 insertions(+), 4023 deletions(-)</summary><pre class="code"> docs/SOURCE-CONTRACTS.md                           |   41 +
  .../Paper/TolerantFrames/KindsModelRules.lean      |    2 +-
  .../Paper/TolerantFrames/ParityEvidence.lean       |    2 +-
  .../Programs/ArgumentRegionCertificates.lean       |    4 +-
  lean/Verification/Programs/CodeConditions.lean     |  150 +-
- lean/Verification/Programs/EffectSpecCheck.lean    | 9652 +++++++++++++++++---
+ lean/Verification/Programs/EffectSpecCheck.lean    | 9632 +++++++++++++++++---
  lean/Verification/Programs/ExpressionEffects.lean  |    8 +-
  lean/Verification/Programs/GraphCode.lean          |    4 +-
  .../Verification/Programs/HeapExpressionRules.lean |  101 +-
@@ -111,7 +295,7 @@ a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outl
  lean/Verification/Programs/LocalConfinement.lean   | 3476 ++++++-
  lean/Verification/Programs/ModuleConfinement.lean  |   13 +-
  lean/Verification/Programs/Parametricity.lean      |    9 +-
- lean/Verification/Programs/PolyCalls.lean          |  641 +-
+ lean/Verification/Programs/PolyCalls.lean          |  645 +-
  lean/Verification/Programs/ProgramTyping.lean      |  821 +-
  lean/Verification/Programs/PromiseCalls.lean       |  332 +-
  lean/Verification/Programs/ScopedCallbacks.lean    |  136 +-
@@ -179,7 +363,7 @@ a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outl
  lean/Verification/Source/SourceClaims.lean         |    7 +
  lean/Verification/Source/SourceRequests.lean       |   12 +-
  lean/Verification/Source/UnitCheck.lean            |   40 +-
- pipeline/cases.mts                                 |    4 +-
+ pipeline/cases.mts                                 |   13 +-
  tests/json-field-names.mts                         |    3 +-
  tools/array-prototype.mts                          |   33 +-
  tools/declaration-graph.mts                        |   99 +-
