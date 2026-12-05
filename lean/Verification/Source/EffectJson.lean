@@ -114,25 +114,30 @@ structure StatedEffect where
   retAlias : Option Nat := none
   spec : Option CallEffects.EffectSpec := none
   freshRegion : Bool := false
+  freshObj : Bool := false
   poly : Option CallEffects.PolyEffect := none
+  preservesPublic : Bool := false
   deriving Repr, DecidableEq
 
 /-- **The exits a statement states** (`Exits.ofStated`), with any return-alias
-postcondition (`IndexFact.same 0 (p + 1)`) and optional fresh array region
-postcondition (`OperationPostF.freshRegion 0`) attached to the normal exit. -/
+postcondition (`IndexFact.same 0 (p + 1)`), optional fresh array region
+postcondition (`OperationPostF.freshRegion 0`), and optional fresh object
+postcondition (`OperationPostF.freshObject 0`) attached to the normal exit. -/
 def StatedEffect.exits (s : StatedEffect) : Exits ExitSchema :=
   let x := Exits.ofStated s.closed s.onThrow s.fresh
     (match s.retAlias with | some p => [.same 0 (p + 1)] | none => []) s.regions
-  if s.freshRegion then
-    { x with normal := { x.normal with ensures := x.normal.ensures ++ [.operation (.freshRegion 0)] } }
-  else x
+  let extra : List Parity.FormulaSchema :=
+    (if s.freshRegion then [.operation (.freshRegion 0)] else []) ++
+    (if s.freshObj then [.operation (.freshObject 0)] else [])
+  if extra.isEmpty then x
+  else { x with normal := { x.normal with ensures := x.normal.ensures ++ extra } }
 
 /-- **The effect a statement states** (`Effect.ofStated`), with the
 precondition `pre` its declaration states, its optional closed `EffectSpec`,
 its optional polymorphic `PolyEffect`, and no promise. -/
 def StatedEffect.effect (s : StatedEffect) (pre : List HeapKnowledge.IndexFact := []) : Effect :=
   { Effect.ofStated s.closed none s.onThrow s.fresh pre [] s.regions with
-    exits := s.exits, spec := s.spec, poly := s.poly }
+    exits := s.exits, spec := s.spec, poly := s.poly, preservesPublic := s.preservesPublic }
 
 theorem StatedEffect.effect_exits (s : StatedEffect) (pre : List HeapKnowledge.IndexFact) :
     (s.effect pre).exits = s.exits := rfl
@@ -159,9 +164,10 @@ def StatedEffect.ofExits (x : Exits ExitSchema) : Except String StatedEffect :=
     | .same 0 (p + 1) => some p
     | _ => none
   let freshRegion := decide (Parity.FormulaF.operation (.freshRegion 0) ∈ x.normal.ensures)
+  let freshObj := decide (Parity.FormulaF.operation (.freshObject 0) ∈ x.normal.ensures)
   let s : StatedEffect := ⟨Φ.classBound, decide (x.exceptional = ⟨Φ, []⟩) && !decide (Φ = Parity.topEffect),
     decide (Parity.FormulaF.operation (.freshSpine 0) ∈ x.normal.ensures), Φ.filterMap spineRegionOf, retAlias, none,
-    freshRegion, none⟩
+    freshRegion, freshObj, none, false⟩
   if s.exits = x then .ok s
   else .error "a statement states a closed frame with spine regions, a throw within it or none, and a fresh result"
 
@@ -182,33 +188,35 @@ def StatedEffect.footprint (s : StatedEffect) : Footprints.Closed :=
 fresh-spine, return-alias, and fresh-region postconditions), and on a throw the
 same frame where `onThrow`, `⊤` otherwise (`Exits.ofClosed`). -/
 def classExits (c : Footprints.Closed) (onThrow : Bool) (retAlias : Option Nat := none)
-    (fresh : Bool := false) (freshRegion : Bool := false) : Exits ExitSchema :=
+    (fresh : Bool := false) (freshRegion : Bool := false) (freshObj : Bool := false) : Exits ExitSchema :=
   let x := Exits.ofClosed c onThrow
   let ens := (if fresh then [.operation (.freshSpine 0)] else []) ++
     (match retAlias with
      | some p => [.operation (.fact .after 0 (.same 0 (p + 1)))]
      | none => []) ++
-    (if freshRegion then [.operation (.freshRegion 0)] else [])
+    (if freshRegion then [.operation (.freshRegion 0)] else []) ++
+    (if freshObj then [.operation (.freshObject 0)] else [])
   if ens.isEmpty then x else { x with normal := { x.normal with ensures := ens } }
 
-/-- **The closed frame, throw flag, optional return-alias, fresh flag, and
-fresh-region flag of a claim's exits**, where they are such exits (checked:
-`classExits` of the result is the exits read); a throw flag at the frame `⊤`,
-which states no exit of its own, reads as unset. -/
-def classOfExits (x : Exits ExitSchema) : Except String (Footprints.Closed × Bool × Option Nat × Bool × Bool) :=
+/-- **The closed frame, throw flag, optional return-alias, fresh flag,
+fresh-region flag, and fresh-object flag of a claim's exits**, where they are
+such exits (checked: `classExits` of the result is the exits read); a throw flag
+at the frame `⊤`, which states no exit of its own, reads as unset. -/
+def classOfExits (x : Exits ExitSchema) : Except String (Footprints.Closed × Bool × Option Nat × Bool × Bool × Bool) :=
   let c := x.normal.frame.classBound
   let retAlias := x.normal.facts.findSome? fun
     | .same 0 (p + 1) => some p
     | _ => none
   let fresh := decide (Parity.FormulaF.operation (.freshSpine 0) ∈ x.normal.ensures)
   let freshRegion := decide (Parity.FormulaF.operation (.freshRegion 0) ∈ x.normal.ensures)
+  let freshObj := decide (Parity.FormulaF.operation (.freshObject 0) ∈ x.normal.ensures)
   let t := decide (x.exceptional = ⟨x.normal.frame, []⟩) && !decide (c = .top)
-  if classExits c t retAlias fresh freshRegion = x then .ok (c, t, retAlias, fresh, freshRegion)
+  if classExits c t retAlias fresh freshRegion freshObj = x then .ok (c, t, retAlias, fresh, freshRegion, freshObj)
   else .error "a claim states a closed frame, and a throw within it or none"
 
 theorem classOfExits_sound {x : Exits ExitSchema} {c : Footprints.Closed} {t : Bool} {ra : Option Nat}
-    {fr frReg : Bool} (h : classOfExits x = .ok (c, t, ra, fr, frReg)) :
-    classExits c t ra fr frReg = x := by
+    {fr frReg frObj : Bool} (h : classOfExits x = .ok (c, t, ra, fr, frReg, frObj)) :
+    classExits c t ra fr frReg frObj = x := by
   unfold classOfExits at h
   dsimp only at h
   split at h
@@ -222,9 +230,9 @@ def effectSpecPastReceiver (spec : CallEffects.EffectSpec) : Option CallEffects.
     (e.1.renameM fun p => if p = 0 then none else some (p - 1)).map (·, e.2)).map fun es =>
     { entries := es, dflt := spec.dflt }
 
-private theorem effectRegion_mem_of_eq {r : CallEffects.EffectRegion} {modLoc : Nat → Bool} {n : Nat} {ρ₁ ρ₂ : Env} {h : Heap} {l : Nat}
+private theorem effectRegion_mem_of_eq {r : CallEffects.EffectRegion} {wp : CallEffects.WorldPreds} {n : Nat} {ρ₁ ρ₂ : Env} {h : Heap} {l : Nat}
     (hb : r.belowRow n = true) (heq : ∀ x ≤ n, ρ₁ x = ρ₂ x) :
-    r.mem modLoc ρ₁ h l = r.mem modLoc ρ₂ h l := by
+    r.mem wp ρ₁ h l = r.mem wp ρ₂ h l := by
   cases r with
   | base br =>
     cases br with
@@ -235,27 +243,27 @@ private theorem effectRegion_mem_of_eq {r : CallEffects.EffectRegion} {modLoc : 
   | reach x acc =>
     have hx : x ≤ n := by simpa [CallEffects.EffectRegion.belowRow] using hb
     simp [CallEffects.EffectRegion.mem, CallEffects.reachMem, heq x hx]
-  | modState => rfl
+  | modState | fields => rfl
 
-theorem effectSpec_holds_of_env {spec : CallEffects.EffectSpec} {modLoc : Nat → Bool} {n : Nat} {ρ₁ ρ₂ : Env} {h₀ h : Heap}
+theorem effectSpec_holds_of_env {spec : CallEffects.EffectSpec} {wp : CallEffects.WorldPreds} {n : Nat} {ρ₁ ρ₂ : Env} {h₀ h : Heap}
     (hb : spec.belowRow n = true) (heq : ∀ x ≤ n, ρ₁ x = ρ₂ x)
-    (hh : spec.Holds modLoc ρ₁ h₀ h) : spec.Holds modLoc ρ₂ h₀ h := by
+    (hh : spec.Holds wp ρ₁ h₀ h) : spec.Holds wp ρ₂ h₀ h := by
   refine ⟨hh.1, fun l v hv => ?_⟩
   obtain ⟨v', hv', hch⟩ := hh.2 l v hv
   refine ⟨v', hv', ?_⟩
-  have hcov : spec.cov modLoc ρ₁ h₀ l = spec.cov modLoc ρ₂ h₀ l := by
+  have hcov : spec.cov wp ρ₁ h₀ l = spec.cov wp ρ₂ h₀ l := by
     simp only [CallEffects.EffectSpec.cov]
     congr 1
     exact List.filter_congr fun e he =>
       effectRegion_mem_of_eq (List.all_eq_true.mp hb e he) heq
   simpa [CallEffects.EffectSpec.bnd, hcov] using hch
 
-private theorem list_mapM_filter_cov {modLoc : Nat → Bool} {sub : Nat → Option Nat} {ρ₁ ρ₂ : Env}
+private theorem list_mapM_filter_cov {wp : CallEffects.WorldPreds} {sub : Nat → Option Nat} {ρ₁ ρ₂ : Env}
     (hsub : ∀ x y, sub x = some y → ρ₂ y = ρ₁ x) (h : Heap) (l : Nat) :
     ∀ {es es' : List (CallEffects.EffectRegion × Footprints.Change)},
       es.mapM (fun (e : CallEffects.EffectRegion × Footprints.Change) => (e.1.renameM sub).map (·, e.2)) = some es' →
-      (es'.filter fun e => e.1.mem modLoc ρ₂ h l).map Prod.snd =
-      (es.filter fun e => e.1.mem modLoc ρ₁ h l).map Prod.snd
+      (es'.filter fun e => e.1.mem wp ρ₂ h l).map Prod.snd =
+      (es.filter fun e => e.1.mem wp ρ₁ h l).map Prod.snd
   | [], _, hm => by
     simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hm
     subst hm; rfl
@@ -264,15 +272,15 @@ private theorem list_mapM_filter_cov {modLoc : Nat → Bool} {sub : Nat → Opti
       Option.pure_def, Option.some.injEq] at hm
     obtain ⟨⟨r', c'⟩, ⟨r'', hr, heq⟩, rest', hrest, rfl⟩ := hm
     cases heq
-    have ih := list_mapM_filter_cov (modLoc := modLoc) hsub h l hrest
-    have hmem : r'.mem modLoc ρ₂ h l = r.mem modLoc ρ₁ h l := CallEffects.EffectRegion.renameM_mem hsub hr h l
+    have ih := list_mapM_filter_cov (wp := wp) hsub h l hrest
+    have hmem : r'.mem wp ρ₂ h l = r.mem wp ρ₁ h l := CallEffects.EffectRegion.renameM_mem hsub hr h l
     simp only [List.filter_cons]
     rw [hmem]
-    cases r.mem modLoc ρ₁ h l <;> simpa using ih
+    cases r.mem wp ρ₁ h l <;> simpa using ih
 
-theorem effectSpec_holds_pastReceiver {spec spec' : CallEffects.EffectSpec} {modLoc : Nat → Bool} {ρ₁ ρ₂ : Env} {h₀ h : Heap}
+theorem effectSpec_holds_pastReceiver {spec spec' : CallEffects.EffectSpec} {wp : CallEffects.WorldPreds} {ρ₁ ρ₂ : Env} {h₀ h : Heap}
     (hp : effectSpecPastReceiver spec = some spec') (heq : ∀ x, ρ₂ x = ρ₁ (x + 1))
-    (hh : spec'.Holds modLoc ρ₂ h₀ h) : spec.Holds modLoc ρ₁ h₀ h := by
+    (hh : spec'.Holds wp ρ₂ h₀ h) : spec.Holds wp ρ₁ h₀ h := by
   simp only [effectSpecPastReceiver, Option.map_eq_some_iff] at hp
   obtain ⟨es', hes', rfl⟩ := hp
   have hsub : ∀ x y, (if x = 0 then none else some (x - 1)) = some y → ρ₂ y = ρ₁ x := by
@@ -285,8 +293,8 @@ theorem effectSpec_holds_pastReceiver {spec spec' : CallEffects.EffectSpec} {mod
       rw [heq (x - 1), this]
   refine ⟨hh.1, fun l v hv => ?_⟩
   obtain ⟨v', hv', hch⟩ := hh.2 l v hv
-  have hcov : ({ entries := es', dflt := spec.dflt } : CallEffects.EffectSpec).cov modLoc ρ₂ h₀ l =
-      spec.cov modLoc ρ₁ h₀ l := list_mapM_filter_cov hsub h₀ l hes'
+  have hcov : ({ entries := es', dflt := spec.dflt } : CallEffects.EffectSpec).cov wp ρ₂ h₀ l =
+      spec.cov wp ρ₁ h₀ l := list_mapM_filter_cov hsub h₀ l hes'
   refine ⟨v', hv', ?_⟩
   simpa [CallEffects.EffectSpec.bnd, hcov] using hch
 

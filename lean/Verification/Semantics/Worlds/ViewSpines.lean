@@ -24,14 +24,14 @@ namespace Verification
 theorem viewSpineCtr_adm (k : Nat) (f : ViewFormat) (N buf : Nat) : CtrAdm (viewSpineCtr k f N buf) := by
   refine ⟨fun j _ U U' hx v hv => ?_, fun _ _ _ v hv => ?_⟩
   · obtain ⟨cs, rfl, hn, hc⟩ := hv
-    exact ⟨cs, rfl, hn, fun c hc' => (hc c hc').mono hx⟩
+    exact ⟨cs, rfl, hn, fun c hc' => ⟨(hc c hc').1.mono hx, (hc c hc').2⟩⟩
   · obtain ⟨cs, rfl, -, -⟩ := hv; rfl
 
 /-- **The canonical contract admits every replacement**: every view spine
-of the format, buffer and length whose cells are cells of the format, the old
-vector, a reordering, or one of fresh cells alike. -/
+of the format, buffer and length whose cells are cells of the format at or
+above `buf`, the old vector, a reordering, or one of fresh cells alike. -/
 theorem viewSpineCtr_admits {k j : Nat} (hj : j < k) (U : WorldT j) {f : ViewFormat} {buf : Nat} {cs : List Nat}
-    (hcs : ∀ c ∈ cs, ViewCell U f c) : viewSpineCtr k f cs.length buf j hj U (.viewSpine f buf cs) :=
+    (hcs : ∀ c ∈ cs, ViewCell U f c ∧ buf ≤ c) : viewSpineCtr k f cs.length buf j hj U (.viewSpine f buf cs) :=
   ⟨cs, rfl, rfl, hcs⟩
 
 /-- The contract of a cell of format `f`. -/
@@ -89,7 +89,7 @@ theorem HeapOk.view_cell_stored {n : Nat} {W : WorldT (n + 2)} {h : Heap} (hok :
         rw [hs] at hv; cases hv
         obtain ⟨cs'', he, -, hcells⟩ := (hiff (n + 1) (by omega) _ _).mp (hall (n + 1) (by omega))
         cases he
-        obtain ⟨-, d', hd', hiff'⟩ := hcells c hc
+        obtain ⟨⟨-, d', hd', hiff'⟩, -⟩ := hcells c hc
         obtain ⟨e, he, rfl⟩ := lookup_trunc_inv (Nat.le_of_lt (by omega)) W c d' hd'
         obtain ⟨v', hv', hall'⟩ := hok.1.2 c e he
         rw [hu] at hv'; cases hv'

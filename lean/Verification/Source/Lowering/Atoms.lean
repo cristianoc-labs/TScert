@@ -379,6 +379,7 @@ def narrowed (Γ : List (Ty Tree)) (narrowing : List (Nat × Ty Tree)) : List (T
             | .all => pure (.base .all)
             | .allFields => pure (.base .allFields)
             | .modState => pure .modState
+            | .fields => pure .fields
             | .cls sel => pure (.base (.cls sel))
             | .path root fields key => pure (.base (.path (← resolveRoot root) fields key))
             | .pathFields root fields => pure (.base (.pathFields (← resolveRoot root) fields))

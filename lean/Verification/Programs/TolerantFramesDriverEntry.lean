@@ -96,7 +96,7 @@ theorem checkedStep_store {pool fuel suggestions index codes aliases pc undefTy 
     have hn' : ∀ x ∈ entry.names, x < st.fresh := fun x hx => Nat.lt_of_lt_of_le (hn x hx) hle
     have hs' := factsBelow_mono hs hle
     rcases hacc with ⟨out, pre, -, -, hres, hfresh, -, -, hpres, hwrit⟩ |
-      ⟨-, ⟨-, -, -, -, hres, hfresh, -, -, -, hst, -, -⟩ | ⟨-, hres, hfresh, -, hst, -⟩⟩
+      ⟨-, ⟨p, -, -, -, hres, hfresh, -, -, -, hst, -, -⟩ | ⟨-, hres, hfresh, -, hst, -⟩⟩
     · have hrl := hres_lt hres hfresh
       refine ⟨?_, ?_, hrl, hle⟩ <;> cases hp : ((pc.withAnswered a1).2.checker.normal (jOf G c node entry ms)
         (kOf G c entry ms (wholeOf G c.context entry.store node.expression)) effect codes a1.summaries.toList == Footprints.Closed.empty)

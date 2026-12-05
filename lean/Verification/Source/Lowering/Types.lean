@@ -810,7 +810,8 @@ further actuals a caller writes may be any values. -/
 def moduleArrow (g : Fragment.Fn) (footprint : Footprints.Closed := .top) (onThrow : Bool := false)
     (fresh : Bool := false) (regions : List Footprints.ArgumentSpineRegion := [])
     (retAlias : Option Nat := none) (spec : Option CallEffects.EffectSpec := none)
-    (freshRegion : Bool := false) (poly : Option CallEffects.PolyEffect := none) : Except String Json := do
+    (freshRegion : Bool := false) (freshObj : Bool := false)
+    (poly : Option CallEffects.PolyEffect := none) (preservesPublic : Bool := false) : Except String Json := do
   let top := Json.mkObj [("top", toJson true), ("atoms", toJson ([] : List Json))]
   let (receiver, params) := match g.params with
     | p :: ps => if p.name == "this" then (p.ty, ps) else (top, g.params)
@@ -842,14 +843,16 @@ def moduleArrow (g : Fragment.Fn) (footprint : Footprints.Closed := .top) (onThr
   -- (`SourceRequests.ensuresResult`).
   let ensures := withReturnAlias g.ensures retAlias
   let baseEff := CallEffects.Effect.ofStated footprint none onThrow fresh g.requires ensures regions spec
-  let eff := if freshRegion then
+  let extraEns : List Parity.FormulaSchema :=
+    (if freshRegion then [.operation (.freshRegion 0)] else []) ++
+    (if freshObj then [.operation (.freshObject 0)] else [])
+  let eff := if extraEns.isEmpty then { baseEff with poly, preservesPublic } else
       { baseEff with exits := { baseEff.exits with
           normal := { baseEff.exits.normal with
-            ensures := baseEff.exits.normal.ensures ++ [.operation (.freshRegion 0)] } }, poly }
-    else { baseEff with poly }
+            ensures := baseEff.exits.normal.ensures ++ extraEns } }, poly, preservesPublic }
   let plain : List (String × Json) ←
-    if footprint = .top ∧ onThrow = false ∧ fresh = false ∧ freshRegion = false ∧ spec = none ∧
-        poly = none ∧ g.requires.isEmpty ∧ ensures.isEmpty ∧ regions = [] then pure [] else
+    if footprint = .top ∧ onThrow = false ∧ fresh = false ∧ freshRegion = false ∧ freshObj = false ∧ spec = none ∧
+        poly = none ∧ preservesPublic = false ∧ g.requires.isEmpty ∧ ensures.isEmpty ∧ regions = [] then pure [] else
       pure [("effect", ← EffectJson.effectJson eff)]
   let extra := promised.map (fun (result, effect) => Json.mkObj (signature rest result effect)) ++
     if params.any (·.rest) then []

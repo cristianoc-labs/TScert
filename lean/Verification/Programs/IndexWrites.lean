@@ -2732,13 +2732,9 @@ theorem bitMaskAtoms_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {k : Knowled
 
 /-! ## The write at a checked index -/
 
-/-- **A write at an index at most the spine's length** (`setElem-bounded`).
-The object `obj` is a record whose spine field, invariant, holds a
-homogeneous writable spine; that spine, at its location now, has `ls`, and
-`b` is an index `i ≤ |ls|`. The write reads the spine, lands on a present
-element or appends (`setElem_spine_safe`), and writes the spine it yields,
-which meets the field's contract, back. -/
-theorem boundedWrite_safe [DecidableEq ι] {Ξ : Fam} {G : NormalGraph ι} {R S E : Ty ι}
+/-- **A write at an index at most the spine's length** (`setElem-bounded`),
+carrying `PlainNew h.length U` (any newly allocated element cell has `owner = none`). -/
+theorem boundedWrite_safe_plain [DecidableEq ι] {Ξ : Fam} {G : NormalGraph ι} {R S E : Ty ι}
     {fs : List (Stored (Ty ι))} {vs : List (PropKey × Ty ι)} {os : List (OptionalField (Ty ι))}
     {ms : List (MethodMembers.Sig (Ty ι))}
     {ks : List KeyBound} {st : List PropKey} {pr : ArrayPresence} {sr : StorageRole}
@@ -2749,7 +2745,8 @@ theorem boundedWrite_safe [DecidableEq ι] {Ξ : Fam} {G : NormalGraph ι} {R S 
     (hb : indexOfBits b = some i) (hi : i ≤ ls.length)
     (hv : meaning G E n W vv) (hw : WorldAdm W) (hh : HeapOk n W h) (hsrc : isSourceVal vv = true)
     (href : RefsOk W (.writeAt arraySpineKey obj (.setElem (.readAt arraySpineKey obj) (.num b) vv))) :
-    Safe Ξ nulT n W h (.writeAt arraySpineKey obj (.setElem (.readAt arraySpineKey obj) (.num b) vv)) := by
+    Safe Ξ (fun j U v => nulT j U v ∧ PlainNew h.length U) n W h
+      (.writeAt arraySpineKey obj (.setElem (.readAt arraySpineKey obj) (.num b) vv)) := by
   obtain ⟨flds, l, c, oid, rfl, hf, hlc, hag⟩ :=
     recT_at (ReferenceConjunctions.mem_famsOf.mpr ⟨S, hm, rfl⟩) ((represents_raw hr n W _) hobj).1.1
   have hsl : s = l := by
@@ -2781,8 +2778,8 @@ theorem boundedWrite_safe [DecidableEq ι] {Ξ : Fam} {G : NormalGraph ι} {R S 
       .writeC2 rfl (.setC1 (.readField hf hl)), HeapOk_trunc p W h hh, ?_⟩⟩
     apply Safe_bind (.writeAt arraySpineKey (.objAt flds .absent oid)) (Step.writeC2 rfl) (Raises.writeC2 rfl) hC
       p _ h _ (WorldAdm_trunc _ hw) (HeapOk_trunc p W h hh) hframe
-      (setElem_spine_safe hS rfl hpos hb hi hspine (WorldAdm_trunc _ hw) (HeapOk_trunc p W h hh) hvval hv' hsrc hset)
-    intro j hj U hx hu heap av hok hav ha' hvr
+      (setElem_spine_safe_plain hS rfl hpos hb hi hspine (WorldAdm_trunc _ hw) (HeapOk_trunc p W h hh) hvval hv' hsrc hset)
+    intro j hj U hx hu heap av hok hav ⟨ha', hpn⟩ hvr
     have hfin : RefsOk U (.writeAt arraySpineKey (.objAt flds .absent oid) av) :=
       hC.ok hvr (RefsOk_mono hx (RefsOk_trunc _ hframe))
     have hobjp : meaning G R p (trunc p (Nat.le_succ p) W) (.objAt flds .absent oid) :=
@@ -2807,7 +2804,38 @@ theorem boundedWrite_safe [DecidableEq ι] {Ξ : Fam} {G : NormalGraph ι} {R S 
           | array => exact ⟨ls', rfl⟩
           | view fm N => simp [SlotRole] at hslot
         | _ => simp [SlotRole] at hslot
-    exact write_rule (meaning_adm G S) j U heap l' av hav hu hok hf' hl' hag' ha' hcat hfin
+    have hwr := write_rule (Ξ := Ξ) (meaning_adm G S) j U heap l' av hav hu hok hf' hl' hag' ha' hcat hfin
+    refine Safe.plainNew_lift hok hpn
+      (Safe.plainNew_of_no_grow
+        (P := fun t => t = .writeAt arraySpineKey (.objAt flds .absent oid) av ∨ isVal t = true)
+        (fun h₀ t₀ h₁ t₁ _ _ hpt st => ?_) hu hok (.inl rfl) hwr)
+    rcases hpt with rfl | hv₀
+    · cases st with
+      | writeC1 s => exact absurd s (value_no_step rfl)
+      | writeC2 _ s => exact absurd s (value_no_step hav)
+      | writeField _ _ _ => exact ⟨List.length_set, .inr rfl⟩
+    · exact absurd st (value_no_step hv₀)
+
+/-- **A write at an index at most the spine's length** (`setElem-bounded`).
+The object `obj` is a record whose spine field, invariant, holds a
+homogeneous writable spine; that spine, at its location now, has `ls`, and
+`b` is an index `i ≤ |ls|`. The write reads the spine, lands on a present
+element or appends (`setElem_spine_safe`), and writes the spine it yields,
+which meets the field's contract, back. -/
+theorem boundedWrite_safe [DecidableEq ι] {Ξ : Fam} {G : NormalGraph ι} {R S E : Ty ι}
+    {fs : List (Stored (Ty ι))} {vs : List (PropKey × Ty ι)} {os : List (OptionalField (Ty ι))}
+    {ms : List (MethodMembers.Sig (Ty ι))}
+    {ks : List KeyBound} {st : List PropKey} {pr : ArrayPresence} {sr : StorageRole}
+    (hr : Represents G R (.refs fs [] vs os ms ks st)) (hm : (arraySpineKey, sr, S) ∈ fs)
+    (hS : Represents G S (.list ⟨[], [], some E, false, pr⟩ []))
+    {obj vv : Tm} {s : Nat} {ls : List (Option Nat)} {b : UInt64} {i : Nat} {n : Nat} {W : WorldT n} {h : Heap}
+    (hobj : meaning G R n W obj) (hs : Footprints.spineOf obj = some s) (hl : h[s]? = some (.arr ls))
+    (hb : indexOfBits b = some i) (hi : i ≤ ls.length)
+    (hv : meaning G E n W vv) (hw : WorldAdm W) (hh : HeapOk n W h) (hsrc : isSourceVal vv = true)
+    (href : RefsOk W (.writeAt arraySpineKey obj (.setElem (.readAt arraySpineKey obj) (.num b) vv))) :
+    Safe Ξ nulT n W h (.writeAt arraySpineKey obj (.setElem (.readAt arraySpineKey obj) (.num b) vv)) :=
+  Safe_mono n (fun _ _ _ _ h => h.1) W h _
+    (boundedWrite_safe_plain hr hm hS hobj hs hl hb hi hv hw hh hsrc href)
 
 /-- The complete element-write execution consumes a postcondition for
 both possible updates: an existing element cell followed by the spine
@@ -2991,6 +3019,30 @@ theorem boundedWrite_sound [DecidableEq ι] {G : NormalGraph ι} {images : Insta
       apply HeapObservations.of_value_property (fun _ _ _ u _ => ?_)
       · exact Safe_mono n (fun m _ X u hu => (represents_back (c := .nul) hnul m X u) hu) W h _ hsafe
       · exact HeapExpressionRules.ordinaryOutput_holds hk u _
+    · cases htypes
+  · cases htypes
+
+theorem boundedWrite_sound_plain [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {j : Sequent ι} {k : Knowledge} {a i v : Nat} {sub : PositiveCertificates.SubtypeChoices ι}
+    (hc : boundedWriteCheck G images j k a i v sub = true) {ρ n W h}
+    (he : EnvOk G j.context ρ n W) (hk : Holds k ε ρ h) (hw : WorldAdm W) (hh : HeapOk n W h)
+    (href : RefsOk W (instantiate 0 ρ j.term)) :
+    Safe (excOf G) (fun m U u => meaning G j.type m U u ∧ PlainNew h.length U) n W h (instantiate 0 ρ j.term) := by
+  simp only [boundedWriteCheck, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
+  obtain ⟨⟨⟨⟨hslots, -⟩, htypes⟩, hbd⟩, hnul⟩ := hc
+  rw [boundedSlots_eq hslots] at href ⊢
+  split at htypes
+  · rename_i R V hR hV
+    split at htypes
+    · rename_i E hE
+      obtain ⟨fs, vs, os, ms, ks, st, _, S, pr, hrep, hm, hS⟩ := writableElement_sound hE
+      obtain ⟨s, ls, b, idx, hs, hl, hb, hidx, hle⟩ := bounded_sound hbd hk
+      have hv : meaning G E n W (ρ v) := PositiveCertificates.acceptedUsing (Bool.and_eq_true _ _ |>.mp htypes).1 n W _ (he.2 v V hV)
+      have hsafe := boundedWrite_safe_plain (Ξ := excOf G) hrep hm hS (he.2 a R hR) hs hl hidx (by simpa using hle) hv hw hh
+        (tyIn_sound (G.sorted G.env) (Bool.and_eq_true _ _ |>.mp htypes).2 hv).1
+        (by simpa [instantiate, hb] using href)
+      simp only [instantiate, Nat.not_lt_zero, ite_false, Nat.sub_zero, hb]
+      exact Safe_mono n (fun m _ X u ⟨hu, hpn⟩ => ⟨(represents_back (c := .nul) hnul m X u) hu, hpn⟩) W h _ hsafe
     · cases htypes
   · cases htypes
 
@@ -5436,7 +5488,8 @@ theorem boundedWriteFrame_sound [DecidableEq ι] {G : NormalGraph ι} {images : 
     have hqsound := Footprints.SepQuery.or_sound (Footprints.knowledgeQuery_sound hk hh hρ) htypeQ
     have hctx : ({ (Footprints.ReadContext.ofFirst (HeapExpressionRules.stableFirst G j.context)) with
         arrayPath := HeapExpressionRules.arrayPathOf G j.context } : Footprints.ReadContext).Holds ρ h h' :=
-      ⟨(Footprints.ReadContext.ofFirst_holds hst).1, HeapExpressionRules.arrayPathOf_sound he hh hρ⟩
+      ⟨(Footprints.ReadContext.ofFirst_holds hst).1, HeapExpressionRules.arrayPathOf_sound he hh hρ,
+        fun _ _ _ _ _ _ _ _ _ hs => nomatch hs⟩
     refine ⟨fun atom hm hcd => ?_, fun g hg => ?_⟩
     · obtain ⟨ha, hkeep⟩ := List.mem_filter.mp hm
       simp only [Bool.and_eq_true] at hkeep
@@ -8322,7 +8375,7 @@ theorem boundedOverwrite_sound [DecidableEq ι] {G : NormalGraph ι} {images : I
                   simp only [spineEntries, Option.some.injEq] at hspu; subst hspu
                   obtain ⟨c', hc', heqc⟩ := List.mem_map.mp hl2
                   cases heqc
-                  obtain ⟨_, d1, hd1, hiff1⟩ := hvc l2 hc'
+                  obtain ⟨⟨_, d1, hd1, hiff1⟩, -⟩ := hvc l2 hc'
                   obtain ⟨ls', hlsEq, _, _, _, _, _, _, hrest, _⟩ := hlistT
                   cases hlsEq
                   obtain ⟨E', d2, hE'eq, hd2, hiff2⟩ := hrest idx l2 (by simp [tupleFams]) hlsIdx

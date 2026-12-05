@@ -178,9 +178,16 @@ structure Function (ι : Type) where
   region (`ExitSchema.freshRegionResult`), which its unit certifies via
   `EffectSpecCheck`. -/
   freshRegion : Bool := false
+  /-- Whether the pass proposes that every normal return yields a fresh object
+  (`ExitSchema.freshObjectResult`), which its unit certifies via
+  `EffectSpecCheck`. -/
+  freshObj : Bool := false
   /-- Bounded effect-polymorphic contract (`PolyEffect`) proposed or imported for
   this function (`Effect.poly`). -/
   poly : Option CallEffects.PolyEffect := none
+  /-- Whether the pass proposes that every call preserves closed public heap
+  partitions (`Effect.preservesPublic`), certified via `LocalConfinement`. -/
+  preservesPublic : Bool := false
   /-- At a flow node's entry, the execution points of the nodes reachable
   from it, computed where first read; `none` where the lowering states none. -/
   reachable : Option (Thunk (List String)) := none

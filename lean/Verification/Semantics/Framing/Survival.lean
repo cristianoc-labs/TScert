@@ -27,16 +27,20 @@ then under it. -/
 structure ReadContext where
   stable : Nat → PropKey → Bool := fun _ _ => false
   arrayPath : Nat → List String → Bool := fun _ _ => false
+  stableAt : Nat → List String → String → Bool := fun _ _ _ => false
 
 /-- **A transition keeps the context's keys and array-spine paths**: the location
-of each key the context states of a slot's object holds its contents, and any
+of each key the context states of a slot's object holds its contents, any
 path `arrayPath` names denotes an array spine (not a typed-array view spine)
-whenever `elementsOf` succeeds on it. -/
+whenever `elementsOf` succeeds on it, and each nested key `stableAt` states
+along a path holds its contents. -/
 def ReadContext.Holds (c : ReadContext) (ρ : Env) (h h' : Heap) : Prop :=
   (∀ x k fs cd o l v, c.stable x k = true → ρ x = .objAt fs cd o → fs.lookup k = some l →
     h[l]? = some v → h'[l]? = some v) ∧
   (∀ x p w st, c.arrayPath x p = true → readPath h (ρ x) p = some w →
-    elementsOf w = some st → spineOf w = some st ∧ ∀ ls, h[st]?.bind spineEntries = some ls → h[st]? = some (.arr ls))
+    elementsOf w = some st → spineOf w = some st ∧ ∀ ls, h[st]?.bind spineEntries = some ls → h[st]? = some (.arr ls)) ∧
+  (∀ x p k v fs cd o l u, c.stableAt x p k = true → readPath h (ρ x) p = some v →
+    v = .objAt fs cd o → fs.lookup (.str k) = some l → h[l]? = some u → h'[l]? = some u)
 
 /-- The context keeping the first fields `first` states, string keys. -/
 def ReadContext.ofFirst (first : Nat → String → Bool) : ReadContext where
@@ -46,10 +50,13 @@ def ReadContext.ofFirst (first : Nat → String → Bool) : ReadContext where
 
 theorem ReadContext.ofFirst_holds {first : Nat → String → Bool} {ρ : Env} {h h' : Heap}
     (hf : FirstKept first ρ h h') : (ReadContext.ofFirst first).Holds ρ h h' := by
-  refine ⟨fun x k fs cd o l v hs hx hl hv => ?_, fun _ _ _ _ ha => by cases ha⟩
-  cases k with
-  | str g => exact hf x g fs cd o l v hs hx hl hv
-  | sym _ => cases hs
+  refine ⟨?_, ?_, ?_⟩
+  · intro x k fs cd o l v hs hx hl hv
+    cases k with
+    | str g => exact hf x g fs cd o l v hs hx hl hv
+    | sym _ => cases hs
+  · intro _ _ _ _ ha; cases ha
+  · intro _ _ _ _ _ _ _ _ _ hs; cases hs
 
 /-- **The read of the key `k` of slot `x`'s object, at the change `δ`**:
 the region `r` holding its location, left out where the context keeps the
@@ -59,9 +66,11 @@ def fieldRead (c : ReadContext) (x : Nat) (k : PropKey) (r : Region) (δ : Chang
 
 /-- The location of the key `k` of the object the path `p` reads from slot
 `x`, at the change `δ`, where the context does not keep it: a first field the
-context states stable (`p` empty) needs no region (`fieldRead`). -/
+context states stable (`p` empty) or a nested field `stableAt` states stable
+needs no region (`fieldRead`). -/
 def keyRead (c : ReadContext) (x : Nat) (p : List String) (k : String) (r : Region) (δ : Change) : Footprint :=
-  if p.isEmpty then fieldRead c x (.str k) r δ else [(r, δ)]
+  if p.isEmpty then fieldRead c x (.str k) r δ
+  else if c.stableAt x p k then [] else [(r, δ)]
 
 /-- A field read the context keeps, or whose region is supported, changes
 the field's location of slot `x`'s object within `δ`. -/
@@ -147,8 +156,11 @@ private theorem keyRead_kept {c : ReadContext} {x : Nat} {pre : List String} {k 
       exact hc.1 x _ fs cd o l u hst (hv.trans hobj) hl hu
     · obtain ⟨v', hv', hk⟩ := hs _ (List.mem_singleton_self _) l u hm hu
       rw [← hδ _ _ hk]; exact hv'
-  · obtain ⟨v', hv', hk⟩ := hs _ (List.mem_singleton_self _) l u hm hu
-    rw [← hδ _ _ hk]; exact hv'
+  · split at hs
+    · rename_i hst
+      exact hc.2.2 x pre k v fs cd o l u hst hv hobj hl hu
+    · obtain ⟨v', hv', hk⟩ := hs _ (List.mem_singleton_self _) l u hm hu
+      rw [← hδ _ _ hk]; exact hv'
 
 private theorem readPath_obj {h : Heap} {u w : Val} {g : String} {q : List String}
     (hw : readPath h u (g :: q) = some w) : isObj u = true := by
@@ -282,27 +294,39 @@ theorem spineRead_sound {c : ReadContext} {x : Nat} {p : List String} {δ : Chan
       have hl : fs.lookup (.str "[]") = some s := by simpa [fieldsOf, arraySpineKey] using spineOf_lookup hst
       exact ⟨ls, hc.1 x "[]" fs cd o s _ hk hρ hl hls, LengthGrows.refl ls, fun _ => rfl⟩
     | _ => rw [hρ] at hst; simp [spineOf, fieldsOf] at hst
-  · have hs : Supported [(.path x p arraySpineKey, δ)] ρ h h' := by
-      split at hs
-      · rename_i hp
+  · by_cases hsat : p.isEmpty = false ∧ c.stableAt x p "[]" = true
+    · obtain ⟨_, hsat⟩ := hsat
+      cases hw0 : w with
+      | objAt fs cd o =>
+        rw [hw0] at hst
+        have hl : fs.lookup (.str "[]") = some s := by simpa [fieldsOf, arraySpineKey] using spineOf_lookup hst
+        exact ⟨ls, hc.2.2 x p "[]" w fs cd o s _ hsat hw hw0 hl hls, LengthGrows.refl ls, fun _ => rfl⟩
+      | _ => rw [hw0] at hst; simp [spineOf, fieldsOf] at hst
+    · have hs : Supported [(.path x p arraySpineKey, δ)] ρ h h' := by
         split at hs
-        · rename_i hst'
-          exact absurd ⟨hp, hst'⟩ hk
-        · exact hs
-      · exact hs
-    have hm : (Region.path x p arraySpineKey).mem ρ h s = true := by
-      simp only [Region.mem, hw]
-      simpa using spineOf_lookup hst
-    obtain ⟨v', hv', hk⟩ := hs _ (List.mem_singleton_self _) s _ hm hls
-    rcases hδ with rfl | rfl
-    · simp only [Change.Holds] at hk
-      subst hk
-      exact ⟨ls, hv', LengthGrows.refl ls, fun _ => rfl⟩
-    · rcases hk with rfl | ⟨ls₁, ls', h₁, rfl, -, -, hg⟩ | hsc | ⟨_, _, _, _, he, -⟩
-      · exact ⟨ls, hv', LengthGrows.refl ls, fun _ => rfl⟩
-      · cases h₁; exact ⟨ls', hv', hg, fun h => by cases h⟩
-      · exact absurd hsc.2.1 (by simp [isArr])
-      · cases he
+        · rename_i hp
+          split at hs
+          · rename_i hst'
+            exact absurd ⟨hp, hst'⟩ hk
+          · exact hs
+        · rename_i hnp
+          split at hs
+          · rename_i hst'
+            exact absurd ⟨by simp [hnp], hst'⟩ hsat
+          · exact hs
+      have hm : (Region.path x p arraySpineKey).mem ρ h s = true := by
+        simp only [Region.mem, hw]
+        simpa using spineOf_lookup hst
+      obtain ⟨v', hv', hk⟩ := hs _ (List.mem_singleton_self _) s _ hm hls
+      rcases hδ with rfl | rfl
+      · simp only [Change.Holds] at hk
+        subst hk
+        exact ⟨ls, hv', LengthGrows.refl ls, fun _ => rfl⟩
+      · rcases hk with rfl | ⟨ls₁, ls', h₁, rfl, -, -, hg⟩ | hsc | ⟨_, _, _, _, he, -⟩
+        · exact ⟨ls, hv', LengthGrows.refl ls, fun _ => rfl⟩
+        · cases h₁; exact ⟨ls', hv', hg, fun h => by cases h⟩
+        · exact absurd hsc.2.1 (by simp [isArr])
+        · cases he
 
 /-- **A term keeps what it denotes** where its support at `keep` is kept,
 and a length at `grow` denotes at least as much. -/
@@ -741,7 +765,7 @@ private theorem parallelCells_kept {c : ReadContext} {s' : Nat} {p' : List Strin
     pathReads_sound hc p' [] (supported_left hs) (keeps_obj (by decide) hobj) rfl rfl ha
   cases hca : c.arrayPath s' p' with
   | true =>
-    obtain ⟨hsp, harr⟩ := hc.2 s' p' a st hca ha he
+    obtain ⟨hsp, harr⟩ := hc.2.1 s' p' a st hca ha he
     have hu := harr ls' hls'
     have hm : (Region.path s' p' arraySpineKey).mem ρ h st = true := by
       simp [Region.mem, ha, spineOf] at hsp ⊢; exact hsp
@@ -957,7 +981,7 @@ theorem FactSupport.check_sound (c : ReadContext) :
     · by_cases harr : (c.arrayPath s p || stop.base == some (Term.now .length s p)) = true
       · have ⟨hsp, harr_ls⟩ : spineOf w = some st ∧ h[st]? = some (.arr ls) := by
           rcases Bool.or_eq_true_iff.mp harr with hca | hst
-          · obtain ⟨hsp, harr'⟩ := hc.2 s p w st hca hw he
+          · obtain ⟨hsp, harr'⟩ := hc.2.1 s p w st hca hw he
             exact ⟨hsp, harr' ls hls⟩
           · simp only [beq_iff_eq] at hst
             obtain ⟨w0, st0, -, m0, n0, hw0, he0, -, -, hn0, -⟩ := hF

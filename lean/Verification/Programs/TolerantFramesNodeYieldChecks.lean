@@ -84,7 +84,7 @@ structure NodeYieldChecks (G : NormalGraph ι) (images : InstanceImageCheck G) (
     ys = checkedYields G images c.context c.type (slotImplOf entry.names xs) st.stepK st.stepOut deriv
       node.expression (fun _ => SinglePass.promiseDerivChecked G images codes sums' c node st.stepK deriv) ys0
   ret : node.continuation = .ret → ∃ start argName debugNode answers,
-    (returnCheck G images goal «ensures» c l entry (keptStep keptSpecs entry st).store st.result start startNames argName ys debugNode
+    (returnCheck G images goal «ensures» c l entry (keptStep (HeapExpressionRules.stableContext G c.context) keptSpecs entry st).store st.result start startNames argName ys debugNode
       answers).1 = none ∧ argName = goal.slot.bind (startNames[·]?)
 
 /-- **The yield checks at a reassignment**: the same yields kept and the

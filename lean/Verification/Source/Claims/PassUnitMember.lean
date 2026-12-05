@@ -62,8 +62,11 @@ def MainCall {G : NormalGraph ι} {I : InstanceImageCheck G} (r : SourceRequest 
     c.assertions = r.assertions ∧
     c.entryIndices = r.entryIndices ∧ c.codes = codes ∧ c.passChecker = checker ∧ c.answers = a ∧
     c.ensures = r.ensures ∧ c.entrySeparation = r.entrySeparation ∧
-    (Verification.TolerantFrames.Target.publicEntryOf c.confinement = none ∨
-      Verification.TolerantFrames.Target.publicEntryOf c.confinement = r.publicEntry)
+    ((Verification.TolerantFrames.Target.publicEntryOf c.confinement = none ∨
+      Verification.TolerantFrames.Target.publicEntryOf c.confinement = r.publicEntry) ∧
+     (r.preservesPublic = true →
+      Verification.TolerantFrames.Target.preservesPublicOf c.confinement = some (r.inputs.length - r.siblings.length) ∧
+      ∀ i ∈ Verification.TolerantFrames.Target.modConfinedOf c.confinement, i ∈ r.confinedEntry.modOwned))
 
 /-- **A run accepted at framed nodes `fr`**: its walk accepted, framing
 those nodes, with no polymorphic effect goal. -/
@@ -79,33 +82,46 @@ any; or, for an effect-polymorphic HOF or polymorphic caller, via the
 polymorphic pass (`poly`). Each accepted run's read summaries checked. -/
 inductive MainAcceptedAt (G : NormalGraph ι) (I : InstanceImageCheck G) (r : SourceRequest σ ι)
     (codes : CodeEntry ι → Bool) (fr : List (Nat × List Confinement.FrameSpec)) (fb : Bool) (a : Answered G) : Prop where
-  | direct (c : RunCall G I) (after : Answered G) :
+  | direct (c : RunCall G I) (after a_fc : Answered G) :
       r.poly = none →
-      MainCall r c codes .ordinary a → c.bound = mainBound r → regionOf c.regional = regionalSpec r →
+      FreshCodesAccepted G I codes c.freshCodes a a_fc →
+      MainCall r c codes .ordinary a_fc → c.bound = mainBound r → regionOf c.regional = regionalSpec r →
       specOf c.effectSpec = specGoalOf r →
       c.AcceptsAt after fr → summariesChecked r after.summaries.toList = true → MainAcceptedAt G I r codes fr fb a
-  | fallback (c₁ : RunCall G I) (a₁ : Answered G) : fb = true →
+  | fallback (c₁ : RunCall G I) (a₁ a_fc : Answered G) : fb = true →
       r.poly = none →
-      r.fresh = false → MainCall r c₁ codes .ordinary a → c₁.bound = none →
+      r.fresh = false →
+      FreshCodesAccepted G I codes c₁.freshCodes a a_fc →
+      MainCall r c₁ codes .ordinary a_fc → c₁.bound = none →
       regionOf c₁.regional = some (r.footprint, [], r.onThrow) → specOf c₁.effectSpec = specGoalOf r →
       c₁.AcceptsAt a₁ fr →
       summariesChecked r a₁.summaries.toList = true →
-      (r.regional = none ∨ ∃ (c₂ : RunCall G I) (a₂ : Answered G), MainCall r c₂ codes .ordinary a ∧
+      (r.regional = none ∨ ∃ (c₂ : RunCall G I) (a₂ : Answered G),
+        c₂.freshCodes = c₁.freshCodes ∧ MainCall r c₂ codes .ordinary a_fc ∧
         c₂.bound = none ∧ regionOf c₂.regional = regionalSpec r ∧ specOf c₂.effectSpec = specGoalOf r ∧
         c₂.AcceptsAt a₂ fr ∧ summariesChecked r a₂.summaries.toList = true) →
       MainAcceptedAt G I r codes fr fb a
   | regionalSpec (Φ : Footprints.Closed) (regions : List Footprints.ArgumentSpineRegion)
-      (c : RunCall G I) (after : Answered G) :
-      fb = true → r.poly = none → r.regional = some (Φ, regions) → r.fresh = false → r.freshRegion = false →
+      (c : RunCall G I) (after a_fc : Answered G) :
+      fb = true → r.poly = none → r.regional = some (Φ, regions) → r.fresh = false → r.freshRegion = false → r.freshObj = false →
       r.effectSpec = none → r.footprint = .top → r.onThrow = false →
-      MainCall r c codes .ordinary a → c.bound = none → c.regional = none →
+      FreshCodesAccepted G I codes c.freshCodes a a_fc →
+      MainCall r c codes .ordinary a_fc → c.bound = none → c.regional = none →
       specOf c.effectSpec = some (CallEffects.EffectSpec.ofFootprint (Φ.fp ++ regions.map Footprints.ArgumentSpineRegion.entry),
-        r.stated.any (·.onThrow), false, {}) →
+        r.stated.any (·.onThrow), false, false, {}) →
+      c.AcceptsAt after fr → summariesChecked r after.summaries.toList = true →
+      MainAcceptedAt G I r codes fr fb a
+  | closedSpec (c : RunCall G I) (after a_fc : Answered G) :
+      fb = true → r.poly = none → r.regional = none → r.fresh = false → r.confinedEntry = {} →
+      r.effectSpec = none →
+      FreshCodesAccepted G I codes c.freshCodes a a_fc →
+      MainCall r c codes .ordinary a_fc → c.bound = none → c.regional = none →
+      specOf c.effectSpec = some (CallEffects.EffectSpec.ofFootprint r.footprint.fp, r.onThrow, r.freshRegion, r.freshObj, {}) →
       c.AcceptsAt after fr → summariesChecked r after.summaries.toList = true →
       MainAcceptedAt G I r codes fr fb a
   | poly (g : PolyCalls.Goal) (conf : LocalConfinement.Table) (c : RunCall G I)
       (after a₁ : Answered G) :
-      r.footprint = .top → r.onThrow = false → r.fresh = false → r.regional = none →
+      r.footprint = .top → r.onThrow = false → r.fresh = false → r.regional = none → r.preservesPublic = false →
       MainCall r c codes .ordinary a₁ →
       c.bound = none → c.regional = none →
       c.poly = some g → c.confinement = some conf →
@@ -115,7 +131,7 @@ inductive MainAcceptedAt (G : NormalGraph ι) (I : InstanceImageCheck G) (r : So
             sp.pe = pe ∧ sp.confined = r.confinedEntry ∧ sp.receiverless = !r.receiver ∧
             sp.nParams = r.inputs.length - r.siblings.length ∧
             sp.cbEntrySlots = pe.callbacks.map (fun cb => (cb.effectVar, if !r.receiver then cb.param else cb.param + 1)) ∧
-            r.effectSpec = none ∧ r.freshRegion = false
+            r.effectSpec = none ∧ r.freshRegion = false ∧ r.freshObj = false
         | _, _ => False) →
       PolyCodesAccepted G I codes c.polyCodes a a₁ →
       c.AcceptsWalk after →
@@ -155,9 +171,9 @@ inductive GraphAccepted (f : FilePlans) (i : Nat) (fr : List (Nat × List Confin
       (a₀ after : Answered (RequestJson.graph r.toRequest)) :
       PlanAt f i name pos r → r.qualification = some q → declaredEffect r = true →
       r.footprint = .top → r.onThrow = false → r.fresh = false → r.ensures = [] → r.regional = none →
-      r.effectSpec = none → r.freshRegion = false → r.poly = none →
+      r.effectSpec = none → r.freshRegion = false → r.freshObj = false → r.preservesPublic = false → r.poly = none →
       r.codes = [] → MainCall r c (GraphCode.admits []) (.qualified q.body q.ordinary) a₀ → c.bound = none → c.regional = none →
-      c.effectSpec = none →
+      c.effectSpec = none → c.freshCodes = [] →
       c.Accepts after → summariesChecked r after.summaries.toList = true → GraphAccepted f i fr fb
 
 /-- **A member as `passGroup` accepts it.** Its plan is a graph request;
@@ -186,9 +202,9 @@ inductive MemberAccepted (f : FilePlans) (i : Nat) : Prop where
       (a₀ after : Answered (RequestJson.graph r.toRequest)) :
       PlanAt f i name pos r → r.qualification = some q → declaredEffect r = true →
       r.footprint = .top → r.onThrow = false → r.fresh = false → r.ensures = [] → r.regional = none →
-      r.effectSpec = none → r.freshRegion = false → r.poly = none →
+      r.effectSpec = none → r.freshRegion = false → r.freshObj = false → r.preservesPublic = false → r.poly = none →
       r.codes = [] → MainCall r c (GraphCode.admits []) (.qualified q.body q.ordinary) a₀ → c.bound = none → c.regional = none →
-      c.effectSpec = none →
+      c.effectSpec = none → c.freshCodes = [] →
       c.Accepts after → summariesChecked r after.summaries.toList = true → MemberAccepted f i
 
 /-- **H3, the wrapper's statement**: `passGroup` accepting a group makes

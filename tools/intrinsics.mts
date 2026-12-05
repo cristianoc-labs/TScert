@@ -130,6 +130,9 @@ export const byteAtName = "%ByteAt%";
 export const byteLengthName = "%ByteLength%";
 export const byteSetName = "%ByteSet%";
 export const byteSubarrayName = "%ByteSubarray%";
+export const byteFillName = "%ByteFill%";
+export const byteCopyWithinName = "%ByteCopyWithin%";
+export const byteCopyName = "%ByteCopy%";
 export const typeOfDocumentName = "%TypeOf:document%";
 export const typeOfNavigatorName = "%TypeOf:navigator%";
 export const typeOfOffscreenCanvasName = "%TypeOf:OffscreenCanvas%";
@@ -329,8 +332,13 @@ export function iterationIntrinsic(name: string, view: (kind: "Set" | "Map", arg
   // it yields `null`, as `...` collects it.
   const changesValues = footprintEffect({ value: "any", spine: "keep" });
   const freshIterator = !spread && kinds.every(k => freshIteratorKinds.has(k));
-  const createEffect = freshIterator ? footprintEffect(emptyFootprint, { freshObject: true }) : emptyEffect;
-  const stepEffect = freshIterator ? footprintEffect(emptyFootprint, { receiverFields: true }) : changesValues;
+  const fieldsStep = !spread && !freshIterator && kinds.every(k => freshIteratorKinds.has(k) || k === iterateIteratorName);
+  const createEffect = freshIterator ? footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true }) : emptyEffect;
+  const stepEffect = freshIterator
+    ? footprintEffect(emptyFootprint, { receiverFields: true, preservesPublic: true })
+    : fieldsStep
+      ? footprintEffect({ value: "any", spine: "keep" }, { spec: { entries: [{ region: "fields", change: "any" }], else: "keep" } })
+      : changesValues;
   const type: Signature = spread
     ? { ...fn([param], { k: "array", presence: "dense", readonly: false, element, span }), effect: changesValues }
     : { ...fn([param], { ...stepOf(element), effect: stepEffect }), effect: createEffect };
@@ -614,6 +622,9 @@ export const intrinsicTrust: ReadonlyMap<string, BuiltinTrust> = new Map<string,
   [byteLengthName, withinB("ECMA-262 sec-get-%typedarray%.prototype.length", "top")],
   [byteSetName, withinB("ECMA-262 sec-typedarray-exotic-objects-set-p-v-receiver, sec-typedarraysetelement", "top")],
   [byteSubarrayName, withinB("ECMA-262 sec-%typedarray%.prototype.subarray, sec-typedarrayspeciescreate", "top")],
+  [byteFillName, withinB("ECMA-262 sec-%typedarray%.prototype.fill", "top")],
+  [byteCopyWithinName, withinB("ECMA-262 sec-%typedarray%.prototype.copywithin", "top")],
+  [byteCopyName, withinB("ECMA-262 sec-%typedarray%.prototype.set", "top")],
   [typeOfDocumentName, withinB("ECMA-262 sec-typeof-operator; WHATWG HTML document", "top")],
   [typeOfNavigatorName, withinB("ECMA-262 sec-typeof-operator; WHATWG HTML navigator", "top")],
   [typeOfOffscreenCanvasName, withinB("ECMA-262 sec-typeof-operator; WHATWG HTML OffscreenCanvas", "top")],
@@ -656,7 +667,7 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
     // with `receiverFields` (SOURCE-CONTRACTS.md, "Native footprints").
     [iterateName]: () => ({ typeParams: [{ name: "T", bound: null, resolution: null }],
       type: { ...fn([{ k: "array", presence: "readable", readonly: true, element: binder, span }],
-        { ...step, effect: footprintEffect(emptyFootprint, { receiverFields: true }) }), effect: footprintEffect(emptyFootprint, { freshObject: true }) } }),
+        { ...step, effect: footprintEffect(emptyFootprint, { receiverFields: true, preservesPublic: true }) }), effect: footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true }) } }),
     [promiseAllName]: () => ({ typeParams: [{ name: "T", bound: null, resolution: null }],
       type: fn([{ k: "array", presence: "readable", readonly: true, element: promise(binder), span }],
         promise({ k: "array", presence: "dense", readonly: false, element: binder, span })) }),
@@ -697,7 +708,7 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
       ];
       const options: TypeTerm = { k: "object", stringIndex: null, calls: [], span, fields };
       return { typeParams: [], type: { ...fn([either(atom("undefined"), atom("string")), either(options, atom("undefined"))],
-        segmenter), effect: emptyEffect } };
+        segmenter), effect: footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true }) } };
     },
     [newPromiseName]: () => ({ typeParams: [{ name: "T", bound: primitive, resolution: null }],
       type: fn([fn([fn([binder], atom("void")), fn([atom("unknown")], atom("void"))], atom("void"))],
@@ -760,7 +771,7 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
       return {
         typeParams: [{ name: "T", bound: null, resolution: null }],
         type: { ...fn([atom("number"), binder], { k: "array", presence: "dense", readonly: false, element: binder, span }),
-          effect: footprintEffect(emptyFootprint, { fresh: true, freshRegion: true, ensures: [
+          effect: footprintEffect(emptyFootprint, { fresh: true, freshRegion: true, preservesPublic: true, ensures: [
             { linear: { fact: { le: { form: [[length, 1], [size, -1]], bound: 0 } } } },
             { linear: { fact: { le: { form: [[length, -1], [size, 1]], bound: 0 } } } },
             ...elements,
@@ -889,9 +900,9 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
       const byteWriteFrame = viewBufferWriteFrame(1);
       return { typeParams: [], type: { k: "intersection", span, parts: [
         { ...fn([views, atom("number"), atom("number")], atom("number")),
-          effect: frameEffect(byteWriteFrame, { elementWrite: "assign" }) },
+          effect: frameEffect(byteWriteFrame, { elementWrite: "assign", preservesPublic: true }) },
         ...viewKinds.map(({ type, range, write }): TypeTerm => ({ ...fn([type, atom("number"), atom("number")], atom("number")),
-          effect: frameEffect(byteWriteFrame, { elementWrite: write, pre: [...index,
+          effect: frameEffect(byteWriteFrame, { elementWrite: write, preservesPublic: true, pre: [...index,
             ...(range === null ? [] : [le([[value(3), -1]], -range[0]), le([[value(3), 1]], range[1])])] }) })),
       ] } };
     },
@@ -926,6 +937,30 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
         ...allViews.map((type): TypeTerm => ({ ...fn([type, atom("number"), atom("number")], type), effect: boundedEffect })),
       ] } };
     },
+    // `%TypedArray%.prototype.fill`, `.copyWithin`, and `.set` (ECMA-262), called
+    // with the typed array as receiver (`callWithReceiver`): each writes only
+    // views over the receiver's backing buffer (`viewBuffer(0)`), and
+    // `fill` and `copyWithin` return the receiver (`returnsReceiver: true`).
+    [byteFillName]: () => {
+      const optionalNumber = either(atom("number"), atom("undefined"));
+      const eff = frameEffect(viewBufferWriteFrame(0), { elementWrite: "spines", returnsReceiver: true, preservesPublic: true });
+      const allViews: TypeTerm[] = [buffer, ...viewKinds.map(v => v.type), views];
+      return { typeParams: [], type: { k: "intersection", span, parts: allViews.map((type): TypeTerm =>
+        ({ k: "function", effect: eff, receiver: type, params: [atom("number"), optionalNumber, optionalNumber], rest: null, result: type, span })) } };
+    },
+    [byteCopyWithinName]: () => {
+      const optionalNumber = either(atom("number"), atom("undefined"));
+      const eff = frameEffect(viewBufferWriteFrame(0), { elementWrite: "spines", returnsReceiver: true, preservesPublic: true });
+      const allViews: TypeTerm[] = [buffer, ...viewKinds.map(v => v.type), views];
+      return { typeParams: [], type: { k: "intersection", span, parts: allViews.map((type): TypeTerm =>
+        ({ k: "function", effect: eff, receiver: type, params: [atom("number"), atom("number"), optionalNumber], rest: null, result: type, span })) } };
+    },
+    [byteCopyName]: () => {
+      const optionalNumber = either(atom("number"), atom("undefined"));
+      const eff = frameEffect(viewBufferWriteFrame(0), { elementWrite: "spines", preservesPublic: true });
+      return { typeParams: [], type: { k: "function", effect: eff, receiver: views,
+        params: [views, optionalNumber], rest: null, result: atom("undefined"), span } };
+    },
     // `typeof X` of a DOM global some hosts define (`GlobalEntry.typeOf`):
     // the lookup of the binding runs no code, no global being a getter of
     // the program's under the untampered-standard-objects policy, and
@@ -950,7 +985,7 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
       return { typeParams: [{ name: "T", bound: null, resolution: null }],
         type: { k: "intersection", span, parts: [
           { ...fn(params, either(binder, atom("undefined"))), effect: emptyEffect },
-          { ...fn(params, binder), effect: footprintEffect(emptyFootprint, { pre: [{ bound: { array: 1, index: 2, strict: true } }],
+          { ...fn(params, binder), effect: footprintEffect(emptyFootprint, { preservesPublic: true, pre: [{ bound: { array: 1, index: 2, strict: true } }],
             ensures: [{ element: { value: 0, array: 2, index: { terms: [[{ kind: "value", slot: 3, path: [] }, 1]], offset: 0 } } }] }) },
         ] } };
     },

@@ -89,6 +89,8 @@ structure Effect where
   pre : List HeapKnowledge.IndexFact := []
   spec : Option EffectSpec := none
   poly : Option PolyEffect := none
+  preservesPublic : Bool := false
+  publicResult : Bool := false
   deriving Repr, DecidableEq
 
 /-- **A signature's specification schema**: its exits. -/
@@ -97,15 +99,15 @@ abbrev Effect.schema (e : Effect) : Exits ExitSchema := e.exits
 /-- A signature with a closed frame on a normal return, `⊤` on a throw, and
 no promise. -/
 def Effect.ofFootprint (c : Footprints.Closed) : Effect :=
-  ⟨⟨⟨c.fp, []⟩, ⟨Parity.topEffect, []⟩⟩, none, none, [], none, none⟩
+  ⟨⟨⟨c.fp, []⟩, ⟨Parity.topEffect, []⟩⟩, none, none, [], none, none, false, false⟩
 
 /-- What a signature's optional closed `EffectSpec` states of a normal return:
-when `spec = some sp`, the entry and exit heaps meet `sp.Holds modLoc` at `callEnv`. -/
-def Effect.specHolds (e : Effect) (modLoc : Nat → Bool) (r : Tm) (args : List Tm) (before after : Heap) : Prop :=
-  ∀ sp, e.spec = some sp → sp.Holds modLoc (callEnv r args) before after
+when `spec = some sp`, the entry and exit heaps meet `sp.Holds wp` at `callEnv`. -/
+def Effect.specHolds (e : Effect) (wp : WorldPreds) (r : Tm) (args : List Tm) (before after : Heap) : Prop :=
+  ∀ sp, e.spec = some sp → sp.Holds wp (callEnv r args) before after
 
-theorem Effect.specHolds_none {e : Effect} (h : e.spec = none) (modLoc : Nat → Bool) (r : Tm) (args : List Tm)
-    (before after : Heap) : e.specHolds modLoc r args before after :=
+theorem Effect.specHolds_none {e : Effect} (h : e.spec = none) (wp : WorldPreds) (r : Tm) (args : List Tm)
+    (before after : Heap) : e.specHolds wp r args before after :=
   fun _ hsp => by rw [h] at hsp; cases hsp
 
 /-- Whether every `reach` tree in `e.spec` (if present) is prefix-closed. -/

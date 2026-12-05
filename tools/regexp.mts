@@ -144,9 +144,14 @@ function members(shape: RegExpShape | null, keys: RegExpKeys, callback: boolean 
   const keepsSpines: Effect = footprintEffect({ value: "any", spine: "keep" });
   const matcherMark: TypeTerm = record([readonlyField({ symbol: keys.matcher }, atom("undefined"))]);
   const changesLastIndex: Effect = frameEffect([{ region: { field: { x: 0, key: "lastIndex" } }, change: "scalar" }]);
+  const changesLastIndexPub: Effect = frameEffect([{ region: { field: { x: 0, key: "lastIndex" } }, change: "scalar" }], { publicResult: true });
+  const emptyPublicRes: Effect = footprintEffect({ value: "keep", spine: "keep" }, { publicResult: true });
+  const restoringPub: Effect = shape !== null ? emptyPublicRes : ordinaryEffect;
   const stateful = shape === null || shape.global || shape.sticky;
+  const execEffect: Effect = stateful ? changesLastIndexPub : emptyPublicRes;
   const execTestEffect: Effect = stateful ? changesLastIndex : emptyEffect;
   const dispatchEffect: Effect = stateful ? changesLastIndex : emptyEffect;
+  const matchDispatchEffect: Effect = stateful ? changesLastIndexPub : emptyPublicRes;
   const scopedMethod = (name: string, params: TypeTerm[], result: TypeTerm, effect: Effect): Field =>
     ({ name, optional: false, readonly: true, span,
       type: { k: "function", effect, receiver: matcherMark, params, rest: null, result, span } });
@@ -154,17 +159,18 @@ function members(shape: RegExpShape | null, keys: RegExpKeys, callback: boolean 
   // runs no code on `undefined` (`"undefined"`): stated there too.
   const input = either(atom("string"), atom("undefined"));
   return [
-    scopedMethod("exec", [input], either(exec, atom("null")), execTestEffect),
+    scopedMethod("exec", [input], either(exec, atom("null")), execEffect),
     scopedMethod("test", [input], atom("boolean"), execTestEffect),
-    methodField({ symbol: keys.match }, [atom("string")], either(matchResult(shape), atom("null")), dispatchEffect),
+    methodField({ symbol: keys.match }, [atom("string")], either(matchResult(shape), atom("null")), matchDispatchEffect),
     { name: { symbol: keys.replace }, optional: false, readonly: false, span,
       type: shape !== null && callback ? { k: "intersection", span, parts: [
         method([atom("string"), atom("string")], atom("string"), dispatchEffect),
+        method([atom("string"), replacer(shape, emptyEffect)], atom("string"), dispatchEffect),
         method([atom("string"), replacer(shape, keepsSpines)], atom("string"), keepsSpines),
         method([atom("string"), replacer(shape)], atom("string"), ordinaryEffect)] }
         : method([atom("string"), atom("string")], atom("string"), dispatchEffect) },
     methodField({ symbol: keys.search }, [atom("string")], atom("number"), restoring),
-    methodField({ symbol: keys.split }, [atom("string"), optionalNumber], splitResult(shape), restoring),
+    methodField({ symbol: keys.split }, [atom("string"), optionalNumber], splitResult(shape), restoringPub),
     methodField({ symbol: keys.matchAll }, [atom("string")], nativeIterator(exec), restoring),
   ];
 }
@@ -249,10 +255,17 @@ export function dispatchIntrinsic(method: DispatchMethod, keys: RegExpKeys):
   const parts: TypeTerm[] = [];
   const recvLastIndex: Effect = frameEffect([{ region: { field: { x: 0, key: "lastIndex" } }, change: "scalar" }]);
   const argLastIndex: Effect = frameEffect([{ region: { field: { x: 2, key: "lastIndex" } }, change: "scalar" }]);
+  const recvLastIndexPub: Effect = frameEffect([{ region: { field: { x: 0, key: "lastIndex" } }, change: "scalar" }], { publicResult: true });
+  const argLastIndexPub: Effect = frameEffect([{ region: { field: { x: 2, key: "lastIndex" } }, change: "scalar" }], { publicResult: true });
+  const emptyPublicRes: Effect = footprintEffect({ value: "keep", spine: "keep" }, { publicResult: true });
   for (const f of closedFootprints) {
-    parts.push(signature(footprintEffect(f)));
     if (f.value === "keep" && f.spine === "keep" && (f.view ?? "keep") === "keep") {
+      parts.push(signature(emptyPublicRes));
+      parts.push(signature(footprintEffect(f)));
+      parts.push(signature(recvLastIndexPub, argLastIndexPub));
       parts.push(signature(recvLastIndex, argLastIndex));
+    } else {
+      parts.push(signature(footprintEffect(f)));
     }
   }
   return { name: dispatchName(method), typeParams: [{ name: "X", bound: null, resolution: null }],

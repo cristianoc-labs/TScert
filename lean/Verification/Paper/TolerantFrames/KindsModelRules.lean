@@ -259,7 +259,7 @@ theorem viewSpine_one {k j : Nat} (hj : j < k) {es : List (Role × Ctr k)} {c : 
   refine ⟨[c], rfl, rfl, fun c' hc => ?_⟩
   simp only [List.mem_singleton] at hc; subst hc
   have hl : lookup (ofEntries es) c' = some (viewCellCtr k .uint8) := by simp [lookup, toList, he]
-  exact ⟨by simp [roleAt, roles, he, restrictE], _, lookup_trunc _ _ c' _ hl, fun _ _ _ _ => Iff.rfl⟩
+  exact ⟨⟨by simp [roleAt, roles, he, restrictE], _, lookup_trunc _ _ c' _ hl, fun _ _ _ _ => Iff.rfl⟩, Nat.zero_le _⟩
 
 @[simp] theorem roleAt_ofEntries {k : Nat} (es : List (Role × Ctr k)) (l : Nat) :
     roleAt (ofEntries es) l = (es.map Prod.fst)[l]? := by

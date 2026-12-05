@@ -188,7 +188,7 @@ theorem confinement_of_accepts {G : NormalGraph ι} {I : InstanceImageCheck G} {
     (h : c.AcceptsWalk after) (hc : c.confinement = some conf)
     {σ reach} (hw : RunCall.walk c = .ok (σ, reach)) :
     c.framed = SinglePass.combinedFramed conf c.poly ∧
-      SinglePass.checkWalkConfinement G I c.codes after.summaries.toList c.P c.claims c.start c.inputs.length conf σ.walk
+      SinglePass.checkWalkConfinement G (if c.poly.isSome then I else after.images I) c.codes after.summaries.toList c.P c.claims c.start c.inputs.length conf σ.walk
         (match c.poly with | some g => g.extraCallSpecAt | none => fun _ => none)
         (match c.poly with | some g => g.selfPoly.isNone | none => false) = true := by
   obtain ⟨counts, trace, h⟩ := h
@@ -202,7 +202,56 @@ theorem confinement_of_accepts {G : NormalGraph ι} {I : InstanceImageCheck G} {
   dsimp only at hconf_out
   have hcond := (outcome_after_if hconf_out).1
   simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-  exact hcond
+  exact hcond.1.1
+
+/-- **An accepted call with a confinement table** passed
+`SinglePass.checkStartDirectPublic` on its start node. -/
+theorem startDirectPublic_of_accepts_any {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Target.RunCall G I}
+    {after : Answered G} {conf : LocalConfinement.Table}
+    (h : c.AcceptsWalk after) (hc : c.confinement = some conf)
+    {σ reach} (hw : RunCall.walk c = .ok (σ, reach)) :
+    SinglePass.checkStartDirectPublic c.inputs.length c.start conf = true := by
+  obtain ⟨counts, trace, h⟩ := h
+  unfold Target.RunCall.result SinglePass.run at h
+  unfold RunCall.walk at hw
+  rw [hw, hc] at h
+  have ho0 := (Prod.mk.inj h).1
+  have ha : σ.answers = after := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj h).2).2).1
+  subst ha
+  have hconf_out := (outcome_after_effectSpec (outcome_after_poly ho0).1).1
+  dsimp only at hconf_out
+  have hcond := (outcome_after_if hconf_out).1
+  simp only [Bool.and_eq_true] at hcond
+  exact hcond.1.2
+
+/-- **An accepted call with a confinement table** passed
+`SinglePass.checkStartNoConfined` on its start node. -/
+theorem startNoConfined_of_accepts_any {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Target.RunCall G I}
+    {after : Answered G} {conf : LocalConfinement.Table}
+    (h : c.AcceptsWalk after) (hc : c.confinement = some conf)
+    {σ reach} (hw : RunCall.walk c = .ok (σ, reach)) :
+    SinglePass.checkStartNoConfined c.inputs.length c.start conf = true := by
+  obtain ⟨counts, trace, h⟩ := h
+  unfold Target.RunCall.result SinglePass.run at h
+  unfold RunCall.walk at hw
+  rw [hw, hc] at h
+  have ho0 := (Prod.mk.inj h).1
+  have ha : σ.answers = after := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj h).2).2).1
+  subst ha
+  have hconf_out := (outcome_after_effectSpec (outcome_after_poly ho0).1).1
+  dsimp only at hconf_out
+  have hcond := (outcome_after_if hconf_out).1
+  simp only [Bool.and_eq_true] at hcond
+  exact hcond.2
+
+/-- **An accepted non-polymorphic call with a confinement table** passed
+`SinglePass.checkStartDirectPublic` on its start node. -/
+theorem startDirectPublic_of_accepts {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Target.RunCall G I}
+    {after : Answered G} {conf : LocalConfinement.Table}
+    (h : c.AcceptsWalk after) (hc : c.confinement = some conf) (_hpoly : c.poly = none)
+    {σ reach} (hw : RunCall.walk c = .ok (σ, reach)) :
+    SinglePass.checkStartDirectPublic c.inputs.length c.start conf = true :=
+  startDirectPublic_of_accepts_any h hc hw
 
 /-- **An accepted call with an effect-spec goal** passed
 `SinglePass.checkWalkEffectSpec` on the walk it returned. -/
@@ -210,8 +259,19 @@ theorem effectSpec_of_accepts {G : NormalGraph ι} {I : InstanceImageCheck G} {c
     {after : Answered G} {g : EffectSpecCheck.Goal}
     (h : c.AcceptsWalk after) (hes : c.effectSpec = some g)
     {σ reach} (hw : RunCall.walk c = .ok (σ, reach)) :
-    SinglePass.checkWalkEffectSpec G I c.codes after.summaries.toList c.P c.claims c.start g σ.walk
-      (match c.poly with | some pg => pg.extraCallSpecAt | none => fun _ => none) = true := by
+    SinglePass.checkWalkEffectSpec G (after.images I) c.codes after.summaries.toList c.P c.claims c.start g σ.walk
+      (match c.poly with | some pg => pg.extraCallSpecAt | none => fun _ => none)
+      (if c.poly.isSome then none else c.confinement.bind (·.modHolders))
+      (if c.poly.isSome then 0 else c.inputs.length)
+      (if c.poly.isSome then {} else g.confined)
+      (if c.poly.isSome then fun _ => [] else
+        match c.confinement with
+        | some conf => fun l => if conf.framedNodes.contains l then (conf.at l).owned else []
+        | none => fun _ => [])
+      (if c.poly.isSome then [] else c.freshCodes)
+      (!c.poly.isSome)
+      (if c.poly.isSome then [] else c.inputs)
+      (if c.poly.isSome then fun _ => [] else SinglePass.specConfOwnedArr c.confinement) = true := by
   obtain ⟨counts, trace, h⟩ := h
   unfold Target.RunCall.result SinglePass.run at h
   unfold RunCall.walk at hw

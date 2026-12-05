@@ -235,6 +235,29 @@ theorem write_rule {code : CallCode} {flds : List (PropKey × Nat)} {f : PropKey
     · obtain ⟨w', hw', hmem⟩ := (HeapOk_trunc p W h hok).1.2 k d hk
       exact ⟨w', by rwa [List.getElem?_set_ne (fun hc => hkl hc.symm)], hmem⟩
 
+/-- **Allocating an object with named fields** (exposing owner-free newly allocated roles). -/
+theorem make_fields_rule_plain {Q : Fam} {ss : List StorageRole} {As : List Fam}
+    (hss : ss.length = As.length) (hA : ∀ A ∈ As, Adm A) (hV : ∀ A ∈ As, ValOnly A)
+    (n : Nat) (W : WorldT n) (h : Heap) (code : CallCode)
+    (ns : List PropKey) (vs : List Val)
+    (hnd : ns.Nodup) (hns : ns.length = vs.length) (hAs : As.length = vs.length)
+    (hvals : ∀ v ∈ vs, isVal v = true)
+    (hadm : WorldAdm W) (hok : HeapOk n W h)
+    (hv : ∀ p ∈ As.zip vs, p.1 n W p.2)
+    (hhold : ∀ (i : Nat) (s : StorageRole) (v : Val), ss[i]? = some s → vs[i]? = some v → s.Holds v)
+    (hfits : ∀ (i : Nat) (s : StorageRole), ss[i]? = some s → ∀ key : PropKey, ns[i]? = some key → s.fitsKey key = true)
+    (href : RefsOk W (.makeAt code ns vs))
+    (result : ∀ j (hj : j < n) (U : WorldT j),
+      WExt (trunc j (Nat.le_of_lt hj) W) U →
+      (∀ l, h.length ≤ l → ∀ r, roleAt U l = some r → r.owner = none) →
+      recT (ns.zip (ss.zip As)) j U (.objAt (slots h.length ns) .absent (h.length + vs.length)) →
+      Q j U (.objAt (slots h.length ns) code (h.length + vs.length))) :
+    Safe Ξ Q n W h (.makeAt code ns vs) :=
+  OperationWorlds.erase n W h (.makeAt code ns vs)
+    (AllocationWorlds.allocation_safe_plain hss hA hV n W h code ns vs hnd hns hAs hvals hadm hok
+      (fun p hp j _ => (hA p.1 (List.of_mem_zip hp).1).down_le n j (by omega) W p.2 (hv p hp))
+      hhold hfits href result)
+
 /-- **Allocating an object with named fields.** One step takes one fresh
 location per field, so the world grows by one contract per field and the result
 sees the whole record. The single-cell rule above is the one-field case. -/
@@ -319,13 +342,8 @@ theorem makeFn_rule {A Q : Fam} (hA : Adm A) (hV : ValOnly A) (n : Nat) (W : Wor
     href
     (fun j hj U hx _ => result j hj U hx)
 
-/-- **A literal allocates a spine.** One fresh location per element, each
-under its family and the role of an element cell, and the spine meets the
-claimed tuple contract by `listT_alloc`; the continuation sees it at the
-extended world. The allocation is a step, so the elements need their
-families below the budget only. Each element is a source value (its
-payload's category) with valid references. -/
-theorem arr_alloc_rule_below {Q : Fam} {As : List Fam} (hA : ∀ A ∈ As, Adm A) (hV : ∀ A ∈ As, ValOnly A)
+/-- **A literal allocates a spine** (exposing owner-free newly allocated roles). -/
+theorem arr_alloc_rule_below_plain {Q : Fam} {As : List Fam} (hA : ∀ A ∈ As, Adm A) (hV : ∀ A ∈ As, ValOnly A)
     (n : Nat) (W : WorldT n) (h : Heap) (vs : List Val)
     (hAs : As.length = vs.length) (hvals : ∀ v ∈ vs, isVal v = true)
     (hadm : WorldAdm W) (hok : HeapOk n W h) (hΞ : ErrorsIn Ξ)
@@ -333,6 +351,7 @@ theorem arr_alloc_rule_below {Q : Fam} {As : List Fam} (hA : ∀ A ∈ As, Adm A
     (hsrc : ∀ v ∈ vs, isSourceVal v = true) (href : RefsOk W (.arrLit vs))
     (result : ∀ j (hj : j < n) (U : WorldT j),
       WExt (trunc j (Nat.le_of_lt hj) W) U →
+      (∀ l, h.length ≤ l → ∀ r, roleAt U l = some r → r.owner = none) →
       (∀ (i : Nat) (hi : i < As.length), lookup U (h.length + i) = some (res (As[i]'hi))) →
       vs.length ≤ maxArrayLength →
       Q j U (.arr (elemSlots h.length vs.length))) :
@@ -379,10 +398,51 @@ theorem arr_alloc_rule_below {Q : Fam} {As : List Fam} (hA : ∀ A ∈ As, Adm A
     cases p with
     | zero => exact hsh.2
     | succ q =>
-      refine ⟨hsh.2, Or.inl (Or.inl ⟨rfl, result (q + 1) (by omega) _ (WExt_appendWs _ _) ?_ hmax⟩)⟩
+      have hplain : ∀ l, h.length ≤ l → ∀ r, roleAt (appendWs W₀ es) l = some r → r.owner = none := by
+        intro l hl r hr
+        obtain ⟨d, rfl⟩ : ∃ d, l = (entries W₀).length + d := ⟨l - (entries W₀).length, by omega⟩
+        rw [roleAt_appendWs'] at hr
+        have hmem := List.mem_of_getElem? hr
+        obtain ⟨e, he, rfl⟩ := List.mem_map.mp hmem
+        have h1 := (List.of_mem_zip he).1
+        obtain ⟨_, _, heq⟩ := List.mem_map.mp h1
+        rw [← heq]
+      refine ⟨hsh.2, Or.inl (Or.inl ⟨rfl, result (q + 1) (by omega) _ (WExt_appendWs _ _) hplain ?_ hmax⟩)⟩
       intro i hi
       rw [hlen, lookup_appendWs_ge, hsnd]
       simp [cs, List.getElem?_map, List.getElem?_eq_getElem hi]
+
+theorem arr_alloc_rule_below {Q : Fam} {As : List Fam} (hA : ∀ A ∈ As, Adm A) (hV : ∀ A ∈ As, ValOnly A)
+    (n : Nat) (W : WorldT n) (h : Heap) (vs : List Val)
+    (hAs : As.length = vs.length) (hvals : ∀ v ∈ vs, isVal v = true)
+    (hadm : WorldAdm W) (hok : HeapOk n W h) (hΞ : ErrorsIn Ξ)
+    (hv : ∀ p ∈ As.zip vs, ∀ (j : Nat) (hj : j < n), p.1 j (trunc j (Nat.le_of_lt hj) W) p.2)
+    (hsrc : ∀ v ∈ vs, isSourceVal v = true) (href : RefsOk W (.arrLit vs))
+    (result : ∀ j (hj : j < n) (U : WorldT j),
+      WExt (trunc j (Nat.le_of_lt hj) W) U →
+      (∀ (i : Nat) (hi : i < As.length), lookup U (h.length + i) = some (res (As[i]'hi))) →
+      vs.length ≤ maxArrayLength →
+      Q j U (.arr (elemSlots h.length vs.length))) :
+    Safe Ξ Q n W h (.arrLit vs) :=
+  arr_alloc_rule_below_plain hA hV n W h vs hAs hvals hadm hok hΞ hv hsrc href
+    (fun j hj U hx _ hlu hmax => result j hj U hx hlu hmax)
+
+theorem arr_alloc_rule_plain {Q : Fam} {As : List Fam} (hA : ∀ A ∈ As, Adm A) (hV : ∀ A ∈ As, ValOnly A)
+    (n : Nat) (W : WorldT n) (h : Heap) (vs : List Val)
+    (hAs : As.length = vs.length) (hvals : ∀ v ∈ vs, isVal v = true)
+    (hadm : WorldAdm W) (hok : HeapOk n W h) (hΞ : ErrorsIn Ξ)
+    (hv : ∀ p ∈ As.zip vs, p.1 n W p.2)
+    (hsrc : ∀ v ∈ vs, isSourceVal v = true) (href : RefsOk W (.arrLit vs))
+    (result : ∀ j (hj : j < n) (U : WorldT j),
+      WExt (trunc j (Nat.le_of_lt hj) W) U →
+      (∀ l, h.length ≤ l → ∀ r, roleAt U l = some r → r.owner = none) →
+      (∀ (i : Nat) (hi : i < As.length), lookup U (h.length + i) = some (res (As[i]'hi))) →
+      vs.length ≤ maxArrayLength →
+      Q j U (.arr (elemSlots h.length vs.length))) :
+    Safe Ξ Q n W h (.arrLit vs) :=
+  arr_alloc_rule_below_plain hA hV n W h vs hAs hvals hadm hok hΞ
+    (fun p hp j hj => (hA p.1 (List.of_mem_zip hp).1).down_le n j (Nat.le_of_lt hj) W p.2 (hv p hp))
+    hsrc href result
 
 theorem arr_alloc_rule {Q : Fam} {As : List Fam} (hA : ∀ A ∈ As, Adm A) (hV : ∀ A ∈ As, ValOnly A)
     (n : Nat) (W : WorldT n) (h : Heap) (vs : List Val)
@@ -462,13 +522,13 @@ theorem set_present_rule {ls : List (Option Nat)} {b : UInt64} {A Q : Fam}
         exact ⟨w', by rwa [List.getElem?_set_ne (fun hc => hkl hc.symm)], hmem⟩
     · exact value_safe _ _ _ _ _ rfl (hq p (by omega) _ (WExt_refl _)) hsh.2
 
-/-- **A write that grows the spine.** A fresh element cell under the
-position's family takes the value; the spine the write yields records it. -/
-theorem set_grow_rule {ls : List (Option Nat)} {b : UInt64} {k : Nat} {A Q : Fam}
+/-- **A write that grows the spine** (exposing owner-free newly allocated roles). -/
+theorem set_grow_rule_plain {ls : List (Option Nat)} {b : UInt64} {k : Nat} {A Q : Fam}
     (hA : Adm A) (hV : ValOnly A) (n : Nat) (W : WorldT n) (h : Heap)
     (v : Tm) (hval : isVal v = true) (hadm : WorldAdm W) (hok : HeapOk n W h)
     (hk : indexOfBits b = some k) (hn : elemLoc ls b = none) (hv : A n W v)
     (hq : ∀ j (hj : j < n) (U : WorldT j), WExt (trunc j (Nat.le_of_lt hj) W) U →
+      (∀ l, h.length ≤ l → ∀ r, roleAt U l = some r → r.owner = none) →
       lookup U h.length = some (res A) → Q j U (.arr (placeAt ls k h.length)))
     (hsrc : isSourceVal v = true) (href : RefsOk W (.setElem (.arr ls) (.num b) v)) :
     Safe Ξ Q n W h (.setElem (.arr ls) (.num b) v) := by
@@ -498,9 +558,28 @@ theorem set_grow_rule {ls : List (Option Nat)} {b : UInt64} {k : Nat} {A Q : Fam
     cases p with
     | zero => exact hsh.2
     | succ q =>
-      refine ⟨hsh.2, Or.inl (Or.inl ⟨rfl, hq (q + 1) (by omega) _ (WExt_appendWs _ _) ?_⟩)⟩
+      have hplain : ∀ l, h.length ≤ l → ∀ r, roleAt (appendWs W₀ [(.elem, res A)]) l = some r → r.owner = none := by
+        intro l hl r hr
+        obtain ⟨d, rfl⟩ : ∃ d, l = (entries W₀).length + d := ⟨l - (entries W₀).length, by omega⟩
+        rw [roleAt_appendWs'] at hr
+        have hmem := List.mem_of_getElem? hr
+        simp only [List.map_cons, List.map_nil, List.mem_singleton] at hmem
+        subst hmem; rfl
+      refine ⟨hsh.2, Or.inl (Or.inl ⟨rfl, hq (q + 1) (by omega) _ (WExt_appendWs _ _) hplain ?_⟩)⟩
       rw [hlen, show (entries W₀).length = (entries W₀).length + 0 from rfl, lookup_appendWs_ge]
       rfl
+
+/-- **A write that grows the spine.** A fresh element cell under the
+position's family takes the value; the spine the write yields records it. -/
+theorem set_grow_rule {ls : List (Option Nat)} {b : UInt64} {k : Nat} {A Q : Fam}
+    (hA : Adm A) (hV : ValOnly A) (n : Nat) (W : WorldT n) (h : Heap)
+    (v : Tm) (hval : isVal v = true) (hadm : WorldAdm W) (hok : HeapOk n W h)
+    (hk : indexOfBits b = some k) (hn : elemLoc ls b = none) (hv : A n W v)
+    (hq : ∀ j (hj : j < n) (U : WorldT j), WExt (trunc j (Nat.le_of_lt hj) W) U →
+      lookup U h.length = some (res A) → Q j U (.arr (placeAt ls k h.length)))
+    (hsrc : isSourceVal v = true) (href : RefsOk W (.setElem (.arr ls) (.num b) v)) :
+    Safe Ξ Q n W h (.setElem (.arr ls) (.num b) v) :=
+  set_grow_rule_plain hA hV n W h v hval hadm hok hk hn hv (fun j hj U hx _ hlu => hq j hj U hx hlu) hsrc href
 
 /-- **A length read** is a number. -/
 theorem len_rule {ls : List (Option Nat)} {Q : Fam}

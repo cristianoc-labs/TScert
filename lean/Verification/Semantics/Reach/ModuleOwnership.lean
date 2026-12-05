@@ -655,17 +655,17 @@ theorem reachMem_disjoint_confined {k : Nat} {W : WorldT k} {h : Heap} {ρ : Env
 open Verification.CallEffects in
 /-- Every non-`keep` entry of `sp` being either `.modState` or disjoint from a
 concrete region `r` rooted at a `DirectNoConfined` slot (with `sp.dflt = .keep`)
-implies `sp.bnd (isConfined W) ρ h l = .keep` for every `l` in `r`. -/
+implies `sp.bnd (WorldPreds.ofWorld W) ρ h l = .keep` for every `l` in `r`. -/
 theorem effectSpec_bnd_keep_of_public_region {n : Nat} {W : WorldT n} {h : Heap} {ρ : Env}
     (hok : HeapOk n W h) (hρ : RootsOk W ρ) (hc : ConfinedClosed W h)
     {sp : EffectSpec} (hwf : sp.wf = true) (hdflt : sp.dflt = .keep)
     {r : Region} {x : Nat} (hr : rootOf r = some x) (hpub : DirectNoConfined W (ρ x))
     (hdisj : ∀ e ∈ sp.entries, e.2 = .keep ∨ e.1 = .modState ∨ e.1.disjointBase r = true)
     {l : Nat} (hlt : l < h.length) (hm : r.mem ρ h l = true) :
-    sp.bnd (isConfined W) ρ h l = .keep := by
+    sp.bnd (WorldPreds.ofWorld W) ρ h l = .keep := by
   have hnc : isConfined W l = false := confined_region_disjoint hc hpub r hr hm
   unfold EffectSpec.bnd
-  cases hcov : sp.cov (isConfined W) ρ h l with
+  cases hcov : sp.cov (WorldPreds.ofWorld W) ρ h l with
   | nil => exact hdflt
   | cons c cs =>
     have hall : ∀ d ∈ c :: cs, d = .keep := by
@@ -675,9 +675,9 @@ theorem effectSpec_bnd_keep_of_public_region {n : Nat} {W : WorldT n} {h : Heap}
       obtain ⟨heS, hme⟩ := List.mem_filter.mp he
       rcases hdisj e heS with hk | hms | hd'
       · exact hk
-      · rw [hms] at hme; simp [EffectRegion.mem, hnc] at hme
+      · rw [hms] at hme; simp [EffectRegion.mem, WorldPreds.ofWorld, hnc] at hme
       · have hwfE : e.1.wf = true := List.all_eq_true.mp hwf e heS
-        exact False.elim (EffectRegion.disjointBase_sound hok hρ hρ hwfE hd' hlt hm hme)
+        exact False.elim (EffectRegion.disjointBase_sound hok hρ hρ (WorldPreds.fieldOk_ofWorld W) hwfE hd' hlt hm hme)
     have hle : (maxChanges (c :: cs)).le .keep = true :=
       maxChanges_le_of_all fun d hd => by rw [hall d hd]; rfl
     cases hm' : maxChanges (c :: cs) with
@@ -779,16 +779,16 @@ theorem ConfinedOrFreshArr.cells_mem_confined {k m₀ : Nat} {W : WorldT k} {σ 
 
 open Verification.CallEffects in
 /-- If `spec` has a `(.modState, c)` entry with `δ.le c = true`, then any
-confined location `l` (`modLoc l = true`) has `δ.le (spec.bnd modLoc entry initial l) = true`. -/
-theorem effectSpec_bnd_ge_of_modState {spec : EffectSpec} {modLoc : Nat → Bool} {entry : Env}
+confined location `l` (`wp.modLoc l = true`) has `δ.le (spec.bnd wp entry initial l) = true`. -/
+theorem effectSpec_bnd_ge_of_modState {spec : EffectSpec} {wp : WorldPreds} {entry : Env}
     {initial : Heap} {δ c : Change} {l : Nat}
     (hmem : (EffectRegion.modState, c) ∈ spec.entries) (hle : δ.le c = true)
-    (hm : modLoc l = true) :
-    δ.le (spec.bnd modLoc entry initial l) = true := by
-  have hc_mem : c ∈ spec.cov modLoc entry initial l :=
+    (hm : wp.modLoc l = true) :
+    δ.le (spec.bnd wp entry initial l) = true := by
+  have hc_mem : c ∈ spec.cov wp entry initial l :=
     List.mem_map.mpr ⟨(.modState, c), List.mem_filter.mpr ⟨hmem, hm⟩, rfl⟩
   unfold EffectSpec.bnd
-  cases hcov : spec.cov modLoc entry initial l with
+  cases hcov : spec.cov wp entry initial l with
   | nil => rw [hcov] at hc_mem; cases hc_mem
   | cons x xs =>
     rw [hcov] at hc_mem
@@ -814,6 +814,18 @@ def ConfinedNested {k : Nat} (m₀ : Nat) (W : WorldT k) (v : Val) : Prop :=
     m₀ ≤ h1.length →
     HeapObservations.Steps m h1 (.readAt (.str "get") v) h2 fn → isVal fn = true →
     ConfinedGetPair m₀ W fn v
+
+/-- A confined module-private factory closure (such as `lazyRegExp`):
+its own fields are `ConfinedOrFresh m₀ W`, and invoking it in any heap
+extending `m₀` yields a `ConfinedOrFresh m₀ W` value while keeping every
+old non-confined location (`l < m₀ ∧ isConfined W l = false`) unchanged. -/
+def ConfinedClosure {k : Nat} (m₀ : Nat) (W : WorldT k) (v : Val) : Prop :=
+  ConfinedOrFresh m₀ W v ∧
+  ∀ (m : Nat) (h1 h2 : Heap) (recv : Val) (args : List Val) (u : Val),
+    m₀ ≤ h1.length →
+    HeapObservations.Steps m h1 (.invoke v recv args) h2 u → isVal u = true →
+    ConfinedOrFresh m₀ W u ∧
+    (∀ l, l < m₀ → isConfined W l = false → h2[l]? = h1[l]?)
 
 /-! ## Entry publicness and entry-old public heap closure (`OldPublic`) -/
 
@@ -1293,6 +1305,421 @@ theorem steps_writeAt_oldPublic {k n : Nat} {W₀ : WorldT k} {h₀ h h' : Heap}
     (hcl : OldPublicClosed W₀ h₀ h) (hdr : DirectOldPublic W₀ h₀ rhs)
     (hst : HeapObservations.Steps n h (.writeAt f lhs rhs) h' u) :
     OldPublicClosed W₀ h₀ h' ∧ u = .nul := by
+  cases hst with
+  | refl => simp [isVal] at hu
+  | next hs hr =>
+    cases hs with
+    | writeC1 hs' => exact absurd hs' (value_no_step hlhs)
+    | writeC2 _ hs' => exact absurd hs' (value_no_step hrhs)
+    | writeField _ _ =>
+      cases hr with
+      | refl => exact ⟨hcl.of_set hdr, rfl⟩
+      | next hs2 _ => exact absurd hs2 (value_no_step (by rfl : isVal .nul = true))
+
+/-! ## Closed public location sets (`ClosedPublic`) and `PreservesClosedPublic` -/
+
+/-- A `(fn, recv)` pair whose invocation returns a `PublicValue` at any exit
+world/heap typed by `HeapOk`. -/
+def PublicGetPair (fn recv : Val) : Prop :=
+  ∀ (m k' : Nat) (W' : WorldT k') (h1 h2 : Heap) (args : List Val) (u : Val),
+    HeapOk k' W' h2 →
+    HeapObservations.Steps m h1 (.invoke fn recv args) h2 u → isVal u = true →
+    PublicValue W' h2 u
+
+/-- A module-confined payload container (`Map`, `WeakMap`, `Set`): evaluating
+`.readAt (.str "get") v` yields a `PublicGetPair`. -/
+def PublicContainer (v : Val) : Prop :=
+  ∀ (m : Nat) (h1 h2 : Heap) (fn : Val),
+    HeapObservations.Steps m h1 (.readAt (.str "get") v) h2 fn → isVal fn = true →
+    PublicGetPair fn v
+
+/-- A module-confined depth-2 nested container (`WeakMap<K, Map<K2, V>>`):
+evaluating `.readAt (.str "get") v` yields a `fn` whose invocation returns a
+`PublicContainer`. -/
+def PublicNestedContainer (v : Val) : Prop :=
+  ∀ (m : Nat) (h1 h2 : Heap) (fn : Val),
+    HeapObservations.Steps m h1 (.readAt (.str "get") v) h2 fn → isVal fn = true →
+    ∀ (m' : Nat) (h3 h4 : Heap) (args : List Val) (u : Val),
+      HeapObservations.Steps m' h3 (.invoke fn v args) h4 u → isVal u = true →
+      PublicContainer u
+
+theorem DirectIn.mono {Cl₁ Cl₂ : Nat → Prop} (hsub : ∀ l, Cl₁ l → Cl₂ l) {v : Val}
+    (hv : DirectIn Cl₁ v) : DirectIn Cl₂ v :=
+  ⟨fun k l h => hsub l (hv.1 k l h),
+   fun s h => hsub s (hv.2.1 s h),
+   fun ls l hse hm => hsub l (hv.2.2 ls l hse hm)⟩
+
+theorem DirectIn.of_inert {Cl : Nat → Prop} {v : Val} (hi : Inert allC v) : DirectIn Cl v := by
+  refine ⟨fun key l h => ?_, fun s h => ?_, fun ls l hse hm => ?_⟩
+  · cases v <;> simp [fieldsOf] at h
+    rename_i fs c oid
+    cases fs with
+    | nil => cases h
+    | cons p ps =>
+      have hhead := hi.1 (.key p.1)
+      simp [next, fieldsOf, List.lookup] at hhead
+  · have h0 := hi.1 .view; simp only [next] at h0; rw [h] at h0; cases h0
+  · obtain ⟨i, hi'⟩ := List.getElem?_of_mem hm
+    have h0 := hi.1 (.cell i); simp only [next, hse, hi'] at h0; cases h0
+
+theorem DirectIn.of_undef {Cl : Nat → Prop} : DirectIn Cl .undef :=
+  ⟨fun _ _ h => by simp [fieldsOf] at h,
+   fun _ h => by simp [HeapKnowledge.descriptorSpine] at h,
+   fun _ _ h => by simp [spineEntries] at h⟩
+
+theorem DirectIn.of_nul {Cl : Nat → Prop} : DirectIn Cl .nul :=
+  ⟨fun _ _ h => by simp [fieldsOf] at h,
+   fun _ h => by simp [HeapKnowledge.descriptorSpine] at h,
+   fun _ _ h => by simp [spineEntries] at h⟩
+
+theorem DirectIn.of_empty_fields {Cl : Nat → Prop} {v : Val}
+    (hf : fieldsOf v = []) (hd : HeapKnowledge.descriptorSpine v = none)
+    (hs : spineEntries v = none) : DirectIn Cl v := by
+  refine ⟨fun _ _ h => ?_, fun _ h => ?_, fun _ _ h => ?_⟩
+  · rw [hf] at h; cases h
+  · rw [hd] at h; cases h
+  · rw [hs] at h; cases h
+
+theorem ClosedPublic.trunc {k m : Nat} (hle : m ≤ k) {W : WorldT k} {h : Heap} {Cl : Nat → Prop} :
+    ClosedPublic (Verification.trunc m hle W) h Cl ↔ ClosedPublic W h Cl := by
+  simp only [ClosedPublic, roleAt_trunc]
+
+theorem ClosedPublic.union {k : Nat} {W : WorldT k} {h : Heap} {Cl₁ Cl₂ : Nat → Prop}
+    (h1 : ClosedPublic W h Cl₁) (h2 : ClosedPublic W h Cl₂) :
+    ClosedPublic W h (fun l => Cl₁ l ∨ Cl₂ l) :=
+  ⟨fun l hl => hl.elim (h1.1 l) (h2.1 l),
+   fun l hl => hl.elim (h1.2.1 l) (h2.2.1 l),
+   fun m hm u hu => hm.elim
+     (fun h1m => (h1.2.2 m h1m u hu).mono fun _ => Or.inl)
+     (fun h2m => (h2.2.2 m h2m u hu).mono fun _ => Or.inr)⟩
+
+theorem ClosedPublic.mono_keep {k₁ k₂ : Nat} {W₁ : WorldT k₁} {W₂ : WorldT k₂} {h₁ h₂ : Heap}
+    {Cl : Nat → Prop} (hle : k₂ ≤ k₁) (hx : WExt (Verification.trunc k₂ hle W₁) W₂)
+    (hgrow : h₁.length ≤ h₂.length) (hkeep : ∀ l, l < h₁.length → h₂[l]? = h₁[l]?)
+    (hcl : ClosedPublic W₁ h₁ Cl) : ClosedPublic W₂ h₂ Cl :=
+  ⟨fun l hl =>
+     let ⟨r, hr, ho⟩ := hcl.1 l hl
+     ⟨r, WExt_roleAt hx (by simpa [roleAt_trunc] using hr), ho⟩,
+   fun l hl => Nat.lt_of_lt_of_le (hcl.2.1 l hl) hgrow,
+   fun m hm u hu =>
+     have hlt := hcl.2.1 m hm
+     hcl.2.2 m hm u (by rwa [← hkeep m hlt])⟩
+
+theorem ClosedPublic.of_set {k : Nat} {W : WorldT k} {h : Heap} {Cl : Nat → Prop}
+    (hcl : ClosedPublic W h Cl) {loc : Nat} {v : Val} (hv : DirectIn Cl v) :
+    ClosedPublic W (h.set loc v) Cl :=
+  ⟨hcl.1, fun l hl => by simp [hcl.2.1 l hl], fun m hm u hu => by
+    by_cases hml : m = loc
+    · subst hml
+      rw [List.getElem?_set_self (hcl.2.1 m hm)] at hu
+      cases hu; exact hv
+    · rw [List.getElem?_set_ne (Ne.symm hml)] at hu
+      exact hcl.2.2 m hm u hu⟩
+
+theorem ClosedPublic.of_entryPublic {k width : Nat} {mh : List Nat} {ρ : Env} {W₀ : WorldT k} {h₀ : Heap}
+    (hok : HeapOk k W₀ h₀) (hep : EntryPublic width mh ρ W₀ h₀) :
+    ∃ Cl : Nat → Prop, ClosedPublic W₀ h₀ Cl ∧ ∀ i, i < width → i ∉ mh → DirectIn Cl (ρ i) := by
+  let Cl : Nat → Prop := fun l => l < h₀.length ∧ isConfined W₀ l = false
+  have hlenW : (entries W₀).length = h₀.length := by
+    have := hok.1.1; simp only [toList, List.length_map] at this; exact this.symm
+  have toCl : ∀ {v}, DirectNoConfined W₀ v → DirectIn Cl v := fun hd =>
+    let conv : ∀ {l r}, roleAt W₀ l = some r → r.owner = none → Cl l := fun hr ho =>
+      ⟨by have := roleAt_lt hr; omega, by simp [isConfined, hr, ho]⟩
+    ⟨fun k l h => let ⟨r, hr, ho⟩ := hd.1 k l h; conv hr ho,
+     fun s h => let ⟨r, hr, ho⟩ := hd.2.1 s h; conv hr ho,
+     fun ls l hse hm => let ⟨r, hr, ho⟩ := hd.2.2 ls l hse hm; conv hr ho⟩
+  refine ⟨Cl, ⟨fun l hl => ?_, fun _ hl => hl.1, fun m hm u hu => toCl (hep.1 m hm.1 hm.2 u hu)⟩,
+    fun i hi hnm => toCl (hep.2 i hi hnm)⟩
+  have hltR : l < (roles W₀).length := by rw [roles_length, hlenW]; exact hl.1
+  obtain ⟨r, hr⟩ : ∃ r, roleAt W₀ l = some r := ⟨(roles W₀)[l], List.getElem?_eq_getElem hltR⟩
+  have hnc := hl.2
+  simp only [isConfined, hr, Option.any_some] at hnc
+  exact ⟨r, hr, Option.isNone_iff_eq_none.mp (Option.isSome_eq_false_iff.mp hnc)⟩
+
+theorem ClosedPublic.of_all_public {k : Nat} {W : WorldT k} {h : Heap}
+    (hall : ∀ l r, roleAt W l = some r → r.owner = none) (hok : HeapOk k W h) :
+    ClosedPublic W h (fun l => l < h.length) := by
+  have hlenW : (entries W).length = h.length := by
+    have := hok.1.1; simp only [toList, List.length_map] at this; exact this.symm
+  have hro : ∀ (v : Val), RefsOk W v → DirectIn (fun l => l < h.length) v := fun v href => by
+    have hlt : ∀ {l r}, roleAt W l = some r → l < h.length := fun hr => by
+      have := roleAt_lt hr; omega
+    refine ⟨fun key l hkl => ?_, fun s hs => ?_, fun ls l hse hmem => ?_⟩
+    · cases v with
+      | objAt fs c oid =>
+        have hsr : SlotRole key (roleAt W l) := href _ (TolerantFrames.Reach.slot_mem_refs (c := c) (i := oid) hkl)
+        cases hr : roleAt W l with
+        | none => rw [hr] at hsr; exact hsr.elim
+        | some r => exact hlt hr
+      | _ => simp [fieldsOf] at hkl
+    · cases v with
+      | objAt fs c oid =>
+        cases c with
+        | view s' f n =>
+          simp only [HeapKnowledge.descriptorSpine, Option.some.injEq] at hs; subst hs
+          have hsr := href _ (by simp [refs] : Ref.view s' f n (fs.lookup arraySpineKey).isNone ∈ refs (.objAt fs (.view s' f n) oid))
+          obtain ⟨_, _, hr⟩ := hsr.2; exact hlt hr
+        | _ => simp [HeapKnowledge.descriptorSpine] at hs
+      | _ => simp [HeapKnowledge.descriptorSpine] at hs
+    · cases v with
+      | arr ls' =>
+        simp only [spineEntries, Option.some.injEq] at hse; subst hse
+        have hsr := href _ (by simp only [refs, spineRefs, List.mem_filterMap]; exact ⟨some l, hmem, rfl⟩ : Ref.elem l ∈ refs (.arr ls'))
+        obtain ⟨_, hr⟩ := hsr; exact hlt hr
+      | viewSpine f buf cs =>
+        simp only [spineEntries, Option.some.injEq] at hse; subst hse
+        obtain ⟨c, hc, heq⟩ := List.mem_map.mp hmem; cases heq
+        have hsr := href _ (by simp only [refs, List.mem_cons, List.mem_map]; exact .inr ⟨l, hc, rfl⟩ : Ref.elem l ∈ refs (.viewSpine f buf cs))
+        obtain ⟨_, hr⟩ := hsr; exact hlt hr
+      | _ => simp [spineEntries] at hse
+  refine ⟨fun l hl => ?_, fun _ hl => hl, fun m hm u hu => ?_⟩
+  · have hltR : l < (roles W).length := by rw [roles_length, hlenW]; exact hl
+    exact ⟨(roles W)[l], List.getElem?_eq_getElem hltR, hall l _ (List.getElem?_eq_getElem hltR)⟩
+  · have hltR : m < (roles W).length := by rw [roles_length, hlenW]; exact hm
+    obtain ⟨w, hw, hsh⟩ := hok.2 m (roles W)[m] (List.getElem?_eq_getElem hltR)
+    rw [hu] at hw; cases hw
+    exact hro u hsh.2
+
+theorem ClosedPublic.readPath_directIn {k : Nat} {W : WorldT k} {h : Heap} {Cl : Nat → Prop}
+    (hc : ClosedPublic W h Cl) :
+    ∀ {p : List String} {v u : Val}, DirectIn Cl v →
+      HeapKnowledge.readPath h v p = some u → DirectIn Cl u
+  | [], _, _, hv, hr => by simp only [HeapKnowledge.readPath, Option.some.injEq] at hr; exact hr ▸ hv
+  | f :: rest, v, u, hv, hr => by
+    cases v with
+    | objAt fs _ _ =>
+      simp only [HeapKnowledge.readPath] at hr
+      cases hlk : fs.lookup (.str f) with
+      | none => rw [hlk] at hr; cases hr
+      | some l =>
+        simp only [hlk] at hr
+        cases hu : h[l]? with
+        | none => simp [hu] at hr
+        | some w =>
+          simp only [hu] at hr
+          exact hc.readPath_directIn (hc.2.2 l (hv.1 (.str f) l (by simpa [fieldsOf] using lookup_mem_pair hlk)) w hu) hr
+    | _ => simp [HeapKnowledge.readPath] at hr
+
+theorem ClosedPublic.spineCells_in {k : Nat} {W : WorldT k} {h : Heap} {Cl : Nat → Prop}
+    (hc : ClosedPublic W h Cl) {v : Val} (hv : DirectIn Cl v) {l : Nat} (hm : some l ∈ spineCells h v) :
+    Cl l := by
+  have from_sp : ∀ {s : Nat}, Cl s → some l ∈ entriesAt h (some s) → Cl l := by
+    intro s hs he
+    simp only [entriesAt] at he
+    cases hget : h[s]? with
+    | none => rw [hget] at he; simp at he
+    | some sv =>
+      rw [hget] at he
+      cases hse : spineEntries sv with
+      | none => simp [hse] at he
+      | some ls =>
+        simp only [hse, Option.bind_some, Option.getD_some] at he
+        exact (hc.2.2 s hs sv hget).2.2 ls l hse he
+  simp only [spineCells, List.mem_append] at hm
+  rcases hm with hm | hm
+  · cases hlk : (fieldsOf v).lookup arraySpineKey with
+    | none => rw [hlk] at hm; simp [entriesAt] at hm
+    | some s => rw [hlk] at hm; exact from_sp (hv.1 arraySpineKey s (lookup_mem_pair hlk)) hm
+  · cases hd : HeapKnowledge.descriptorSpine v with
+    | none => rw [hd] at hm; simp [entriesAt] at hm
+    | some s => rw [hd] at hm; exact from_sp (hv.2.1 s hd) hm
+
+theorem DirectIn.elementsOf_in {Cl : Nat → Prop} {v : Val} (hv : DirectIn Cl v)
+    {l : Nat} (hm : HeapKnowledge.elementsOf v = some l) : Cl l := by
+  cases v with
+  | objAt fs c oid =>
+    simp only [HeapKnowledge.elementsOf] at hm
+    cases hlk : fs.lookup arraySpineKey with
+    | some s => rw [hlk] at hm; cases hm; exact hv.1 arraySpineKey l (by simpa [fieldsOf] using lookup_mem_pair hlk)
+    | none =>
+      rw [hlk] at hm
+      cases c with
+      | view s f n => cases hm; exact hv.2.1 l rfl
+      | _ => simp at hm
+  | _ => simp [HeapKnowledge.elementsOf] at hm
+
+/-- Every concrete `Footprints.Region` rooted at a `DirectIn Cl` slot in a
+`ClosedPublic W h Cl` state is disjoint from `isConfined W`. -/
+theorem closedPublic_region_disjoint {k : Nat} {W : WorldT k} {h : Heap} {Cl : Nat → Prop} {ρ : Env} {x l : Nat}
+    (hc : ClosedPublic W h Cl) (hnp : DirectIn Cl (ρ x))
+    (r : Region) (hr : rootOf r = some x) (hmem : r.mem ρ h l = true) :
+    isConfined W l = false := by
+  have to_false : Cl l → isConfined W l = false := fun hcl =>
+    let ⟨rl, hrl, ho⟩ := hc.1 l hcl
+    by simp [isConfined, hrl, ho]
+  apply to_false
+  cases r with
+  | viewBuffer _ _ | cls _ | all | allFields => simp [rootOf] at hr
+  | field y key =>
+    simp [rootOf] at hr; subst hr
+    simp only [Region.mem, beq_iff_eq] at hmem
+    exact hnp.1 key l (lookup_mem_pair hmem)
+  | fields y =>
+    simp [rootOf] at hr; subst hr
+    simp only [Region.mem, List.contains_iff_mem, fieldLocs, List.mem_map, List.mem_filter] at hmem
+    obtain ⟨⟨key, l'⟩, ⟨hkl, _⟩, rfl⟩ := hmem
+    exact hnp.1 key l' hkl
+  | cells y =>
+    simp [rootOf] at hr; subst hr
+    simp only [Region.mem, List.contains_iff_mem] at hmem
+    exact hc.spineCells_in hnp hmem
+  | path y p key =>
+    simp [rootOf] at hr; subst hr
+    simp only [Region.mem] at hmem
+    cases hrp : HeapKnowledge.readPath h (ρ y) p with
+    | none => rw [hrp] at hmem; cases hmem
+    | some v =>
+      rw [hrp] at hmem; simp only [beq_iff_eq] at hmem
+      exact (hc.readPath_directIn hnp hrp).1 key l (lookup_mem_pair hmem)
+  | pathFields y p =>
+    simp [rootOf] at hr; subst hr
+    simp only [Region.mem] at hmem
+    cases hrp : HeapKnowledge.readPath h (ρ y) p with
+    | none => rw [hrp] at hmem; cases hmem
+    | some v =>
+      rw [hrp] at hmem
+      simp only [List.contains_iff_mem, fieldLocs, List.mem_map, List.mem_filter] at hmem
+      obtain ⟨⟨key, l'⟩, ⟨hkl, _⟩, rfl⟩ := hmem
+      exact (hc.readPath_directIn hnp hrp).1 key l' hkl
+  | pathCells y p =>
+    simp [rootOf] at hr; subst hr
+    simp only [Region.mem] at hmem
+    cases hrp : HeapKnowledge.readPath h (ρ y) p with
+    | none => rw [hrp] at hmem; cases hmem
+    | some v =>
+      rw [hrp] at hmem; simp only [List.contains_iff_mem] at hmem
+      exact hc.spineCells_in (hc.readPath_directIn hnp hrp) hmem
+  | spine y p =>
+    simp [rootOf] at hr; subst hr
+    simp only [Region.mem] at hmem
+    cases hrp : HeapKnowledge.readPath h (ρ y) p with
+    | none => rw [hrp] at hmem; cases hmem
+    | some v =>
+      rw [hrp] at hmem; simp only [beq_iff_eq] at hmem
+      exact (hc.readPath_directIn hnp hrp).elementsOf_in hmem
+  | elemSpines y p =>
+    simp [rootOf] at hr; subst hr
+    simp only [Region.mem] at hmem
+    cases hrp : HeapKnowledge.readPath h (ρ y) p with
+    | none => rw [hrp] at hmem; cases hmem
+    | some v =>
+      simp only [hrp, List.any_eq_true] at hmem
+      have hv := hc.readPath_directIn hnp hrp
+      obtain ⟨o, ho, he⟩ := hmem
+      cases o with
+      | none => simp at he
+      | some c =>
+        have hc_in : Cl c := hc.spineCells_in hv ho
+        cases hgc : h[c]? with
+        | none => simp [hgc] at he
+        | some u =>
+          simp only [hgc, beq_iff_eq] at he
+          exact (hc.2.2 c hc_in u hgc).1 arraySpineKey l (lookup_mem_pair he)
+
+/-- Evaluating `.readAt f obj` where `obj` is `DirectIn Cl` in a `ClosedPublic W h Cl`
+heap yields a `DirectIn Cl` value. -/
+theorem steps_readAt_closedPublic {k : Nat} {W : WorldT k} {Cl : Nat → Prop} :
+    ∀ {n : Nat} {h h' : Heap} {f : PropKey} {obj u : Val},
+      HeapVals h → isVal obj = true → isVal u = true →
+      ClosedPublic W h Cl → DirectIn Cl obj →
+      HeapObservations.Steps n h (.readAt f obj) h' u → DirectIn Cl u
+  | 0, _, _, _, _, _, _, _, hu, _, _, hst => by cases hst; simp [isVal] at hu
+  | n + 1, h, h', f, obj, u, hh, hobj, hu, hcl, hd, hst => by
+    cases hst with
+    | next hs hr =>
+      cases hs with
+      | readC hs' => exact absurd hs' (value_no_step hobj)
+      | readField hlk hget =>
+        cases hr with
+        | refl => exact hcl.2.2 _ (hd.1 f _ (lookup_mem_pair hlk)) _ hget
+        | next hs2 _ => exact absurd hs2 (value_no_step (hh _ _ hget))
+      | readProto _ hlk hget =>
+        have hp_in := hcl.2.2 _ (hd.1 CallArguments.protoField _ (lookup_mem_pair hlk)) _ hget
+        exact steps_readAt_closedPublic hh (hh _ _ hget) hu hcl hp_in hr
+      | readMissing _ _ =>
+        cases hr with
+        | refl => exact DirectIn.of_undef
+        | next hs2 _ => exact absurd hs2 (value_no_step (by rfl : isVal .undef = true))
+
+/-- Evaluating `.elemAt arr idx` where `arr` is `DirectIn Cl` in a `ClosedPublic W h Cl`
+heap yields a `DirectIn Cl` value. -/
+theorem steps_elemAt_closedPublic {k n : Nat} {W : WorldT k} {Cl : Nat → Prop} {h h' : Heap}
+    {arr idx u : Val} (hh : HeapVals h) (harr : isVal arr = true) (hidx : isVal idx = true) (hu : isVal u = true)
+    (hcl : ClosedPublic W h Cl) (hd : DirectIn Cl arr)
+    (hst : HeapObservations.Steps n h (.elemAt arr idx) h' u) : DirectIn Cl u := by
+  cases hst with
+  | refl => simp [isVal] at hu
+  | next hs hr =>
+    cases hs with
+    | elemC1 hs' => exact absurd hs' (value_no_step harr)
+    | elemC2 _ hs' => exact absurd hs' (value_no_step hidx)
+    | @elemRead ls b l _ _ hlk hget =>
+      cases hr with
+      | refl =>
+        have hmem : some l ∈ ls := by
+          unfold elemLoc at hlk
+          cases hi : indexOfBits b with
+          | none => rw [hi] at hlk; cases hlk
+          | some idx' =>
+            rw [hi] at hlk; simp only [Option.bind_some] at hlk
+            cases hg : ls[idx']? with
+            | none => rw [hg] at hlk; cases hlk
+            | some o =>
+              rw [hg] at hlk
+              cases o with
+              | none => simp at hlk
+              | some l' =>
+                simp only [Option.bind_some, id_eq, Option.some.injEq] at hlk
+                subst hlk; exact List.mem_of_getElem? hg
+        exact hcl.2.2 l (hd.2.2 ls l rfl hmem) _ hget
+      | next hs2 _ => exact absurd hs2 (value_no_step (hh _ _ hget))
+    | elemAbsent _ =>
+      cases hr with
+      | refl => exact DirectIn.of_undef
+      | next hs2 _ => exact absurd hs2 (value_no_step (by rfl : isVal .undef = true))
+    | @elemStr s b _ =>
+      cases hr with
+      | refl =>
+        unfold codeUnitAt; split
+        · exact DirectIn.of_undef
+        · exact DirectIn.of_inert ⟨fun a => by cases a <;> rfl, rfl⟩
+      | next hs2 _ =>
+        have hvc : isVal (codeUnitAt s b) = true := by unfold codeUnitAt; split <;> rfl
+        exact absurd hs2 (value_no_step hvc)
+
+/-- Evaluating `.indexAt arr key` where `arr` is `DirectIn Cl` in a `ClosedPublic W h Cl`
+heap yields a `DirectIn Cl` value. -/
+theorem steps_indexAt_closedPublic {k : Nat} {W : WorldT k} {Cl : Nat → Prop} :
+    ∀ {n : Nat} {h h' : Heap} {arr key u : Val},
+      HeapVals h → isVal arr = true → isVal key = true → isVal u = true →
+      ClosedPublic W h Cl → DirectIn Cl arr →
+      HeapObservations.Steps n h (.indexAt arr key) h' u → DirectIn Cl u
+  | 0, _, _, _, _, _, _, _, _, hu, _, _, hst => by cases hst; simp [isVal] at hu
+  | n + 1, h, h', arr, key, u, hh, harr, hkey, hu, hcl, hd, hst => by
+    cases hst with
+    | next hs hr =>
+      cases hs with
+      | indexC1 hs' => exact absurd hs' (value_no_step harr)
+      | indexC2 _ hs' => exact absurd hs' (value_no_step hkey)
+      | indexField _ hlk hget =>
+        cases hr with
+        | refl => exact hcl.2.2 _ (hd.1 _ _ (lookup_mem_pair hlk)) _ hget
+        | next hs2 _ => exact absurd hs2 (value_no_step (hh _ _ hget))
+      | indexProto _ _ hlk hget =>
+        have hp_in := hcl.2.2 _ (hd.1 CallArguments.protoField _ (lookup_mem_pair hlk)) _ hget
+        exact steps_indexAt_closedPublic hh (hh _ _ hget) hkey hu hcl hp_in hr
+      | indexMissing _ _ _ =>
+        cases hr with
+        | refl => exact DirectIn.of_undef
+        | next hs2 _ => exact absurd hs2 (value_no_step (by rfl : isVal .undef = true))
+
+/-- Evaluating `.writeAt f lhs rhs` where `rhs` is `DirectIn Cl` preserves
+`ClosedPublic W h Cl` and returns `.nul`. -/
+theorem steps_writeAt_closedPublic {k n : Nat} {W : WorldT k} {Cl : Nat → Prop} {h h' : Heap} {f : PropKey}
+    {lhs rhs u : Val} (hlhs : isVal lhs = true) (hrhs : isVal rhs = true) (hu : isVal u = true)
+    (hcl : ClosedPublic W h Cl) (hdr : DirectIn Cl rhs)
+    (hst : HeapObservations.Steps n h (.writeAt f lhs rhs) h' u) :
+    ClosedPublic W h' Cl ∧ u = .nul := by
   cases hst with
   | refl => simp [isVal] at hu
   | next hs hr =>

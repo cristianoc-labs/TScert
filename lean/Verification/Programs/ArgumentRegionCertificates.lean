@@ -111,7 +111,7 @@ theorem callStep_ok [DecidableEq ι] {G : NormalGraph ι}
       · cases hc
         have hs : HeapObservations.SafePostExc (excOf G)
             (meaning G (ProgramCertificates.claim c.expression).type)
-            (eff.callPost (isConfined W) (ExpressionEffects.receiverOf (instantiate 0 ρ (ProgramCertificates.claim c.expression).term))
+            (eff.callPost (CallEffects.WorldPreds.ofWorld W) (ExpressionEffects.receiverOf (instantiate 0 ρ (ProgramCertificates.claim c.expression).term))
               (ExpressionEffects.actualsOf (instantiate 0 ρ (ProgramCertificates.claim c.expression).term)) h)
             (fun h' => thr = true → eff.callExc
               (ExpressionEffects.receiverOf (instantiate 0 ρ (ProgramCertificates.claim c.expression).term))
@@ -392,7 +392,7 @@ theorem freshOut_sound [DecidableEq ι] {G : NormalGraph ι} {images : InstanceI
       have hboth := HeapObservations.cross_upto n (fun _ _ _ _ _ _ _ _ hu _ => hu) W W h _ hh hh
         (trivial_run hs).post hsel
       exact HeapObservations.SafePostExc.of_post (fun _ => trivial)
-        (HeapObservations.weaken (Q := fun h' v => True ∧ eff.callPost (isConfined W) _ _ h h' v)
+        (HeapObservations.weaken (Q := fun h' v => True ∧ eff.callPost (CallEffects.WorldPreds.ofWorld W) _ _ h h' v)
           (fun _ _ hq => freshAt_value ((CallEffects.Effect.callPost_fresh hfr hq.2).lower hb)) hboth)
     · cases hfr
 

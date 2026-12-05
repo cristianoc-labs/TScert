@@ -37,13 +37,42 @@ def next (Es : List (StorageRole × Fam)) : Config → Config
 def policy (Es : List (StorageRole × Fam)) : Policy :=
   ⟨fun c d => next Es c = d, fun h₁ h₂ => h₁.symm.trans h₂⟩
 
-/-- **An allocation is safe** at the world its entries determine. Beyond the
-contents' types, the typing supplies what the kinded world requires of the
-fresh locations: each initializer is of its tag's category (`hhold`), each
-tag fits its key (`hfits`), and the
-initializers' references are valid (`href`). The continuation sees the record
-whose positions state the allocated roles. -/
-theorem allocation_safe {Q : Fam} {ss : List StorageRole} {As : List Fam} (hss : ss.length = As.length) (hA : ∀ A ∈ As, Adm A) (hV : ∀ A ∈ As, ValOnly A)
+private theorem storageRole_concrete_owner {s : StorageRole} {k : PropKey} {v : Val} {r : Role}
+    (hc : s.concrete k v = some r) : r.owner = none := by
+  cases s with
+  | field =>
+    simp only [StorageRole.concrete] at hc
+    split at hc <;> (try cases hc; rfl) <;> cases hc
+  | cell =>
+    simp only [StorageRole.concrete] at hc
+    split at hc <;> (try cases hc; rfl) <;> cases hc
+  | arraySpine =>
+    simp only [StorageRole.concrete] at hc
+    cases v <;> simp only at hc <;> (try cases hc; rfl) <;> cases hc
+
+private theorem concreteRoles_owner : ∀ {ss : List StorageRole} {ks : List PropKey} {vs : List Val} {rs : List Role},
+    concreteRoles ss ks vs = some rs → ∀ r ∈ rs, r.owner = none
+  | [], [], [], _, h => by simp [concreteRoles] at h; subst h; simp
+  | s :: ss, k :: ks, v :: vs, rs, h => by
+    simp only [concreteRoles] at h
+    cases hr : s.concrete k v with
+    | none => simp [hr] at h
+    | some r0 =>
+      cases hrs : concreteRoles ss ks vs with
+      | none => simp [hr, hrs] at h
+      | some rs' =>
+        simp [hr, hrs] at h
+        subst h
+        intro r' hr'
+        rcases List.mem_cons.mp hr' with rfl | hr'
+        · exact storageRole_concrete_owner hr
+        · exact concreteRoles_owner hrs r' hr'
+  | [], _ :: _, _, _, h | _ :: _, [], _, _, h | _ :: _, _ :: _, [], _, h | [], [], _ :: _, _, h => by
+    simp [concreteRoles] at h
+
+/-- **An allocation is safe** (with owner-free newly allocated roles exposed to
+`result`). -/
+theorem allocation_safe_plain {Q : Fam} {ss : List StorageRole} {As : List Fam} (hss : ss.length = As.length) (hA : ∀ A ∈ As, Adm A) (hV : ∀ A ∈ As, ValOnly A)
     (n : Nat) (W : WorldT n) (h : Heap) (code : CallCode)
     (ns : List PropKey) (vs : List Val)
     (hnd : ns.Nodup) (hns : ns.length = vs.length) (hAs : As.length = vs.length)
@@ -55,6 +84,7 @@ theorem allocation_safe {Q : Fam} {ss : List StorageRole} {As : List Fam} (hss :
     (href : RefsOk W (.makeAt code ns vs))
     (result : ∀ j (hj : j < n) (U : WorldT j),
       WExt (trunc j (Nat.le_of_lt hj) W) U →
+      (∀ l, h.length ≤ l → ∀ r, roleAt U l = some r → r.owner = none) →
       recT (ns.zip (ss.zip As)) j U (.objAt (slots h.length ns) .absent (h.length + vs.length)) →
       Q j U (.objAt (slots h.length ns) code (h.length + vs.length))) :
     SafeWith Ξ (policy (ss.zip As)) Q n W h (.makeAt code ns vs) := by
@@ -110,7 +140,15 @@ theorem allocation_safe {Q : Fam} {ss : List StorageRole} {As : List Fam} (hss :
     cases p with
     | zero => exact hsh.2
     | succ q =>
-      refine ⟨hsh.2, Or.inl (Or.inl ⟨rfl, result (q + 1) (by omega) _ (WExt_appendWs _ _) ?_⟩)⟩
+      have hplain : ∀ l, h.length ≤ l → ∀ r, roleAt (appendWs W₀ (objectEntries rs cs)) l = some r → r.owner = none := by
+        intro l hl r hr
+        obtain ⟨d, rfl⟩ : ∃ d, l = (entries W₀).length + d := ⟨l - (entries W₀).length, by omega⟩
+        rw [roleAt_appendWs', objectEntries_fst (by omega)] at hr
+        have hmem := List.mem_of_getElem? hr
+        rcases List.mem_append.mp hmem with hmem | hmem
+        · exact concreteRoles_owner hrs r hmem
+        · simp only [List.mem_singleton] at hmem; subst hmem; rfl
+      refine ⟨hsh.2, Or.inl (Or.inl ⟨rfl, result (q + 1) (by omega) _ (WExt_appendWs _ _) hplain ?_⟩)⟩
       refine recT_alloc hnd (by omega) ?_ (by omega) ?_
       · intro i hi
         rw [hlen, lookup_appendWs_ge, Capability.objectEntries_snd (by omega),
@@ -122,5 +160,29 @@ theorem allocation_safe {Q : Fam} {ss : List StorageRole} {As : List Fam} (hss :
         refine ⟨r, ?_, StorageRole.concrete_permits hc⟩
         rw [hlen, roleAt_appendWs', objectEntries_fst (by omega), List.getElem?_append_left (by omega)]
         exact hr
+
+/-- **An allocation is safe** at the world its entries determine. Beyond the
+contents' types, the typing supplies what the kinded world requires of the
+fresh locations: each initializer is of its tag's category (`hhold`), each
+tag fits its key (`hfits`), and the
+initializers' references are valid (`href`). The continuation sees the record
+whose positions state the allocated roles. -/
+theorem allocation_safe {Q : Fam} {ss : List StorageRole} {As : List Fam} (hss : ss.length = As.length) (hA : ∀ A ∈ As, Adm A) (hV : ∀ A ∈ As, ValOnly A)
+    (n : Nat) (W : WorldT n) (h : Heap) (code : CallCode)
+    (ns : List PropKey) (vs : List Val)
+    (hnd : ns.Nodup) (hns : ns.length = vs.length) (hAs : As.length = vs.length)
+    (hvals : ∀ v ∈ vs, isVal v = true)
+    (hadm : WorldAdm W) (hok : HeapOk n W h)
+    (hv : ∀ p ∈ As.zip vs, ∀ (j : Nat) (hj : j + 1 < n), p.1 j (trunc j (by omega) W) p.2)
+    (hhold : ∀ (i : Nat) (s : StorageRole) (v : Val), ss[i]? = some s → vs[i]? = some v → s.Holds v)
+    (hfits : ∀ (i : Nat) (s : StorageRole), ss[i]? = some s → ∀ key : PropKey, ns[i]? = some key → s.fitsKey key = true)
+    (href : RefsOk W (.makeAt code ns vs))
+    (result : ∀ j (hj : j < n) (U : WorldT j),
+      WExt (trunc j (Nat.le_of_lt hj) W) U →
+      recT (ns.zip (ss.zip As)) j U (.objAt (slots h.length ns) .absent (h.length + vs.length)) →
+      Q j U (.objAt (slots h.length ns) code (h.length + vs.length))) :
+    SafeWith Ξ (policy (ss.zip As)) Q n W h (.makeAt code ns vs) :=
+  allocation_safe_plain hss hA hV n W h code ns vs hnd hns hAs hvals hadm hok hv hhold hfits href
+    (fun j hj U hx _ hrec => result j hj U hx hrec)
 
 end Verification.AllocationWorlds

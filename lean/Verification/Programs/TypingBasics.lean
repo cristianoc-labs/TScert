@@ -529,7 +529,7 @@ def GraphCodeSpec (G : NormalGraph ι) (arity : Nat) (E : List Tm)
     (K : List (ControlFlow.Continuation × Option ControlFlow.Target)) (start : Nat)
     (Cs : List (Ty ι)) (row : Arrow (Ty ι)) (store : Option (Ty ι) := none) : Prop :=
   arity ≤ row.arguments.length ∧ row.effect.belowRow arity = true ∧ row.effect.poly = none ∧
-  (store.isSome → row.effect.schema.AllocStable ∧ row.effect.spec = none) ∧
+  (store.isSome → row.effect.schema.AllocStable ∧ row.effect.spec = none ∧ row.effect.preservesClosedPublic = false) ∧
   ∀ n W h L comp, EnvOk G (codeFrame arity row Cs store) (envOf L .nul) n W → WorldAdm W →
     HeapOk n W h → RefsOk W (.goto E K start L .nul comp) → CallArguments.Values L → PreAt row.effect store L h →
     ∀ r args, FrameValues arity store L r args →

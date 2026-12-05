@@ -535,7 +535,7 @@ theorem ViewCell.trunc {k j : Nat} (hj : j ≤ k) {W : WorldT k} {f : ViewFormat
 backing buffer `buf`: every view spine of that format, buffer and length whose
 cells are cells of the format. -/
 def viewSpineCtr (k : Nat) (f : ViewFormat) (N buf : Nat) : Ctr k :=
-  fun _ _ U v => ∃ cs, v = .viewSpine f buf cs ∧ cs.length = N ∧ ∀ c ∈ cs, ViewCell U f c
+  fun _ _ U v => ∃ cs, v = .viewSpine f buf cs ∧ cs.length = N ∧ ∀ c ∈ cs, ViewCell U f c ∧ buf ≤ c
 
 /-- A contract is the canonical one of a view spine of format `f`, length `N`
 and backing buffer `buf`, at every level it inspects. -/

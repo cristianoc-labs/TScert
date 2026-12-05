@@ -430,10 +430,11 @@ const bytesEntries: GlobalEntry[] = [
  * allocates: it runs no code of the client's and writes no location it did
  * not allocate. */
 const lengthTerm = (kind: "value" | "view", slot: number): LinearTerm => ({ kind, slot, path: [] });
-const freshObjectEffect: CallEffect = footprintEffect(emptyFootprint, { freshObject: true });
+const freshObjectEffect: CallEffect = footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true });
 const viewOfLength: CallEffect = footprintEffect(emptyFootprint, {
   freshBuffer: true,
   freshObject: true,
+  preservesPublic: true,
   // At a call's positions: 1 the length, `(int(1) ∧ 0 ≤ 1) ∨ past(1)`, a
   // safe integer at least 0 or the double 2^53, at which ToIndex throws.
   pre: [{ either: { left: { int: { slot: 1 } }, right: { pastSafe: { slot: 1 } } } },
@@ -444,7 +445,7 @@ const viewOfLength: CallEffect = footprintEffect(emptyFootprint, {
     { every: { slot: 0, path: [], start: { base: null, offset: 0 }, stop: { base: lengthTerm("view", 0), offset: 0 }, body: [] } },
     { linear: { fact: { le: { form: [[lengthTerm("view", 0), 1], [lengthTerm("value", 2), -1]], bound: 0 } } } },
     { linear: { fact: { le: { form: [[lengthTerm("view", 0), -1], [lengthTerm("value", 2), 1]], bound: 0 } } } }] });
-const freshViewEffect: CallEffect = footprintEffect(emptyFootprint, { freshBuffer: true, freshObject: true });
+const freshViewEffect: CallEffect = footprintEffect(emptyFootprint, { freshBuffer: true, freshObject: true, preservesPublic: true });
 const typedArrayEntries: GlobalEntry[] = viewKinds.map(({ name, type }): GlobalEntry => (
   { host: transparent("a length or an array of numbers, which no node list is"), trust: withinB("ECMA-262 sec-typedarray-constructors", "top"), global: name,
     signature: `${name}: ${name}Constructor`, constructs: true, effect: freshViewEffect,
@@ -522,7 +523,7 @@ const urlEntries: GlobalEntry[] = [
  * replaces under the untampered-standard-objects policy: constants of
  * their stated types. */
 const domEntries: GlobalEntry[] = [
-  { host: contract, trust: withinB("WHATWG HTML OffscreenCanvas", "top"), global: "OffscreenCanvas", constructs: true, typeOf: typeOfOffscreenCanvasName, effect: emptyEffect,
+  { host: contract, trust: withinB("WHATWG HTML OffscreenCanvas", "top"), global: "OffscreenCanvas", constructs: true, typeOf: typeOfOffscreenCanvasName, effect: freshObjectEffect,
     signature: "OffscreenCanvas: {\n    prototype: OffscreenCanvas;\n    new(width: number, height: number): OffscreenCanvas;\n}",
     stated: { binders: [], params: [atom("number"), atom("number")], result: canvas }, definitions: [stated.canvas] },
   { host: contract, trust: withinB("WHATWG HTML document", "top"), global: "document", signature: "document: Document", constant: true, typeOf: typeOfDocumentName,

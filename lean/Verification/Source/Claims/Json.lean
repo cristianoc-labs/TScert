@@ -319,31 +319,61 @@ def summariesChecked {σ ι : Type} [Labels ι] [StoreView σ ι] (r : SourceReq
   sums.all (RequestJson.validSummary (StoreView.valid r.types)) &&
     (ProgramCertificates.checkReadSummariesResult (RequestJson.graph r.toRequest) (StoreView.images r.types) sums).accepted
 
-/-- The closed `EffectSpec`, fresh-region obligation, and confined entry seed
-a source request checks through `EffectSpecCheck`, if any. -/
+/-- The closed `EffectSpec`, fresh-region obligation, fresh-object obligation, and
+confined entry seed a source request checks through `EffectSpecCheck`, if any. -/
 def specGoalOf {σ ι : Type} [Labels ι] [StoreView σ ι] (r : SourceRequest σ ι) :
-    Option (CallEffects.EffectSpec × Bool × Bool × EffectSpecCheck.ConfinedEntry) :=
+    Option (CallEffects.EffectSpec × Bool × Bool × Bool × EffectSpecCheck.ConfinedEntry) :=
   match r.effectSpec with
-  | some (sp, ot) => some (sp, ot, r.freshRegion, r.confinedEntry)
-  | none => if r.freshRegion then some ({ entries := [], dflt := .any }, false, true, r.confinedEntry) else none
+  | some (sp, ot) => some (sp, ot, r.freshRegion, r.freshObj, r.confinedEntry)
+  | none => if r.freshRegion || r.freshObj then some ({ entries := [], dflt := .any }, false, r.freshRegion, r.freshObj, r.confinedEntry) else none
 
 /-- Build the untrusted `EffectSpecCheck.Goal` (with proposed table) for a
 source request's `specGoalOf`. -/
 def buildSpecGoal {σ ι : Type} [Labels ι] [StoreView σ ι]
-    (G : NormalGraph ι) (r : SourceRequest σ ι) : Option EffectSpecCheck.Goal :=
-  (specGoalOf r).map fun (sp, ot, fr, ce) =>
-    { spec := sp, onThrow := ot, freshRegion := fr, confined := ce,
-      table := EffectSpecCheck.proposeTable G r.program r.claims r.start sp ce }
+    (G : NormalGraph ι) (r : SourceRequest σ ι)
+    (confOwned : Nat → List Nat := fun _ => [])
+    (freshCodes : List (CodeEntry ι) := [])
+    (useThrowOnly : Bool := false)
+    (confOwnedArr : Nat → List Nat := fun _ => [])
+    (skipNodes : Nat → Bool := fun _ => false)
+    (polyMode : Bool := false) : Option EffectSpecCheck.Goal :=
+  (specGoalOf r).map fun (sp, ot, fr, fo, ce) =>
+    { spec := sp, onThrow := ot, freshRegion := fr, freshObj := fo, confined := ce,
+      table := EffectSpecCheck.proposeTable G r.program r.claims r.start sp ce skipNodes
+        (if polyMode then none else r.publicEntry)
+        (if polyMode then 0 else r.inputs.length)
+        confOwned freshCodes (useThrowOnly && !ot)
+        (if polyMode then [] else r.inputs) confOwnedArr }
 
 /-- Build the `EffectSpecCheck.Goal` fallback for a regional request when
 `ArgumentRegionGraph` does not certify it (e.g. nullable-array reassignment
 through a local cell). -/
 def regionalSpecFallbackGoal {σ ι : Type} [Labels ι] [StoreView σ ι]
     (G : NormalGraph ι) (r : SourceRequest σ ι) (Φ : Footprints.Closed)
-    (regions : List Footprints.ArgumentSpineRegion) : EffectSpecCheck.Goal :=
+    (regions : List Footprints.ArgumentSpineRegion)
+    (confOwned : Nat → List Nat := fun _ => [])
+    (freshCodes : List (CodeEntry ι) := [])
+    (useThrowOnly : Bool := false)
+    (confOwnedArr : Nat → List Nat := fun _ => []) : EffectSpecCheck.Goal :=
   let sp := CallEffects.EffectSpec.ofFootprint (Φ.fp ++ regions.map Footprints.ArgumentSpineRegion.entry)
-  { spec := sp, onThrow := r.stated.any (·.onThrow), freshRegion := false,
-    table := EffectSpecCheck.proposeTable G r.program r.claims r.start sp }
+  let ot := r.stated.any (·.onThrow)
+  { spec := sp, onThrow := ot, freshRegion := false,
+    table := EffectSpecCheck.proposeTable G r.program r.claims r.start sp {} (fun _ => false) r.publicEntry r.inputs.length
+      confOwned freshCodes (useThrowOnly && !ot) r.inputs confOwnedArr }
+
+/-- Build the `EffectSpecCheck.Goal` fallback for a closed-footprint request
+when both the closed `RunBound` walk and `ArgumentRegionGraph` do not certify it
+(e.g. fresh local array or typed-array writes under `Effects<{}>`). -/
+def closedSpecFallbackGoal {σ ι : Type} [Labels ι] [StoreView σ ι]
+    (G : NormalGraph ι) (r : SourceRequest σ ι)
+    (confOwned : Nat → List Nat := fun _ => [])
+    (freshCodes : List (CodeEntry ι) := [])
+    (useThrowOnly : Bool := false)
+    (confOwnedArr : Nat → List Nat := fun _ => []) : EffectSpecCheck.Goal :=
+  let sp := CallEffects.EffectSpec.ofFootprint r.footprint.fp
+  { spec := sp, onThrow := r.onThrow, freshRegion := r.freshRegion, freshObj := r.freshObj,
+    table := EffectSpecCheck.proposeTable G r.program r.claims r.start sp {} (fun _ => false) r.publicEntry r.inputs.length
+      confOwned freshCodes (useThrowOnly && !r.onThrow) r.inputs confOwnedArr }
 
 /-- How the main graph's footprint is established (`effectResult`): by the
 walk at its bound and stated regions; or, the walk refusing the bound at a
@@ -475,18 +505,46 @@ accepts. -/
 def tryRegionalSpec {σ ι α : Type} [Labels ι] [StoreView σ ι]
     (G : NormalGraph ι) (r : SourceRequest σ ι) (fb : Bool) (o : SinglePass.Outcome ι)
     (base : MainRun ι α)
-    (run : EffectSpecCheck.Goal → SinglePass.Outcome ι × SinglePass.Counts × α × SinglePass.Trace) :
+    (run : EffectSpecCheck.Goal → SinglePass.Outcome ι × SinglePass.Counts × α × SinglePass.Trace)
+    (confOwned : Nat → List Nat := fun _ => [])
+    (freshCodes : List (CodeEntry ι) := [])
+    (useThrowOnly : Bool := false)
+    (confOwnedArr : Nat → List Nat := fun _ => []) :
     MainRun ι α :=
   match o, r.regional with
   | .accepted, _ => base
   | _, some (Φ, regions) =>
-    if fb && !r.fresh && !r.freshRegion && r.effectSpec.isNone && r.footprint == .top && !r.onThrow then
-      match run (regionalSpecFallbackGoal G r Φ regions) with
+    if fb && !r.fresh && !r.freshRegion && !r.freshObj && r.effectSpec.isNone && r.footprint == .top && !r.onThrow then
+      match run (regionalSpecFallbackGoal G r Φ regions confOwned freshCodes useThrowOnly confOwnedArr) with
       | (.accepted, c, a, t) =>
         { route := .direct, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
+      | (.refused w (some lacks) pre, c, a, t) =>
+        { route := .direct, outcome := .refused w (some lacks) pre, counts := c, after := a, trace := t, fallbackAfter := none }
       | _ => base
     else base
   | _, none => base
+
+/-- When a closed-footprint request's regional fallback refused, try certifying
+it via `EffectSpecCheck` with `closedSpecFallbackGoal`, keeping the regional
+fallback refusal unless that walk accepts or identifies lacking loop-head facts
+for `MemberSettle` to refine. -/
+def tryClosedSpec {σ ι α : Type} [Labels ι] [StoreView σ ι]
+    (G : NormalGraph ι) (r : SourceRequest σ ι) (fb : Bool)
+    (base : MainRun ι α)
+    (run : EffectSpecCheck.Goal → SinglePass.Outcome ι × SinglePass.Counts × α × SinglePass.Trace)
+    (confOwned : Nat → List Nat := fun _ => [])
+    (freshCodes : List (CodeEntry ι) := [])
+    (useThrowOnly : Bool := false)
+    (confOwnedArr : Nat → List Nat := fun _ => []) :
+    MainRun ι α :=
+  if fb && !r.fresh && r.confinedEntry == {} && r.effectSpec.isNone && r.regional.isNone then
+    match run (closedSpecFallbackGoal G r confOwned freshCodes useThrowOnly confOwnedArr) with
+    | (.accepted, c, a, t) =>
+      { route := .fallback, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
+    | (.refused w (some lacks) pre, c, a, t) =>
+      { route := .fallback, outcome := .refused w (some lacks) pre, counts := c, after := a, trace := t, fallbackAfter := none }
+    | _ => base
+  else base
 
 /-- **What the wrapper checked and concluded of one member**
 (`FilePlans.passMember`): its name; the first of the request's own
@@ -732,22 +790,34 @@ The module's initialization (`Front.isInitialization`) allocates the
 module's cells and constants, and its inputs, the module's functions,
 close over them: its calls may read and write every one, so it frames
 none. -/
+def modConfinedFor (preservesPublicParams : Option Nat) (modConfinedEntry : List Nat) : List Nat :=
+  if preservesPublicParams.isSome then modConfinedEntry else []
+
 def proposeConfinement {ι : Type} [DecidableEq ι] (inputsHoldAllocations : Bool) (G : NormalGraph ι)
     (P : ControlFlow.Program) (claims : List (CertificateProducer.PointClaim ι)) (start : Nat)
     (framed : List (Nat × List Confinement.FrameSpec))
-    (publicEntry : Option (List Nat) := none) : Option LocalConfinement.Table :=
+    (publicEntry : Option (List Nat) := none)
+    (needPublic : Bool := false)
+    (preservesPublicParams : Option Nat := none)
+    (modConfinedEntry : List Nat := []) : Option LocalConfinement.Table :=
   if framed.isEmpty && !inputsHoldAllocations then
-    let conf := LocalConfinement.propose G P claims start publicEntry
-    if conf.framedNodes.isEmpty && conf.outsideNodes.isEmpty && conf.modOutsideNodes.isEmpty then none
-    else if conf.modHolders.isNone || conf.modHolders == publicEntry then some conf
+    let fp := needPublic && publicEntry.isSome
+    let mc := modConfinedFor preservesPublicParams modConfinedEntry
+    let conf := LocalConfinement.propose G P claims start publicEntry (forcePublic := fp)
+      (enableDirectPublic := true) (enableNoConfined := true)
+      (preservesPublicParams := preservesPublicParams) (modConfinedEntry := mc) (escapedBase := true)
+    if !fp && preservesPublicParams.isNone && conf.framedNodes.isEmpty && conf.outsideNodes.isEmpty && conf.modOutsideNodes.isEmpty then none
+    else if (conf.modHolders.isNone || conf.modHolders == publicEntry) &&
+        conf.preservesPublicParams == preservesPublicParams &&
+        conf.modConfinedEntry.all (mc.contains ·) then some conf
     else none
   else none
 
 theorem proposeConfinement_modHolders {ι : Type} [DecidableEq ι] {inputsHoldAllocations : Bool}
     {G : NormalGraph ι} {P : ControlFlow.Program} {claims : List (CertificateProducer.PointClaim ι)}
     {start : Nat} {framed : List (Nat × List Confinement.FrameSpec)} {publicEntry : Option (List Nat)}
-    {conf : LocalConfinement.Table}
-    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry = some conf) :
+    {needPublic : Bool} {preservesPublicParams : Option Nat} {modConfinedEntry : List Nat} {conf : LocalConfinement.Table}
+    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry = some conf) :
     conf.modHolders = none ∨ conf.modHolders = publicEntry := by
   unfold proposeConfinement at h
   split at h
@@ -757,8 +827,46 @@ theorem proposeConfinement_modHolders {ι : Type} [DecidableEq ι] {inputsHoldAl
     · split at h
       · rename_i hok
         cases h
-        simp only [Bool.or_eq_true, Option.isNone_iff_eq_none, beq_iff_eq] at hok
-        exact hok
+        simp only [Bool.and_eq_true, Bool.or_eq_true, Option.isNone_iff_eq_none, beq_iff_eq] at hok
+        exact hok.1.1
+      · cases h
+  · cases h
+
+theorem proposeConfinement_preservesPublicParams {ι : Type} [DecidableEq ι] {inputsHoldAllocations : Bool}
+    {G : NormalGraph ι} {P : ControlFlow.Program} {claims : List (CertificateProducer.PointClaim ι)}
+    {start : Nat} {framed : List (Nat × List Confinement.FrameSpec)} {publicEntry : Option (List Nat)}
+    {needPublic : Bool} {preservesPublicParams : Option Nat} {modConfinedEntry : List Nat} {conf : LocalConfinement.Table}
+    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry = some conf) :
+    conf.preservesPublicParams = preservesPublicParams := by
+  unfold proposeConfinement at h
+  split at h
+  · dsimp only at h
+    split at h
+    · cases h
+    · split at h
+      · rename_i hok
+        cases h
+        simp only [Bool.and_eq_true, beq_iff_eq] at hok
+        exact hok.1.2
+      · cases h
+  · cases h
+
+theorem proposeConfinement_modConfinedEntry {ι : Type} [DecidableEq ι] {inputsHoldAllocations : Bool}
+    {G : NormalGraph ι} {P : ControlFlow.Program} {claims : List (CertificateProducer.PointClaim ι)}
+    {start : Nat} {framed : List (Nat × List Confinement.FrameSpec)} {publicEntry : Option (List Nat)}
+    {needPublic : Bool} {preservesPublicParams : Option Nat} {modConfinedEntry : List Nat} {conf : LocalConfinement.Table}
+    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry = some conf) :
+    ∀ i ∈ conf.modConfinedEntry, i ∈ (if preservesPublicParams.isSome then modConfinedEntry else []) := by
+  unfold proposeConfinement at h
+  split at h
+  · dsimp only at h
+    split at h
+    · cases h
+    · split at h
+      · rename_i hok
+        cases h
+        simp only [Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem, modConfinedFor] at hok
+        exact hok.2
       · cases h
   · cases h
 
@@ -848,15 +956,19 @@ def runWithConfinement {ι A : Type}
     (runWith : List (Nat × List Confinement.FrameSpec) → Option LocalConfinement.Table →
       SinglePass.Outcome ι × SinglePass.Counts × A × SinglePass.Trace)
     (framed probe : List (Nat × List Confinement.FrameSpec))
-    (conf? : Option LocalConfinement.Table) :
+    (conf? : Option LocalConfinement.Table)
+    (requireConf : Bool := false) :
     SinglePass.Outcome ι × SinglePass.Counts × A × SinglePass.Trace :=
   match conf? with
   | some conf =>
-    let res := runWith (conf.framed ++ probe) (some conf)
+    let res := runWith (conf.framedFull ++ probe) (some conf)
     match res.1 with
-    | .refused "local confinement" none none => runWith (framed ++ probe) none
+    | .refused "local confinement" none none =>
+      if requireConf || conf.preservesPublicParams.isSome then res else runWith (framed ++ probe) none
     | _ => res
-  | none => runWith (framed ++ probe) none
+  | none =>
+    let res := runWith (framed ++ probe) none
+    if requireConf then (.refused "preservesPublic requires local confinement" none none, res.2) else res
 
 /-- The `"codes"` field of unit `u`'s given line, when present. Dropping
 main-graph implications or regional tables leaves this field unchanged. -/
@@ -1002,7 +1114,7 @@ def checkPolyCodeOne {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView
       let table := EffectSpecCheck.proposeTable G rq.program rq.claims rq.start codeSpec
       let specG : EffectSpecCheck.Goal := { spec := codeSpec, onThrow := false, freshRegion := false, table := table }
       let conf := LocalConfinement.propose G rq.program rq.claims rq.start none
-      let (fr', conf') := if conf.modHolders.isNone then (conf.framed, some conf) else ([], none)
+      let (fr', conf') := if conf.modHolders.isNone then (conf.framedFull, some conf) else ([], none)
       let (o, _, a, _) := SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs
         e.goal hints.requirements hints.cuts hints.candidates codeEntryIdx [] knownEv
         codes r.aliases .ordinary sumsAnswers #[] 1000000000 none #[] #[] [] #[] {} none false false none false
@@ -1050,6 +1162,75 @@ def checkPolyCodes {ι A : Type}
     | some pce => (pce :: restPces, a₂)
     | none => (restPces, a₂)
 
+/-- Certify one inline local closure against `EffectSpecCheck.captureFieldsSpec`
+via `SinglePass.run`. Returns `(none, sumsAnswers)` unchanged when ineligible or
+not accepted, so `checkFreshCodes` threads only accepted runs' read summaries. -/
+def checkFreshCodeOne {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (G : NormalGraph ι) (I : PositiveCertificates.InstanceImageCheck G)
+    (r : SourceElaboration.SourceRequest σ ι)
+    (vocabBase : CertificateProducer.VocabularyBase ι) (fuel : Nat)
+    (knownEv : List (ProgramCertificates.Evidence ι))
+    (codes : CodeEntry ι → Bool)
+    (sumsAnswers : CertificateProducer.Answered G)
+    (cand : CodeRequest ι × Nat) :
+    Option (CodeEntry ι) × CertificateProducer.Answered G :=
+  let (q, ci) := cand
+  let e := q.entry
+  if !e.spine.isNone || !(e.arity ≤ e.row.arguments.length) || !e.row.effect.pre.isEmpty || e.captures.isEmpty then
+    (none, sumsAnswers)
+  else
+    let rq := q.asRequest r.toRequest
+    let hints := (r.codeHints[ci]?).getD {}
+    let codePool := CertificateProducer.vocabularyFrom vocabBase rq.claims rq.inputs
+    let codeSpec := EffectSpecCheck.captureFieldsSpec e
+    let table := EffectSpecCheck.proposeTable G rq.program rq.claims rq.start codeSpec
+    let specG : EffectSpecCheck.Goal := { spec := codeSpec, onThrow := false, freshRegion := false, table := table }
+    let conf := LocalConfinement.propose G rq.program rq.claims rq.start none
+    let (fr', conf') := if conf.modHolders.isNone then (conf.framedFull, some conf) else ([], none)
+    let (o, _, a, _) := SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs
+      e.goal hints.requirements hints.cuts hints.candidates rq.entryIndices [] knownEv
+      codes r.aliases .ordinary sumsAnswers #[] 1000000000 none #[] #[] [] #[] {} none false false none false
+      fr' conf' #[] (some specG)
+    match o with
+    | .accepted => (some e, a)
+    | _ => (none, sumsAnswers)
+
+/-- Certify eligible local closures in order, keeping every accepted `CodeEntry`
+and threading its read summaries. -/
+def checkFreshCodes {ι A : Type}
+    (step : A → CodeRequest ι × Nat → Option (CodeEntry ι) × A) :
+    List (CodeRequest ι × Nat) → A → List (CodeEntry ι) × A
+  | [], a => ([], a)
+  | x :: rest, a =>
+    let (ce?, a₁) := step a x
+    let (restCes, a₂) := checkFreshCodes step rest a₁
+    match ce? with
+    | some ce => (ce :: restCes, a₂)
+    | none => (restCes, a₂)
+
+/-- Run `checkFreshCodes` when `r` has nested code requests and an effect-spec,
+regional, fresh-region, or bounded footprint goal. -/
+def computeFreshCodes {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (G : NormalGraph ι) (I : PositiveCertificates.InstanceImageCheck G)
+    (r : SourceElaboration.SourceRequest σ ι)
+    (vocabBase : CertificateProducer.VocabularyBase ι) (fuel : Nat)
+    (knownEv : List (ProgramCertificates.Evidence ι))
+    (codes : CodeEntry ι → Bool) (sumsAnswers : CertificateProducer.Answered G) :
+    List (CodeEntry ι) × CertificateProducer.Answered G :=
+  if !r.codes.isEmpty && (r.effectSpec.isSome || r.freshRegion || r.freshObj || r.regional.isSome || r.footprint != .top) then
+    checkFreshCodes (checkFreshCodeOne G I r vocabBase fuel knownEv codes) r.codes.zipIdx sumsAnswers
+  else ([], sumsAnswers)
+
+/-- Per-label owned local-confinement slots extracted from an optional confinement table. -/
+def confOwnedOf (conf? : Option LocalConfinement.Table) : Nat → List Nat :=
+  match conf? with
+  | some conf => fun l => if conf.framedNodes.contains l then (conf.at l).owned else []
+  | none => fun _ => []
+
+/-- Per-label owned-array local-confinement slots extracted from an optional confinement table. -/
+def confOwnedArrOf (conf? : Option LocalConfinement.Table) : Nat → List Nat :=
+  SinglePass.specConfOwnedArr conf?
+
 /-- Main-graph run for an effect-polymorphic HOF or polymorphic caller. -/
 def passPolyMember {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
     (G : NormalGraph ι) (I : PositiveCertificates.InstanceImageCheck G)
@@ -1064,9 +1245,9 @@ def passPolyMember {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView �
     (givenFresh : Array (List Nat)) (counting grading : Bool)
     (layer : Option SinglePass.PassLayer := none) :
     MemberRun ι (CertificateProducer.Answered G) :=
-  if !(r.footprint == .top && !r.onThrow && !r.fresh && r.regional.isNone) then
+  if !(r.footprint == .top && !r.onThrow && !r.fresh && r.regional.isNone && !r.preservesPublic) then
     { name, codes := codeRuns, outcome := .refused "effect polymorphism" }
-  else if r.poly.isSome && (r.effectSpec.isSome || r.freshRegion) then
+  else if r.poly.isSome && (r.effectSpec.isSome || r.freshRegion || r.freshObj) then
     { name, codes := codeRuns, outcome := .refused "effect polymorphism" }
   else
     let recv := !r.receiver
@@ -1151,7 +1332,7 @@ def passPolyMember {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView �
     if !confOk || !matchOk then
       { name, codes := codeRuns, outcome := .refused "effect polymorphism" }
     else
-      let specG := if r.poly.isNone then buildSpecGoal G r else none
+      let specG := if r.poly.isNone then buildSpecGoal G r (skipNodes := fun l => gPoly.callInsts.any (·.node == l)) (polyMode := true) else none
       let (o, counts, after, trace) := SinglePass.run G I pool fuel r.program r.claims r.start r.inputs
         r.goal r.assertions r.cuts r.candidates r.entryIndices [] (e ++ rendered) codes r.aliases
         (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap))
@@ -1279,7 +1460,7 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
   if let some q := r.qualification then
     if !(r.footprint == .top && !r.onThrow && !r.fresh) then return .before name (.refused "the declared effect")
     if r.regional.isSome then return .before name (.refused "spine regions of a qualified body")
-    if r.effectSpec.isSome || r.freshRegion then return .before name (.refused "effect spec of a qualified body")
+    if r.effectSpec.isSome || r.freshRegion || r.freshObj || r.preservesPublic then return .before name (.refused "effect spec of a qualified body")
     if r.poly.isSome then return .before name (.refused "effect polymorphism of a qualified body")
     if !r.codes.isEmpty then return .before name (.notHandled "codes of a qualified body")
     let G' := RequestJson.graph r.toRequest
@@ -1419,6 +1600,10 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
   if let some (_, regions) := r.regional then
     if r.async || r.fresh || !GraphCode.ArgumentPathTracking.checkEntryFields (RequestJson.graph r.toRequest) r.inputs regions then
       return { name, codes := codeRuns, outcome := .refused "spine regions" }
+  let freshPair := computeFreshCodes G I r vocabBase fuel (e ++ rendered) codes sumsAnswers
+  let confProp := proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start framed r.publicEntry (r.effectSpec.isSome && r.publicEntry.isSome) (if r.preservesPublic then some (r.inputs.length - r.siblings.length) else none) r.confinedEntry.modOwned
+  let confOwned := confOwnedOf confProp
+  let confOwnedArr := confOwnedArrOf confProp
   let walk := fun (k : WalkKind) (bound : Option RunBound) (regional : Option SinglePass.Regional)
       (specG : Option EffectSpecCheck.Goal) =>
     -- (each run recorded: more than one per member run is a regional
@@ -1431,42 +1616,44 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
     runWithConfinement
       (fun fr conf =>
         SinglePass.run G I pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts r.candidates
-          r.entryIndices [] (e ++ rendered) codes r.aliases (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap)) sumsAnswers reference debugNode bound
+          r.entryIndices [] (e ++ rendered) codes r.aliases (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap)) freshPair.2 reference debugNode bound
           givenImplies givenArgs r.ensures givenInputs r.entrySeparation (observedIn observe k observed) tracing false regional grading
-          fr conf givenFresh specG)
+          fr conf givenFresh specG none [] freshPair.1)
       framed
       (probeTrace (framedProbeOf observe) fun L =>
         let framedAt := fun (cands : List (Nat × List HeapKnowledge.Candidate)) =>
           match (SinglePass.run G I pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts
-            cands r.entryIndices [] (e ++ rendered) codes r.aliases (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap)) sumsAnswers reference debugNode bound
-            givenImplies givenArgs r.ensures givenInputs r.entrySeparation (some L) false false regional false [] none givenFresh specG).1 with
+            cands r.entryIndices [] (e ++ rendered) codes r.aliases (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap)) freshPair.2 reference debugNode bound
+            givenImplies givenArgs r.ensures givenInputs r.entrySeparation (some L) false false regional false [] none givenFresh specG none [] freshPair.1).1 with
           | .observed o => [(L, o.before.indices.filterMap fun a => (a.fact.support? {}).map Confinement.FrameSpec.footprint)]
           | _ => []
         let runAt := fun (cands : List (Nat × List HeapKnowledge.Candidate)) (fr : List (Nat × List Confinement.FrameSpec))
             (ob : Option Nat) => (SinglePass.run G I pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts
-            cands r.entryIndices [] (e ++ rendered) codes r.aliases (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap)) sumsAnswers reference debugNode bound
-            givenImplies givenArgs r.ensures givenInputs r.entrySeparation ob false false regional false fr none givenFresh specG).1
+            cands r.entryIndices [] (e ++ rendered) codes r.aliases (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap)) freshPair.2 reference debugNode bound
+            givenImplies givenArgs r.ensures givenInputs r.entrySeparation ob false false regional false fr none givenFresh specG none [] freshPair.1).1
         framedProbeReport runAt framedAt r.candidates L observed)
-      (proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start framed r.publicEntry)
-  let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional (buildSpecGoal G r)
+      confProp r.preservesPublic
+  let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional (buildSpecGoal G r confOwned freshPair.1 true confOwnedArr)
   -- A footprint the walk refuses node by node, checked regionally with no
   -- regions where the result is not fresh; then the unit's own regions,
   -- the fallback's answers kept for their read summaries' check.
   let mainRun : MainRun _ _ := match o with
     | .outsideBound l => if !r.fresh && fallback then
         let fallback := regionalOf "footprintRegional" r.footprint [] r.onThrow
-        match walk .fallback none (some fallback) (buildSpecGoal G r) with
+        match walk .fallback none (some fallback) (buildSpecGoal G r confOwned freshPair.1 true confOwnedArr) with
         | (.accepted, c, a, t) => match regional with
-          | some rg => let (o', c', a', t') := walk .regions none (some rg) (buildSpecGoal G r)
+          | some rg => let (o', c', a', t') := walk .regions none (some rg) (buildSpecGoal G r confOwned freshPair.1 true confOwnedArr)
             { route := .fallbackThenRegions, outcome := o'.asRefusal, counts := c', after := a', trace := t', fallbackAfter := some a }
           | none => { route := .fallback, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
         | (.refused w' lacks pre, c, a, t) =>
-          { route := .fallback, outcome := .refused s!"footprint by spine regions: {w'} (after footprint at node {l})" lacks pre,
-            counts := c, after := a, trace := t, fallbackAfter := none }
+          tryClosedSpec G r true
+            { route := .fallback, outcome := .refused s!"footprint by spine regions: {w'} (after footprint at node {l})" lacks pre,
+              counts := c, after := a, trace := t, fallbackAfter := none }
+            (fun sg => walk .fallback none none (some sg)) confOwned freshPair.1 true confOwnedArr
         | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
       else { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
     | _ => tryRegionalSpec G r fallback o { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
-        fun sg => walk .regions none none (some sg)
+        (fun sg => walk .regions none none (some sg)) confOwned freshPair.1 true confOwnedArr
   let counts := mainRun.counts
   let trace := mainRun.trace
   -- The unit's own expression claims, as the check reads them.
@@ -1598,6 +1785,8 @@ structure MemberPrep (F : EquationStore.Frozen) where
   table : List (CodeEntry (EquationStore.CheckedLabel F.equations F.primitive))
   sumsAnswers : CertificateProducer.Answered (StoreView.graph F.store)
   confinement : Option LocalConfinement.Table
+  freshCodes : List (CodeEntry (EquationStore.CheckedLabel F.equations F.primitive))
+  freshAnswers : CertificateProducer.Answered (StoreView.graph F.store)
 
 /-- Compute `MemberPrep` once for an unqualified member whose preliminary
 checks and expression obligations succeed. Returns `none` otherwise (so the
@@ -1655,8 +1844,9 @@ def FilePlans.prepareMember (f : FilePlans) (fuel : Nat) (i : Nat)
         | .refused w lacks pre => { index := ci, outcome := .refused s!"code {ci}: {w}" lacks pre, answers := a, line := "" }
         | o => { index := ci, outcome := .refused s!"code {ci}: {o}", answers := a, line := "" }
       let (codeRuns, table, sumsAnswers) := codesInOrder (·.1.entry) codeStep [] next r.codes.zipIdx
-      let confinement := proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry
-      some ⟨e, rendered, pool, givenFresh, codeRuns, table, sumsAnswers, confinement⟩
+      let confinement := proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry (r.effectSpec.isSome && r.publicEntry.isSome) (if r.preservesPublic then some (r.inputs.length - r.siblings.length) else none) r.confinedEntry.modOwned
+      let (freshCodes, freshAnswers) := computeFreshCodes G I r vocabBase fuel (e ++ rendered) (GraphCode.admits table) sumsAnswers
+      some ⟨e, rendered, pool, givenFresh, codeRuns, table, sumsAnswers, confinement, freshCodes, freshAnswers⟩
   | _ => none
 
 /-- `passMemberGraph` at `compare := false, debugNode := 1000000000, repeats := 1,
@@ -1717,26 +1907,28 @@ def FilePlans.passMemberGraphPrepared (f : FilePlans) (fuel : Nat) (i : Nat)
             runWithConfinement
               (fun fr conf =>
                 SinglePass.run G I prep.pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts r.candidates
-                  r.entryIndices [] (prep.e ++ prep.rendered) codes r.aliases .ordinary prep.sumsAnswers #[] 1000000000 bound
+                  r.entryIndices [] (prep.e ++ prep.rendered) codes r.aliases .ordinary prep.freshAnswers #[] 1000000000 bound
                   main.implies main.args r.ensures main.inputs r.entrySeparation none false false regional grading
-                  fr conf prep.givenFresh specG)
-              [] [] prep.confinement
-          let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional (buildSpecGoal G r)
+                  fr conf prep.givenFresh specG none [] prep.freshCodes)
+              [] [] prep.confinement r.preservesPublic
+          let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true (confOwnedArrOf prep.confinement))
           let mainRun : MainRun _ _ := match o with
             | .outsideBound l => if !r.fresh then
                 let fallback := regionalOf "footprintRegional" r.footprint [] r.onThrow
-                match walk .fallback none (some fallback) (buildSpecGoal G r) with
+                match walk .fallback none (some fallback) (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true (confOwnedArrOf prep.confinement)) with
                 | (.accepted, c, a, t) => match regional with
-                  | some rg => let (o', c', a', t') := walk .regions none (some rg) (buildSpecGoal G r)
+                  | some rg => let (o', c', a', t') := walk .regions none (some rg) (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true (confOwnedArrOf prep.confinement))
                     { route := .fallbackThenRegions, outcome := o'.asRefusal, counts := c', after := a', trace := t', fallbackAfter := some a }
                   | none => { route := .fallback, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
                 | (.refused w' lacks pre, c, a, t) =>
-                  { route := .fallback, outcome := .refused s!"footprint by spine regions: {w'} (after footprint at node {l})" lacks pre,
-                    counts := c, after := a, trace := t, fallbackAfter := none }
+                  tryClosedSpec G r true
+                    { route := .fallback, outcome := .refused s!"footprint by spine regions: {w'} (after footprint at node {l})" lacks pre,
+                      counts := c, after := a, trace := t, fallbackAfter := none }
+                    (fun sg => walk .fallback none none (some sg)) (confOwnedOf prep.confinement) prep.freshCodes true (confOwnedArrOf prep.confinement)
                 | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
               else { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
             | _ => tryRegionalSpec G r true o { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
-                fun sg => walk .regions none none (some sg)
+                (fun sg => walk .regions none none (some sg)) (confOwnedOf prep.confinement) prep.freshCodes true (confOwnedArrOf prep.confinement)
           let counts := mainRun.counts
           let obligations := SinglePass.timedKind "outside: expression claims checked" fun _ => ExpressionClaims.checkAllResult (RequestJson.graph r.toRequest) (StoreView.images r.types)
             (StoreView.valid r.types) r.obligations prep.e codes mainRun.after.summaries.toList
@@ -1776,26 +1968,28 @@ def FilePlans.passMemberGraphPrepared (f : FilePlans) (fuel : Nat) (i : Nat)
           runWithConfinement
             (fun fr conf =>
               SinglePass.run G I prep.pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts r.candidates
-                r.entryIndices [] (prep.e ++ prep.rendered) codes r.aliases .ordinary prep.sumsAnswers #[] 1000000000 bound
+                r.entryIndices [] (prep.e ++ prep.rendered) codes r.aliases .ordinary prep.freshAnswers #[] 1000000000 bound
                 main.implies main.args r.ensures main.inputs r.entrySeparation none false false regional grading
-                fr conf prep.givenFresh specG)
-            [] [] prep.confinement
-        let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional (buildSpecGoal G r)
+                fr conf prep.givenFresh specG none [] prep.freshCodes)
+            [] [] prep.confinement r.preservesPublic
+        let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true (confOwnedArrOf prep.confinement))
         let mainRun : MainRun _ _ := match o with
           | .outsideBound l => if !r.fresh then
               let fallback := regionalOf "footprintRegional" r.footprint [] r.onThrow
-              match walk .fallback none (some fallback) (buildSpecGoal G r) with
+              match walk .fallback none (some fallback) (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true (confOwnedArrOf prep.confinement)) with
               | (.accepted, c, a, t) => match regional with
-                | some rg => let (o', c', a', t') := walk .regions none (some rg) (buildSpecGoal G r)
+                | some rg => let (o', c', a', t') := walk .regions none (some rg) (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true (confOwnedArrOf prep.confinement))
                   { route := .fallbackThenRegions, outcome := o'.asRefusal, counts := c', after := a', trace := t', fallbackAfter := some a }
                 | none => { route := .fallback, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
               | (.refused w' lacks pre, c, a, t) =>
-                { route := .fallback, outcome := .refused s!"footprint by spine regions: {w'} (after footprint at node {l})" lacks pre,
-                  counts := c, after := a, trace := t, fallbackAfter := none }
+                tryClosedSpec G r true
+                  { route := .fallback, outcome := .refused s!"footprint by spine regions: {w'} (after footprint at node {l})" lacks pre,
+                    counts := c, after := a, trace := t, fallbackAfter := none }
+                  (fun sg => walk .fallback none none (some sg)) (confOwnedOf prep.confinement) prep.freshCodes true (confOwnedArrOf prep.confinement)
               | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
             else { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
           | _ => tryRegionalSpec G r true o { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
-              fun sg => walk .regions none none (some sg)
+              (fun sg => walk .regions none none (some sg)) (confOwnedOf prep.confinement) prep.freshCodes true (confOwnedArrOf prep.confinement)
         let counts := mainRun.counts
         let obligations := SinglePass.timedKind "outside: expression claims checked" fun _ => ExpressionClaims.checkAllResult (RequestJson.graph r.toRequest) (StoreView.images r.types)
           (StoreView.valid r.types) r.obligations prep.e codes mainRun.after.summaries.toList
@@ -1942,8 +2136,10 @@ theorem passMemberGraphPrepared_eq {f g : FilePlans} {fuel i : Nat}
     have hpcr := congrArg MemberPrep.codeRuns hprepEq
     have hpt := congrArg MemberPrep.table hprepEq
     have hps := congrArg MemberPrep.sumsAnswers hprepEq
-    dsimp only at hpe hpr hpp hpf hpc hpcr hpt hps
-    simp only [hpe, hpr] at hpcr hpt hps
+    have hpfc := congrArg MemberPrep.freshCodes hprepEq
+    have hpfa := congrArg MemberPrep.freshAnswers hprepEq
+    dsimp only at hpe hpr hpp hpf hpc hpcr hpt hps hpfc hpfa
+    simp only [hpe, hpr] at hpcr hpt hps hpfc hpfa
     have hq : r₁.qualification = none := Option.eq_none_iff_forall_ne_some.mpr fun _ hx => h4 (by simp [hx])
     have hne : (none != some "refusal") = true := rfl
     have hcg : ∀ n ci, codeGivenAt (ι := EquationStore.CheckedLabel Fg.equations Fg.primitive) (frg.unitId i) gv n ci =
@@ -1963,7 +2159,7 @@ theorem passMemberGraphPrepared_eq {f g : FilePlans} {fuel i : Nat}
     simp (config := { zeta := false }) only [Option.getD_some, Bind.bind, except_bind_ok, FunctionPlan.certify,
       Pure.pure, Except.pure] at h
     dsimp (config := { zeta := false }) only at h
-    extract_lets bounded bound labels vocabBase pool main givenImplies givenArgs givenInputs givenFresh G' I' pool' observed regionalOf regional fallback claimAt place at h
+    extract_lets bounded bound labels vocabBase pool main givenImplies givenArgs givenInputs givenFresh G' I' pool' observed regionalOf regional confProp confOwned confOwnedArr fallback claimAt place at h
     have hbd1 : (!(RequestJson.asyncEffects r₂.async r₂.footprint && (!r₂.async || !r₂.fresh) &&
         RequestJson.statedWithin r₂.async r₂.footprint r₂.onThrow r₂.fresh r₂.stated)) = false := by
       rw [hr]; exact Bool.eq_false_iff.mpr h1
@@ -1979,7 +2175,7 @@ theorem passMemberGraphPrepared_eq {f g : FilePlans} {fuel i : Nat}
       rw [hlabels, hr]; exact he
     simp (config := { zeta := false }) only [hbd1, hbd2, hq2, hnp2, Option.isSome_none, Bool.and_false,
       Bool.false_eq_true, ↓reduceIte, SinglePass.timedKind, he2, except_bind_ok] at h
-    extract_lets codeStep codes walk mainRun counts trace obligations sumsOk o₁ o₂ checked jp₂
+    extract_lets codeStep codes freshPair walk mainRun counts trace obligations sumsOk o₁ o₂ checked jp₂
       _ _ _ _ _ _ _ _ _ _ _ jp₁ at h
     have hrend : (ExpressionClaims.renderKnownUsing G I labels (StoreView.valid r₂.types) r₂.nodePlans en.2).1 = prep.rendered := by
       rw [hlabels, hr]; exact hpr
@@ -2050,8 +2246,30 @@ theorem passMemberGraphPrepared_eq {f g : FilePlans} {fuel i : Nat}
       have ho21 : o₂ = o₁ := by unfold o₂; rw [hobs]; cases o₁ <;> rfl
       have hpool : pool = prep.pool := by unfold pool vocabBase; simp only [SinglePass.timedKind, hlabels]; rw [hr]; exact hpp
       have hfresh : givenFresh = prep.givenFresh := by unfold givenFresh; rw [hr]; exact hpf
-      have hconf : proposeConfinement (frg.isInitialization i) G r₂.program r₂.claims r₂.start [] r₂.publicEntry = prep.confinement := by
-        rw [hr]; exact hpc
+      have hconf : confProp = prep.confinement := by
+        unfold confProp; rw [hr]; exact hpc
+      have hcf_own : confOwned = confOwnedOf prep.confinement := by
+        unfold confOwned; rw [hconf]
+      have hcf_ownArr : confOwnedArr = confOwnedArrOf prep.confinement := by
+        unfold confOwnedArr; rw [hconf]
+      have hfc_eq : freshPair = (prep.freshCodes, prep.freshAnswers) := by
+        unfold freshPair
+        rw [hcio]
+        rw [← hpfc, ← hpfa]
+        have hstep_eq : checkFreshCodeOne G I r₂ vocabBase fuel
+            (en.1 ++ (ExpressionClaims.renderKnownUsing G I labels (StoreView.valid r₂.types) r₂.nodePlans en.2).1) codes =
+            checkFreshCodeOne (StoreView.graph Fg.store) (StoreView.images Fg.store) r₁
+              (CertificateProducer.vocabularyBase (StoreView.graph Fg.store) r₁.searchLabels) fuel
+              (prep.e ++ prep.rendered) (GraphCode.admits prep.table) := by
+          funext a ⟨q, ci⟩
+          unfold checkFreshCodeOne
+          rw [hch, hal, hpe, hrend, hcodes_eq]
+          simp only [vocabBase, SinglePass.timedKind, hlabels, G, I]
+          rw [hr]
+        simp only [computeFreshCodes, hstep_eq, hpt, hps, G, I]
+        rw [hr]
+      have hfc1 : freshPair.1 = prep.freshCodes := congrArg Prod.fst hfc_eq
+      have hfc2 : freshPair.2 = prep.freshAnswers := congrArg Prod.snd hfc_eq
       have hmain_eq : main = mainp := by
         unfold main mainp; cases line <;> rfl
       have hregOf_eq : regionalOf = regionalOfp := by
@@ -2066,11 +2284,11 @@ theorem passMemberGraphPrepared_eq {f g : FilePlans} {fuel i : Nat}
         intro k bnd rg' sg'
         simp only [walk, walkp, SinglePass.work, SinglePass.runRecorded, SinglePass.PassChecker.ofLayer,
           probeTrace, framedProbeOf, observedIn, hobs, htr, Option.bind_none, Bool.not_false, ↓reduceIte,
-          hpool, hpe, hrend, hcodes_eq, hcio, reference, givenImplies, givenArgs, givenInputs, hfresh, hconf,
+          hpool, hpe, hrend, hcodes_eq, hfc1, hfc2, reference, givenImplies, givenArgs, givenInputs, hfresh, hconf,
           codesp, hmain_eq]
       have hmr_eq : mainRun = mainRunp := by
         unfold mainRun mainRunp
-        simp only [CertificateProducer.timed, Bool.and_true, hwalk_eq, hfb_eq, hreg_eq]
+        simp only [CertificateProducer.timed, Bool.and_true, hwalk_eq, hfb_eq, hreg_eq, hcf_own, hcf_ownArr, hfc1]
       have hcts_eq : counts = countsp := by unfold counts countsp; rw [hmr_eq]
       have hobl_eq : obligations = obligationsp := by
         unfold obligations obligationsp

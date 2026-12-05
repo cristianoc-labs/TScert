@@ -789,7 +789,7 @@ theorem Exits.dropWeak_of_drop {k : Nat} {x y : Exits ExitSchema} (hd : x.drop k
   simp only [Exits.get] at hn he
   simp only [Exits.dropWeak, Exits.map, hn, he]
 
-private theorem canonical_dropWeak (k : Nat) (q : ExitSchema) : (q.dropWeak k).canonicalTransports = true := by
+theorem canonical_dropWeak (k : Nat) (q : ExitSchema) : (q.dropWeak k).canonicalTransports = true := by
   refine List.all_eq_true.mpr fun G hG => ?_
   obtain ⟨F, -, hm⟩ := List.mem_filterMap.mp hG
   exact (canonical_renameFormula hm).2

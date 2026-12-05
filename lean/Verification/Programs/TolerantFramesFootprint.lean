@@ -130,7 +130,7 @@ theorem pass_within_normal {G : NormalGraph ι} {images : InstanceImageCheck G} 
     split at hsel
     · rename_i eff heff
       have hs : SafePost (excOf G) (meaning G (claim d).type)
-          (eff.callPost (isConfined W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim d).term))
+          (eff.callPost (CallEffects.WorldPreds.ofWorld W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim d).term))
             (ExpressionEffects.actualsOf (instantiate 0 ρ (claim d).term)) h) n W h
           (instantiate 0 ρ (claim d).term) := by
         rcases Bool.or_eq_true_iff.mp htree with htree | hreq
@@ -185,7 +185,7 @@ theorem pass_within_throw {G : NormalGraph ι} {images : InstanceImageCheck G} {
     split at hsel
     · rename_i eff heff
       have hs : SafePostExc (excOf G) (meaning G (claim d).type)
-          (eff.callPost (isConfined W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim d).term))
+          (eff.callPost (CallEffects.WorldPreds.ofWorld W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim d).term))
             (ExpressionEffects.actualsOf (instantiate 0 ρ (claim d).term)) h)
           (eff.callExc (ExpressionEffects.receiverOf (instantiate 0 ρ (claim d).term))
             (ExpressionEffects.actualsOf (instantiate 0 ρ (claim d).term)) h) n W h

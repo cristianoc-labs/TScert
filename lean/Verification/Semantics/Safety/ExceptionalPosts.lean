@@ -94,6 +94,37 @@ theorem SafePostExcV.iff_lift {Ξ T} {Q : WPost} {R : WExc} :
     · exact exists_congr fun U => exists_congr fun h' => exists_congr fun t' =>
         and_congr Iff.rfl (and_congr Iff.rfl (and_congr Iff.rfl (and_congr Iff.rfl ih)))
 
+/-- **Moving a world-indexed normal postcondition into the result family**:
+using step determinism (`Step_det`), any normal exit `(j, U, v)` reached via
+`Steps k h t h' v` carries `Q j U h' v` inside the result family `T'`, ready
+to combine with another `SafePostExc` via `SafePostExc.conj_post`. -/
+theorem SafePostExcV.into_result {Ξ T : Fam} {Q : WPost} {R : WExcV} :
+    ∀ {n} {W : WorldT n} {h t},
+    SafePostExcV Ξ T Q R n W h t →
+    SafePost Ξ (fun j U v => T j U v ∧ ∀ h', isVal v = true → (∃ k, Steps k h t h' v) → Q j U h' v)
+      (fun _ _ => True) n W h t := by
+  intro n; induction n with
+  | zero => intro _ _ _ hs; exact hs
+  | succ n ih =>
+    intro W h t hs
+    obtain ⟨hrf, hs⟩ := hs
+    refine ⟨hrf, ?_⟩
+    rcases hs with (⟨hv, hT, hQ⟩ | ⟨v, hra, hsc, hx, _⟩) | ⟨U, h', t', hx, hu, step, hh, hs⟩
+    · refine .inl (.inl ⟨hv, ⟨hT, fun h1 _ ⟨k, hst⟩ => ?_⟩, trivial⟩)
+      cases hst with
+      | refl => exact hQ
+      | next st _ => exact absurd st (value_no_step hv)
+    · exact .inl (.inr ⟨v, hra, hsc, hx⟩)
+    · refine .inr ⟨U, h', t', hx, hu, step, hh, ?_⟩
+      exact HeapObservations.consequence
+        (fun j V v ⟨hTv, hQv⟩ => ⟨hTv, fun h1 hv ⟨k, hst⟩ => by
+          cases hst with
+          | refl => exact absurd step (value_no_step hv)
+          | next st rest =>
+            obtain ⟨rfl, rfl⟩ := Step_det step st
+            exact hQv h1 hv ⟨_, rest⟩⟩)
+        (fun _ _ h => h) (ih hs)
+
 /-- **Consequence**: weaker postconditions on both exits. -/
 theorem SafePostExcV.weaken {Ξ T} {Q Q' : WPost} {R R' : WExcV}
     (hq : ∀ k W h v, Q k W h v → Q' k W h v) (hr : ∀ k W h v, R k W h v → R' k W h v) :

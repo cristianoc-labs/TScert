@@ -43,6 +43,7 @@ def remapEffectRegion (f : Nat → Nat) : CallEffects.EffectRegion → CallEffec
   | .base r => .base (remapFootprintRegion f r)
   | .reach x acc => .reach (f x) acc
   | .modState => .modState
+  | .fields => .fields
 
 /-- Remap every slot index in a `CallEffects.EffectSpec` through `f`. -/
 def remapEffectSpec (f : Nat → Nat) (sp : CallEffects.EffectSpec) : CallEffects.EffectSpec :=
@@ -133,6 +134,12 @@ structure SourceRequest (σ ι : Type) [Labels ι] [StoreView σ ι] extends Req
   present element cell allocated during the call, `FreshRegionAt`), certified
   by `EffectSpecCheck`. -/
   freshRegion : Bool := false
+  /-- Whether the declaration promises a fresh object (own fields allocated
+  during the call, `FreshObjectAt`), certified by `EffectSpecCheck`. -/
+  freshObj : Bool := false
+  /-- Whether the pass proposes that every call preserves closed public heap
+  partitions (`Effect.preservesPublic`), certified via `LocalConfinement`. -/
+  preservesPublic : Bool := false
   /-- Module-confined entry slots seeded from whole-module `ModuleConfinement.classifyModule`,
   mapping captured sibling slots to `EffectSpecCheck.ConfinedEntry`. -/
   confinedEntry : EffectSpecCheck.ConfinedEntry := {}
@@ -542,6 +549,7 @@ def SourceRequest.over (F : Frozen) (r : SourceRequest EquationStore.State Tree)
       | some pe => pe.own.entries.any (fun e => e.1 == .modState) ||
           pe.bounds.any (fun b => b.entries.any fun e => e.1 == .modState)
       | none => false)
+    (r.effectSpec.any fun sp => sp.1.entries.any fun e => e.1 == .modState) ||
     (r.polyCallArgs.any fun (_, args) =>
       args.any fun
         | .closed sp | .join _ sp => sp.hasModState
@@ -559,11 +567,11 @@ def SourceRequest.over (F : Frozen) (r : SourceRequest EquationStore.State Tree)
         | none => false
       | _ => false
   let publicEntry : Option (List Nat) :=
-    if hasModCall then some r.confinedEntry.allSlots else none
+    if hasModCall || (r.preservesPublic && r.effectSpec.isNone) then some r.confinedEntry.allSlots else none
   return { toRequest := request, sourceScheme, qualification, obligations := obligations, sourceMap := r.sourceMap,
            assertions := r.assertions, candidates := r.candidates, cuts := r.cuts, hints := hints, codeSources := r.codeSources,
            nodePlans := nodePlans, footprint := r.footprint, onThrow := r.onThrow, fresh := r.fresh, regional := r.regional,
-           effectSpec := r.effectSpec, freshRegion := r.freshRegion, confinedEntry := r.confinedEntry,
+           effectSpec := r.effectSpec, freshRegion := r.freshRegion, freshObj := r.freshObj, preservesPublic := r.preservesPublic, confinedEntry := r.confinedEntry,
            publicEntry := publicEntry, poly := r.poly, polyCallArgs := r.polyCallArgs, ensures := r.ensures,
            async := r.async, stated := r.stated, contractReads := r.contractReads, comp := r.comp, siblings := r.siblings, receiver := r.receiver,
            restParam := r.restParam }

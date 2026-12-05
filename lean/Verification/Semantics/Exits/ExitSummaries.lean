@@ -227,6 +227,11 @@ the result typed-array view's backing buffer was allocated during the call
 (`freshBuffer 0`). -/
 def ExitSchema.freshBufferResult (q : ExitSchema) : Bool := decide (FormulaF.operation (.freshBuffer 0) ∈ q.ensures)
 
+/-- **Whether an exit returns its receiver** (`transport` mapping entry slot `0`
+to exit slot `0`, i.e., `result = this`). -/
+def ExitSchema.returnsReceiver (q : ExitSchema) : Bool :=
+  decide (FormulaF.transport ⟨1, [(0, .path ⟨0, []⟩)], false, []⟩ ∈ q.ensures)
+
 /-- **Whether an exit states a shallow copy of its receiver**: its
 postcondition `shallowCopy 0 0`. -/
 def ExitSchema.shallowCopyResult (q : ExitSchema) : Bool := decide (FormulaF.operation (.shallowCopy 0 0) ∈ q.ensures)
@@ -284,7 +289,8 @@ def Exits.ofClosed (c : Footprints.Closed) (bounded : Bool) : Exits ExitSchema :
 
 /-- **An effect of a closed frame** (`Exits.ofClosed`), with no promise and
 no precondition. -/
-def Effect.ofClosed (c : Footprints.Closed) (bounded : Bool) : Effect := ⟨Exits.ofClosed c bounded, none, none, [], none, none⟩
+def Effect.ofClosed (c : Footprints.Closed) (bounded : Bool) : Effect :=
+  ⟨Exits.ofClosed c bounded, none, none, [], none, none, false, false⟩
 
 theorem Effect.ofClosed_frame (c : Footprints.Closed) (bounded : Bool) : (Effect.ofClosed c bounded).frame = c.fp := rfl
 
@@ -306,8 +312,9 @@ def Exits.ofStated (c : Footprints.Closed) (bounded fresh : Bool) («ensures» :
 precondition `pre`, and optional closed `EffectSpec`. -/
 def Effect.ofStated (c : Footprints.Closed) (promise : Option TypePromise) (bounded fresh : Bool)
     (pre «ensures» : List HeapKnowledge.IndexFact) (regions : List Footprints.ArgumentSpineRegion)
-    (spec : Option EffectSpec := none) (poly : Option PolyEffect := none) : Effect :=
-  ⟨Exits.ofStated c bounded fresh ensures regions, promise, none, pre, spec, poly⟩
+    (spec : Option EffectSpec := none) (poly : Option PolyEffect := none)
+    (preservesPublic : Bool := false) (publicResult : Bool := false) : Effect :=
+  ⟨Exits.ofStated c bounded fresh ensures regions, promise, none, pre, spec, poly, preservesPublic, publicResult⟩
 
 /-- **A frame with its class entries those of `c`**: `c`'s class entries,
 and the frame's entries over other regions. -/

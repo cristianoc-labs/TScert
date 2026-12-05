@@ -12,7 +12,7 @@
  * The declarations are not read, so the types they name (`ArrayBufferLike`,
  * `ImplicitArrayBuffer`) are not collected. */
 import type { DeclarationIdentity, ExactElementWrite, TypeDefinition, TypeTerm } from "./declaration-types.mts";
-import { emptyEffect, frameEffect, ordinaryEffect, viewWriteFrame } from "./type-graph.mts";
+import { emptyEffect, emptyFootprint, footprintEffect, frameEffect, ordinaryEffect, viewWriteFrame } from "./type-graph.mts";
 import type { CallEffect, ViewFormat } from "./type-graph.mts";
 import { checkStatedTrust, storesOther, withinB, type BuiltinTrust } from "./builtin-trust.mts";
 
@@ -45,8 +45,8 @@ const text = (value: string): TypeTerm => ({ k: "literal", name: "string", text:
 const union = (...parts: TypeTerm[]): TypeTerm => ({ k: "union", parts, span: at });
 const field = (name: string, type: TypeTerm, readonly: boolean = true): Field => ({ name, optional: false, readonly, type, span: at });
 /** A method of the value's prototype: its receiver the value. */
-const method = (params: TypeTerm[], result: TypeTerm, effect: CallEffect = ordinaryEffect): TypeTerm =>
-  ({ k: "function", effect, receiver: { k: "self", span: at }, params, rest: null, result, span: at });
+const method = (params: TypeTerm[], result: TypeTerm, effect: CallEffect = ordinaryEffect, receiver: TypeTerm = { k: "self", span: at }): TypeTerm =>
+  ({ k: "function", effect, receiver, params, rest: null, result, span: at });
 const identity = (name: string): DeclarationIdentity => ({ module: "tscert/node", name, span: at });
 const named = (id: DeclarationIdentity): TypeTerm =>
   ({ k: "reference", args: [], span: at, reference: { name: id.name, span: at, arguments: [], target: id } });
@@ -371,11 +371,14 @@ export const segmenterMarker = "intl:segmenter";
  * has none, converts a string by ToString, its own value, and allocates a
  * `Segments` over the segmenter and the string, running no code and writing
  * no location it did not allocate. `resolvedOptions` is not stated. */
+const freshPublicObjectEffect = footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true });
+const freshPublicElementEffect = footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true, publicResult: true });
+const emptyPublicEffect = footprintEffect(emptyFootprint, { preservesPublic: true });
 const segmenterIdentity = identity("Segmenter");
 export const segmenter: TypeTerm = named(segmenterIdentity);
 export const segmenterDefinition: TypeDefinition = definitionOf(segmenterIdentity,
   { k: "object", stringIndex: null, calls: [], host: segmenterMarker, span: at,
-    fields: [field("segment", method([atom("string")], segments, emptyEffect))] });
+    fields: [field("segment", method([atom("string")], segments, freshPublicObjectEffect, segmenter))] });
 
 /** The DOM's host objects a client measures text with (SOURCE-CONTRACTS.md,
  * "The DOM's canvas, document and navigator"), each a platform object of
@@ -425,7 +428,7 @@ export const canvasContextMarker = "dom:canvas-2d";
 const canvasContextIdentity = domIdentity("CanvasRenderingContext2D");
 export const canvasContext: TypeTerm = named(canvasContextIdentity);
 const canvasContextDefinition = definitionOf(canvasContextIdentity, { k: "object", stringIndex: null, calls: [],
-  host: canvasContextMarker, span: at, fields: [field("measureText", method([atom("string")], textMetrics, emptyEffect))] });
+  host: canvasContextMarker, span: at, fields: [field("measureText", method([atom("string")], textMetrics, freshPublicObjectEffect, canvasContext))] });
 
 /** A context's getters a client reads (HTML, `CanvasTextDrawingStyles`),
  * each `o.k` of a value TypeScript types as 2D contexts only, written by the
@@ -477,7 +480,7 @@ const canvasIdentity = domIdentity("OffscreenCanvas");
 export const canvas: TypeTerm = named(canvasIdentity);
 const canvasDefinition = definitionOf(canvasIdentity, { k: "object", stringIndex: null, calls: [],
   host: canvasMarker, span: at, fields: [
-    field("getContext", method([text("2d")], union(canvasContext, atom("null")), emptyEffect))] });
+    field("getContext", method([text("2d")], union(canvasContext, atom("null")), emptyPublicEffect, canvas))] });
 
 /** An element (DOM, "Interface Element"), at the member a client reads of
  * any element, its root among them,
@@ -504,7 +507,7 @@ const elementDefinition = definitionOf(elementIdentity, { k: "object", stringInd
   host: elementMarker, span: at, fields: [field("lang", union(atom("string"), atom("undefined"))),
     field("appendChild", method([element], element, emptyEffect)),
     field("removeChild", method([element], element, emptyEffect)),
-    field("getBoundingClientRect", method([], rectangle, emptyEffect))] });
+    field("getBoundingClientRect", method([], rectangle, freshPublicObjectEffect, element))] });
 
 /** Browser inline declarations and rectangles. `setProperty` changes the
  * element's style attribute, a host slot, running no code of the program's:
@@ -583,8 +586,8 @@ export const documentType: TypeTerm = named(documentIdentity);
 const documentDefinition = definitionOf(documentIdentity, { k: "object", stringIndex: null, calls: [],
   host: documentMarker, span: at, fields: [field("documentElement", union(element, atom("null"))),
     field("body", union(htmlElement, atom("null"))), field("head", union(htmlElement, atom("null"))),
-    field("createElement", { k: "intersection", span: at, parts: [method([text("canvas")], canvas, emptyEffect),
-      method([text("span")], spanElement, emptyEffect)] })] });
+    field("createElement", { k: "intersection", span: at, parts: [method([text("canvas")], canvas, freshPublicElementEffect, documentType),
+      method([text("span")], spanElement, freshPublicElementEffect, documentType)] })] });
 
 /** The global `navigator` (HTML, `Window`'s `readonly attribute Navigator
  * navigator`, and `WorkerGlobalScope`'s), at the members a client reads,
